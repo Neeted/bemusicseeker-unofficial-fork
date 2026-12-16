@@ -10,10 +10,19 @@ namespace BeMusicSeeker.Models;
 internal readonly record struct PlaybackChartViewerGridLine(double Y, bool IsBeat);
 
 /// <summary>レーンのキービーム、通常ボム、保持ボムが再生された進行実秒です。描かない演出は正の無限大です。</summary>
-internal readonly record struct PlaybackChartViewerEffectAt(int Lane, double PressAge, double HitAge, double HeldBombAge, bool IsHeld)
+internal readonly record struct PlaybackChartViewerEffectAt(int Lane, double PressAge, double HitAge, double HeldBombAge, bool IsHeld,
+    double ReleaseAge = double.PositiveInfinity)
 {
     /// <summary>タップなど保持のない入力でキービームが見える秒数です。</summary>
     internal const double TransientPressSeconds = 0.12;
+
+    /// <summary>PMSで実離鍵または通常押下の70ms後からビームが消えるまでの秒数です。</summary>
+    internal const double ReleaseSeconds = 0.05;
+
+    /// <summary>PMSの保持中と通常押下の最初の70msは全幅、離鍵後は濃度を変えず幅だけ縮めます。</summary>
+    internal double PmsBeamWidth => IsHeld ? 1 : double.IsFinite(ReleaseAge)
+        ? Math.Max(0, 1 - ReleaseAge / ReleaseSeconds)
+        : Math.Clamp((TransientPressSeconds - PressAge) / ReleaseSeconds, 0, 1);
 
     /// <summary>ボムが見える秒数です。</summary>
     internal const double BombSeconds = 0.25;
@@ -27,6 +36,22 @@ internal readonly record struct PlaybackChartViewerJudgmentAt(int Group, double 
 {
     /// <summary>判定文字と数字が見える秒数です。</summary>
     internal const double VisibleSeconds = 0.5;
+}
+
+/// <summary>頭の基準の整数画素数と、打点の上下に必要な範囲です。奇数の余りは上側に含めます。</summary>
+internal readonly record struct PlaybackHeadGeometry(int Height, int Above, int Below, double MaxExtra)
+{
+    /// <summary>アトラス、画面端の抽出と打点を同じ基準厚さに揃えます。拍拡大の余白は抽出だけに使います。</summary>
+    internal static PlaybackHeadGeometry For(PlaybackViewerSkin skin, double dpi)
+    {
+        int unit = Math.Max(1, (int)Math.Round(skin.NoteThickness * dpi, MidpointRounding.AwayFromZero));
+        int height = skin.NoteSkin is PlaybackChartViewerNoteSkin.Pop or PlaybackChartViewerNoteSkin.PopStatic ? 2 * unit : unit;
+        int below = skin.CenteredHeads ? height / 2 : 0;
+        return new(height, height - below, below, skin.Pulses ? height * ExtraHeight / 2 : 0);
+    }
+
+    /// <summary>拍頭での等倍に対する高さの増分です。</summary>
+    internal const double ExtraHeight = 0.12;
 }
 
 /// <summary>
@@ -70,17 +95,29 @@ internal sealed class PlaybackChartViewerFrame
     /// <summary>グローを描く場合の、小節頭を起点とする現在の拍内位相です。</summary>
     internal double? GlowPhase { get; set; }
 
+    /// <summary>投影した打点と頭の描画領域との関係です。</summary>
+    internal PlaybackHeadGeometry Head { get; private set; }
+
+    /// <summary>拍の前半だけ有効な拡大の強さです。グローとは独立しています。</summary>
+    internal double Pulse { get; set; }
+
+    /// <summary>アニメーション有効時の閉眼相です。拍が止まっていても曲内時計に追従します。</summary>
+    internal bool ClosedEyes { get; set; }
+
+    /// <summary>PMSの赤い判定線の上に重ねる発光の不透明度です。</summary>
+    internal double FlashOpacity { get; set; }
+
     private readonly Dictionary<(int Lane, PlaybackChartViewerMarkKind Kind, int Row), int> markIndices = [];
 
-    /// <summary>同じレーン・種別の点を各物理画素行へ一度だけ登録し、画面端に掛かるPMS Defaultの頭を残します。</summary>
-    internal void AddMark(PlaybackChartViewerMarkAt mark, bool pmsBands = false)
+    /// <summary>同じレーン・種別の点を各物理画素行へ一度だけ登録し、画面端に掛かる中心基準の頭を残します。</summary>
+    internal void AddMark(PlaybackChartViewerMarkAt mark, bool centered = false)
     {
         (int Lane, PlaybackChartViewerMarkKind Kind, int) key = (mark.Lane, mark.Kind, Projection.Row(mark.Y));
         if (markIndices.TryAdd(key, Marks.Count))
         {
             Marks.Add(mark);
         }
-        else if (pmsBands)
+        else if (centered)
         {
             int index = markIndices[key];
             double previousY = Marks[index].Y;
@@ -109,6 +146,10 @@ internal sealed class PlaybackChartViewerFrame
         Judgments.Clear();
         Annotations.Clear();
         GlowPhase = null;
+        Head = PlaybackHeadGeometry.For(settings.Skin, projection.Dpi);
+        Pulse = 0;
+        ClosedEyes = false;
+        FlashOpacity = 0;
     }
 }
 
@@ -259,7 +300,23 @@ internal sealed partial class PlaybackChartViewerData
             Array.Sort(hits);
             PlaybackChartViewerLongIndex? longIndex = group.Longs.Count == 0
                 ? null : new PlaybackChartViewerLongIndex(lane, group.Longs, source.Lr2Clock != null, cancellationToken);
-            lanes[laneIndex++] = new LaneNotes(lane, presses, hits, longIndex);
+            // PMSの離鍵だけは打点（CN・HCNの始端も含む）と別に、配送済みの自然順の終端を引く。
+            TimeSpan[] releases = [];
+            if (longIndex is not null && PlaybackChartViewerPlacement.IsPms(LaneMode))
+            {
+                var endsInOrder = new List<TimeSpan>(group.Longs.Count);
+                foreach (PlaybackChartViewerLong note in group.Longs)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (note.End.Key.Time > note.Start.Key.Time && source.Lr2Clock?.IsDispatched(note.End.Key.Time) != false)
+                    {
+                        endsInOrder.Add(note.End.Key.Time);
+                    }
+                }
+                releases = endsInOrder.ToArray();
+                Array.Sort(releases);
+            }
+            lanes[laneIndex++] = new LaneNotes(lane, presses, hits, releases, longIndex);
         }
 
         cutoff = new PlaybackChartViewerGameCutoff(timeline, cancellationToken);
@@ -332,7 +389,7 @@ internal sealed partial class PlaybackChartViewerData
         };
         PlaybackChartViewerProjection view = axes.At(playback, height, dpi, settings, referenceBpm);
         frame.Reset(settings, view);
-        if (!IsSupported || !view.IsValid || height <= 0)
+        if (!IsSupported || !view.IsValid)
         {
             return;
         }
@@ -346,20 +403,36 @@ internal sealed partial class PlaybackChartViewerData
             : PlaybackChartViewerGameCutoff.NoCutoff;
 
         bool gameMode = view.Mode == PlaybackChartViewerMode.Game;
-        bool showBeam = gameMode && settings.ShowKeyBeam;
-        bool showHeld = gameMode && settings.HighlightHeldLong;
-        bool showBomb = gameMode && settings.ShowHitExplosion;
-        bool showHeldBomb = showBomb && settings.HeldLongExplosionSkin == PlaybackChartViewerHeldLongExplosionSkin.SmogStar;
-        double bombDuration = settings.HitExplosionSkin == PlaybackChartViewerHitExplosionSkin.Ninth
+        bool showBeam = gameMode && settings.Skin.ShowKeyBeam;
+        bool showHeld = gameMode && settings.Skin.HighlightHeldLong;
+        bool showBomb = gameMode && settings.Skin.ShowHitExplosion;
+        bool showHeldBomb = showBomb && settings.Skin.HeldLongExplosionSkin == PlaybackChartViewerHeldLongExplosionSkin.SmogStar;
+        double bombDuration = settings.Skin.HitExplosionSkin == PlaybackChartViewerHitExplosionSkin.Ninth
             ? PlaybackChartViewerEffectAt.NinthBombSeconds : PlaybackChartViewerEffectAt.BombSeconds;
-        PlaybackChartViewerLanes? judgmentLayout = gameMode && settings.ShowJudgmentText ? layout : null;
+        PlaybackChartViewerLanes? judgmentLayout = gameMode && settings.Skin.ShowJudgmentText ? layout : null;
         Span<JudgedHit> latestHits = stackalloc JudgedHit[judgmentLayout?.JudgmentGroups.Count ?? 0];
         latestHits.Clear();
-        if (gameMode && settings.ShowHitGlow)
+        bool pms = PlaybackChartViewerPlacement.IsPms(LaneMode);
+        bool pulse = pms && settings.Skin.Pulses;
+        bool glow = gameMode && settings.Skin.ShowHitGlow;
+        if ((pulse || glow) && double.IsFinite(view.Beat))
         {
             int measure = LatestIndex(measureBeats, view.Beat);
             double offset = view.Beat - (measure >= 0 ? measureBeats[measure] : 0);
-            frame.GlowPhase = offset - Math.Floor(offset);
+            double phase = offset - Math.Floor(offset);
+            if (glow) { frame.GlowPhase = phase; }
+            if (pulse && phase < 0.5) { frame.Pulse = (1 + Math.Cos(Math.Tau * phase)) / 2; }
+        }
+        if (pms)
+        {
+            long ticks = Math.Max(0, position.Ticks);
+            frame.ClosedEyes = settings.Skin.NoteSkin == PlaybackChartViewerNoteSkin.Pop
+                && ticks / (380 * TimeSpan.TicksPerMillisecond) % 2 == 1;
+            if (gameMode && settings.Skin.FlashJudgmentLine && settings.Skin.JudgmentLineThickness > 0)
+            {
+                double seconds = ticks % (2 * TimeSpan.TicksPerSecond) / (double)TimeSpan.TicksPerSecond;
+                frame.FlashOpacity = (1 - Math.Abs(seconds % 1 * 2 - 1)) * (seconds < 1 ? 50 : 100) / 255;
+            }
         }
 
         foreach (LaneNotes lane in lanes)
@@ -392,14 +465,26 @@ internal sealed partial class PlaybackChartViewerData
             double heldAge = (showBeam || showHeldBomb) && held is { } active
                 ? playback.AgeSince(active.Start.Key.Time) : double.PositiveInfinity;
             bool isHeld = showBeam && double.IsFinite(heldAge) && heldAge <= press;
+            double releaseAge = double.PositiveInfinity;
+            if (pms && showBeam && !isHeld && lane.Releases.Length != 0)
+            {
+                int release = LatestIndex(lane.Releases, position);
+                if (release >= 0 && (pressIndex < 0 || lane.Releases[release] > lane.Presses[pressIndex]))
+                {
+                    // 離鍵後の残光は保持やボムを延ばさず、同時刻以降の押し直しは常に優先する。
+                    press = double.PositiveInfinity;
+                    double age = playback.AgeSince(lane.Releases[release]);
+                    if (age < PlaybackChartViewerEffectAt.ReleaseSeconds) { releaseAge = age; }
+                }
+            }
             bool hasHeldBomb = showHeldBomb && double.IsFinite(heldAge);
             int hitIndex = (showBomb && !hasHeldBomb) || judgmentLayout != null ? LatestIndex(lane.Hits, position) : -1;
             double hitAge = hitIndex >= 0 ? playback.AgeSince(lane.Hits[hitIndex]) : double.PositiveInfinity;
             bool hasHitBomb = showBomb && !hasHeldBomb && hitAge < bombDuration;
-            if (isHeld || double.IsFinite(press) || hasHitBomb || hasHeldBomb)
+            if (isHeld || double.IsFinite(press) || double.IsFinite(releaseAge) || hasHitBomb || hasHeldBomb)
             {
                 frame.Effects.Add(new PlaybackChartViewerEffectAt(lane.Lane, isHeld ? heldAge : press,
-                    hasHitBomb ? hitAge : double.PositiveInfinity, hasHeldBomb ? heldAge : double.PositiveInfinity, isHeld));
+                    hasHitBomb ? hitAge : double.PositiveInfinity, hasHeldBomb ? heldAge : double.PositiveInfinity, isHeld, releaseAge));
             }
 
             if (judgmentLayout != null && hitAge < PlaybackChartViewerJudgmentAt.VisibleSeconds
@@ -418,17 +503,17 @@ internal sealed partial class PlaybackChartViewerData
             AddJudgments(judgmentLayout, latestHits, frame.Judgments);
         }
 
-        bool showsPmsNoteBands = settings.ShowsPmsNoteBands(PlaybackChartViewerPlacement.IsPms(LaneMode));
+        bool centered = pms && settings.Skin.CenteredHeads;
         foreach (PlaybackChartViewerPointIndex index in points)
         {
-            index.Collect(view, start, upper, frame, showsPmsNoteBands);
+            index.Collect(view, start, upper, frame, centered);
         }
 
         CollectAnnotations(view, start, upper, frame);
 
-        if (view.Mode == PlaybackChartViewerMode.Beat && settings.MeasureLineThickness > 0)
+        if (view.Mode == PlaybackChartViewerMode.Beat && settings.Skin.MeasureLineThickness > 0)
         {
-            AddBeatGrid(view, settings.MeasureLineThickness, frame.Grid);
+            AddBeatGrid(view, settings.Skin.MeasureLineThickness, frame.Grid);
         }
     }
 
@@ -511,7 +596,7 @@ internal sealed partial class PlaybackChartViewerData
             && (other.Order == 0 || Time > other.Time || (Time == other.Time && Order > other.Order));
     }
 
-    private readonly record struct LaneNotes(int Lane, TimeSpan[] Presses, TimeSpan[] Hits, PlaybackChartViewerLongIndex? LongIndex);
+    private readonly record struct LaneNotes(int Lane, TimeSpan[] Presses, TimeSpan[] Hits, TimeSpan[] Releases, PlaybackChartViewerLongIndex? LongIndex);
 
     private void AddBeatGrid(PlaybackChartViewerProjection view, double thickness, List<PlaybackChartViewerGridLine> lines)
     {

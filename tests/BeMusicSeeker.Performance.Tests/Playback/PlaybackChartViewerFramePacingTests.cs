@@ -50,11 +50,9 @@ public sealed class PlaybackChartViewerFramePacingTests
         PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with
         {
             Mode = PlaybackChartViewerMode.Game,
-            NoteThickness = 4,
-            ShowJudgmentText = false,
-            ShowHitGlow = false,
+            Skin = PlaybackViewerSkin.Default with { NoteThickness = 4, ShowJudgmentText = false, ShowHitGlow = false },
         };
-        PlaybackChartViewerSettings withJudgment = settings with { ShowJudgmentText = true, ShowHitGlow = true };
+        PlaybackChartViewerSettings withJudgment = settings with { Skin = settings.Skin with { ShowJudgmentText = true, ShowHitGlow = true } };
         (Size Size, Rect ChartBounds, DpiScale Dpi)? baseline = null;
         foreach ((string name, int notesPerSecond) in new[] { ("normal", 8), ("dense", 4096) })
         {
@@ -65,10 +63,13 @@ public sealed class PlaybackChartViewerFramePacingTests
             {
                 Measure(withJudgment with
                 {
-                    NoteSkin = PlaybackChartViewerNoteSkin.Simple,
-                    HitExplosionSkin = PlaybackChartViewerHitExplosionSkin.Standard,
-                    HeldLongExplosionSkin = PlaybackChartViewerHeldLongExplosionSkin.None,
-                    JudgmentSkin = PlaybackChartViewerJudgmentSkin.Standard,
+                    Skin = withJudgment.Skin with
+                    {
+                        NoteSkin = PlaybackChartViewerNoteSkin.Simple,
+                        HitExplosionSkin = PlaybackChartViewerHitExplosionSkin.Standard,
+                        HeldLongExplosionSkin = PlaybackChartViewerHeldLongExplosionSkin.None,
+                        JudgmentSkin = PlaybackChartViewerJudgmentSkin.Standard,
+                    },
                 }, "Solid, Original bomb and judgment");
             }
 
@@ -136,7 +137,8 @@ public sealed class PlaybackChartViewerFramePacingTests
         {
             SeekDisplay = PlaybackViewerSeekDisplay.Standard,
             ShowBga = false,
-            Chart = chartSettings,
+            Chart = new() { Mode = chartSettings.Mode, TimePixelsPerSecond = chartSettings.TimePixelsPerSecond, BeatPixelsPerBeat = chartSettings.BeatPixelsPerBeat },
+            Skins = new() { Keys7 = chartSettings.Skin },
         });
         var rows = new MainChartListViewModel { Rows = new List<object> { chart }, SelectedIndex = 0 };
         var runtime = new NullOutputPlaybackRuntime();

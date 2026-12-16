@@ -125,7 +125,7 @@ public sealed class MainWindowPlaybackCaptionTests
                 {
                     SeekDisplay = PlaybackViewerSeekDisplay.Standard,
                     ShowBga = true,
-                    Chart = viewModel.PlaybackPanel.ViewerPreferences.Chart with { ViewHeight = chartHeight }
+                    Skins = new() { Keys5 = new() { ViewHeight = chartHeight } }
                 });
 
                 Assert.AreEqual(0, GetProjectedWindows(ownerHandle).Count);

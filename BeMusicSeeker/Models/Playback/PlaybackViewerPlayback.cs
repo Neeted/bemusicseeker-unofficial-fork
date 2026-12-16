@@ -5,7 +5,7 @@ using Ribbit.BMS;
 namespace BeMusicSeeker.Models;
 
 /// <summary>Readyを通過した一回の内蔵再生の、採用譜面・音声の時計・現在の鍵配置です。</summary>
-internal sealed class PlaybackViewerPlayback(BMSAutoPlayer player, long generation, PlaybackChartViewerSettings settings,
+internal sealed class PlaybackViewerPlayback(BMSAutoPlayer player, long generation, PlaybackChartViewerOptions settings,
     PlaybackBgaResources? temporaryBgaResources = null)
 {
     /// <summary>同じ譜面とプレイヤーで再開しても開始を区別する再生世代です。</summary>

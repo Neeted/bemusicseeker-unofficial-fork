@@ -9,11 +9,14 @@ namespace BeMusicSeeker.Models;
 /// <summary>入力番号と、レーン内のノーツ・LNを描く範囲および色の対応です。</summary>
 internal readonly record struct PlaybackChartViewerLane(int Input, double X, double Width, int Color, bool IsOverlay = false)
 {
-    /// <summary>幅の割合を適用した頭と胴の左端です。</summary>
+    /// <summary>PMSで、配置後の上段に対応する偶数列かを示します。</summary>
+    internal bool IsPmsUpper { get; init; }
+
+    /// <summary>個別のスキン調整前に、頭と胴の幅率を適用した範囲の左端です。</summary>
     internal double NoteX(PlaybackChartViewerSettings settings) => X + (Width - NoteWidth(settings)) / 2;
 
-    /// <summary>幅の割合を適用した頭と胴の幅です。</summary>
-    internal double NoteWidth(PlaybackChartViewerSettings settings) => Width * settings.NoteWidthPercent / 100;
+    /// <summary>個別のスキン調整前に、ノーツ頭と胴へ共通の幅率を適用した幅です。</summary>
+    internal double NoteWidth(PlaybackChartViewerSettings settings) => Width * settings.Skin.NoteWidthPercent / 100;
 
     /// <summary>各色成分を独立に暗くした、ロングノーツの胴の色です。</summary>
     internal int BodyColor => ScaleColor(Color, 0.42);
@@ -48,7 +51,7 @@ internal sealed class PlaybackChartViewerPlacement
     private readonly int[] right;
 
     /// <summary>採用譜面の鍵数と保存済みの設定から、その再生の初期配置を確定します。</summary>
-    internal PlaybackChartViewerPlacement(PlaybackLaneMode mode, PlaybackChartViewerSettings settings)
+    internal PlaybackChartViewerPlacement(PlaybackLaneMode mode, PlaybackChartViewerOptions settings)
         : this(mode, CreateKeys(KeyCount(mode), settings.Left),
             IsDouble(mode) ? CreateKeys(KeyCount(mode), settings.Right) : [])
     {
@@ -82,7 +85,7 @@ internal sealed class PlaybackChartViewerPlacement
         => mode is PlaybackLaneMode.Beat10 or PlaybackLaneMode.Beat14 or PlaybackLaneMode.Keyboard48;
 
     /// <summary>保存された変更を適用します。方式または使用中の数値指定が変わった側だけを確定し直します。</summary>
-    internal PlaybackChartViewerPlacement WithSettings(PlaybackChartViewerSettings previous, PlaybackChartViewerSettings next)
+    internal PlaybackChartViewerPlacement WithSettings(PlaybackChartViewerOptions previous, PlaybackChartViewerOptions next)
     {
         int[] nextLeft = ApplySide(left, previous.Left, next.Left);
         int[] nextRight = ApplySide(right, previous.Right, next.Right);
@@ -375,6 +378,7 @@ internal sealed class PlaybackChartViewerLanes
     private const int KeyboardDark = 0x000030;
     private const int KeyboardLight = 0x1a1a45;
     private static readonly int[] PopnColors = [0xc4c4c4, 0xfff500, 0x99ff67, 0x30b9f9, 0xff6c6c, 0x30b9f9, 0x99ff67, 0xfff500, 0xc4c4c4];
+    private static readonly int[] PopPigments = [0xe2e7ef, 0xf8e52b, 0x20d34f, 0x27abf8, 0xff3544, 0x27abf8, 0x20d34f, 0xf8e52b, 0xe2e7ef];
     private static readonly int[] PopnBackgrounds = [0x383838, 0x483008, 0x183c18, 0x18384c, 0x582020, 0x18384c, 0x183c18, 0x483008, 0x383838];
     private readonly Dictionary<int, PlaybackChartViewerJudgmentLane> judgmentLanes = [];
     private static readonly bool[] WhiteKeys = [true, false, true, false, true, true, false, true, false, true, false, true];
@@ -383,11 +387,11 @@ internal sealed class PlaybackChartViewerLanes
     internal PlaybackChartViewerLanes(PlaybackChartViewerPlacement placement, PlaybackChartViewerSettings settings)
     {
         PlaybackLaneMode mode = placement.Mode;
-        double x = settings.LaneLineThickness;
+        double x = settings.Skin.LaneLineThickness;
         var lanes = new List<PlaybackChartViewerLane>();
         var bands = new List<PlaybackChartViewerLaneBand>();
-        int borderColor = PlaybackChartViewerLane.ScaleColor(Border, settings.LaneLineIntensity / 100);
-        double backgroundIntensity = settings.LaneBackgroundIntensity / 100;
+        int borderColor = PlaybackChartViewerLane.ScaleColor(Border, settings.Skin.LaneLineIntensity / 100);
+        double backgroundIntensity = settings.Skin.LaneBackgroundIntensity / 100;
         AddBand(0, x, borderColor);
 
         bool isDouble = PlaybackChartViewerPlacement.IsDouble(mode);
@@ -406,8 +410,8 @@ internal sealed class PlaybackChartViewerLanes
             Keys(flip ? 27 : 1, placement.SourceKeys(false));
             if (isDouble)
             {
-                AddBand(x - settings.LaneLineThickness, settings.LaneLineThickness, 0xffffff);
-                leftFieldEnd = rightFieldStart = x - settings.LaneLineThickness / 2;
+                AddBand(x - settings.Skin.LaneLineThickness, settings.Skin.LaneLineThickness, 0xffffff);
+                leftFieldEnd = rightFieldStart = x - settings.Skin.LaneLineThickness / 2;
                 rightLaneStart = lanes.Count;
                 Keys(flip ? 1 : 27, placement.SourceKeys(true));
                 Wheel(flip ? 25 : 51);
@@ -420,13 +424,21 @@ internal sealed class PlaybackChartViewerLanes
         else if (IsPopn)
         {
             ReadOnlySpan<int> keys = placement.SourceKeys(false);
-            bool usesBeatColors = settings.GetBeatNoteSkin(IsPopn).HasValue;
+            bool pop = settings.Skin.NoteSkin is PlaybackChartViewerNoteSkin.Pop or PlaybackChartViewerNoteSkin.PopStatic;
+            // 5列のPOPも中央を赤にした鏡像にする。従来の単色・beat系は左5列のまま。
+            int offset = pop ? (PopPigments.Length - keys.Length) / 2 : 0;
             for (int i = 0; i < keys.Length; i++)
             {
-                bool white = i % 2 == 0;
-                double width = white ? settings.KeyWidth : settings.BlackKeyWidth;
-                int color = usesBeatColors ? BeatNoteColor(white) : PopnColors[i];
-                lanes.Add(new PlaybackChartViewerLane(keys[i], Column(width, PopnBackgrounds[i]), width, color));
+                bool lower = i % 2 == 0;
+                double width = lower ? settings.Skin.KeyWidth : settings.Skin.BlackKeyWidth;
+                int color = settings.Skin.NoteSkin switch
+                {
+                    PlaybackChartViewerNoteSkin.PmsSimple => PopnColors[i],
+                    PlaybackChartViewerNoteSkin.Pop or PlaybackChartViewerNoteSkin.PopStatic => PopPigments[i + offset],
+                    PlaybackChartViewerNoteSkin.PmsBeat or PlaybackChartViewerNoteSkin.PmsBeatPulse => lower ? 0xe2e7ec : 0x68cdfb,
+                    _ => BeatNoteColor(lower),
+                };
+                lanes.Add(new PlaybackChartViewerLane(keys[i], Column(width, PopnBackgrounds[i + offset]), width, color) { IsPmsUpper = !lower });
             }
         }
         else if (mode != PlaybackLaneMode.Unsupported)
@@ -439,11 +451,11 @@ internal sealed class PlaybackChartViewerLanes
             if (isDouble)
             {
                 leftFieldEnd = x;
-                x += settings.BeatDoubleGap;
+                x += settings.Skin.BeatDoubleGap;
                 rightFieldStart = x;
                 rightLaneStart = lanes.Count;
-                AddBand(x, settings.LaneLineThickness, borderColor);
-                x += settings.LaneLineThickness;
+                AddBand(x, settings.Skin.LaneLineThickness, borderColor);
+                x += settings.Skin.LaneLineThickness;
                 BeatKeys(flip ? 0 : 8, placement.SourceKeys(true));
                 Disc(flip ? 8 : 16);
             }
@@ -463,8 +475,8 @@ internal sealed class PlaybackChartViewerLanes
         {
             int outerCount = mode == PlaybackLaneMode.Popn9 ? 3 : 2;
             int lastGroupStart = lanes.Count - outerCount;
-            double firstBreak = lanes[outerCount].X - settings.LaneLineThickness / 2;
-            double secondBreak = lanes[lastGroupStart].X - settings.LaneLineThickness / 2;
+            double firstBreak = lanes[outerCount].X - settings.Skin.LaneLineThickness / 2;
+            double secondBreak = lanes[lastGroupStart].X - settings.Skin.LaneLineThickness / 2;
             JudgmentGroups = [new(0, firstBreak), new(firstBreak, secondBreak - firstBreak), new(secondBreak, Width - secondBreak)];
             for (int i = 0; i < lanes.Count; i++)
             {
@@ -495,14 +507,14 @@ internal sealed class PlaybackChartViewerLanes
             double left = x;
             AddBand(left, width, PlaybackChartViewerLane.ScaleColor(background, backgroundIntensity));
             x += width;
-            AddBand(x, settings.LaneLineThickness, borderColor);
-            x += settings.LaneLineThickness;
+            AddBand(x, settings.Skin.LaneLineThickness, borderColor);
+            x += settings.Skin.LaneLineThickness;
             return left;
         }
 
         void Disc(int input)
         {
-            lanes.Add(new PlaybackChartViewerLane(input, Column(settings.ScratchWidth, BeatDark), settings.ScratchWidth, ScratchNote));
+            lanes.Add(new PlaybackChartViewerLane(input, Column(settings.Skin.ScratchWidth, BeatDark), settings.Skin.ScratchWidth, ScratchNote));
         }
 
         void BeatKeys(int inputOffset, ReadOnlySpan<int> keys)
@@ -510,16 +522,16 @@ internal sealed class PlaybackChartViewerLanes
             for (int i = 0; i < keys.Length; i++)
             {
                 bool white = i % 2 == 0;
-                double width = white ? settings.KeyWidth : settings.BlackKeyWidth;
+                double width = white ? settings.Skin.KeyWidth : settings.Skin.BlackKeyWidth;
                 lanes.Add(new PlaybackChartViewerLane(inputOffset + keys[i], Column(width, white ? BeatLight : BeatDark), width, BeatNoteColor(white)));
             }
         }
 
         void Wheel(int upInput)
         {
-            double left = Column(settings.ScratchWidth, KeyboardDark);
-            lanes.Add(new PlaybackChartViewerLane(upInput, left, settings.ScratchWidth, WheelUpNote));
-            lanes.Add(new PlaybackChartViewerLane(upInput + 1, left, settings.ScratchWidth, WheelDownNote));
+            double left = Column(settings.Skin.ScratchWidth, KeyboardDark);
+            lanes.Add(new PlaybackChartViewerLane(upInput, left, settings.Skin.ScratchWidth, WheelUpNote));
+            lanes.Add(new PlaybackChartViewerLane(upInput + 1, left, settings.Skin.ScratchWidth, WheelDownNote));
         }
 
         void Keys(int firstInput, ReadOnlySpan<int> keys)
@@ -528,10 +540,10 @@ internal sealed class PlaybackChartViewerLanes
             {
                 int semitone = i % 12;
                 bool white = WhiteKeys[semitone];
-                double width = white ? settings.KeyWidth : settings.BlackKeyWidth;
+                double width = white ? settings.Skin.KeyWidth : settings.Skin.BlackKeyWidth;
                 double left = white
                     ? Column(width, semitone < 5 ? KeyboardLight : KeyboardDark)
-                    : x - (settings.LaneLineThickness + width) / 2;
+                    : x - (settings.Skin.LaneLineThickness + width) / 2;
                 lanes.Add(new PlaybackChartViewerLane(firstInput - 1 + keys[i], left, width, BeatNoteColor(white), IsOverlay: !white));
             }
         }

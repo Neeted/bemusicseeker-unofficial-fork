@@ -447,12 +447,15 @@ public sealed class BMSPlayerControlTests
         PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with
         {
             Mode = PlaybackChartViewerMode.Game,
-            ShowKeyBeam = true,
-            ShowHitGlow = true,
-            ShowHitExplosion = true,
-            HitExplosionSkin = PlaybackChartViewerHitExplosionSkin.Standard,
-            HeldLongExplosionSkin = PlaybackChartViewerHeldLongExplosionSkin.SmogStar,
-            ShowJudgmentText = true,
+            Skin = PlaybackViewerSkin.Default with
+            {
+                ShowKeyBeam = true,
+                ShowHitGlow = true,
+                ShowHitExplosion = true,
+                HitExplosionSkin = PlaybackChartViewerHitExplosionSkin.Standard,
+                HeldLongExplosionSkin = PlaybackChartViewerHeldLongExplosionSkin.SmogStar,
+                ShowJudgmentText = true,
+            },
         };
         var layout = new PlaybackChartViewerLanes(new PlaybackChartViewerPlacement(data.LaneMode, settings), settings);
         var frame = new PlaybackChartViewerFrame();
@@ -466,6 +469,7 @@ public sealed class BMSPlayerControlTests
             Assert.AreEqual(2d, beforePause.Rate);
             Assert.AreEqual(0.21, beforePause.Position.TotalSeconds, 1e-6);
             Read(beforePause);
+            AssertPmsAnimation(beforePause);
             AssertEffects(0.08, 0.08, 0.18, 0.02);
             Assert.AreEqual(0.42, frame.GlowPhase.GetValueOrDefault(), 1e-6);
 
@@ -478,6 +482,7 @@ public sealed class BMSPlayerControlTests
             Assert.AreEqual(beforePause.Revision, paused.Revision);
             Assert.AreEqual(0.5, paused.Rate);
             Read(paused);
+            AssertPmsAnimation(paused);
             AssertEffects(0.08, 0.08, 0.18, 0.02);
             Assert.AreEqual(0.42, frame.GlowPhase.GetValueOrDefault(), 1e-6);
 
@@ -496,9 +501,11 @@ public sealed class BMSPlayerControlTests
             PlaybackClockFrame sought = player.GetPlaybackFrame();
             Assert.AreEqual(paused.Revision + 1, sought.Revision);
             Read(sought);
+            AssertPmsAnimation(sought);
             AssertEffects(double.PositiveInfinity, 0.22, 0.42, 0.08);
 
             Read(beforePause);
+            AssertPmsAnimation(beforePause);
             AssertEffects(0.08, 0.08, 0.18, 0.02);
         }
         finally
@@ -508,6 +515,16 @@ public sealed class BMSPlayerControlTests
         }
 
         void Read(PlaybackClockFrame sample) => data.Collect(sample, 256, 1, settings, frame, layout);
+
+        // 一時停止・シーク後も同じ210msの曲内位置では、実時間の打鍵演出とは独立して同じ拍拡大と表情です。
+        static void AssertPmsAnimation(PlaybackClockFrame sample)
+        {
+            var pms = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Popn9, 120, 120, [], [], []));
+            var animation = new PlaybackChartViewerFrame();
+            pms.Collect(sample, 256, 1, PlaybackViewerPreferences.Default.Resolve(PlaybackSkinMode.Keys9), animation);
+            Assert.AreEqual(0.061846659978068, animation.Pulse, 1e-6);
+            Assert.IsFalse(animation.ClosedEyes);
+        }
 
         PlaybackChartViewerEffectAt Held()
         {

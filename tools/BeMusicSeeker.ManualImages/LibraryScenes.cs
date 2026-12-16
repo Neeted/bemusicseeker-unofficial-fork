@@ -208,16 +208,16 @@ internal static class LibraryScenes
             capture.SavePlayback("playback-panel", panel, frame, null, (range, range.TranslatePoint(new Point(), panel)));
 
             PlaybackViewerPreferences preferences = model.ViewerPreferences;
-            model.CommitViewerPreferences(preferences with
+            PlaybackChartViewerSurface chartSurface = Find<PlaybackChartViewerSurface>(panel, "chartViewerSurface");
+            PlaybackSkinMode mode = PlaybackViewerSkins.For(chartSurface.Placement?.Mode ?? Ribbit.BMS.PlaybackLaneMode.Unsupported)
+                ?? throw new InvalidOperationException("見本譜面のレーン種別がありません。");
+            PlaybackViewerPreferences pose = preferences.WithSkin(mode, preferences.Skins[mode] with
             {
-                Chart = preferences.Chart with
-                {
-                    Mode = PlaybackChartViewerMode.Game,
-                    ShowJudgmentText = true,
-                    ShowHitGlow = true,
-                    JudgmentPercent = 80,
-                },
+                ShowJudgmentText = true,
+                ShowHitGlow = true,
+                LiftDip = chartSurface.ActualHeight * 0.2,
             });
+            model.CommitViewerPreferences(pose with { Chart = preferences.Chart with { Mode = PlaybackChartViewerMode.Game } });
             // #004 の中間で皿と複数の鍵が同時に鳴る。発光の途中を一時停止したまま写す。
             model.CurrentlyPlayingTime = position + TimeSpan.FromMilliseconds(48);
             frame = CapturePlaybackDrawing(panel);

@@ -30,7 +30,7 @@ public sealed partial class PlaybackViewerPanelTests
         PlaybackChartViewerSettings noteSettings = SkinProbe.Settings with
         {
             Mode = PlaybackChartViewerMode.Time,
-            NoteSkin = PlaybackChartViewerNoteSkin.Simple,
+            Skin = SkinProbe.Settings.Skin with { NoteSkin = PlaybackChartViewerNoteSkin.Simple },
         };
         const string red = "present-red.png";
         const string blue = "present-blue.png";
@@ -58,7 +58,8 @@ public sealed partial class PlaybackViewerPanelTests
             var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE };
             settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
             {
-                Chart = noteSettings,
+                Chart = new() { Mode = noteSettings.Mode, TimePixelsPerSecond = noteSettings.TimePixelsPerSecond, BeatPixelsPerBeat = noteSettings.BeatPixelsPerBeat },
+                Skins = new() { Keys7 = noteSettings.Skin },
                 ShowBga = true,
                 BgaAspect = PlaybackViewerBgaAspect.Square,
                 BgaPosition = PlaybackViewerBgaPosition.Right,
@@ -176,7 +177,7 @@ public sealed partial class PlaybackViewerPanelTests
                 double width = ViewerViewport(view).ActualWidth;
                 AwaitViewerPresentation(view, stage, (scene, clock) =>
                     ReferenceEquals(playback, scene.Playback) && scene.Data is { IsSupported: true }
-                    && Math.Abs(scene.Size.Width - width) < 0.5 && Math.Abs(scene.ChartBounds.Height - noteSettings.ViewHeight) < 0.5
+                    && Math.Abs(scene.Size.Width - width) < 0.5 && Math.Abs(scene.ChartBounds.Height - noteSettings.Skin.ViewHeight) < 0.5
                     && Math.Abs(clock.Position.TotalSeconds - seconds) < 0.001);
                 return AwaitViewerPixels(view, stage);
             }
@@ -187,8 +188,8 @@ public sealed partial class PlaybackViewerPanelTests
                 var layout = new PlaybackChartViewerLanes(placement, noteSettings);
                 PlaybackChartViewerLane lane = layout.Lanes.Single(item => item.Input == input);
                 double x = (chart.ActualWidth - layout.Width) / 2 + lane.X + lane.Width / 2;
-                double y = chart.ActualHeight * noteSettings.JudgmentPercent / 100
-                    - (noteTime - position) * noteSettings.TimePixelsPerSecond - noteSettings.NoteThickness / 2;
+                double y = chart.ActualHeight - noteSettings.Skin.LiftDip
+                    - (noteTime - position) * noteSettings.TimePixelsPerSecond - noteSettings.Skin.NoteThickness / 2;
                 Point point = ViewerPixelPoint(view, chart, new Point(x, y));
                 return ReadViewerPixel(pixels, (int)point.X, (int)point.Y) is { R: >= 180, G: >= 180, B: >= 180 };
             }

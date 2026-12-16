@@ -879,7 +879,7 @@ Open **Player settings**, then choose a view under **Chart viewer → View**. Yo
 
 | View | What it shows |
 | --- | --- |
-| Play (default) | Follow changes in speed or direction caused by BPM, STOP, and SCROLL. Shorten **Note time** under **Skin** to make notes move faster. At the reference BPM with SCROLL at 1, a note takes the same time to reach the judgment line even when you change the speed. |
+| Play (default) | Follow changes in speed or direction caused by BPM, STOP, and SCROLL. Shorten **Note time** under **Play options** to make notes move faster. At the reference BPM with SCROLL at 1, a note takes the same time to reach the judgment line even when you change the speed. |
 | Time axis | Set the distance for one second of playback. At half speed, the gap between the same two notes doubles. This view also shows the time between hits across a STOP. |
 | Beat axis | Set the distance per beat and read the notes against a grid of beats and sixteenth notes. Beat spacing stays the same across BPM and speed changes. |
 
@@ -908,29 +908,38 @@ To keep an arrangement you like or change a few keys, switch to **Enter key orde
 
 ### Adjusting the Chart Skin and Hit Effects
 
-Open **Player settings → Skin** to adjust the lane height, judgment line position, and scroll speed for each view. The judgment line position is a percentage measured from the top. Set it to 100% to place the line at the bottom. Use the arrows beside a number, or type a value and press Enter or move to another field to apply it.
+In **Player settings**, the last row of **Play options** shows **Note time** for the current view. Each view keeps its own speed, shared by all skins. Use the arrows beside a number or type a value and press Enter or move to another field to apply it.
 
-In the **Play** view, **Note time** sets how many milliseconds a note takes to travel from the top to the judgment line. **Green number** beside it shows the same time as a green number (milliseconds × 3/5). Enter either value and the other follows. For example, a green number of 300 equals 500 ms. The Time axis and Beat axis views use the distance (DIP) per second or per beat.
+- In **Play**, set how many milliseconds a note takes to travel from the top to the judgment line. **Green number** beside it shows the same time as an integer (milliseconds × 3/5). Enter either value and the other follows. For example, a green number of 300 equals 500 ms.
+- For **Time axis**, set the distance in DIP per second of playback. For **Beat axis**, set the distance in DIP per beat.
 
-White keys, black keys, and scratches or wheels have separate width settings. On PMS charts, odd-numbered lanes from the left use the white key width and even-numbered lanes use the black key width. On 10- and 14-key charts, use **DP gap** to adjust the gap between the two sides (42 DIP by default). Set **Lane shade** and **Divider shade** independently from 0% (black) to 100%. Changing the shade preserves the divider width and the color of the center line on 48-key charts.
+Under **Skin**, adjust the appearance of 5KEYS, 7KEYS, 9KEYS, 10KEYS, 14KEYS, 24KEYS, and 48KEYS separately. The editor starts on 7KEYS and switches to the matching skin whenever a chart starts playing. Five-lane PMS charts use 9KEYS but keep their five lanes.
 
-You can adjust note width and thickness (6 DIP thick by default). Use **Notes** for keyboard charts and **PMS notes** for PMS charts. You can change both skins regardless of which chart is playing.
+You can select a different skin to edit while playing or paused. For example, changing the 14KEYS lane width while playing a seven-key chart leaves the current chart untouched. **Reset selected skin** restores only that skin. It keeps your speeds, key arrangements, BGA, seek bar, and other skins.
+
+- **Lift** raises the judgment line from the bottom of the lanes. Set it to 0 to put the line at the bottom. With a lane height of 321 DIP and a lift of 80 DIP, the line sits 241 DIP from the top. If the panel gets too small, the viewer leaves at least one pixel above the line and restores the full lift when space permits.
+- **Bar opacity** defaults to 50%. Set it to 0% to hide measure lines without hiding measure numbers, beat grid lines, or event markers. Setting **Lane shade** or **Divider shade** to 0% makes the corresponding areas black. Divider widths and the center line on 48-key charts stay the same.
+- White keys, black keys, and scratches or wheels have separate width settings. On 10- and 14-key charts, use **DP gap** to adjust the gap between the two sides (42 DIP by default). In 9KEYS, **Lower width** controls odd-numbered lanes from the left (36 DIP by default) and **Upper width** controls even-numbered lanes (30 DIP).
+
+The **Notes** list changes with the selected skin. You can also adjust note width and thickness. Thickness defaults to 10 DIP for 9KEYS and 6 DIP for the other skins.
 
 | Part | Choices |
 | --- | --- |
-| Notes | Default (the initial setting) has a metallic sheen. Simple uses solid colors, Pastel uses soft colors and beveled edges, and Light has a bright center and a dark border. |
-| PMS notes | Default draws rounded notes at three times the usual thickness, with a white stripe between two bands of the button color. Read the hit at the bottom edge of the white stripe. Choose Simple(PMS) for a single band in the button color. With any of the four “(beat)” skins, odd-numbered lanes use white key colors and even-numbered lanes use black key colors, including on long notes. |
-| Hit explosion | Choose ninth (default) or the cyan Original effect. |
-| LN bomb | Smog-Star (default) repeats while a long note is held. Choose None to turn it off. The regular hit explosion appears at the end. |
-| Judgment text | Tricolor (default) and Original show GREAT. Howan’s Default shows “すごーい！”. Tricolor and Default cycle through three colors. Their “Not glow” versions keep the first color. |
+| Notes (except 9KEYS) | Default is the initial style. Simple, Pastel, and Light are also available. |
+| Notes (9KEYS) | POP (animation on) is the default. POP (animation off) keeps the eyes and size fixed. PMS-beat stays still, while PMS-beat (beat pulse) expands on the beat. For both POP and PMS-beat, read the hit at the center of the note. Simple(PMS) and four “(beat)” styles are also available. |
+| Hit explosion | Choose ninth (default) or Original. |
+| LN bomb | Smog-Star (default) appears while a long note is held. Choose None to turn it off. The regular hit explosion appears at the end of the long note. |
+| Judgment text | Choose Original, Tricolor (default), or Default. The “Not glow” versions keep the style static. |
 
-In the **Play** view, the glow that pulses above the judgment line on each beat and the judgment and combo display are on by default. Keyboard charts center the judgment and combo together in each play area, even when extra digits extend beyond the lanes. With any judgment style, PMS shows a rainbow COOL!! centered over each button group hit (left, middle, or right). The white combo count appears below the most recently hit group.
+In **Play**, judgments and combos are on by default. The glow above the line pulses on each beat and is on by default except in 9KEYS. In 9KEYS, **Pulse judgment line** controls the line itself separately. Note animations work independently of both settings and also appear in Time axis and Beat axis.
 
-You can adjust the explosion diameter, the length of the key beams that light up active lanes, and the vertical offset and scale of the judgment and combo. **Bomb** controls both the hit explosion and the LN bomb. **Key beam** and **Highlight held LN** have separate switches. Turn the judgment display on or off with the **Judgment text** checkbox to the left of its skin list. Changing playback speed keeps hit explosions and judgments visible for the same duration and keeps the Smog-Star animation looping at the same speed.
+On keyboard charts, judgments and combos appear at the center of each play area. On PMS charts, COOL!! appears over each button group hit (left, middle, or right). The combo for the whole chart appears below the most recently hit group.
 
-Toggle measure numbers, BPM changes, SCROLL changes, and STOP markers individually. Turn on **Invisible notes** to show them as yellow outlines. These settings apply to all charts, and each view keeps its own speed. Your saved skins and dimensions carry over when you update the app. **Reset display settings** restores the current defaults, including the seek bar.
+You can adjust the explosion diameter, key beam length, and the vertical position and scale of the judgment and combo. **Bomb** controls both the hit explosion and the LN bomb. **Key beam**, **Highlight held LN**, and **Judgment text** have separate switches. Playback speed doesn’t change how long regular explosions or judgments are visible, or how fast Smog-Star loops.
 
-![The Play view with the judgment line at 80 percent. A simultaneous scratch and key hit lights up the explosions and key beams, with GREAT 28 centered above them.](img/manual/en/playback-hit-effects.png)
+Toggle measure numbers, BPM changes, SCROLL changes, STOP markers, and invisible notes individually. Each skin stores its own annotations and effects.
+
+![The Play view with the judgment line raised using Lift. The hit explosions, key beams, judgment, and combo are visible.](img/manual/en/playback-hit-effects.png)
 
 ### Finding and Looping a Dense Passage
 

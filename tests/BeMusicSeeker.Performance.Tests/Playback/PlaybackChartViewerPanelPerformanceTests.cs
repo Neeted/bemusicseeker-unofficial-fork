@@ -124,28 +124,40 @@ public sealed class PlaybackChartViewerPanelPerformanceTests
             PlayerVolume = 50,
             SinglePlay = true,
         };
+        // 全測定譜面と交換用譜面の寸法・実際の判定位置（高さ256のうち192 DIP）を揃えます。
+        var skin = new PlaybackViewerSkin
+        {
+            KeyWidth = 15,
+            BlackKeyWidth = 15,
+            ScratchWidth = 30,
+            LaneLineThickness = 1,
+            ViewHeight = 256,
+            LiftDip = 64,
+            JudgmentLineThickness = 2,
+            HighlightHeldLong = false,
+            ShowHitExplosion = false,
+            ShowKeyBeam = false,
+            ShowJudgmentText = false,
+            ShowHitGlow = false,
+        };
         settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
         {
             SeekDisplay = PlaybackViewerSeekDisplay.Standard,
             ShowBga = showBga,
-            Chart = PlaybackChartViewerSettings.Default with
+            Chart = new()
             {
                 Mode = workload.UsesGameAxis ? PlaybackChartViewerMode.Game : PlaybackChartViewerMode.Time,
-                // 表示条件をそろえて性能を比較します。
-                KeyWidth = 15,
-                BlackKeyWidth = 15,
-                ScratchWidth = 30,
-                LaneLineThickness = 1,
-                ViewHeight = 256,
-                JudgmentPercent = 75,
-                JudgmentLineThickness = 2,
-                HighlightHeldLong = false,
-                ShowHitExplosion = false,
-                ShowKeyBeam = false,
-                ShowJudgmentText = false,
-                ShowHitGlow = false,
                 TimePixelsPerSecond = 80,
                 GameTravelMilliseconds = 500,
+            },
+            Skins = new()
+            {
+                Keys5 = skin,
+                Keys7 = skin,
+                Keys9 = skin with { NoteSkin = PlaybackChartViewerNoteSkin.Pop },
+                Keys14 = skin,
+                Keys24 = skin,
+                Keys48 = skin,
             },
         });
         var rows = new MainChartListViewModel { Rows = new List<object> { replacement, workload.Chart }, SelectedIndex = 1 };

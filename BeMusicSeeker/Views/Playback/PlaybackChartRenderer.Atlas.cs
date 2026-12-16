@@ -15,11 +15,11 @@ internal sealed partial class PlaybackChartRenderer
 {
     private const int AtlasPadding = 2;
     private const int WhiteTileSize = 3;
+    private const double PmsHeadExtraWidth = 0.10;
     private static readonly RawRect WhiteTile = new(0, 0, WhiteTileSize, WhiteTileSize);
 
     private readonly PlaybackViewerBitmap noteAtlas;
     private readonly NoteTiles[] noteTiles = new NoteTiles[53];
-    private readonly Dictionary<int, Brush> pmsColors = [];
     private Dictionary<NoteMaterial, SpriteRegion> noteRegions = [];
     private DpiScale atlasDpi;
     private ID2D1SpriteBatch? noteBatch;
@@ -30,42 +30,51 @@ internal sealed partial class PlaybackChartRenderer
 
     /// <summary>
     /// 譜面幅で決まる各レーンのノーツの画素幅と、整数画素にした厚さで頭の絵を用意します。
-    /// 描画時は同じ画素の範囲へ拡縮せずに置くため、頭の縁は補間されません。
+    /// 拍での拡大・表情の切替は同じアトラスの描画矩形と参照先だけを変えます。
     /// </summary>
     private void PrepareNoteAtlas(PlaybackChartViewerLanes currentLayout, PlaybackChartViewerSettings currentSettings,
         double chartWidth, DpiScale currentDpi)
     {
-        PlaybackChartViewerNoteSkin? style = currentSettings.GetBeatNoteSkin(currentLayout.IsPopn);
-        bool pms = currentSettings.ShowsPmsNoteBands(currentLayout.IsPopn);
-        PlaybackChartViewerNoteSkin? decoration = style == PlaybackChartViewerNoteSkin.Simple ? null : style;
-        bool needsTint = !pms && decoration is null;
-        double thickness = currentSettings.NoteThickness;
+        PlaybackChartViewerNoteSkin style = currentSettings.Skin.NoteSkin;
+        bool pop = style is PlaybackChartViewerNoteSkin.Pop or PlaybackChartViewerNoteSkin.PopStatic;
+        bool bar = style is PlaybackChartViewerNoteSkin.PmsBeat or PlaybackChartViewerNoteSkin.PmsBeatPulse;
+        bool needsTint = style is PlaybackChartViewerNoteSkin.Simple or PlaybackChartViewerNoteSkin.PmsSimple;
+        var geometry = PlaybackHeadGeometry.For(currentSettings.Skin, currentDpi.DpiScaleY);
+        double thickness = currentSettings.Skin.NoteThickness;
         int unit = PhysicalLength(thickness, currentDpi.DpiScaleY);
-        (double left, _, double xScale) = Fit(currentLayout, chartWidth);
+        (double left, double fieldWidth, double xScale) = Fit(currentLayout, chartWidth);
+        (int Left, int Right)? pmsField = currentLayout.IsPopn ? Columns(left, fieldWidth) : null;
         var materials = new HashSet<NoteMaterial>();
-        var laneMaterials = new List<(int Lane, NoteMaterial Head, NoteMaterial Mine, NoteMaterial Outline)>();
+        var laneMaterials = new List<(int Lane, NoteMaterial Head, NoteMaterial Mine, NoteMaterial Outline, PmsHeadSpan? PmsHead)>();
+        bool pmsHeads = currentLayout.IsPopn && currentSettings.Skin.CenteredHeads;
         foreach (PlaybackChartViewerLane lane in currentLayout.Lanes)
         {
             double width = lane.NoteWidth(currentSettings) * xScale;
-            (int noteLeft, int noteRight) = Columns(left + lane.NoteX(currentSettings) * xScale, width);
+            (int noteLeft, int noteRight) = NoteColumns(lane, currentSettings, left, xScale, pmsField);
             int pixels = noteRight - noteLeft;
-            Brush brush = pms ? GetPmsColor(lane.Color) : decoration is { } selected
-                ? PlaybackChartViewerNoteBrushes.GetBeat(selected, lane.Color) : Brushes.White;
-            // 角半径はレーンの自然幅からではなく、横縮小後に表示する幅から求めます。
-            double radius = pms ? Math.Min(6, Math.Min(width / 2, 1.5 * thickness)) : 0;
-            var head = new NoteMaterial(pixels, pms ? 3 * unit : unit, radius, brush);
-            var mine = new NoteMaterial(pixels, unit, 0, Brushes.White);
-            var outline = new NoteMaterial(pixels, unit, 0, Brushes.White,
+            PmsHeadSpan? pmsHead = pmsHeads
+                ? PreparePmsHeadSpan(lane, (left + (lane.X + lane.Width / 2) * xScale) * currentDpi.DpiScaleX,
+                    width * currentDpi.DpiScaleX, noteLeft, noteRight)
+                : null;
+            Brush brush = pop || needsTint ? Brushes.White : bar
+                ? PlaybackChartViewerNoteBrushes.PmsBeat(lane.Color)
+                : PlaybackChartViewerNoteBrushes.GetBeat(style, lane.Color);
+            // POPは横だけ縮めた既存の絵ではなく、安静時の直径で円弧と陰影を生成します。
+            int headPixels = pmsHead is { } span ? PixelLength(span.Width) : pixels;
+            var head = new NoteMaterial(headPixels, geometry.Height, brush, PopColor: pop ? lane.Color : 0);
+            var mine = new NoteMaterial(pixels, unit, Brushes.White);
+            var outline = new NoteMaterial(pixels, unit, Brushes.White,
                 PhysicalLength(Math.Min(xScale, width / 3), currentDpi.DpiScaleX),
                 PhysicalLength(Math.Min(1, thickness / 3), currentDpi.DpiScaleY));
             materials.Add(head);
+            if (pop) { materials.Add(head with { Closed = true }); }
             materials.Add(mine);
-            if (currentSettings.ShowInvisible)
+            if (currentSettings.Skin.ShowInvisible)
             {
                 materials.Add(outline);
             }
 
-            laneMaterials.Add((lane.Input, head, mine, outline));
+            laneMaterials.Add((lane.Input, head, mine, outline, pmsHead));
         }
 
         noteBatch ??= target.CreateSpriteBatch();
@@ -76,11 +85,26 @@ internal sealed partial class PlaybackChartRenderer
         }
 
         Array.Clear(noteTiles);
-        foreach ((int lane, NoteMaterial head, NoteMaterial mine, NoteMaterial outline) in laneMaterials)
+        foreach ((int lane, NoteMaterial head, NoteMaterial mine, NoteMaterial outline, PmsHeadSpan? pmsHead) in laneMaterials)
         {
             noteRegions.TryGetValue(outline, out SpriteRegion outlineTile);
-            noteTiles[lane] = new NoteTiles(noteRegions[head], noteRegions[mine], outlineTile, pms, needsTint);
+            SpriteRegion closed = pop ? noteRegions[head with { Closed = true }] : default;
+            noteTiles[lane] = new NoteTiles(noteRegions[head], closed, noteRegions[mine], outlineTile, needsTint, pmsHead);
         }
+    }
+
+    /// <summary>ノーツ幅率を適用した幅から、配置先の段に応じた安静幅を物理画素単位で求めます。</summary>
+    private static PmsHeadSpan PreparePmsHeadSpan(PlaybackChartViewerLane lane, double center, double width, int left, int right)
+    {
+        if (right - left == 1)
+        {
+            // 正幅が外周に丸まる場合も、前もって場内に確保した画素の中央を使います。
+            return new(left + 0.5, 1, 1);
+        }
+
+        // 量子化した境界を越えない範囲で、安静時と拍頭の中心を共通にします。
+        double limit = Math.Max(1, 2 * Math.Min(center - left, right - center));
+        return new(center, Math.Clamp(width / (lane.IsPmsUpper ? 1.21 : 1.10), 1, limit), limit);
     }
 
     private void PrepareAtlasImage(HashSet<NoteMaterial> materials, DpiScale dpi)
@@ -138,10 +162,9 @@ internal sealed partial class PlaybackChartRenderer
                     dc.DrawRectangle(Brushes.White, null, new Rect(bounds.X, bounds.Y + edgeY, edgeX, middleHeight));
                     dc.DrawRectangle(Brushes.White, null, new Rect(bounds.Right - edgeX, bounds.Y + edgeY, edgeX, middleHeight));
                 }
-                else if (material.Radius > 0)
+                else if (material.PopColor != 0)
                 {
-                    dc.DrawRoundedRectangle(material.Brush, null, bounds,
-                        material.Radius * dpi.DpiScaleX, material.Radius * dpi.DpiScaleY);
+                    dc.DrawImage(PlaybackChartViewerNoteBrushes.Pop(material.Width, material.Height, material.PopColor, material.Closed), bounds);
                 }
                 else
                 {
@@ -155,15 +178,17 @@ internal sealed partial class PlaybackChartRenderer
         atlasDpi = dpi;
     }
 
-    private Brush GetPmsColor(int color)
+    /// <summary>POPとPMS-beatの可視幅だけを、同じ中心で安静時の幅から拡大します。</summary>
+    /// <remarks>横のソースの余白を除き、ノーツの部分だけを伸ばします。縦は従来と同じ余白・倍率で打点を保ちます。</remarks>
+    private void AddPmsHead(SpriteRegion sprite, PmsHeadSpan span, int tint, int top)
     {
-        if (!pmsColors.TryGetValue(color, out Brush? brush))
-        {
-            brush = PlaybackChartViewerNoteBrushes.CreatePms(color);
-            pmsColors.Add(color, brush);
-        }
-
-        return brush;
+        double halfWidth = Math.Min(span.Limit, span.Width * (1 + PmsHeadExtraWidth * frame.Pulse)) / 2;
+        double dy = sprite.Height * PlaybackHeadGeometry.ExtraHeight * frame.Pulse / 2;
+        double y = top - AtlasPadding;
+        var content = new RawRect(sprite.Source.Left + AtlasPadding, sprite.Source.Top,
+            sprite.Source.Right - AtlasPadding, sprite.Source.Bottom);
+        AddSprite(new RawRectF((float)((span.Center - halfWidth) / dpi.DpiScaleX), (float)((y - dy) / dpi.DpiScaleY),
+            (float)((span.Center + halfWidth) / dpi.DpiScaleX), (float)((y + sprite.Height + dy) / dpi.DpiScaleY)), content, tint);
     }
 
     /// <summary>頭の絵を、左上の物理画素の位置へ拡縮せずに置きます。</summary>
@@ -211,7 +236,7 @@ internal sealed partial class PlaybackChartRenderer
             throw new InvalidOperationException("ノーツの描画資源が準備されていません。");
         }
 
-        // 頭と胴は物理画素の境界に置くため、線形補間でも隣の画素と混色しません。
+        // 拍拡大する頭だけを線形補間で拡縮し、他の素材は整数画素の境界に置きます。
         // Direct2DのSpriteBatchはAliasedを要求するため、この呼出しの周囲だけ切り替えます。
         const uint rectangleStride = 4 * sizeof(float);
         const uint colorStride = 4 * sizeof(float);
@@ -229,12 +254,16 @@ internal sealed partial class PlaybackChartRenderer
         }
     }
 
-    /// <summary>頭の絵の物理画素の寸法です。角半径はDIPで、絵を描くときに倍率を掛けます。</summary>
-    private readonly record struct NoteMaterial(int Width, int Height, double Radius, Brush Brush,
-        int OutlineX = 0, int OutlineY = 0);
+    /// <summary>既定の寸法、配色と表情でアトラスの共有可否を判定します。拍の位相は含みません。</summary>
+    private readonly record struct NoteMaterial(int Width, int Height, Brush Brush,
+        int OutlineX = 0, int OutlineY = 0, int PopColor = 0, bool Closed = false);
 
     /// <summary>アトラス上の範囲と、透明な余白を含む物理画素の寸法です。</summary>
     private readonly record struct SpriteRegion(RawRect Source, int Width, int Height);
 
-    private readonly record struct NoteTiles(SpriteRegion Head, SpriteRegion Mine, SpriteRegion Outline, bool IsPms, bool NeedsTint);
+    /// <summary>PMSの頭を置く物理画素の中心と可視幅、および丸めたノーツ範囲を越えない上限幅です。</summary>
+    private readonly record struct PmsHeadSpan(double Center, double Width, double Limit);
+
+    private readonly record struct NoteTiles(SpriteRegion Head, SpriteRegion Closed, SpriteRegion Mine, SpriteRegion Outline, bool NeedsTint,
+        PmsHeadSpan? PmsHead);
 }

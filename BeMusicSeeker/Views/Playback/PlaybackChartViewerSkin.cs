@@ -21,8 +21,16 @@ namespace BeMusicSeeker.Views;
 internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDisposable
 {
     private const double BeatLabelWidth = 77, BeatHeight = 35, BeatDigitWidth = 17, BeatGap = 3, BeatTopAboveJudge = 86;
-    private const double PopnLabelWidth = 58.8, PopnLetterHeight = 11.4, PopnTopAboveJudge = 54;
-    private const double PopnDigitWidth = 8.8, PopnDigitHeight = 10.45, PopnDigitTop = 12.475;
+    private const double PopnLabelWidth = 75, PopnDigitWidth = 10.5, PopnTextHeight = 14.25, PopnTopAboveJudge = 67;
+    private const double PmsJudgmentBorder = 1.5;
+    private const double PmsWeakFlashOpacity = 50d / 255;
+    // 案Cのプレビューの明るさになるよう、実描画の補間・丸めを含む中央画素に合わせます。
+    private const float PmsStrongLumaLift = 111f / 255;
+
+    private static readonly Color4 PmsBandEdge = new(0.48f, 0.065f, 0.095f, 1);
+    private static readonly Color4 PmsBandCenter = new(0.92f, 0.23f, 0.29f, 1);
+    private static readonly Color4 PmsFlashEdge = new(0.79f, 0.16f, 0.22f, 1);
+    private static readonly Color4 PmsFlashCenter = new(1, 0.57f, 0.60f, 1);
 
     private static readonly Typeface JudgmentTypeface = new(
         new FontFamily("Segoe UI"), FontStyles.Italic, FontWeights.Black, FontStretches.Normal);
@@ -50,6 +58,10 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
     private ID2D1LinearGradientBrush? blackKeyBeam;
     private ID2D1LinearGradientBrush? scratchBeam;
     private ID2D1LinearGradientBrush? popnBeam;
+    private ID2D1LinearGradientBrush? popnCore;
+    private ID2D1LinearGradientBrush? popnJudgmentBand;
+    private ID2D1LinearGradientBrush? popnJudgmentFlash;
+    private ID2D1LinearGradientBrush? popnJudgmentCrest;
     private PlaybackViewerBitmap? bomb;
     private GlyphSet? beatGlyphs;
     private GlyphSet? popnGlyphs;
@@ -60,21 +72,32 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
     {
         this.dpi = dpi;
         sprites.Prepare(settings, popn, dpi);
+        if (popn && settings.Skin.JudgmentLineThickness > 2 * PmsJudgmentBorder)
+        {
+            popnJudgmentBand ??= CreateJudgmentBand(PmsBandEdge, PmsBandCenter);
+            if (settings.Mode == PlaybackChartViewerMode.Game && settings.Skin.FlashJudgmentLine)
+            {
+                popnJudgmentFlash ??= CreateJudgmentBand(PmsFlashEdge, PmsFlashCenter);
+                popnJudgmentCrest ??= CreateJudgmentCrest();
+            }
+        }
+
         if (settings.Mode != PlaybackChartViewerMode.Game)
         {
             return;
         }
 
-        if (settings.ShowHitGlow)
+        if (settings.Skin.ShowHitGlow)
         {
             glow ??= CreateBeam(0x00, 0xe1, 0xd8);
         }
 
-        if (settings.ShowKeyBeam)
+        if (settings.Skin.ShowKeyBeam)
         {
             if (popn)
             {
                 popnBeam ??= CreateBeam(0xff, 0x50, 0xe9);
+                popnCore ??= CreateBeam(0xff, 0xff, 0xff);
             }
             else
             {
@@ -84,14 +107,14 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
             }
         }
 
-        if (settings.ShowHitExplosion && settings.HitExplosionSkin != PlaybackChartViewerHitExplosionSkin.Ninth)
+        if (settings.Skin.ShowHitExplosion && settings.Skin.HitExplosionSkin != PlaybackChartViewerHitExplosionSkin.Ninth)
         {
-            PrepareBomb(settings.BombDiameter);
+            PrepareBomb(settings.Skin.BombDiameter);
         }
 
-        if (settings.ShowJudgmentText && (popn || settings.JudgmentSkin == PlaybackChartViewerJudgmentSkin.Standard))
+        if (settings.Skin.ShowJudgmentText && (popn || settings.Skin.JudgmentSkin == PlaybackChartViewerJudgmentSkin.Standard))
         {
-            PrepareGlyphs(popn, popn ? coolLabel : greatLabel, settings.JudgmentScalePercent / 100);
+            PrepareGlyphs(popn, popn ? coolLabel : greatLabel, settings.Skin.JudgmentScalePercent / 100);
         }
     }
 
@@ -114,14 +137,14 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
 
     /// <summary>レーンの内容幅に判定線まで伸びるキービームを描きます。</summary>
     internal void DrawBeam(PlaybackChartViewerEffectAt effect, PlaybackChartViewerLane lane,
-        PlaybackChartViewerSettings settings, bool popn, double x, double width, double judge)
+        PlaybackChartViewerSettings settings, double x, double width, double judge)
     {
         if (!double.IsFinite(effect.PressAge))
         {
             return;
         }
 
-        ID2D1LinearGradientBrush? brush = popn ? popnBeam : lane.Color switch
+        ID2D1LinearGradientBrush? brush = lane.Color switch
         {
             PlaybackChartViewerLanes.WhiteNote => whiteKeyBeam,
             PlaybackChartViewerLanes.BlueNote => blackKeyBeam,
@@ -130,8 +153,44 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
         if (brush is not null)
         {
             double opacity = effect.IsHeld ? 1 : 1 - effect.PressAge / PlaybackChartViewerEffectAt.TransientPressSeconds;
-            SetBeam(brush, judge, settings.KeyBeamLength, opacity);
-            FillBeam(brush, x, width, judge, settings.KeyBeamLength);
+            SetBeam(brush, judge, settings.Skin.KeyBeamLength, opacity);
+            FillBeam(brush, x, width, judge, settings.Skin.KeyBeamLength);
+        }
+    }
+
+    /// <summary>PMSのビームはピンクの縁と下端の白い芯を保ったまま、確定した列幅に収めます。</summary>
+    internal void DrawPmsBeam(double x, double width, double judge, double length)
+    {
+        if (popnBeam is null || popnCore is null) { return; }
+        SetBeam(popnBeam, judge, length, 1);
+        FillBeam(popnBeam, x, width, judge, length);
+        double edge = Math.Min(width / 4, 2);
+        double coreLength = length * 0.55;
+        SetBeam(popnCore, judge, coreLength, 1);
+        FillBeam(popnCore, x + edge, width - 2 * edge, judge, coreLength);
+    }
+
+    /// <summary>画素に揃えた判定線の黒地に、上下各1.5 DIPを除いた赤帯と発光を描きます。</summary>
+    /// <remarks>元の太さが3 DIP以下なら、総厚の丸めで隙間ができても赤帯は描きません。</remarks>
+    internal void DrawPmsJudgmentBand(double x, double width, double judge, double alignedHeight, double requestedHeight,
+        double flashOpacity)
+    {
+        double bandHeight = alignedHeight - 2 * PmsJudgmentBorder;
+        if (requestedHeight <= 2 * PmsJudgmentBorder || bandHeight <= 0 || popnJudgmentBand is not { } band) { return; }
+
+        double bottom = judge - PmsJudgmentBorder;
+        SetBeam(band, bottom, bandHeight, 1);
+        FillBeam(band, x, width, bottom, bandHeight);
+        if (flashOpacity <= 0 || popnJudgmentFlash is not { } flash) { return; }
+
+        // 弱い山までは元の合成を保ち、それを超える分だけ、強い頂点の帯へ移行します。
+        SetBeam(flash, bottom, bandHeight, Math.Min(flashOpacity, PmsWeakFlashOpacity));
+        FillBeam(flash, x, width, bottom, bandHeight);
+        if (flashOpacity > PmsWeakFlashOpacity && popnJudgmentCrest is { } crest)
+        {
+            double amount = Math.Min(1, (flashOpacity - PmsWeakFlashOpacity) / PmsWeakFlashOpacity);
+            SetBeam(crest, bottom, bandHeight, amount);
+            FillBeam(crest, x, width, bottom, bandHeight);
         }
     }
 
@@ -144,10 +203,10 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
             return;
         }
 
-        double maxDiameter = settings.BombDiameter;
+        double maxDiameter = settings.Skin.BombDiameter;
         // 素材の中心と判定線下端の差は両ボムとも8.5 pxです。直径の調整とは独立です。
         double centerY = judge - 8.5 * PlaybackChartViewerSprites.HowanPixel;
-        if (held || settings.HitExplosionSkin == PlaybackChartViewerHitExplosionSkin.Ninth)
+        if (held || settings.Skin.HitExplosionSkin == PlaybackChartViewerHitExplosionSkin.Ninth)
         {
             double size = held ? maxDiameter * (265d / 269) : maxDiameter;
             sprites.DrawBomb(held ? effect.HeldBombAge : effect.HitAge, held,
@@ -180,14 +239,14 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
             return;
         }
 
-        PlaybackChartViewerJudgmentSkin style = frame.Settings.JudgmentSkin;
+        PlaybackChartViewerJudgmentSkin style = frame.Settings.Skin.JudgmentSkin;
         if (style == PlaybackChartViewerJudgmentSkin.Standard && beatGlyphs is null)
         {
             return;
         }
 
-        double judge = judgeLine - frame.Settings.JudgmentOffsetY;
-        double scale = frame.Settings.JudgmentScalePercent / 100;
+        double judge = judgeLine - frame.Settings.Skin.JudgmentOffsetY;
+        double scale = frame.Settings.Skin.JudgmentScalePercent / 100;
         Span<char> number = stackalloc char[20];
         foreach (PlaybackChartViewerJudgmentAt judgment in frame.Judgments)
         {
@@ -222,8 +281,8 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
         }
 
         // コンボが移動しても全群の判定文字の上端と倍率を保ちます。
-        double scale = frame.Settings.JudgmentScalePercent / 100;
-        double top = judgeLine - PopnTopAboveJudge - frame.Settings.JudgmentOffsetY;
+        double scale = frame.Settings.Skin.JudgmentScalePercent / 100;
+        double top = judgeLine - PopnTopAboveJudge - frame.Settings.Skin.JudgmentOffsetY;
         double digitWidth = glyphs.DigitPixels.Width / dpi.DpiScaleX;
         Span<char> number = stackalloc char[20];
         foreach (PlaybackChartViewerJudgmentAt judgment in frame.Judgments)
@@ -234,7 +293,7 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
             {
                 combo.TryFormat(number, out int digitCount, provider: CultureInfo.InvariantCulture);
                 DrawDigits(glyphs, 0, number[..digitCount],
-                    new Point(center - digitWidth * digitCount / 2, top + PopnDigitTop * scale));
+                    new Point(center - digitWidth * digitCount / 2, top + PopnTextHeight * scale));
             }
         }
     }
@@ -265,8 +324,8 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
             return;
         }
 
-        SizeI labelPixels = popn ? Pixels(PopnLabelWidth, PopnLetterHeight, scale) : Pixels(BeatLabelWidth, BeatHeight, scale);
-        SizeI digitPixels = popn ? Pixels(PopnDigitWidth, PopnDigitHeight, scale) : Pixels(BeatDigitWidth, BeatHeight, scale);
+        SizeI labelPixels = popn ? Pixels(PopnLabelWidth, PopnTextHeight, scale) : Pixels(BeatLabelWidth, BeatHeight, scale);
+        SizeI digitPixels = popn ? Pixels(PopnDigitWidth, PopnTextHeight, scale) : Pixels(BeatDigitWidth, BeatHeight, scale);
         if (glyphs is not null && glyphs.Label == label && glyphs.LabelPixels == labelPixels && glyphs.DigitPixels == digitPixels)
         {
             return;
@@ -377,6 +436,38 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
         return target.CreateLinearGradientBrush(new(default, Vector2.UnitY), stops);
     }
 
+    private ID2D1LinearGradientBrush CreateJudgmentBand(Color4 edge, Color4 center)
+    {
+        using ID2D1GradientStopCollection stops = target.CreateGradientStopCollection(
+            [new(0, edge), new(0.5f, center), new(1, edge)]);
+        return target.CreateLinearGradientBrush(new(default, Vector2.UnitY), stops);
+    }
+
+    private ID2D1LinearGradientBrush CreateJudgmentCrest()
+    {
+        // 元の強い頂点のRGBから、赤帯の各点で同じだけ表示上の輝度を上げる。
+        // 白への補間で色相を保ち、中央を明るくする元の縦方向の濃淡を残します。
+        const float oldPeakOpacity = (float)(2 * PmsWeakFlashOpacity);
+        Color4 oldEdge = Mix(PmsBandEdge, PmsFlashEdge, oldPeakOpacity);
+        Color4 oldCenter = Mix(PmsBandCenter, PmsFlashCenter, oldPeakOpacity);
+        Color4 white = new(1, 1, 1, 1);
+        var gradient = new Vortice.Direct2D1.GradientStop[9];
+        for (int i = 0; i < gradient.Length; i++)
+        {
+            float position = (float)i / (gradient.Length - 1);
+            float center = 1 - Math.Abs(2 * position - 1);
+            Color4 color = Mix(oldEdge, oldCenter, center);
+            float luma = 0.2126f * color.R + 0.7152f * color.G + 0.0722f * color.B;
+            gradient[i] = new(position, Mix(color, white, Math.Min(1, PmsStrongLumaLift / (1 - luma))));
+        }
+
+        using ID2D1GradientStopCollection stops = target.CreateGradientStopCollection(gradient);
+        return target.CreateLinearGradientBrush(new(default, Vector2.UnitY), stops);
+
+        static Color4 Mix(Color4 from, Color4 to, float amount) =>
+            new(from.R + (to.R - from.R) * amount, from.G + (to.G - from.G) * amount, from.B + (to.B - from.B) * amount, 1);
+    }
+
     private static void SetBeam(ID2D1LinearGradientBrush brush, double bottom, double height, double opacity)
     {
         brush.StartPoint = new Vector2(0, (float)(bottom - height));
@@ -444,6 +535,10 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
         blackKeyBeam?.Dispose();
         scratchBeam?.Dispose();
         popnBeam?.Dispose();
+        popnCore?.Dispose();
+        popnJudgmentBand?.Dispose();
+        popnJudgmentFlash?.Dispose();
+        popnJudgmentCrest?.Dispose();
         bomb?.Dispose();
         beatGlyphs?.Dispose();
         popnGlyphs?.Dispose();

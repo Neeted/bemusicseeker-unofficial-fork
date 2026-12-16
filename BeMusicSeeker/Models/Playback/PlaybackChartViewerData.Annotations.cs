@@ -38,8 +38,8 @@ internal sealed partial class PlaybackChartViewerData
         PlaybackChartViewerFrame frame)
     {
         PlaybackChartViewerSettings settings = frame.Settings;
-        (bool Measure, bool Scroll, bool Stop, bool Bpm) shown = (settings.ShowMeasureNumbers && measureIndex != null,
-            settings.ShowScroll && scrollIndex != null, settings.ShowStop && stopIndex != null, settings.ShowBpm && bpmIndex != null);
+        (bool Measure, bool Scroll, bool Stop, bool Bpm) shown = (settings.Skin.ShowMeasureNumbers && measureIndex != null,
+            settings.Skin.ShowScroll && scrollIndex != null, settings.Skin.ShowStop && stopIndex != null, settings.Skin.ShowBpm && bpmIndex != null);
         if (shown == default)
         {
             // 以前の表示索引の配置を作業領域に残さないようにします。

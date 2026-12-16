@@ -13,12 +13,54 @@ public sealed partial class PlaybackChartViewerTests
     private static readonly PlaybackChartViewerSettings CoordinateSettings = PlaybackChartViewerSettings.Default with
     {
         Mode = PlaybackChartViewerMode.Game,
-        JudgmentPercent = 75,
         GameTravelMilliseconds = 500,
         ReferenceBpm = PlaybackChartViewerReferenceBpm.Main,
         TimePixelsPerSecond = 80,
         BeatPixelsPerBeat = 32,
+        Skin = PlaybackViewerSkin.Default with { LiftDip = 64 },
     };
+
+    /// <summary>リフトは設定高ではなく実高から引き、縮小時だけ通過距離を1画素に制限します。無効寸法の後の復帰と、演奏以外の尺度不変も検査します。</summary>
+    [TestMethod]
+    [DataRow(1d)]
+    [DataRow(1.25)]
+    [DataRow(1.5)]
+    public void LiftUsesActualHeightAndPreservesOnePixel(double dpi)
+    {
+        var data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Beat7, 120, 120, [Tap(1, 0)], [], []));
+        var frame = new PlaybackChartViewerFrame();
+        foreach (PlaybackChartViewerMode mode in Enum.GetValues<PlaybackChartViewerMode>())
+        {
+            PlaybackChartViewerSettings settings = CoordinateSettings with
+            {
+                Mode = mode,
+                Skin = CoordinateSettings.Skin with { ViewHeight = 500, LiftDip = 80 },
+            };
+            Verify(321, 241);
+            Verify(80, 1 / dpi);
+            foreach ((double h, double d) in new[] { (0d, dpi), (0.5, dpi), (80, 0d), (80, -1d), (double.NaN, dpi), (80, double.PositiveInfinity) })
+            {
+                data.Collect(TimeSpan.Zero, h, d, settings, frame);
+                Assert.IsFalse(frame.Projection.IsValid);
+                Assert.IsEmpty(frame.Marks);
+            }
+            Verify(321, 241);
+            settings = settings with { Skin = settings.Skin with { LiftDip = 1080 } };
+            Verify(80, 1 / dpi);
+            settings = settings with { Skin = settings.Skin with { LiftDip = 0 } };
+            Verify(1080, 1080);
+
+            void Verify(double height, double judge)
+            {
+                data.Collect(TimeSpan.Zero, height, dpi, settings, frame);
+                Assert.IsTrue(frame.Projection.IsValid);
+                Assert.AreEqual(judge, frame.Projection.Judge, 1e-8);
+                Assert.AreEqual(Math.Max(1, (int)Math.Floor(judge * dpi)), frame.Projection.Row(frame.Marks.Single().Y));
+                Assert.AreEqual(mode switch { PlaybackChartViewerMode.Time => 80, PlaybackChartViewerMode.Beat => 32, _ => judge },
+                    frame.Projection.Scale, 1e-8);
+            }
+        }
+    }
 
     /// <summary>主BPMが120の採用譜面で、STOP中の三方式の打点位置と倍率による距離の変化を照合します。</summary>
     [TestMethod]
@@ -82,9 +124,9 @@ public sealed partial class PlaybackChartViewerTests
         {
             data.Collect(new PlaybackClockFrame(TimeSpan.Zero, 0, new PlaybackRateTimeline(rate)), 320, 1, PlaybackChartViewerSettings.Default with
             {
-                JudgmentPercent = 75,
                 GameTravelMilliseconds = 500,
                 ReferenceBpm = reference,
+                Skin = PlaybackViewerSkin.Default with { LiftDip = 80 },
             }, frame);
             AssertPositions(frame, (7, 240 - distance));
         }
@@ -107,9 +149,9 @@ public sealed partial class PlaybackChartViewerTests
         PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with
         {
             Mode = PlaybackChartViewerMode.Game,
-            JudgmentPercent = 75,
             GameTravelMilliseconds = 500,
             ReferenceBpm = PlaybackChartViewerReferenceBpm.Off,
+            Skin = PlaybackViewerSkin.Default with { LiftDip = 64 },
         };
         foreach ((int stop, double expected) in new[] { (144, atThreeBeats), (168, atThreeAndHalfBeats) })
         {
@@ -138,17 +180,29 @@ public sealed partial class PlaybackChartViewerTests
         var data = new PlaybackChartViewerData(chart.CreateDisplayData());
         PlaybackChartViewerSettings settings = CoordinateSettings with
         {
-            NoteThickness = 4,
-            ShowInvisible = false,
-            ShowBpm = true,
-            ShowStop = true,
-            ShowScroll = true,
-            ShowMeasureNumbers = true,
+            Skin = CoordinateSettings.Skin with
+            {
+                NoteThickness = 4,
+                ShowInvisible = false,
+                ShowBpm = true,
+                ShowStop = true,
+                ShowScroll = true,
+                ShowMeasureNumbers = true,
+            },
         };
         foreach (PlaybackChartViewerSettings variant in new[]
         {
             settings,
-            settings with { ShowInvisible = true, ShowBpm = false, ShowStop = false, ShowScroll = false, ShowMeasureNumbers = false },
+            settings with {
+                Skin = settings.Skin with
+                {
+                    ShowInvisible = true,
+                    ShowBpm = false,
+                    ShowStop = false,
+                    ShowScroll = false,
+                    ShowMeasureNumbers = false,
+                },
+            },
         })
         {
             var game = new PlaybackChartViewerFrame();
@@ -212,9 +266,7 @@ public sealed partial class PlaybackChartViewerTests
         var frame = new PlaybackChartViewerFrame();
         data.Collect(TimeSpan.Zero, 256, 1, CoordinateSettings with
         {
-            NoteThickness = 4,
-            HighlightHeldLong = true,
-            ShowInvisible = false,
+            Skin = CoordinateSettings.Skin with { NoteThickness = 4, HighlightHeldLong = true, ShowInvisible = false },
         }, frame);
 
         PlaybackChartViewerMarkAt head = frame.Marks.Single(mark => mark.Kind == PlaybackChartViewerMarkKind.Normal);
@@ -229,9 +281,9 @@ public sealed partial class PlaybackChartViewerTests
     public void GameKeepsTheVisiblePmsHeadInEachEdgeRow()
     {
         const double height = 256;
-        const double bottomY = 263.5;
+        const double bottomY = 259.5;
         const double topY = -0.125;
-        PlaybackDisplayNote[] notes = new[] { 264d, 263.875, bottomY, topY, -0.25, -4.125 }
+        PlaybackDisplayNote[] notes = new[] { 260d, 259.875, bottomY, topY, -0.25, -4.125 }
             .Select(y =>
             {
                 // 0.5拍まで逆走した後は、演奏座標が元の拍から1を引いた値になります。
@@ -245,8 +297,7 @@ public sealed partial class PlaybackChartViewerTests
         var frame = new PlaybackChartViewerFrame();
         data.Collect(TimeSpan.Zero, height, 1.25, CoordinateSettings with
         {
-            NoteThickness = 4,
-            PmsNoteSkin = PlaybackChartViewerPmsNoteSkin.Default,
+            Skin = CoordinateSettings.Skin with { NoteThickness = 4, NoteSkin = PlaybackChartViewerNoteSkin.PopStatic },
         }, frame);
 
         double[] heads = frame.Marks.Where(mark => mark.Kind == PlaybackChartViewerMarkKind.Normal).Select(mark => mark.Y).ToArray();
@@ -306,7 +357,7 @@ public sealed partial class PlaybackChartViewerTests
 
         var data = new PlaybackChartViewerData(source);
         var frame = new PlaybackChartViewerFrame();
-        PlaybackChartViewerSettings settings = CoordinateSettings with { TimePixelsPerSecond = 800 };
+        PlaybackChartViewerSettings settings = CoordinateSettings with { TimePixelsPerSecond = 800, Skin = CoordinateSettings.Skin with { LiftDip = 80 } };
         AssertBeforeBothEnds();
         AssertBetweenEnds();
         AssertFrame(PlaybackChartViewerMode.Time, 975, [(950, 260), (925, 280)], (260, 280));
@@ -463,9 +514,9 @@ public sealed partial class PlaybackChartViewerTests
 
             PlaybackChartViewerPlacement resized = leftRerolled.WithSettings(settings, settings with
             {
-                KeyWidth = 27,
                 FlipDouble = true,
                 Right = new() { Arrangement = PlaybackChartViewerArrangement.Mirror },
+                Skin = settings.Skin with { KeyWidth = 27 },
             });
             CollectionAssert.AreEqual(nextLeft, resized.SourceKeys(false).ToArray());
         }
@@ -492,7 +543,7 @@ public sealed partial class PlaybackChartViewerTests
                {"x":3,"y":240,"l":480,"t":3}]}]}
             """).CreateDisplayData());
         var frame = new PlaybackChartViewerFrame();
-        PlaybackChartViewerSettings settings = CoordinateSettings with { HighlightHeldLong = true };
+        PlaybackChartViewerSettings settings = CoordinateSettings with { Skin = CoordinateSettings.Skin with { HighlightHeldLong = true } };
 
         AssertHeldAt(1, 1, 2, 3);
         AssertHeldAt(1.5);
@@ -521,7 +572,7 @@ public sealed partial class PlaybackChartViewerTests
             """, ".bms", useLr2: true).CreateDisplayData();
         var data = new PlaybackChartViewerData(source);
         var frame = new PlaybackChartViewerFrame();
-        PlaybackChartViewerSettings settings = CoordinateSettings with { HighlightHeldLong = true, ShowJudgmentText = true };
+        PlaybackChartViewerSettings settings = CoordinateSettings with { Skin = CoordinateSettings.Skin with { HighlightHeldLong = true, ShowJudgmentText = true } };
         PlaybackChartViewerLanes layout = CreateLayout(source.Mode, settings);
 
         Collect(0);

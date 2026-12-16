@@ -16,11 +16,11 @@ public sealed partial class PlaybackChartViewerTests
     private static readonly PlaybackChartViewerSettings AnnotationSettings = PlaybackChartViewerSettings.Default with
     {
         Mode = PlaybackChartViewerMode.Beat,
-        JudgmentPercent = 100,
         TimePixelsPerSecond = 64,
         BeatPixelsPerBeat = 64,
         GameTravelMilliseconds = 4000,
         ReferenceBpm = PlaybackChartViewerReferenceBpm.Main,
+        Skin = PlaybackViewerSkin.Default with { LiftDip = 0 },
     };
 
     /// <summary>
@@ -83,7 +83,7 @@ public sealed partial class PlaybackChartViewerTests
             data.Collect(TimeSpan.FromSeconds(seconds), AnnotationHeight, 1, AnnotationSettings with
             {
                 BeatPixelsPerBeat = pixelsPerBeat,
-                ShowScroll = false,
+                Skin = AnnotationSettings.Skin with { ShowScroll = false },
             }, frame);
             PlaybackChartViewerAnnotationAt[] rows = [.. frame.Annotations.OrderBy(row => row.Key)];
             PlaybackChartViewerAnnotationAt[] measuresInView = [.. rows.Where(row => row.Measure != null && row.Y >= 13)];
@@ -167,10 +167,10 @@ public sealed partial class PlaybackChartViewerTests
     {
         PlaybackChartViewerSettings settings = off switch
         {
-            "measure" => AnnotationSettings with { ShowMeasureNumbers = false },
-            "scroll" => AnnotationSettings with { ShowScroll = false },
-            "stop" => AnnotationSettings with { ShowStop = false },
-            _ => AnnotationSettings with { ShowBpm = false },
+            "measure" => AnnotationSettings with { Skin = AnnotationSettings.Skin with { ShowMeasureNumbers = false } },
+            "scroll" => AnnotationSettings with { Skin = AnnotationSettings.Skin with { ShowScroll = false } },
+            "stop" => AnnotationSettings with { Skin = AnnotationSettings.Skin with { ShowStop = false } },
+            _ => AnnotationSettings with { Skin = AnnotationSettings.Skin with { ShowBpm = false } },
         };
         var frame = new PlaybackChartViewerFrame();
         CreateAnnotationData(input).Collect(TimeSpan.Zero, AnnotationHeight, 1, settings, frame);
@@ -198,7 +198,7 @@ public sealed partial class PlaybackChartViewerTests
     {
         PlaybackChartViewerData data = CreateAnnotationData("M+11 S+19", stopSeconds: 0);
         // 判定線を画面の下端より上に置き、通過した小節が画面内に残る条件にします。尺度は48 DIP/拍です。
-        PlaybackChartViewerSettings settings = AnnotationSettings with { Mode = PlaybackChartViewerMode.Game, JudgmentPercent = 75 };
+        PlaybackChartViewerSettings settings = AnnotationSettings with { Mode = PlaybackChartViewerMode.Game, Skin = AnnotationSettings.Skin with { LiftDip = 64 } };
         var frame = new PlaybackChartViewerFrame();
 
         data.Collect(TimeSpan.FromSeconds(1), AnnotationHeight, 1, settings, frame);
@@ -226,7 +226,7 @@ public sealed partial class PlaybackChartViewerTests
         var reverse = new PlaybackChartViewerData(chart.CreateDisplayData());
         var cutoff = new PlaybackChartViewerFrame();
         // 逆走の始点のSCROLLもSTOPの近くにあるため、小節だけが譲る先になるよう外します。
-        reverse.Collect(TimeSpan.FromSeconds(0.5), 256, 1, CoordinateSettings with { ShowScroll = false }, cutoff);
+        reverse.Collect(TimeSpan.FromSeconds(0.5), 256, 1, CoordinateSettings with { Skin = CoordinateSettings.Skin with { ShowScroll = false } }, cutoff);
         Assert.AreEqual(1, cutoff.Marks.Count(mark => mark.Kind == PlaybackChartViewerMarkKind.Stop), "STOPの短線は画面内に描きます。");
         Assert.IsFalse(cutoff.Marks.Any(mark => mark.Kind == PlaybackChartViewerMarkKind.Measure && mark.Y > 0 && mark.Y < 192),
             "打切りより先の小節線は描きません。");
@@ -305,7 +305,7 @@ public sealed partial class PlaybackChartViewerTests
         PlaybackChartViewerMode mode = Enum.Parse<PlaybackChartViewerMode>(modeName);
         var data = new PlaybackChartViewerData(LoadMixedAnnotations().CreateDisplayData());
         var other = new PlaybackChartViewerData(LoadDenseStops().CreateDisplayData());
-        PlaybackChartViewerSettings settings = AnnotationSettings with { Mode = mode, JudgmentPercent = 75 };
+        PlaybackChartViewerSettings settings = AnnotationSettings with { Mode = mode, Skin = AnnotationSettings.Skin with { LiftDip = 64 } };
         var frame = new PlaybackChartViewerFrame();
         int step = 0;
         for (int i = 0; i < 80; i++)
@@ -321,13 +321,13 @@ public sealed partial class PlaybackChartViewerTests
         AssertSame(data, 4.1, settings, rate: 1.5);
         AssertSame(data, 4.2, settings);
         AssertSame(data, 4.2, settings, height: 300);
-        AssertSame(data, 4.2, settings with { JudgmentPercent = 50 });
+        AssertSame(data, 4.2, settings with { Skin = settings.Skin with { LiftDip = 128 } });
         AssertSame(data, 4.2, settings with { ReferenceBpm = PlaybackChartViewerReferenceBpm.Maximum });
         AssertSame(data, 4.3, settings);
         foreach (PlaybackChartViewerSettings toggled in new[]
         {
-            settings with { ShowMeasureNumbers = false }, settings with { ShowScroll = false },
-            settings with { ShowStop = false }, settings with { ShowBpm = false },
+            settings with { Skin = settings.Skin with { ShowMeasureNumbers = false } }, settings with { Skin = settings.Skin with { ShowScroll = false } },
+            settings with { Skin = settings.Skin with { ShowStop = false } }, settings with { Skin = settings.Skin with { ShowBpm = false } },
         })
         {
             AssertSame(data, 4.4, toggled);
@@ -367,7 +367,7 @@ public sealed partial class PlaybackChartViewerTests
         PlaybackChartViewerMode mode = Enum.Parse<PlaybackChartViewerMode>(modeName);
         PlaybackDisplayData source = LoadDenseStops().CreateDisplayData();
         var data = new PlaybackChartViewerData(source);
-        PlaybackChartViewerSettings settings = AnnotationSettings with { Mode = mode, JudgmentPercent = 75 };
+        PlaybackChartViewerSettings settings = AnnotationSettings with { Mode = mode, Skin = AnnotationSettings.Skin with { LiftDip = 64 } };
         var frame = new PlaybackChartViewerFrame();
         data.Collect(TimeSpan.Zero, AnnotationHeight, 1, settings, frame);
         var shown = new Dictionary<PlaybackChartViewerKey, bool>();

@@ -75,7 +75,7 @@ internal sealed record PlaybackChartViewerArrangementDisplay
 
     /// <summary>現在の設定と再生中の実配置から、片側の表示状態を決めます。</summary>
     internal static PlaybackChartViewerArrangementDisplay Create(
-        PlaybackChartViewerPlacement? placement, PlaybackChartViewerSettings settings, bool isRight)
+        PlaybackChartViewerPlacement? placement, PlaybackChartViewerOptions settings, bool isRight)
     {
         PlaybackChartViewerSideSettings side = isRight ? settings.Right : settings.Left;
         int count = PlaybackChartViewerPlacement.DisplayKeyCount(placement, isRight);

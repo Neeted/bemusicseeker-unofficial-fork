@@ -39,7 +39,7 @@ public sealed class PlaybackChartViewerLayoutTests
             layout.Children.Add(bga);
             VisualTreeHelper.SetRootDpi(root, new DpiScale(dpi, dpi));
             Assert.AreEqual(dpi, VisualTreeHelper.GetDpi(chart).DpiScaleX);
-            PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with { KeyWidth = keyWidth };
+            PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with { Skin = PlaybackViewerSkin.Default with { KeyWidth = keyWidth } };
             surface.SetPresentation(null, settings, new PlaybackChartViewerPlacement(PlaybackLaneMode.Beat5, settings));
 
             double availablePixels = Math.Round(width * dpi);

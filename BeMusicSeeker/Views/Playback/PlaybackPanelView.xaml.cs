@@ -213,8 +213,7 @@ public partial class PlaybackPanelView : UserControl
         double height = playerSettingsContent.MaxHeight - border.Top - border.Bottom - padding.Top - padding.Bottom
             - playerSettingsScroll.Padding.Bottom;
         double fixedHeight = playerSettingsCommon.DesiredSize.Height
-            + viewerSettingsEditor.ViewerSettingsFields.DesiredSize.Height
-            + viewerSettingsEditor.ResetViewer.DesiredSize.Height;
+            + viewerSettingsEditor.ViewerSettingsFields.DesiredSize.Height;
         // スキン欄は行のピッチの6行分までとし、一項目を表示する高さを残してもなお収まらない場合は外側のスクロールで到達できるようにします。
         double pitch = viewerSettingsEditor.SkinRowPitch;
         double rowsHeight = SkinSettingsVisibleRows * (pitch > 0 ? pitch : DefaultSkinRowPitch);
@@ -522,7 +521,7 @@ public partial class PlaybackPanelView : UserControl
         if (e.PropertyName == nameof(PlaybackPanelViewModel.ViewerPlayback))
         {
             EndSeekDrag();
-            RefreshViewerData();
+            RefreshViewerPresentation();
         }
         else if (e.PropertyName == nameof(PlaybackPanelViewModel.ViewerPlacement)
             && ReferenceEquals(viewerPlayback, expectedPanel.ViewerPlayback))
@@ -532,8 +531,7 @@ public partial class PlaybackPanelView : UserControl
         if (e.PropertyName is nameof(PlaybackPanelViewModel.ViewerPreferences) or nameof(PlaybackPanelViewModel.ShowSeekBar)
             or nameof(PlaybackPanelViewModel.HasAcceptedViewerSession))
         {
-            ApplyViewerPresentation(expectedPanel,
-                EffectivePlayerPanelState == PlayerPanelSurface.CompactImage, useTransitions: true);
+            RefreshViewerPresentation();
         }
     }
 

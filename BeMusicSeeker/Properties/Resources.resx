@@ -5187,8 +5187,21 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Playback_viewer_title" xml:space="preserve"><value>譜面ビューア</value></data>
   <data name="Playback_viewer_skin" xml:space="preserve"><value>スキン</value></data>
   <data name="Playback_viewer_play_options" xml:space="preserve"><value>演奏オプション</value></data>
+  <data name="Playback_viewer_pop" xml:space="preserve"><value>POP（アニメON）</value></data>
+  <data name="Playback_viewer_pop_static" xml:space="preserve"><value>POP（アニメOFF）</value></data>
+  <data name="Playback_viewer_pms_beat" xml:space="preserve"><value>PMS-beat</value></data>
+  <data name="Playback_viewer_pms_beat_pulse" xml:space="preserve"><value>PMS-beat（拍拡大）</value></data>
+  <data name="Playback_viewer_lift" xml:space="preserve"><value>リフト (DIP)</value></data>
+  <data name="Playback_viewer_measure_opacity" xml:space="preserve"><value>小節線の濃さ (%)</value></data>
+  <data name="Playback_viewer_flash_line" xml:space="preserve"><value>判定線の点滅</value></data>
+  <data name="Playback_viewer_lower_width" xml:space="preserve"><value>下段幅</value></data>
+  <data name="Playback_viewer_upper_width" xml:space="preserve"><value>上段幅</value></data>
+  <data name="Playback_viewer_time_travel" xml:space="preserve"><value>ノーツ表示時間(DIP/秒)</value></data>
+  <data name="Playback_viewer_beat_travel" xml:space="preserve"><value>ノーツ表示時間(DIP/拍)</value></data>
+  <data name="Playback_viewer_time_hint" xml:space="preserve"><value>実時間1秒あたりの表示距離です。</value></data>
+  <data name="Playback_viewer_beat_hint" xml:space="preserve"><value>四分音符1拍あたりの表示距離です。</value></data>
+  <data name="Playback_viewer_reset" xml:space="preserve"><value>選択スキンを既定に戻す</value></data>
   <data name="Playback_viewer_note_skin" xml:space="preserve"><value>ノーツ</value></data>
-  <data name="Playback_viewer_pms_note_skin" xml:space="preserve"><value>PMSノーツ</value></data>
   <data name="Playback_viewer_hit_explosion_skin" xml:space="preserve"><value>通常ボム</value></data>
   <data name="Playback_viewer_held_long_explosion_skin" xml:space="preserve"><value>LNボム</value></data>
   <data name="Playback_viewer_skin_simple" xml:space="preserve"><value>Simple</value></data>
@@ -5255,7 +5268,6 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Playback_viewer_event_line" xml:space="preserve"><value>イベント線</value></data>
   <data name="Playback_viewer_judgment_line" xml:space="preserve"><value>判定線</value></data>
   <data name="Playback_viewer_view_height" xml:space="preserve"><value>レーン高</value></data>
-  <data name="Playback_viewer_judgment_position" xml:space="preserve"><value>判定線の位置</value></data>
   <data name="Playback_viewer_game_travel" xml:space="preserve"><value>ノーツ表示時間(ms,緑数字)</value></data>
   <data name="Playback_viewer_green_number" xml:space="preserve"><value>緑数字</value></data>
   <data name="Playback_viewer_measure_numbers" xml:space="preserve"><value>小節番号</value></data>
@@ -5267,7 +5279,6 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Playback_viewer_seek" xml:space="preserve"><value>シークバー</value></data>
   <data name="Playback_viewer_standard" xml:space="preserve"><value>標準</value></data>
   <data name="Playback_viewer_density" xml:space="preserve"><value>ノーツ密度付き</value></data>
-  <data name="Playback_viewer_reset" xml:space="preserve"><value>表示を既定に戻す</value></data>
   <data name="Playback_viewer_unsupported" xml:space="preserve"><value>この譜面のレーン配置は表示に対応していません。</value></data>
   <data name="Playback_viewer_speed_lines" xml:space="preserve"><value>速度線</value></data>
   <data name="Playback_viewer_bga_ratio" xml:space="preserve"><value>縦横比</value></data>

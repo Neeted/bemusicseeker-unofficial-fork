@@ -135,8 +135,10 @@ internal sealed class PlaybackChartViewerAxes
         PlaybackChartViewerSettings settings, double referenceBpm)
     {
         TimeSpan position = playback.Position;
-        double judge = height * settings.JudgmentPercent / 100;
-        double beat = settings.Mode == PlaybackChartViewerMode.Time ? double.NaN : BeatAt(position);
+        if (!PlaybackChartViewerProjection.HasHeight(height, dpi)) { return default; }
+        // 下端からの希望距離は保存したまま、縮小中でも通過距離を1物理画素以上にする。
+        double judge = Math.Max(1 / dpi, height - settings.Skin.LiftDip);
+        double beat = settings.Mode == PlaybackChartViewerMode.Time && !settings.Skin.Pulses ? double.NaN : BeatAt(position);
         double origin = settings.Mode switch
         {
             PlaybackChartViewerMode.Time => position.TotalSeconds,
@@ -151,7 +153,7 @@ internal sealed class PlaybackChartViewerAxes
             _ when double.IsFinite(effectiveBpm) && effectiveBpm > 0 => judge / (effectiveBpm / 60 * (settings.GameTravelMilliseconds / 1000)),
             _ => double.NaN,
         };
-        return new PlaybackChartViewerProjection(settings.Mode, height, dpi, judge, origin, scale, settings.NoteThickness, beat);
+        return new PlaybackChartViewerProjection(settings.Mode, height, dpi, judge, origin, scale, settings.Skin.NoteThickness, beat);
     }
 
     private double BeatAt(TimeSpan position)
@@ -247,6 +249,10 @@ internal sealed class PlaybackChartViewerAxes
 internal readonly record struct PlaybackChartViewerProjection(
     PlaybackChartViewerMode Mode, double Height, double Dpi, double Judge, double Origin, double Scale, double HeadThickness, double Beat)
 {
+    /// <summary>レーン内に判定位置までの距離を1物理画素以上確保できるかを返します。</summary>
+    internal static bool HasHeight(double height, double dpi) =>
+        dpi > 0 && double.IsFinite(height * dpi) && height * dpi >= 1;
+
     /// <summary>現在位置と縦方向の尺度を有限値で確定できるかを返します。</summary>
     internal bool IsValid => double.IsFinite(Origin) && double.IsFinite(Scale) && Scale > 0;
 
@@ -257,5 +263,9 @@ internal readonly record struct PlaybackChartViewerProjection(
     internal double Coordinate(double y) => Origin + (Judge - y) / Scale;
 
     /// <summary>描画位置以下のDIPに対応する物理画素行です。</summary>
-    internal int Row(double y) => (int)Math.Floor(y * Dpi);
+    internal int Row(double y)
+    {
+        int row = (int)Math.Floor(y * Dpi);
+        return y == Judge ? Math.Max(1, row) : row;
+    }
 }

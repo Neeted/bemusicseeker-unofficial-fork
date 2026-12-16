@@ -296,11 +296,12 @@ public sealed partial class PlaybackViewerPanelTests
             PlaybackChartViewerSettings chartSettings = SkinProbe.Settings with
             {
                 Mode = PlaybackChartViewerMode.Time,
-                NoteSkin = PlaybackChartViewerNoteSkin.Simple,
+                Skin = SkinProbe.Settings.Skin with { NoteSkin = PlaybackChartViewerNoteSkin.Simple },
             };
             settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
             {
-                Chart = chartSettings,
+                Chart = new() { Mode = chartSettings.Mode, TimePixelsPerSecond = chartSettings.TimePixelsPerSecond, BeatPixelsPerBeat = chartSettings.BeatPixelsPerBeat },
+                Skins = new() { Keys7 = chartSettings.Skin },
                 ShowBga = true,
                 SeekDisplay = PlaybackViewerSeekDisplay.Standard,
                 BgaAspect = PlaybackViewerBgaAspect.Square,
@@ -336,8 +337,8 @@ public sealed partial class PlaybackViewerPanelTests
                     var lanes = new PlaybackChartViewerLanes(new PlaybackChartViewerPlacement(PlaybackLaneMode.Beat7, chartSettings), chartSettings);
                     PlaybackChartViewerLane lane = lanes.Lanes.Single(item => item.Input == 1);
                     double x = (chartSurface.ActualWidth - lanes.Width) / 2 + lane.X + lane.Width / 2;
-                    double y = chartSurface.ActualHeight * chartSettings.JudgmentPercent / 100
-                        - (noteTime - secondSeek) * chartSettings.TimePixelsPerSecond - chartSettings.NoteThickness / 2;
+                    double y = chartSurface.ActualHeight - chartSettings.Skin.LiftDip
+                        - (noteTime - secondSeek) * chartSettings.TimePixelsPerSecond - chartSettings.Skin.NoteThickness / 2;
                     Point pixel = ViewerPixelPoint(view, chartSurface, new Point(x, y));
                     Assert.IsFalse(IsNote(before, pixel));
                     Assert.IsTrue(IsNote(after, pixel), "BGA抽出に失敗しても、シーク後の譜面にノーツが現れます。");
@@ -371,7 +372,7 @@ public sealed partial class PlaybackViewerPanelTests
                 {
                     AwaitViewerPresentation(view, "BGA抽出失敗後の譜面を提示", (scene, frame) =>
                         ReferenceEquals(scene.Playback, adopted) && scene.Data is { IsSupported: true } && scene.ReadBga is null
-                        && Math.Abs(scene.ChartBounds.Height - chartSettings.ViewHeight) < 0.5
+                        && Math.Abs(scene.ChartBounds.Height - chartSettings.Skin.ViewHeight) < 0.5
                         && frame.Position == TimeSpan.FromSeconds(position));
                     return AwaitViewerPixels(view, "BGA抽出失敗後の譜面画素");
                 }

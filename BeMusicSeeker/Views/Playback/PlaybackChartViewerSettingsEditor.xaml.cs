@@ -34,6 +34,30 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         PlaybackChartViewerArrangement.Split1P, PlaybackChartViewerArrangement.Split2P, PlaybackChartViewerArrangement.Numeric,
     ];
 
+    private static readonly PlaybackSkinMode[] SkinModes = Enum.GetValues<PlaybackSkinMode>();
+
+    private static readonly (PlaybackChartViewerNoteSkin Skin, string Resource)[] BeatNotes =
+    [
+        (PlaybackChartViewerNoteSkin.Default, nameof(Properties.Resources.Playback_viewer_skin_default)),
+        (PlaybackChartViewerNoteSkin.Simple, nameof(Properties.Resources.Playback_viewer_skin_simple)),
+        (PlaybackChartViewerNoteSkin.Pastel, nameof(Properties.Resources.Playback_viewer_skin_pastel)),
+        (PlaybackChartViewerNoteSkin.Light, nameof(Properties.Resources.Playback_viewer_skin_light)),
+    ];
+
+    private static readonly (PlaybackChartViewerNoteSkin Skin, string Resource)[] PmsNotes =
+    [
+        (PlaybackChartViewerNoteSkin.Pop, nameof(Properties.Resources.Playback_viewer_pop)),
+        (PlaybackChartViewerNoteSkin.PopStatic, nameof(Properties.Resources.Playback_viewer_pop_static)),
+        (PlaybackChartViewerNoteSkin.PmsBeat, nameof(Properties.Resources.Playback_viewer_pms_beat)),
+        (PlaybackChartViewerNoteSkin.PmsBeatPulse, nameof(Properties.Resources.Playback_viewer_pms_beat_pulse)),
+        (PlaybackChartViewerNoteSkin.PmsSimple, nameof(Properties.Resources.Playback_viewer_pms_skin_simple)),
+        (PlaybackChartViewerNoteSkin.Default, nameof(Properties.Resources.Playback_viewer_pms_skin_beat_default)),
+        (PlaybackChartViewerNoteSkin.Simple, nameof(Properties.Resources.Playback_viewer_pms_skin_beat_simple)),
+        (PlaybackChartViewerNoteSkin.Pastel, nameof(Properties.Resources.Playback_viewer_pms_skin_beat_pastel)),
+        (PlaybackChartViewerNoteSkin.Light, nameof(Properties.Resources.Playback_viewer_pms_skin_beat_light)),
+    ];
+
+    private PlaybackSkinMode editing = PlaybackSkinMode.Keys7;
     private readonly List<Action<PlaybackViewerPreferences>> updateFields = [];
     private readonly List<Action> updateSides = [];
     private bool updating;
@@ -44,43 +68,49 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
     public PlaybackChartViewerSettingsEditor()
     {
         InitializeComponent();
-        AddNumber(KeyWidth, chart => chart.KeyWidth, (chart, value) => chart with { KeyWidth = value });
-        AddNumber(BlackKeyWidth, chart => chart.BlackKeyWidth, (chart, value) => chart with { BlackKeyWidth = value });
-        AddNumber(ScratchWidth, chart => chart.ScratchWidth, (chart, value) => chart with { ScratchWidth = value });
-        AddNumber(NoteWidthPercent, chart => chart.NoteWidthPercent, (chart, value) => chart with { NoteWidthPercent = value });
-        AddNumber(NoteThickness, chart => chart.NoteThickness, (chart, value) => chart with { NoteThickness = value });
-        AddNumber(LaneLineThickness, chart => chart.LaneLineThickness, (chart, value) => chart with { LaneLineThickness = value });
-        AddNumber(LaneBackgroundIntensity, chart => chart.LaneBackgroundIntensity, (chart, value) => chart with { LaneBackgroundIntensity = value });
-        AddNumber(LaneLineIntensity, chart => chart.LaneLineIntensity, (chart, value) => chart with { LaneLineIntensity = value });
-        AddNumber(BeatDoubleGap, chart => chart.BeatDoubleGap, (chart, value) => chart with { BeatDoubleGap = value });
-        AddNumber(BombDiameter, chart => chart.BombDiameter, (chart, value) => chart with { BombDiameter = value });
-        AddNumber(KeyBeamLength, chart => chart.KeyBeamLength, (chart, value) => chart with { KeyBeamLength = value });
-        AddNumber(JudgmentOffsetY, chart => chart.JudgmentOffsetY, (chart, value) => chart with { JudgmentOffsetY = value });
-        AddNumber(JudgmentScalePercent, chart => chart.JudgmentScalePercent, (chart, value) => chart with { JudgmentScalePercent = value });
-        AddNumber(MeasureLineThickness, chart => chart.MeasureLineThickness, (chart, value) => chart with { MeasureLineThickness = value });
-        AddNumber(EventLineThickness, chart => chart.EventLineThickness, (chart, value) => chart with { EventLineThickness = value });
-        AddNumber(JudgmentLineThickness, chart => chart.JudgmentLineThickness, (chart, value) => chart with { JudgmentLineThickness = value });
-        AddNumber(ViewHeight, chart => chart.ViewHeight, (chart, value) => chart with { ViewHeight = value });
-        AddNumber(JudgmentPercent, chart => chart.JudgmentPercent, (chart, value) => chart with { JudgmentPercent = value });
-        AddNumber(GameTravelMilliseconds, chart => chart.GameTravelMilliseconds, (chart, value) => chart with { GameTravelMilliseconds = value });
+        AddSkinNumber(KeyWidth, chart => chart.KeyWidth, (chart, value) => chart with { KeyWidth = value });
+        AddSkinNumber(BlackKeyWidth, chart => chart.BlackKeyWidth, (chart, value) => chart with { BlackKeyWidth = value });
+        AddSkinNumber(ScratchWidth, chart => chart.ScratchWidth, (chart, value) => chart with { ScratchWidth = value });
+        AddSkinNumber(NoteWidthPercent, chart => chart.NoteWidthPercent, (chart, value) => chart with { NoteWidthPercent = value });
+        AddSkinNumber(NoteThickness, chart => chart.NoteThickness, (chart, value) => chart with { NoteThickness = value });
+        AddSkinNumber(LaneLineThickness, chart => chart.LaneLineThickness, (chart, value) => chart with { LaneLineThickness = value });
+        AddSkinNumber(LaneBackgroundIntensity, chart => chart.LaneBackgroundIntensity, (chart, value) => chart with { LaneBackgroundIntensity = value });
+        AddSkinNumber(LaneLineIntensity, chart => chart.LaneLineIntensity, (chart, value) => chart with { LaneLineIntensity = value });
+        AddSkinNumber(BeatDoubleGap, chart => chart.BeatDoubleGap, (chart, value) => chart with { BeatDoubleGap = value });
+        AddSkinNumber(BombDiameter, chart => chart.BombDiameter, (chart, value) => chart with { BombDiameter = value });
+        AddSkinNumber(KeyBeamLength, chart => chart.KeyBeamLength, (chart, value) => chart with { KeyBeamLength = value });
+        AddSkinNumber(JudgmentOffsetY, chart => chart.JudgmentOffsetY, (chart, value) => chart with { JudgmentOffsetY = value });
+        AddSkinNumber(JudgmentScalePercent, chart => chart.JudgmentScalePercent, (chart, value) => chart with { JudgmentScalePercent = value });
+        AddSkinNumber(MeasureLineThickness, chart => chart.MeasureLineThickness, (chart, value) => chart with { MeasureLineThickness = value });
+        AddSkinNumber(MeasureLineOpacity, chart => chart.MeasureLineOpacity, (chart, value) => chart with { MeasureLineOpacity = value });
+        AddSkinNumber(EventLineThickness, chart => chart.EventLineThickness, (chart, value) => chart with { EventLineThickness = value });
+        AddSkinNumber(JudgmentLineThickness, chart => chart.JudgmentLineThickness, (chart, value) => chart with { JudgmentLineThickness = value });
+        AddSkinNumber(ViewHeight, chart => chart.ViewHeight, (chart, value) => chart with { ViewHeight = value });
+        AddSkinNumber(LiftDip, chart => chart.LiftDip, (chart, value) => chart with { LiftDip = value });
+        AddPreferenceNumber(GameTravelMilliseconds, preferences => preferences.Chart.GameTravelMilliseconds,
+            (preferences, value) => preferences with { Chart = preferences.Chart with { GameTravelMilliseconds = value } });
         AddGreenNumber();
-        AddNumber(TimePixelsPerSecond, chart => chart.TimePixelsPerSecond, (chart, value) => chart with { TimePixelsPerSecond = value });
-        AddNumber(BeatPixelsPerBeat, chart => chart.BeatPixelsPerBeat, (chart, value) => chart with { BeatPixelsPerBeat = value });
+        AddPreferenceNumber(TimePixelsPerSecond, preferences => preferences.Chart.TimePixelsPerSecond,
+            (preferences, value) => preferences with { Chart = preferences.Chart with { TimePixelsPerSecond = value } });
+        AddPreferenceNumber(BeatPixelsPerBeat, preferences => preferences.Chart.BeatPixelsPerBeat,
+            (preferences, value) => preferences with { Chart = preferences.Chart with { BeatPixelsPerBeat = value } });
         AddPreferenceNumber(OuterBackgroundTransparency, preferences => preferences.OuterBackgroundTransparency,
             (preferences, value) => preferences with { OuterBackgroundTransparency = value });
         AddToggle(viewerShowSpeedLines, preferences => preferences.ShowSpeedLines, (preferences, value) => preferences with { ShowSpeedLines = value });
         AddToggle(viewerShowBga, preferences => preferences.ShowBga, (preferences, value) => preferences with { ShowBga = value });
-        AddChartToggle(ShowMeasureNumbers, chart => chart.ShowMeasureNumbers, (chart, value) => chart with { ShowMeasureNumbers = value });
-        AddChartToggle(ShowBpm, chart => chart.ShowBpm, (chart, value) => chart with { ShowBpm = value });
-        AddChartToggle(ShowScroll, chart => chart.ShowScroll, (chart, value) => chart with { ShowScroll = value });
-        AddChartToggle(ShowStop, chart => chart.ShowStop, (chart, value) => chart with { ShowStop = value });
-        AddChartToggle(ShowInvisible, chart => chart.ShowInvisible, (chart, value) => chart with { ShowInvisible = value });
-        AddChartToggle(FlipDouble, chart => chart.FlipDouble, (chart, value) => chart with { FlipDouble = value });
-        AddChartToggle(HighlightHeldLong, chart => chart.HighlightHeldLong, (chart, value) => chart with { HighlightHeldLong = value });
-        AddChartToggle(ShowHitExplosion, chart => chart.ShowHitExplosion, (chart, value) => chart with { ShowHitExplosion = value });
-        AddChartToggle(ShowKeyBeam, chart => chart.ShowKeyBeam, (chart, value) => chart with { ShowKeyBeam = value });
-        AddChartToggle(ShowJudgmentText, chart => chart.ShowJudgmentText, (chart, value) => chart with { ShowJudgmentText = value });
-        AddChartToggle(ShowHitGlow, chart => chart.ShowHitGlow, (chart, value) => chart with { ShowHitGlow = value });
+        AddSkinToggle(ShowMeasureNumbers, chart => chart.ShowMeasureNumbers, (chart, value) => chart with { ShowMeasureNumbers = value });
+        AddSkinToggle(ShowBpm, chart => chart.ShowBpm, (chart, value) => chart with { ShowBpm = value });
+        AddSkinToggle(ShowScroll, chart => chart.ShowScroll, (chart, value) => chart with { ShowScroll = value });
+        AddSkinToggle(ShowStop, chart => chart.ShowStop, (chart, value) => chart with { ShowStop = value });
+        AddSkinToggle(ShowInvisible, chart => chart.ShowInvisible, (chart, value) => chart with { ShowInvisible = value });
+        AddToggle(FlipDouble, preferences => preferences.Chart.FlipDouble,
+            (preferences, value) => preferences with { Chart = preferences.Chart with { FlipDouble = value } });
+        AddSkinToggle(HighlightHeldLong, chart => chart.HighlightHeldLong, (chart, value) => chart with { HighlightHeldLong = value });
+        AddSkinToggle(ShowHitExplosion, chart => chart.ShowHitExplosion, (chart, value) => chart with { ShowHitExplosion = value });
+        AddSkinToggle(ShowKeyBeam, chart => chart.ShowKeyBeam, (chart, value) => chart with { ShowKeyBeam = value });
+        AddSkinToggle(ShowJudgmentText, chart => chart.ShowJudgmentText, (chart, value) => chart with { ShowJudgmentText = value });
+        AddSkinToggle(FlashJudgmentLine, chart => chart.FlashJudgmentLine, (chart, value) => chart with { FlashJudgmentLine = value });
+        AddSkinToggle(ShowHitGlow, chart => chart.ShowHitGlow, (chart, value) => chart with { ShowHitGlow = value });
 
         AddChoice(ViewerMode, [PlaybackChartViewerMode.Game, PlaybackChartViewerMode.Time, PlaybackChartViewerMode.Beat],
             preferences => preferences.Chart.Mode, (preferences, value) => preferences with { Chart = preferences.Chart with { Mode = value } });
@@ -96,21 +126,33 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
             preferences => preferences.Chart.ReferenceBpm, (preferences, value) => preferences with { Chart = preferences.Chart with { ReferenceBpm = value } });
         AddChoice(Playside, [PlaybackChartViewerPlayside.P1, PlaybackChartViewerPlayside.P2],
             preferences => preferences.Chart.Playside, (preferences, value) => preferences with { Chart = preferences.Chart with { Playside = value } });
-        AddChoice(NoteSkin,
-            [PlaybackChartViewerNoteSkin.Default, PlaybackChartViewerNoteSkin.Simple, PlaybackChartViewerNoteSkin.Pastel, PlaybackChartViewerNoteSkin.Light],
-            preferences => preferences.Chart.NoteSkin, (preferences, value) => preferences with { Chart = preferences.Chart with { NoteSkin = value } });
-        AddChoice(PmsNoteSkin,
-            [PlaybackChartViewerPmsNoteSkin.Default, PlaybackChartViewerPmsNoteSkin.Simple, PlaybackChartViewerPmsNoteSkin.BeatDefault,
-                PlaybackChartViewerPmsNoteSkin.BeatSimple, PlaybackChartViewerPmsNoteSkin.BeatPastel, PlaybackChartViewerPmsNoteSkin.BeatLight],
-            preferences => preferences.Chart.PmsNoteSkin, (preferences, value) => preferences with { Chart = preferences.Chart with { PmsNoteSkin = value } });
+        SkinMode.SelectionChanged += (_, args) =>
+        {
+            if (updating || SkinMode.SelectedIndex < 0 || !ReferenceEquals(args.OriginalSource, SkinMode)) { return; }
+            editing = SkinModes[SkinMode.SelectedIndex];
+            RefreshFields();
+        };
+        NoteSkin.SelectionChanged += (_, args) =>
+        {
+            if (updating || NoteSkin.SelectedIndex < 0 || !ReferenceEquals(args.OriginalSource, NoteSkin)
+                || DataContext is not PlaybackPanelViewModel panel) { return; }
+            PlaybackViewerPreferences preferences = panel.ViewerPreferences;
+            (PlaybackChartViewerNoteSkin Skin, string Resource)[] choices = editing == PlaybackSkinMode.Keys9 ? PmsNotes : BeatNotes;
+            panel.CommitViewerPreferences(preferences.WithSkin(editing, preferences.Skins[editing] with { NoteSkin = choices[NoteSkin.SelectedIndex].Skin }));
+            RefreshFields();
+        };
+        updateFields.Add(UpdateSkinFields);
         AddChoice(HitExplosionSkin, [PlaybackChartViewerHitExplosionSkin.Standard, PlaybackChartViewerHitExplosionSkin.Ninth],
-            preferences => preferences.Chart.HitExplosionSkin, (preferences, value) => preferences with { Chart = preferences.Chart with { HitExplosionSkin = value } });
+            preferences => preferences.Skins[editing].HitExplosionSkin,
+            (preferences, value) => preferences.WithSkin(editing, preferences.Skins[editing] with { HitExplosionSkin = value }));
         AddChoice(HeldLongExplosionSkin, [PlaybackChartViewerHeldLongExplosionSkin.None, PlaybackChartViewerHeldLongExplosionSkin.SmogStar],
-            preferences => preferences.Chart.HeldLongExplosionSkin, (preferences, value) => preferences with { Chart = preferences.Chart with { HeldLongExplosionSkin = value } });
+            preferences => preferences.Skins[editing].HeldLongExplosionSkin,
+            (preferences, value) => preferences.WithSkin(editing, preferences.Skins[editing] with { HeldLongExplosionSkin = value }));
         AddChoice(JudgmentSkin,
             [PlaybackChartViewerJudgmentSkin.Standard, PlaybackChartViewerJudgmentSkin.Default, PlaybackChartViewerJudgmentSkin.DefaultStatic,
                 PlaybackChartViewerJudgmentSkin.Tricolor, PlaybackChartViewerJudgmentSkin.TricolorStatic],
-            preferences => preferences.Chart.JudgmentSkin, (preferences, value) => preferences with { Chart = preferences.Chart with { JudgmentSkin = value } });
+            preferences => preferences.Skins[editing].JudgmentSkin,
+            (preferences, value) => preferences.WithSkin(editing, preferences.Skins[editing] with { JudgmentSkin = value }));
         BmsTimingMode.SelectionChanged += (_, args) =>
         {
             if (updating || DataContext is not PlaybackPanelViewModel panel || BmsTimingMode.SelectedIndex < 0
@@ -144,9 +186,51 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
     internal void SetPlayback(PlaybackViewerPlayback? current, PlaybackChartViewerPlacement? currentPlacement)
     {
         if (ReferenceEquals(playback, current) && ReferenceEquals(placement, currentPlacement)) { return; }
+        // 曲替え中の直接入力やIMEの確定を次の編集枠に送らない。再抽選は同じ再生なので編集先を保つ。
+        if (!ReferenceEquals(playback, current))
+        {
+            updating = true;
+            if (SkinSettingsItems.IsKeyboardFocusWithin)
+            {
+                SkinMode.Focus();
+            }
+            if (currentPlacement is not null && PlaybackViewerSkins.For(currentPlacement.Mode) is { } mode)
+            {
+                editing = mode;
+            }
+            updating = false;
+        }
         playback = current;
         placement = currentPlacement;
         RefreshFields();
+    }
+
+    private void UpdateSkinFields(PlaybackViewerPreferences preferences)
+    {
+        GameTravelRow.Visibility = preferences.Chart.Mode == PlaybackChartViewerMode.Game ? Visibility.Visible : Visibility.Collapsed;
+        TimeTravelRow.Visibility = preferences.Chart.Mode == PlaybackChartViewerMode.Time ? Visibility.Visible : Visibility.Collapsed;
+        BeatTravelRow.Visibility = preferences.Chart.Mode == PlaybackChartViewerMode.Beat ? Visibility.Visible : Visibility.Collapsed;
+        SkinMode.SelectedIndex = Array.IndexOf(SkinModes, editing);
+        bool pms = editing == PlaybackSkinMode.Keys9;
+        ScratchCell.Visibility = KeyWidthLabel.Visibility = BlackKeyWidthLabel.Visibility = pms ? Visibility.Collapsed : Visibility.Visible;
+        FlashJudgmentLine.Visibility = KeyWidthPmsLabel.Visibility = BlackKeyWidthPmsLabel.Visibility = pms ? Visibility.Visible : Visibility.Collapsed;
+
+        (PlaybackChartViewerNoteSkin Skin, string Resource)[] choices = pms ? PmsNotes : BeatNotes;
+        if (NoteSkin.Items.Count != choices.Length)
+        {
+            NoteSkin.Items.Clear();
+            foreach ((PlaybackChartViewerNoteSkin Skin, string Resource) choice in choices)
+            {
+                var item = new ComboBoxItem();
+                item.SetBinding(ContentControl.ContentProperty, new Binding($"{nameof(ResourceService.Resources)}.{choice.Resource}")
+                {
+                    Source = ResourceService.Current,
+                    Mode = BindingMode.OneWay,
+                });
+                NoteSkin.Items.Add(item);
+            }
+        }
+        NoteSkin.SelectedIndex = Array.FindIndex(choices, option => option.Skin == preferences.Skins[editing].NoteSkin);
     }
 
     private void AddArrangement(ComboBox combo, bool isRight)
@@ -334,10 +418,10 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         input.LostKeyboardFocus += (_, _) => CommitGreen();
     }
 
-    private void AddNumber(PlaybackViewerNumberInput numberInput, Func<PlaybackChartViewerSettings, double> read,
-        Func<PlaybackChartViewerSettings, double, PlaybackChartViewerSettings> edit)
-        => AddPreferenceNumber(numberInput, preferences => read(preferences.Chart),
-            (preferences, value) => preferences with { Chart = edit(preferences.Chart, value) });
+    private void AddSkinNumber(PlaybackViewerNumberInput numberInput, Func<PlaybackViewerSkin, double> read,
+        Func<PlaybackViewerSkin, double, PlaybackViewerSkin> edit)
+        => AddPreferenceNumber(numberInput, preferences => read(preferences.Skins[editing]),
+            (preferences, value) => preferences.WithSkin(editing, edit(preferences.Skins[editing], value)));
 
     private void AddPreferenceNumber(PlaybackViewerNumberInput numberInput, Func<PlaybackViewerPreferences, double> read,
         Func<PlaybackViewerPreferences, double, PlaybackViewerPreferences> edit)
@@ -389,11 +473,11 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         input.LostKeyboardFocus += (_, _) => CommitNumber();
     }
 
-    private void AddChartToggle(CheckBox input, Func<PlaybackChartViewerSettings, bool> read,
-        Func<PlaybackChartViewerSettings, bool, PlaybackChartViewerSettings> edit)
+    private void AddSkinToggle(CheckBox input, Func<PlaybackViewerSkin, bool> read,
+        Func<PlaybackViewerSkin, bool, PlaybackViewerSkin> edit)
     {
-        AddToggle(input, preferences => read(preferences.Chart),
-            (preferences, value) => preferences with { Chart = edit(preferences.Chart, value) });
+        AddToggle(input, preferences => read(preferences.Skins[editing]),
+            (preferences, value) => preferences.WithSkin(editing, edit(preferences.Skins[editing], value)));
     }
 
     private void AddToggle(CheckBox input, Func<PlaybackViewerPreferences, bool> read,
@@ -416,7 +500,7 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
     private void ResetClicked(object sender, RoutedEventArgs e)
     {
         if (DataContext is not PlaybackPanelViewModel panel) { return; }
-        panel.CommitViewerPreferences(PlaybackViewerPreferences.Default);
+        panel.CommitViewerPreferences(panel.ViewerPreferences.WithSkin(editing, PlaybackViewerPreferences.Default.Skins[editing]));
         RefreshFields();
     }
 

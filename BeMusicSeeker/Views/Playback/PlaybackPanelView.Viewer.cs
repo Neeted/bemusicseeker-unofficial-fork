@@ -33,6 +33,7 @@ public partial class PlaybackPanelView
     }
 
     private PlaybackViewerPlayback? viewerPlayback;
+    private PlaybackSkinMode viewerSkinMode = PlaybackSkinMode.Keys7;
     private PlaybackViewerPreparationResult? viewerResult;
     private PlaybackViewerPreparation? viewerPreparation;
     private bool chartViewerRenderFailed;
@@ -52,6 +53,14 @@ public partial class PlaybackPanelView
     private void ApplyViewerPresentation(PlaybackPanelViewModel? panel, bool compact, bool useTransitions)
     {
         PlaybackViewerPreferences preferences = panel?.ViewerPreferences ?? PlaybackViewerPreferences.Default;
+        PlaybackViewerPlayback? current = panel?.ViewerPlayback;
+        // 採用済みの同じ再生から高さと描画を決める。曲間は直前の枠を保ち、編集専用の選択を参照しない。
+        if (current is not null)
+        {
+            // 非対応の再生は描画せず、通知枠の寸法だけを7KEYSから取る。エディターには実配置のまま渡す。
+            viewerSkinMode = PlaybackViewerSkins.For(current.Placement.Mode) ?? PlaybackSkinMode.Keys7;
+        }
+
         bool hasInternalChart = panel is { SupportsAbsoluteSeek: true, HasNowPlayingChart: true };
         bool showChart = hasInternalChart && !compact && EffectivePlayerPanelState == PlayerPanelSurface.PlayerSurface;
         bool showBga = showChart && preferences.ShowBga;
@@ -96,11 +105,11 @@ public partial class PlaybackPanelView
         if (showChart)
         {
             double available = Math.Max(MinimumChartHeight, ViewerAvailableHeight - ReservedLibraryHeight - ControlsHeight - densityHeight);
-            height = Math.Min(preferences.Chart.ViewHeight, available) + ControlsHeight;
+            height = Math.Min(preferences.Skins[viewerSkinMode].ViewHeight, available) + ControlsHeight;
         }
 
         ApplyPlaybackPanelVisualState(compact, height + densityHeight, useTransitions);
-        RefreshViewerData();
+        RefreshViewerData(current);
     }
 
     private bool WantsViewerData => gridInternalPlayerHost.Visibility == Visibility.Visible
@@ -109,9 +118,8 @@ public partial class PlaybackPanelView
     private bool CanRenderViewer => IsLoaded && IsVisible && !isClosingOrClosed
         && viewerWindow?.WindowState != WindowState.Minimized;
 
-    private void RefreshViewerData(bool updateDensityPosition = true)
+    private void RefreshViewerData(PlaybackViewerPlayback? current)
     {
-        PlaybackViewerPlayback? current = subscribedPlaybackPanel?.ViewerPlayback;
         if (!ReferenceEquals(viewerPlayback, current))
         {
             ClearNativePlayback();
@@ -144,13 +152,16 @@ public partial class PlaybackPanelView
         {
             viewerDensitySurface.SetPosition(TimeSpan.Zero, TimeSpan.Zero);
         }
-        else if (updateDensityPosition && CanRenderViewer && viewerDensitySurface.IsVisible && current is not null)
+        else if (CanRenderViewer && viewerDensitySurface.IsVisible && current is not null)
         {
             viewerDensitySurface.SetPosition(current.GetPosition().Position, current.Duration);
         }
         UpdateViewerNotices();
         UpdateViewerOutput();
     }
+
+    private void RefreshViewerPresentation() =>
+        ApplyViewerPresentation(subscribedPlaybackPanel, EffectivePlayerPanelState == PlayerPanelSurface.CompactImage, useTransitions: true);
 
     private void RefreshViewerPlacement()
     {
@@ -159,7 +170,7 @@ public partial class PlaybackPanelView
 
         bool visible = gridInternalPlayerHost.Visibility == Visibility.Visible;
         PlaybackChartViewerData? data = visible ? viewerResult?.Chart : null;
-        PlaybackChartViewerSettings settings = subscribedPlaybackPanel?.ViewerPreferences.Chart ?? PlaybackChartViewerSettings.Default;
+        PlaybackChartViewerSettings settings = subscribedPlaybackPanel?.ViewerPreferences.Resolve(viewerSkinMode) ?? PlaybackChartViewerSettings.Default;
         bool betweenSongs = visible && placement is null && subscribedPlaybackPanel is { HasAcceptedViewerSession: true };
         try { chartViewerSurface.SetPresentation(data, settings, visible ? placement : null, betweenSongs); }
         catch (Exception failure)
@@ -226,7 +237,14 @@ public partial class PlaybackPanelView
                 {
                     viewerResult = result;
                 }
-                RefreshViewerData();
+                if (ReferenceEquals(viewerPlayback, subscribedPlaybackPanel?.ViewerPlayback))
+                {
+                    RefreshViewerData(viewerPlayback);
+                }
+                else
+                {
+                    RefreshViewerPresentation();
+                }
             }
         }
         catch (OperationCanceledException) when (Dispatcher.HasShutdownStarted)
@@ -283,8 +301,9 @@ public partial class PlaybackPanelView
         PlaybackViewerPlayback? current = panel?.ViewerPlayback;
         if (!ReferenceEquals(current, viewerPlayback))
         {
-            RefreshViewerData(updateDensityPosition: false);
-            current = viewerPlayback;
+            // 新しい高さ・配置・密度位置を同時に反映する。ここでもう一度時計を読まない。
+            RefreshViewerPresentation();
+            return;
         }
         if (current is null) { return; }
 

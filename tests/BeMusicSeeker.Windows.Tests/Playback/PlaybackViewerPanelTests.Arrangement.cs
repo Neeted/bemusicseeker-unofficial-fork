@@ -26,7 +26,7 @@ public sealed partial class PlaybackViewerPanelTests
         PlaybackPanelViewModel Panel, PlaybackPanelView View, PlaybackChartViewerSettingsEditor Editor, Popup Popup,
         Func<PlaybackViewerPreferences> ReadSaved, TestWindowPresentationScope Scope);
 
-    private static void RunArrangementFixture(PlaybackLaneMode[] modes, PlaybackChartViewerSettings chartSettings, Action<ArrangementFixture> body)
+    private static void RunArrangementFixture(PlaybackLaneMode[] modes, PlaybackChartViewerOptions chartSettings, Action<ArrangementFixture> body)
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string settingsPath = workspace.GetPath("user.config");
@@ -90,7 +90,9 @@ public sealed partial class PlaybackViewerPanelTests
     {
         PlaybackLaneMode.Beat5 => "beat-5k",
         PlaybackLaneMode.Beat7 => "beat-7k",
+        PlaybackLaneMode.Beat10 => "beat-10k",
         PlaybackLaneMode.Beat14 => "beat-14k",
+        PlaybackLaneMode.Popn5 => "popn-5k",
         PlaybackLaneMode.Popn9 => "popn-9k",
         PlaybackLaneMode.Keyboard24 => "keyboard-24k",
         PlaybackLaneMode.Keyboard48 => "keyboard-24k-double",
@@ -115,7 +117,7 @@ public sealed partial class PlaybackViewerPanelTests
     [TestMethod]
     public void ViewerSelectionsChangeOnlyThePlaybackAndNumericSwitchStoresTheDisplayedKeys()
     {
-        PlaybackChartViewerSettings chart = PlaybackChartViewerSettings.Default with
+        PlaybackChartViewerOptions chart = new()
         {
             Left = new() { Arrangement = PlaybackChartViewerArrangement.RotationalRandom },
             Right = new() { Arrangement = PlaybackChartViewerArrangement.Split1P },
@@ -198,7 +200,7 @@ public sealed partial class PlaybackViewerPanelTests
     [TestMethod]
     public void ViewerArrangementDisplayColorsDigitsByKeyNumber()
     {
-        PlaybackChartViewerSettings chart = PlaybackChartViewerSettings.Default with
+        PlaybackChartViewerOptions chart = new()
         {
             Left = new() { Arrangement = PlaybackChartViewerArrangement.Random2356 },
             Right = new() { Arrangement = PlaybackChartViewerArrangement.RotationalRandom },
@@ -295,7 +297,7 @@ public sealed partial class PlaybackViewerPanelTests
     [TestMethod]
     public void ViewerSettingsExpandAndScrollForLongSequenceInput()
     {
-        PlaybackChartViewerSettings chart = PlaybackChartViewerSettings.Default with
+        PlaybackChartViewerOptions chart = new()
         {
             Left = new() { Arrangement = PlaybackChartViewerArrangement.Numeric },
         };
@@ -321,25 +323,60 @@ public sealed partial class PlaybackViewerPanelTests
     /// <summary>
     /// 24鍵・48鍵だけ配置とDP右が縦に並び、停止すると横並びに戻ることを実パネルで確認します。
     /// 鍵数とDPの取り違え、配置欄の重なり、プレイサイドとDP FLIPの切替誤りや皿幅・DP右の無効化を検出します。
+    /// 編集先は閉じている間の採用や同じ譜面の再開でも実モードに同期し、手動で変えても配置は変わりません。
     /// </summary>
     [TestMethod]
     public void ViewerSettingsStackArrangementsOnlyForKeyboardCharts()
     {
-        PlaybackChartViewerSettings chart = PlaybackChartViewerSettings.Default with
+        PlaybackChartViewerOptions chart = new()
         {
             Left = new() { Arrangement = PlaybackChartViewerArrangement.Normal },
             Right = new() { Arrangement = PlaybackChartViewerArrangement.Normal },
         };
         PlaybackLaneMode[] modes = [PlaybackLaneMode.Beat7, PlaybackLaneMode.Beat14, PlaybackLaneMode.Popn9,
-            PlaybackLaneMode.Keyboard24, PlaybackLaneMode.Keyboard48];
+            PlaybackLaneMode.Beat5, PlaybackLaneMode.Beat10, PlaybackLaneMode.Popn5, PlaybackLaneMode.Keyboard24, PlaybackLaneMode.Keyboard48];
+        string[] expected = ["7KEYS", "14KEYS", "9KEYS", "5KEYS", "10KEYS", "9KEYS", "24KEYS", "48KEYS"];
         RunArrangementFixture(modes, chart, fixture =>
         {
             AssertPlayOptionStates(fixture, PlaybackLaneMode.Unsupported, "再生前");
             for (int row = 0; row < modes.Length; row++)
             {
+                var toggle = (Button)fixture.View.FindName("playerSettingsButton");
+                if (modes[row] == PlaybackLaneMode.Popn5)
+                {
+                    Click(toggle);
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.IsFalse(fixture.Popup.IsOpen);
+                }
                 StartRow(fixture, row);
+                if (modes[row] == PlaybackLaneMode.Popn5)
+                {
+                    Click(toggle);
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.IsTrue(fixture.Popup.IsOpen);
+                }
                 Assert.AreEqual(modes[row], fixture.Panel.ViewerPlacement?.Mode, "row " + row);
                 AssertPlayOptionStates(fixture, modes[row], modes[row].ToString());
+                ComboBox target = Named<ComboBox>(fixture, "SkinMode");
+                Assert.AreEqual(expected[row], ((ComboBoxItem)target.SelectedItem).Content);
+                PlaybackChartViewerPlacement? placement = fixture.Panel.ViewerPlacement;
+                SelectChoice(target, "9KEYS");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.AreSame(placement, fixture.Panel.ViewerPlacement);
+                Assert.IsFalse(Named<FrameworkElement>(fixture, "ScratchWidth").IsVisible);
+                Assert.IsTrue(Named<FrameworkElement>(fixture, "FlashJudgmentLine").IsVisible);
+                Assert.AreEqual(Resources.Playback_viewer_lower_width, Named<Label>(fixture, "KeyWidthPmsLabel").Content);
+                Assert.AreEqual(Resources.Playback_viewer_upper_width, Named<Label>(fixture, "BlackKeyWidthPmsLabel").Content);
+                Assert.AreEqual(((FrameworkElement)Named<FrameworkElement>(fixture, "KeyWidth").Parent).ActualWidth,
+                    ((FrameworkElement)Named<FrameworkElement>(fixture, "BlackKeyWidth").Parent).ActualWidth, 1);
+                SelectChoice(target, "7KEYS");
+                if (row == 1)
+                {
+                    Assert.IsTrue(Named<CheckBox>(fixture, "FlipDouble").IsVisible);
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(fixture.Panel.HandleStopButton(), "arrangement-restart");
+                    StartRow(fixture, row);
+                    Assert.AreEqual(expected[row], ((ComboBoxItem)target.SelectedItem).Content);
+                }
             }
 
             TestUiDispatcherHost.AwaitTaskOnDispatcher(fixture.Panel.HandleStopButton(), "arrangement-stop");
@@ -366,7 +403,7 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.IsTrue(left.Right <= right.Left && right.Top < left.Bottom, state);
             }
 
-            bool isDouble = mode is PlaybackLaneMode.Beat14 or PlaybackLaneMode.Keyboard48;
+            bool isDouble = mode is PlaybackLaneMode.Beat10 or PlaybackLaneMode.Beat14 or PlaybackLaneMode.Keyboard48;
             FrameworkElement playsideCell = Named<FrameworkElement>(fixture, "PlaysideCell");
             ComboBox playside = Named<ComboBox>(fixture, "Playside");
             CheckBox flipDouble = Named<CheckBox>(fixture, "FlipDouble");
@@ -384,11 +421,12 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.IsFalse(flipDouble.IsVisible, state);
             }
 
-            // 皿幅は、行（見出しと入力欄を持つセル）も入力欄も、譜面の種類にかかわらず表示・有効。
+            // 皿幅はPMSの編集時だけ行ごと畳み、他の枠では入力できる。
+            bool pms = mode is PlaybackLaneMode.Popn5 or PlaybackLaneMode.Popn9;
             var scratchWidthRow = (FrameworkElement)scratchWidth.Parent;
             foreach (FrameworkElement element in new[] { scratchWidthRow, scratchWidth, scratchWidth.TextEditor })
             {
-                Assert.IsTrue(element.IsVisible && element.IsEnabled, state + " " + element.GetType().Name);
+                Assert.AreEqual(!pms, element.IsVisible && element.IsEnabled, state + " " + element.GetType().Name);
             }
 
             foreach (string name in new[] { "RightArrangement", "RightArrangementCell" })
@@ -411,7 +449,7 @@ public sealed partial class PlaybackViewerPanelTests
     [TestMethod]
     public void ViewerRotationChoicesWithoutColorsCanBeSelectedByMouseAndAutomation()
     {
-        PlaybackChartViewerSettings chart = PlaybackChartViewerSettings.Default with
+        PlaybackChartViewerOptions chart = new()
         {
             Left = new() { Arrangement = PlaybackChartViewerArrangement.RotationalRandom },
         };
@@ -507,7 +545,7 @@ public sealed partial class PlaybackViewerPanelTests
             StartRow(fixture, 0);
             double ScratchX()
             {
-                var lanes = new PlaybackChartViewerLanes(fixture.Panel.ViewerPlacement!, fixture.Panel.ViewerPreferences.Chart);
+                var lanes = new PlaybackChartViewerLanes(fixture.Panel.ViewerPlacement!, fixture.Panel.ViewerPreferences.Resolve(PlaybackSkinMode.Keys7));
                 PlaybackChartViewerLane scratch = lanes.Lanes.Single(lane => lane.Input == 8);
                 return scratch.X;
             }
@@ -518,7 +556,7 @@ public sealed partial class PlaybackViewerPanelTests
             Assert.AreEqual(PlaybackChartViewerPlayside.P2, fixture.ReadSaved().Chart.Playside);
             double right = ScratchX();
             Assert.IsGreaterThan(left, right, "P2では皿が右に移ります。");
-            var lanes = new PlaybackChartViewerLanes(fixture.Panel.ViewerPlacement!, fixture.Panel.ViewerPreferences.Chart);
+            var lanes = new PlaybackChartViewerLanes(fixture.Panel.ViewerPlacement!, fixture.Panel.ViewerPreferences.Resolve(PlaybackSkinMode.Keys7));
             Assert.AreEqual(lanes.Lanes.Max(lane => lane.X), right, "P2では皿が右端のレーンです。");
             SelectChoice(Named<ComboBox>(fixture, "Playside"), "1P");
             Assert.AreEqual(left, ScratchX());

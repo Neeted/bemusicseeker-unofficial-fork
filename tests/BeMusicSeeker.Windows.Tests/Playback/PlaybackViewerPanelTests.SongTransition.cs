@@ -1,5 +1,8 @@
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -59,12 +62,18 @@ public sealed partial class PlaybackViewerPanelTests
             PlaybackChartViewerSettings chartSettings = SkinProbe.Settings with
             {
                 Mode = PlaybackChartViewerMode.Time,
-                NoteSkin = PlaybackChartViewerNoteSkin.Simple,
+                Skin = SkinProbe.Settings.Skin with { NoteSkin = PlaybackChartViewerNoteSkin.Simple },
             };
             var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE };
             settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
             {
-                Chart = chartSettings,
+                Chart = new() { Mode = chartSettings.Mode, TimePixelsPerSecond = chartSettings.TimePixelsPerSecond, BeatPixelsPerBeat = chartSettings.BeatPixelsPerBeat },
+                Skins = new()
+                {
+                    Keys7 = chartSettings.Skin with { ViewHeight = 220 },
+                    Keys5 = chartSettings.Skin,
+                    Keys14 = chartSettings.Skin with { ViewHeight = 252 },
+                },
                 ShowBga = true,
                 BgaAspect = PlaybackViewerBgaAspect.Square,
                 BgaPosition = PlaybackViewerBgaPosition.Right,
@@ -87,7 +96,7 @@ public sealed partial class PlaybackViewerPanelTests
                 scope.ShowAndWaitForContentRendered(window);
                 start = panel.StartAtIndex(0);
                 AwaitOutput(initialOutput, "初回の出力準備");
-                AwaitViewerObservation(window, () => chart.IsVisible && WidthMatches(chart.ActualWidth, PlaybackLaneMode.Beat7),
+                AwaitViewerObservation(window, () => chart.IsVisible && Math.Abs(chart.ActualHeight - 220) < 0.5 && WidthMatches(chart.ActualWidth, PlaybackLaneMode.Beat7),
                     "初回Ready前の7鍵幅");
                 initialOutput.Open();
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(start, "旧曲の音声開始");
@@ -100,6 +109,8 @@ public sealed partial class PlaybackViewerPanelTests
                 BitmapSource original = AwaitViewerPixels(view, "旧曲のノーツと赤いBGA", pixels => BgaCenter(pixels) == Colors.Red);
                 Assert.IsTrue(IsWhiteNote(ChartNotePixel(original, PlaybackLaneMode.Beat5, 1, firstPosition)));
                 Assert.IsTrue(WidthMatches(firstFrame.Scene.ChartBounds.Width, PlaybackLaneMode.Beat5));
+                Assert.AreEqual(240d, firstFrame.Scene.ChartBounds.Height, 0.5);
+                Assert.AreEqual(240d, firstFrame.Scene.Settings.Skin.ViewHeight);
                 object device = firstFrame.Timing.DeviceIdentity;
                 nint handle = hwndHost.Handle;
                 Assert.AreNotEqual(nint.Zero, handle);
@@ -124,6 +135,8 @@ public sealed partial class PlaybackViewerPanelTests
                     (PlaybackViewerScene Scene, PlaybackClockFrame Clock, PlaybackViewerFrameTiming Timing) blackFrame = AwaitViewerPresentation(view, "次曲Ready前の黒枠", (scene, _) =>
                         scene.Playback is null && scene.Data is null && scene.ReadBga is null);
                     Assert.AreEqual(firstFrame.Scene.ChartBounds.Width, blackFrame.Scene.ChartBounds.Width, 0.5);
+                    Assert.AreEqual(240d, blackFrame.Scene.ChartBounds.Height, 0.5);
+                    Assert.AreEqual(240d, blackFrame.Scene.Settings.Skin.ViewHeight);
                     Assert.AreEqual(firstFrame.Scene.BgaBounds.Width, blackFrame.Scene.BgaBounds.Width, 0.5);
                     Assert.AreEqual(TimeSpan.Zero, blackFrame.Clock.Position);
                     Assert.IsNull(blackFrame.Scene.Info.Image);
@@ -163,6 +176,8 @@ public sealed partial class PlaybackViewerPanelTests
                             && (hasChart ? scene.Data is { IsSupported: true } : scene.Data is null)
                             && (scene.ReadBga is not null) == hasBga);
                         Assert.IsTrue(WidthMatches(frame.Scene.ChartBounds.Width, PlaybackLaneMode.Beat14));
+                        Assert.AreEqual(252d, frame.Scene.ChartBounds.Height, 0.5);
+                        Assert.AreEqual(252d, frame.Scene.Settings.Skin.ViewHeight);
                         Assert.IsNull(frame.Scene.Notice.Image, "抽出の保留を譜面の失敗として表示しません。");
                         Color expectedBga = hasBga ? Colors.Blue : Colors.Black;
                         BitmapSource pixels = AwaitViewerPixels(view, stage, hasBga ? pixels => BgaCenter(pixels) == expectedBga : null);
@@ -237,8 +252,8 @@ public sealed partial class PlaybackViewerPanelTests
                 var lanes = new PlaybackChartViewerLanes(new PlaybackChartViewerPlacement(mode, chartSettings), chartSettings);
                 PlaybackChartViewerLane lane = lanes.Lanes.Single(candidate => candidate.Input == input);
                 double x = (chart.ActualWidth - lanes.Width) / 2 + lane.X + lane.Width / 2;
-                double y = chart.ActualHeight * chartSettings.JudgmentPercent / 100
-                    - (noteTime - position) * chartSettings.TimePixelsPerSecond - chartSettings.NoteThickness / 2;
+                double y = chart.ActualHeight - chartSettings.Skin.LiftDip
+                    - (noteTime - position) * chartSettings.TimePixelsPerSecond - chartSettings.Skin.NoteThickness / 2;
                 Point sample = ViewerPixelPoint(view, chart, new Point(x, y));
                 return ReadViewerPixel(pixels, (int)sample.X, (int)sample.Y);
             }
@@ -257,6 +272,107 @@ public sealed partial class PlaybackViewerPanelTests
         static PlaybackBgaTimeline Timeline(string image) => new(true, [new(TimeSpan.Zero, image)], [], []);
 
         static bool IsWhiteNote(Color color) => color is { R: >= 180, G: >= 180, B: >= 180 };
+    }
+
+    /// <summary>9KEYSから非対応譜面へ切り替える間は旧寸法を保ち、採用時に7KEYSの通知枠を使います。</summary>
+    /// <remarks>非対応の通知中も9KEYSを編集できます。その枠の寸法を変えても実際の通知枠は広がりません。</remarks>
+    [TestMethod]
+    public void NativeViewerUnsupportedChartUsesSevenKeyBoundsAfterPms()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string firstPath = AudioContractFixture.WritePlaybackChart(workspace.RootDirectory, "transition-pms.pms", 120, 4);
+        string nextPath = AudioContractFixture.WritePlaybackChart(workspace.RootDirectory, "transition-unsupported.bms", 120, 4);
+        PlaybackChart first = CreateChart(firstPath, "PMS", _ => ChartDisplay(PlaybackLaneMode.Popn9), "popn-9k");
+        PlaybackChart next = CreateChart(nextPath, "非対応", _ => ChartDisplay(PlaybackLaneMode.Unsupported), "unsupported");
+        var nextOutput = new ViewerTransitionGate();
+        var clock = new ManualPlaybackTimestamp();
+        int outputRequests = 0;
+        var player = new ViewerPanelPlayer(new RecordingPlayerSettingsGateway(), new AudioContractFixture.RecordingAudioPlaybackRuntime([])
+        {
+            InitializeResult = AudioContractFixture.CreatePlaybackInitializationResult(),
+            OutputReady = () => Interlocked.Increment(ref outputRequests) == 1 ? Task.CompletedTask : nextOutput.Hold(),
+        }, path => new ViewerClockPlayer(path == firstPath ? first : next, clock.Read));
+
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
+            var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE };
+            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with
+            {
+                SeekDisplay = PlaybackViewerSeekDisplay.Standard,
+                ShowBga = false,
+                Skins = new()
+                {
+                    Keys7 = PlaybackViewerSkin.Default with { KeyWidth = 23, ViewHeight = 217 },
+                    Keys9 = PlaybackViewerSkin.PopnDefault with { ViewHeight = 239 },
+                },
+            });
+            PlaybackPanelViewModel panel = CreateViewerPanel(player, settings,
+                [ChartTestValues.Empty() with { Path = firstPath }, ChartTestValues.Empty() with { Path = nextPath }]);
+            var view = new PlaybackPanelView { DataContext = panel, ViewerAvailableHeight = 500 };
+            var window = new Window { Content = view, Width = 900, Height = 540, ShowInTaskbar = false };
+            var popup = (Popup)view.FindName("playerSettingsPopup");
+            Task start = Task.CompletedTask;
+            try
+            {
+                Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
+                scope.ShowAndWaitForContentRendered(window);
+                scope.TrackPopup(popup);
+                start = panel.StartAtIndex(0);
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(start, "非対応へ移る前のPMS開始");
+                (PlaybackViewerScene Scene, PlaybackClockFrame Clock, PlaybackViewerFrameTiming Timing) pms = AwaitViewerPresentation(view, "9KEYSで最初の曲を提示", (scene, _) => scene.Data is { LaneMode: PlaybackLaneMode.Popn9 });
+                Assert.AreEqual(478d, pms.Scene.ChartBounds.Width, 0.5);
+                Assert.AreEqual(239d, pms.Scene.ChartBounds.Height, 0.5);
+
+                start = view.RequestNextPlayback();
+                TestUiDispatcherHost.AwaitPresentationOnDispatcher(TestUiDispatcherHost.AwaitNotificationAsync(nextOutput.Entered, start, "非対応譜面の出力準備"),
+                    "非対応譜面の出力まで待機");
+                (PlaybackViewerScene Scene, PlaybackClockFrame Clock, PlaybackViewerFrameTiming Timing) between = AwaitViewerPresentation(view, "非対応譜面のReady前", (scene, _) => scene.Playback is null && scene.Data is null);
+                Assert.AreEqual(pms.Scene.ChartBounds.Width, between.Scene.ChartBounds.Width, 0.5);
+                Assert.AreEqual(pms.Scene.ChartBounds.Height, between.Scene.ChartBounds.Height, 0.5);
+                nextOutput.Open();
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(start, "非対応譜面の音声開始");
+                var notice = (TextBlock)view.FindName("viewerUnsupportedNotice");
+                AwaitViewerNotice(notice, "非対応譜面の通知");
+                (PlaybackViewerScene Scene, PlaybackClockFrame Clock, PlaybackViewerFrameTiming Timing) unsupported = AwaitViewerPresentation(view, "非対応の枠を提示", (scene, _) => scene.Data is { IsSupported: false }
+                    && scene.Notice.Image is not null);
+                // 7KEYSの保存済みの寸法で、白鍵4・黒鍵3・皿・区切り9・左右の注記欄。
+                Assert.AreEqual(370d, unsupported.Scene.ChartBounds.Width, 0.5);
+                Assert.AreEqual(217d, unsupported.Scene.ChartBounds.Height, 0.5);
+
+                Click((Button)view.FindName("playerSettingsButton"));
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsTrue(popup.IsOpen);
+                var editor = (PlaybackChartViewerSettingsEditor)view.FindName("viewerSettingsEditor");
+                var target = (ComboBox)editor.FindName("SkinMode");
+                Assert.AreEqual("9KEYS", ((ComboBoxItem)target.SelectedItem).Content);
+                TextBox width = ((PlaybackViewerNumberInput)editor.FindName("KeyWidth")).TextEditor;
+                width.Text = "64";
+                PressKey(width, Key.Enter);
+                Assert.AreEqual(64d, settings.LoadViewerPreferences().Skins.Keys9.KeyWidth);
+                TextBox height = ((PlaybackViewerNumberInput)editor.FindName("ViewHeight")).TextEditor;
+                height.Text = "270";
+                PressKey(height, Key.Enter);
+                Assert.AreEqual(270d, settings.LoadViewerPreferences().Skins.Keys9.ViewHeight);
+
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                var chartFrame = (FrameworkElement)view.FindName("viewerChartFrame");
+                Assert.AreEqual(370d, chartFrame.ActualWidth, 0.5);
+                Assert.AreEqual(217d, chartFrame.ActualHeight, 0.5);
+                (PlaybackViewerScene Scene, PlaybackClockFrame Clock, PlaybackViewerFrameTiming Timing) edited = AwaitViewerPresentation(view, "9KEYS編集後の非対応通知", (scene, _) => scene.Data is { IsSupported: false }
+                    && scene.Notice.Image is not null);
+                Assert.AreEqual(370d, edited.Scene.ChartBounds.Width, 0.5);
+                Assert.AreEqual(217d, edited.Scene.ChartBounds.Height, 0.5);
+                Assert.IsTrue(panel.IsPlaying && notice.IsVisible);
+            }
+            finally
+            {
+                popup.IsOpen = false;
+                nextOutput.Open();
+                try { TestUiDispatcherHost.AwaitTaskOnDispatcher(start, "非対応へ切り替える処理の回収"); }
+                finally { ClosePanel(panel, view, previousDispatcher); }
+            }
+        });
     }
 
     private static void AssertBlackInterior(SkinPixels pixels, Int32Rect bounds)

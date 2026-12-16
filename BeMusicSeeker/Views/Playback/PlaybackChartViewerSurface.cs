@@ -75,8 +75,8 @@ public sealed class PlaybackChartViewerSurface : FrameworkElement
 
     /// <summary>レーンと左右の注記欄を含む幅を求めます。初回の準備中と非対応譜面には7鍵幅を使います。</summary>
     protected override Size MeasureOverride(Size availableSize)
-        => new(Math.Min(NaturalLaneWidth + 2 * LabelSpace, availableSize.Width), Math.Min(Settings.ViewHeight, availableSize.Height));
+        => new(Math.Min(NaturalLaneWidth + 2 * LabelSpace, availableSize.Width), Math.Min(Settings.Skin.ViewHeight, availableSize.Height));
 
     private double NaturalLaneWidth => naturalLaneWidth != 0 ? naturalLaneWidth
-        : 4 * Settings.KeyWidth + 3 * Settings.BlackKeyWidth + Settings.ScratchWidth + 9 * Settings.LaneLineThickness;
+        : 4 * Settings.Skin.KeyWidth + 3 * Settings.Skin.BlackKeyWidth + Settings.Skin.ScratchWidth + 9 * Settings.Skin.LaneLineThickness;
 }

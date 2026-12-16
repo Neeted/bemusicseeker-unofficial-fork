@@ -128,7 +128,7 @@ public sealed partial class PlaybackPanelViewModel
         RaisePropertyChanged(nameof(ViewerPlacement));
     }
 
-    private static PlaybackChartViewerSideSettings ViewerSide(PlaybackChartViewerSettings chart, bool isRight)
+    private static PlaybackChartViewerSideSettings ViewerSide(PlaybackChartViewerOptions chart, bool isRight)
         => isRight ? chart.Right : chart.Left;
 
     private void CommitViewerSide(PlaybackViewerPreferences preferences, bool isRight, PlaybackChartViewerSideSettings side)
