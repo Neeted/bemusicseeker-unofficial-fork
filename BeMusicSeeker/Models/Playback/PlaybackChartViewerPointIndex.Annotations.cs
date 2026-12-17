@@ -19,19 +19,15 @@ internal sealed partial class PlaybackChartViewerPointIndex
     /// <summary>演奏座標が譜面の時刻順に逆転するかどうかです。</summary>
     internal bool HasReversedGameOrder => blocks != null;
 
-    /// <summary>
-    /// 逆走時の注記を補うため、短線の抽出範囲内で、時刻・拍が [start, cutoff)、投影後のYが [minY, maxY] に
-    /// 入る点のうち、演奏座標、時刻、拍の順で最初の点を返します。
-    /// </summary>
-    internal bool TryFindFirstReversedGameMark(PlaybackChartViewerProjection view, PlaybackChartViewerKey start, PlaybackChartViewerKey cutoff,
-        (double Low, double High) lineRange, double minY, double maxY, out PlaybackChartViewerMark mark)
+    /// <summary>逆走や補間中に、短線と同じ時刻・拍・描画範囲で空いたY区間の最下点を探します。</summary>
+    internal bool TryFindScrollMark(PlaybackChartViewerProjection view, PlaybackChartViewerKey start, PlaybackChartViewerKey cutoff,
+        double thickness, double minY, double maxY, out PlaybackChartViewerMark mark)
     {
         mark = default;
-        if (blocks == null || minY > maxY)
+        if (minY > maxY)
         {
             return false;
         }
-
         int first = LowerTime(start);
         int last = LowerTime(cutoff);
         if (first >= last)
@@ -39,31 +35,70 @@ internal sealed partial class PlaybackChartViewerPointIndex
             return false;
         }
 
-        (double lineLow, double lineHigh) = lineRange;
+        bool reverse = view.Scale < 0;
+        (double lineLow, double lineHigh) = view.DrawStyle.HasValue || view.Scale == 0
+            ? (double.NegativeInfinity, double.PositiveInfinity) : BottomAnchoredCoordinateRange(view, thickness);
         PlaybackChartViewerMark best = default;
         bool found = false;
-        for (int i = first / blockSize; i <= (last - 1) / blockSize; i++)
+        if (blocks == null || view.Scale == 0)
         {
-            GameBlock block = blocks[i];
-            if (block.High < lineLow || block.Low > lineHigh
-                || view.Y(block.High) > maxY || view.Y(block.Low) < minY || found && block.Low > best.Point.Game)
+            Search(game.AsSpan(first, last - first));
+        }
+        else
+        {
+            for (int i = first / blockSize; i <= (last - 1) / blockSize; i++)
             {
-                continue;
+                GameBlock block = blocks[i];
+                int blockStart = i * blockSize;
+                int blockEnd = blockStart + block.Marks.Length;
+                if (first <= blockStart && blockEnd <= last)
+                {
+                    Search(block.Marks);
+                }
+                else
+                {
+                    for (int j = Math.Max(first, blockStart); j < Math.Min(last, blockEnd); j++)
+                    {
+                        Consider(game[j]);
+                    }
+                }
             }
+        }
+        mark = best;
+        return found;
 
-            int blockStart = i * blockSize;
-            int blockEnd = blockStart + block.Marks.Length;
-            if (first <= blockStart && blockEnd <= last)
+        void Search(ReadOnlySpan<PlaybackChartViewerMark> marks)
+        {
+            int left = 0;
+            int right = marks.Length - 1;
+            if (view.Y(At(marks, left, reverse).Point.Game) < minY || view.Y(At(marks, right, reverse).Point.Game) > maxY)
             {
-                // 空きの端を譜面座標へ戻すと、丸めでちょうど12 DIPの候補が外れます。
-                // 座標順にYは単調に減少するため、短線の座標下限と投影Yの上限を満たす最初の候補を探せます。
-                int left = 0;
-                int right = block.Marks.Length - 1;
+                return;
+            }
+            while (left < right)
+            {
+                int mid = left + (right - left) / 2;
+                PlaybackChartViewerDistance coordinate = At(marks, mid, reverse).Point.Game;
+                if (coordinate.Value < lineLow || view.Y(coordinate) > maxY)
+                {
+                    left = mid + 1;
+                }
+                else
+                {
+                    right = mid;
+                }
+            }
+            int index = reverse ? marks.Length - 1 - left : left;
+            PlaybackChartViewerMark firstAtCoordinate = marks[index];
+            if (reverse && index > 0 && marks[index - 1].Point.Game.CompareTo(firstAtCoordinate.Point.Game) == 0)
+            {
+                // 座標を逆順に探しても、同じ座標では時刻・拍が先の点を採ります。
+                left = 0;
+                right = index;
                 while (left < right)
                 {
                     int mid = left + (right - left) / 2;
-                    double coordinate = block.Marks[mid].Point.Game;
-                    if (coordinate < lineLow || view.Y(coordinate) > maxY)
+                    if (marks[mid].Point.Game.CompareTo(firstAtCoordinate.Point.Game) < 0)
                     {
                         left = mid + 1;
                     }
@@ -72,27 +107,18 @@ internal sealed partial class PlaybackChartViewerPointIndex
                         right = mid;
                     }
                 }
-
-                Consider(block.Marks[left]);
-                continue;
+                firstAtCoordinate = marks[left];
             }
-
-            // 時刻で切った両端のブロックは、時系列の該当区間だけを確認します。
-            for (int j = Math.Max(first, blockStart); j < Math.Min(last, blockEnd); j++)
-            {
-                Consider(game[j]);
-            }
+            Consider(firstAtCoordinate);
         }
-
-        mark = best;
-        return found;
 
         void Consider(PlaybackChartViewerMark candidate)
         {
-            double coordinate = candidate.Point.Game;
+            PlaybackChartViewerDistance coordinate = candidate.Point.Game;
             double y = view.Y(coordinate);
-            if (coordinate >= lineLow && coordinate <= lineHigh && y >= minY && y <= maxY
-                && (!found || Compare(candidate, best, PlaybackChartViewerMode.Game) < 0))
+            int order = coordinate.CompareTo(best.Point.Game);
+            if (coordinate.Value >= lineLow && coordinate.Value <= lineHigh && y >= minY && y <= maxY
+                && (!found || (reverse ? order > 0 : order < 0) || order == 0 && candidate.Point.Key.CompareTo(best.Point.Key) < 0))
             {
                 best = candidate;
                 found = true;

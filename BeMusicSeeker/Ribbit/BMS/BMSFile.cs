@@ -9,6 +9,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.Utils;
 using Ribbit.Logging;
 using Ribbit.Math;
@@ -1548,6 +1549,8 @@ public partial class BMSFile
         bool preserveIndexCase = false;
         List<(int Id, double Value)> scrollDefinitions = [];
         List<(int Measure, Fraction Position, int Id)> scrollReferences = [];
+        List<(int Id, double Value)> speedDefinitions = [];
+        List<(int Measure, Fraction Position, int Id)> speedReferences = [];
         randomPattern.Clear();
         Random genRan = parseOptions?.RandomSource ?? new Random();
         object[] selector(string s, int n)
@@ -1913,9 +1916,20 @@ public partial class BMSFile
                                     break;
                                 }
                             default:
+                                if (command.Length == 8 && command.StartsWith("#SPEED", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    if (lr2 == null && GetDisplayId(command[6..]) is int id
+                                        && JavaDoubleParserJdk17.TryParseDouble(parameter, out double speed)
+                                        && double.IsFinite(speed))
+                                    {
+                                        speedDefinitions.Add((id, speed));
+                                    }
+                                    break;
+                                }
+
                                 if (command.Length == 9 && command.StartsWith("#SCROLL", StringComparison.OrdinalIgnoreCase))
                                 {
-                                    if (lr2 == null && GetDisplayScrollId(command[7..]) is int id
+                                    if (lr2 == null && GetDisplayId(command[7..]) is int id
                                         && TryParseDouble(parameter, out double scroll)
                                         && double.IsFinite(scroll))
                                     {
@@ -1989,10 +2003,11 @@ public partial class BMSFile
                                                     {
                                                         switch (text4)
                                                         {
+                                                            case "SP":
                                                             case "SC":
                                                                 if (lr2 == null)
                                                                 {
-                                                                    AddDisplayScrollReferences(scrollReferences, num2, parameter);
+                                                                    AddDisplayReferences(text4 == "SC" ? scrollReferences : speedReferences, num2, parameter);
                                                                 }
                                                                 goto end_IL_0c52;
                                                             case "02":
@@ -2471,7 +2486,8 @@ public partial class BMSFile
         }
         if (lr2 == null)
         {
-            PrepareDisplayScrolls(scrollDefinitions, scrollReferences, preserveIndexCase);
+            PrepareDisplayMultipliers(scrollDefinitions, scrollReferences, preserveIndexCase, speed: false);
+            PrepareDisplayMultipliers(speedDefinitions, speedReferences, preserveIndexCase, speed: true);
         }
         return preserveIndexCase;
     }

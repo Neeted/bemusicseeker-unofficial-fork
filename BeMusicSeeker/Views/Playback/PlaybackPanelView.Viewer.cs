@@ -8,6 +8,7 @@ using System.Windows.Threading;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.ViewModels;
+using Ribbit.BMS;
 using Ribbit.Logging;
 
 namespace BeMusicSeeker.Views;
@@ -166,11 +167,17 @@ public partial class PlaybackPanelView
     private void RefreshViewerPlacement()
     {
         PlaybackChartViewerPlacement? placement = viewerPlayback?.Placement;
-        viewerSettingsEditor.SetPlayback(viewerPlayback, placement);
+        // 次回用の譜面解釈ではなく、今の音声が採用した譜面と時計で選択可否を決める。
+        // 索引がまだなくても決まり、画像・小型表示中に準備を始める必要はない。
+        bool canChooseDrawStyle = viewerPlayback is null || (viewerPlayback.Chart.Bms is { Lr2Clock: null }
+            && placement is { Mode: not PlaybackLaneMode.Unsupported });
+        viewerSettingsEditor.SetPlayback(viewerPlayback, placement, canChooseDrawStyle);
 
         bool visible = gridInternalPlayerHost.Visibility == Visibility.Visible;
         PlaybackChartViewerData? data = visible ? viewerResult?.Chart : null;
         PlaybackChartViewerSettings settings = subscribedPlaybackPanel?.ViewerPreferences.Resolve(viewerSkinMode) ?? PlaybackChartViewerSettings.Default;
+        if (!canChooseDrawStyle) { settings = settings with { DrawStyle = PlaybackChartViewerDrawStyle.Standard }; }
+        viewerDensitySurface.DrawStyle = settings.DrawStyle;
         bool betweenSongs = visible && placement is null && subscribedPlaybackPanel is { HasAcceptedViewerSession: true };
         try { chartViewerSurface.SetPresentation(data, settings, visible ? placement : null, betweenSongs); }
         catch (Exception failure)

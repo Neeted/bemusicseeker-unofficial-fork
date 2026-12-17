@@ -6,7 +6,7 @@ using System.Windows.Input;
 
 namespace BeMusicSeeker.Views;
 
-/// <summary>再生設定の数値欄で、直接入力と1ずつの増減を受け付けます。</summary>
+/// <summary>再生設定の数値欄で、直接入力と項目ごとの刻みによる増減を受け付けます。</summary>
 public partial class PlaybackViewerNumberInput : UserControl
 {
     /// <summary>数値欄と、入力欄のフォーカスを保つ増減ボタンを初期化します。</summary>
@@ -18,7 +18,7 @@ public partial class PlaybackViewerNumberInput : UserControl
     /// <summary>ラベルと操作を接続するテキスト入力欄です。</summary>
     public TextBox TextEditor => Editor;
 
-    /// <summary>入力テキストを基準に1増減する操作を設定の編集元へ渡します。</summary>
+    /// <summary>入力テキストを基準に一段増減する方向（+1または-1）を設定の編集元へ渡します。</summary>
     internal event Action<int>? StepRequested;
 
     private void OnIncrease(object sender, RoutedEventArgs e) => StepRequested?.Invoke(1);

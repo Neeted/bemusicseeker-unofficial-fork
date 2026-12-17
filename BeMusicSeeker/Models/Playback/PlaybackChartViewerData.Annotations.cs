@@ -29,11 +29,11 @@ internal sealed partial class PlaybackChartViewerData
 
     /// <summary>
     /// 譜面の先頭から詰めた注記の配置のうち、画面内の行をフレームへ加えます。
-    /// 配置は表示索引・表示方式・尺度・表示設定が同じ間はフレームに保持し、画面の上端に必要な範囲まで延ばします。
+    /// 基本配置は表示索引・表示方式・尺度・表示設定が同じ間はフレームに保持し、画面端に必要な範囲まで延ばします。
     /// </summary>
     /// <remarks>
     /// 演奏軸で判定線を過ぎた点や上端の打切りより先の点は描かないだけで、配置には残します。
-    /// 元の行はそのままに、逆走で注記が欠けるときだけ、画面内にあるSCROLLを空いた位置に補います。
+    /// SP補間中は倍率1での基本配置を共有し、投影後に重なる候補を除いて、空いた位置には画面内のSCROLLだけを補います。
     /// </remarks>
     private void CollectAnnotations(PlaybackChartViewerProjection view, PlaybackChartViewerKey start, PlaybackChartViewerKey upper,
         PlaybackChartViewerFrame frame)
@@ -50,45 +50,72 @@ internal sealed partial class PlaybackChartViewerData
 
         PlaybackChartViewerPointIndex? scrolls = shown.Scroll ? scrollIndex : null;
         PlaybackChartViewerPointIndex? stops = shown.Stop ? stopIndex : null;
-        PlaybackChartViewerAnnotationLayout? layout = frame.AnnotationLayout;
-        if (layout == null || !layout.Matches(this, view.Mode, view.Scale, shown))
+        if (view.Scale == 0)
         {
-            layout = new PlaybackChartViewerAnnotationLayout(this, view.Mode, view.Scale, shown.Measure ? measureIndex : null,
+            // 物理行を集約した後の短線から各側の一行を採ります。SP=0や全閉でも時計・演出には干渉しません。
+            PlaybackChartViewerMarkAt? left = null;
+            foreach (PlaybackChartViewerMarkAt mark in frame.Marks)
+            {
+                if (mark.Kind == PlaybackChartViewerMarkKind.Bpm)
+                {
+                    frame.Annotations.Add(new PlaybackChartViewerAnnotationAt(true, view.Judge, mark.Key, null, null, mark.Value));
+                }
+                else if (mark.Kind == PlaybackChartViewerMarkKind.Measure && shown.Measure
+                    || mark.Kind == PlaybackChartViewerMarkKind.Scroll && left?.Kind != PlaybackChartViewerMarkKind.Measure
+                    || mark.Kind == PlaybackChartViewerMarkKind.Stop && left == null)
+                {
+                    left = mark;
+                }
+            }
+            if (left is { } line)
+            {
+                AddLeft(view.Judge, line.Key, line.Value, line.Kind == PlaybackChartViewerMarkKind.Measure ? 3
+                    : line.Kind == PlaybackChartViewerMarkKind.Scroll ? 2 : 1);
+            }
+            return;
+        }
+
+        double layoutScale = view.Interpolating || !double.IsFinite(view.Scale) ? view.BaseScale : Math.Abs(view.Scale);
+        PlaybackChartViewerAnnotationLayout? layout = frame.AnnotationLayout;
+        if (layout == null || !layout.Matches(this, view.Mode, layoutScale, shown))
+        {
+            layout = new PlaybackChartViewerAnnotationLayout(this, view.Mode, layoutScale, shown.Measure ? measureIndex : null,
                 scrolls, stops, shown.Bpm ? bpmIndex : null);
             frame.AnnotationLayout = layout;
         }
 
-        double top = view.Coordinate(0);
-        double bottom = view.Coordinate(view.Height);
-        if (!double.IsFinite(top) || !double.IsFinite(bottom))
-        {
-            return;
-        }
-
-        PlaybackChartViewerPointIndex? reversedScrolls = view.Mode == PlaybackChartViewerMode.Game && scrolls is { HasReversedGameOrder: true }
-            ? scrolls : null;
+        PlaybackChartViewerPointIndex? supplements = view.Mode == PlaybackChartViewerMode.Game && scrolls != null
+            && (view.Interpolating || scrolls.HasReversedGameOrder) ? scrolls : null;
         List<double> occupied = frame.LeftAnnotationRows;
-        layout.ExtendTo(top);
+        layout.Prepare(view);
         AddRows(layout.Measures, priority: 3);
         AddRows(layout.Scrolls, priority: 2);
         AddRows(layout.Stops, priority: 1);
         AddRows(layout.Bpms, priority: 0);
-        if (reversedScrolls != null)
+        if (supplements != null)
         {
-            AddScrollSupplements(reversedScrolls);
+            AddScrollSupplements(supplements);
+        }
+
+        void AddLeft(double y, PlaybackChartViewerKey key, double value, int priority)
+        {
+            // 優先の低い注記も同じ時刻・拍なら同じ行で示します。
+            double? scroll = priority == 2 ? value
+                : priority > 2 && scrolls != null && scrolls.TryFindValue(key, out double s) ? s : null;
+            double? stop = priority == 1 ? value
+                : stops != null && stops.TryFindValue(key, out double t) ? t : null;
+            frame.Annotations.Add(new PlaybackChartViewerAnnotationAt(false, y, key, priority == 3 ? (int)value : null, scroll, stop));
         }
 
         void AddScrollSupplements(PlaybackChartViewerPointIndex index)
         {
-            occupied.Sort();
-            (double Low, double High) lineRange = PlaybackChartViewerPointIndex.BottomAnchoredCoordinateRange(view, settings.Skin.EventLineThickness);
             double maxY = view.Height;
             const double height = PlaybackChartViewerAnnotationAt.Height;
             // 画面の下から順に、既に表示する行から上下に文字の高さ分を空けて探します。
             for (int i = occupied.Count - 1; i >= -1 && maxY >= 0; i--)
             {
                 double minY = i >= 0 ? ClearYBelow(occupied[i]) : 0;
-                while (index.TryFindFirstReversedGameMark(view, start, upper, lineRange, minY, maxY, out PlaybackChartViewerMark mark))
+                while (index.TryFindScrollMark(view, start, upper, settings.Skin.EventLineThickness, minY, maxY, out PlaybackChartViewerMark mark))
                 {
                     double y = view.Y(mark.Point.Game);
                     frame.Annotations.Add(new PlaybackChartViewerAnnotationAt(false, y, mark.Point.Key, null, mark.Value, null));
@@ -122,36 +149,64 @@ internal sealed partial class PlaybackChartViewerData
                 return;
             }
 
-            IReadOnlyList<PlaybackChartViewerPlacedAnnotation> placed = chain.Placed;
-            for (int i = chain.LowerPlaced(bottom); i < placed.Count && placed[i].Coordinate <= top; i++)
+            IReadOnlyList<PlaybackChartViewerPlacedAnnotation> placed = chain.FrameRows;
+            double previousY = double.PositiveInfinity;
+            int i = chain.FirstInView(view);
+            while (i < placed.Count)
             {
-                PlaybackChartViewerPlacedAnnotation annotation = placed[i];
+                PlaybackChartViewerPlacedAnnotation annotation = placed[i++];
                 double y = view.Y(annotation.Coordinate);
-                if (y < 0 || y > view.Height
-                    || view.Mode == PlaybackChartViewerMode.Game
-                        && (annotation.Key.CompareTo(start) < 0 || annotation.Key.CompareTo(upper) >= 0))
+                if (y < 0 || y > view.Height)
+                {
+                    break;
+                }
+                if (view.Mode == PlaybackChartViewerMode.Game && (annotation.Key.CompareTo(start) < 0 || annotation.Key.CompareTo(upper) >= 0))
                 {
                     continue;
                 }
 
+                if (view.DrawStyle.HasValue && Math.Abs(y - previousY) < PlaybackChartViewerAnnotationAt.Height)
+                {
+                    // 0に近いSPでも同じ文字幅に集まる候補を逐一処理しません。
+                    int right = placed.Count;
+                    while (i < right)
+                    {
+                        int mid = i + (right - i) / 2;
+                        if (Math.Abs(view.Y(placed[mid].Coordinate) - previousY) < PlaybackChartViewerAnnotationAt.Height)
+                        {
+                            i = mid + 1;
+                        }
+                        else
+                        {
+                            right = mid;
+                        }
+                    }
+                    continue;
+                }
                 if (priority == 0)
                 {
                     frame.Annotations.Add(new PlaybackChartViewerAnnotationAt(true, y, annotation.Key, null, null, annotation.Value));
+                    previousY = y;
                     continue;
                 }
 
-                if (reversedScrolls != null)
+                if (supplements != null || view.DrawStyle.HasValue)
                 {
-                    occupied.Add(y);
+                    int index = occupied.BinarySearch(y);
+                    if (index >= 0)
+                    {
+                        continue;
+                    }
+                    index = ~index;
+                    if (view.DrawStyle.HasValue && (index > 0 && y - occupied[index - 1] < PlaybackChartViewerAnnotationAt.Height
+                        || index < occupied.Count && occupied[index] - y < PlaybackChartViewerAnnotationAt.Height))
+                    {
+                        continue;
+                    }
+                    occupied.Insert(index, y);
                 }
-
-                // 配置した点と同じ時刻・拍の優先の低い注記は、その点に重なるため配置されず、同じ行にまとめて示します。
-                double? scroll = priority == 2 ? annotation.Value
-                    : priority > 2 && scrolls != null && scrolls.TryFindValue(annotation.Key, out double s) ? s : null;
-                double? stop = priority == 1 ? annotation.Value
-                    : stops != null && stops.TryFindValue(annotation.Key, out double t) ? t : null;
-                frame.Annotations.Add(new PlaybackChartViewerAnnotationAt(false, y, annotation.Key,
-                    priority == 3 ? (int)annotation.Value : null, scroll, stop));
+                previousY = y;
+                AddLeft(y, annotation.Key, annotation.Value, priority);
             }
         }
     }

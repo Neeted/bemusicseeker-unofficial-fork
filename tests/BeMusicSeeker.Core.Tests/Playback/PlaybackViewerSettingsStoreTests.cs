@@ -45,6 +45,8 @@ public sealed class PlaybackViewerSettingsStoreTests
         Assert.AreEqual(PlaybackViewerSkin.Default, partial.Skins.Keys14);
         Assert.AreEqual(45d, partial.Skins.Keys48.BlackKeyWidth);
         Assert.AreEqual(80d, partial.Chart.TimePixelsPerSecond);
+        Assert.AreEqual(PlaybackChartViewerDrawStyle.Standard, partial.Chart.DrawStyle);
+        Assert.AreEqual(0, partial.Skins.Keys7.CoverPermille);
         Assert.AreEqual(0d, partial.OuterBackgroundTransparency);
         Assert.AreEqual(321d, PlaybackViewerPreferences.Default.Skins.Keys9.ViewHeight);
 
@@ -55,6 +57,12 @@ public sealed class PlaybackViewerSettingsStoreTests
         var freshStore = new SettingsPlaybackSettingsStore(() => fresh);
         Assert.AreEqual(requested, freshStore.LoadViewerPreferences());
         Assert.AreEqual(BmsPlaybackTimingMode.Lr2, freshStore.BmsTimingMode);
+        PlaybackViewerPreferences resetSlot = requested.WithSkin(PlaybackSkinMode.Keys7, PlaybackViewerSkin.Default);
+        freshStore.CommitViewerPreferences(resetSlot);
+        PlaybackViewerPreferences reloaded = new SettingsPlaybackSettingsStore(() => TestSettingsFactory.OpenSettings(path)).LoadViewerPreferences();
+        Assert.AreEqual(0, reloaded.Skins.Keys7.CoverPermille);
+        Assert.AreEqual(1000, reloaded.Skins.Keys9.CoverPermille);
+        Assert.AreEqual(requested.Chart, reloaded.Chart);
 
         foreach (PlaybackChartViewerArrangement arrangement in Enum.GetValues<PlaybackChartViewerArrangement>())
         {
@@ -97,6 +105,8 @@ public sealed class PlaybackViewerSettingsStoreTests
         Assert.AreEqual("P2", chart.GetProperty("Playside").GetString());
         Assert.AreEqual("Beat", chart.GetProperty("Mode").GetString());
         Assert.AreEqual("Off", chart.GetProperty("ReferenceBpm").GetString());
+        Assert.AreEqual("OpenLr2", chart.GetProperty("DrawStyle").GetString());
+        Assert.AreEqual(237, skin.GetProperty("CoverPermille").GetInt32());
         Assert.AreEqual("Pastel", skin.GetProperty("NoteSkin").GetString());
         Assert.AreEqual("PmsBeatPulse", root.GetProperty("Skins").GetProperty("Keys9").GetProperty("NoteSkin").GetString());
         Assert.AreEqual("Standard", skin.GetProperty("HitExplosionSkin").GetString());
@@ -130,7 +140,7 @@ public sealed class PlaybackViewerSettingsStoreTests
             {"SeekDisplay":"Standard","BgaAspect":"Widescreen","BgaPosition":"Left",
              "Skins":{"Keys7":{"NoteSkin":"Light","HitExplosionSkin":"Standard","HeldLongExplosionSkin":"None",
                                "JudgmentSkin":"DefaultStatic"},"Keys9":{"NoteSkin":"PmsSimple"}},
-             "Chart":{"Mode":"Time","ReferenceBpm":"Minimum","Playside":"P2",
+             "Chart":{"Mode":"Time","DrawStyle":"Bmz","ReferenceBpm":"Minimum","Playside":"P2",
                       "Left":{"Arrangement":"Split2P"},"Right":{"Arrangement":"Random2356"}}}
             """));
         PlaybackViewerPreferences loaded = store.LoadViewerPreferences();
@@ -138,6 +148,7 @@ public sealed class PlaybackViewerSettingsStoreTests
         Assert.AreEqual(PlaybackViewerBgaAspect.Widescreen, loaded.BgaAspect);
         Assert.AreEqual(PlaybackViewerBgaPosition.Left, loaded.BgaPosition);
         Assert.AreEqual(PlaybackChartViewerMode.Time, loaded.Chart.Mode);
+        Assert.AreEqual(PlaybackChartViewerDrawStyle.Bmz, loaded.Chart.DrawStyle);
         Assert.AreEqual(PlaybackChartViewerReferenceBpm.Minimum, loaded.Chart.ReferenceBpm);
         Assert.AreEqual(PlaybackChartViewerPlayside.P2, loaded.Chart.Playside);
         Assert.AreEqual(PlaybackChartViewerNoteSkin.Light, loaded.Skins.Keys7.NoteSkin);
@@ -157,16 +168,20 @@ public sealed class PlaybackViewerSettingsStoreTests
         Settings settings = TestSettingsFactory.OpenSettings(workspace.GetPath("user.config"));
         var store = new SettingsPlaybackSettingsStore(() => settings);
         store.CommitBmsTimingMode(BmsPlaybackTimingMode.Lr2);
-        const string valid = """{"ShowBga":false,"SeekDisplay":"Standard","BgaPosition":"Left","Chart":{"Mode":"Beat","Playside":"P2","Left":{"Arrangement":"Mirror"}},"Skins":{"Keys5":{"KeyWidth":15},"Keys9":{"NoteSkin":"PopStatic"}}}""";
+        const string valid = """{"ShowBga":false,"SeekDisplay":"Standard","BgaPosition":"Left","Chart":{"Mode":"Beat","DrawStyle":"Bmz","Playside":"P2","Left":{"Arrangement":"Mirror"}},"Skins":{"Keys5":{"KeyWidth":15},"Keys9":{"NoteSkin":"PopStatic"}}}""";
         settings.Commit((nameof(Settings.PlaybackViewerPreferencesJson), valid));
-        Assert.AreEqual(15d, store.LoadViewerPreferences().Skins.Keys5.KeyWidth);
-        Assert.IsFalse(store.LoadViewerPreferences().ShowBga);
+        PlaybackViewerPreferences loaded = store.LoadViewerPreferences();
+        Assert.AreEqual(15d, loaded.Skins.Keys5.KeyWidth);
+        Assert.IsFalse(loaded.ShowBga);
+        Assert.AreEqual(PlaybackChartViewerDrawStyle.Bmz, loaded.Chart.DrawStyle);
         string[] unreadable =
         [
             valid[..^1],
             valid.Replace("\"Beat\"", "\"Diagonal\""),
             valid.Replace("\"Standard\"", "\"Waveform\""),
             valid.Replace("\"Beat\"", "2"),
+            valid.Replace("\"Bmz\"", "\"UnknownDrawStyle\""),
+            valid.Replace("\"Bmz\"", "99"),
             valid.Replace("\"BgaPosition\":\"Left\"", "\"BgaPosition\":1"),
             valid.Replace("Mirror", "Split3P"),
             valid.Replace("P2", "P3"),
@@ -187,6 +202,7 @@ public sealed class PlaybackViewerSettingsStoreTests
     public void NormalizeRestoresOnlyInvalidItems()
     {
         PlaybackViewerPreferences requested = NonDefaultPreferences();
+        requested = requested.WithSkin(PlaybackSkinMode.Keys5, requested.Skins.Keys5 with { CoverPermille = 1 });
         PlaybackViewerPreferences normalized = (requested with
         {
             SeekDisplay = (PlaybackViewerSeekDisplay)99,
@@ -196,10 +212,15 @@ public sealed class PlaybackViewerSettingsStoreTests
             Chart = requested.Chart with
             {
                 Playside = (PlaybackChartViewerPlayside)99,
+                DrawStyle = (PlaybackChartViewerDrawStyle)99,
                 Left = requested.Chart.Left with { Arrangement = (PlaybackChartViewerArrangement)99 },
                 Right = requested.Chart.Right with { Arrangement = (PlaybackChartViewerArrangement)99 },
             },
-            Skins = requested.Skins with { Keys7 = requested.Skins.Keys7 with { KeyWidth = 65 } },
+            Skins = requested.Skins with
+            {
+                Keys7 = requested.Skins.Keys7 with { KeyWidth = 65, CoverPermille = -1 },
+                Keys9 = requested.Skins.Keys9 with { CoverPermille = 1001 },
+            },
         }).Normalize();
 
         Assert.AreEqual(PlaybackViewerPreferences.Default.SeekDisplay, normalized.SeekDisplay);
@@ -209,9 +230,14 @@ public sealed class PlaybackViewerSettingsStoreTests
         Assert.AreEqual(PlaybackChartViewerPlayside.P1, normalized.Chart.Playside);
         Assert.AreEqual(PlaybackChartViewerArrangement.Normal, normalized.Chart.Left.Arrangement);
         Assert.AreEqual(PlaybackChartViewerArrangement.Normal, normalized.Chart.Right.Arrangement);
-        Assert.AreEqual(PlaybackViewerSkin.Default.KeyWidth, normalized.Skins.Keys7.KeyWidth);
+        Assert.AreEqual(PlaybackChartViewerDrawStyle.Standard, normalized.Chart.DrawStyle);
+        Assert.AreEqual(requested.Skins with
+        {
+            Keys7 = requested.Skins.Keys7 with { KeyWidth = PlaybackViewerSkin.Default.KeyWidth, CoverPermille = 0 },
+            Keys9 = requested.Skins.Keys9 with { CoverPermille = 0 },
+        }, normalized.Skins);
         Assert.AreEqual(requested.Chart.Mode, normalized.Chart.Mode);
-        Assert.AreEqual(requested.Skins.Keys7.ScratchWidth, normalized.Skins.Keys7.ScratchWidth);
+        Assert.AreEqual(requested.Chart.GameTravelMilliseconds, normalized.Chart.GameTravelMilliseconds);
         Assert.AreEqual(requested.Chart.Left.Keys7, normalized.Chart.Left.Keys7);
     }
 
@@ -227,6 +253,7 @@ public sealed class PlaybackViewerSettingsStoreTests
         Chart = new()
         {
             Mode = PlaybackChartViewerMode.Beat,
+            DrawStyle = PlaybackChartViewerDrawStyle.OpenLr2,
             GameTravelMilliseconds = 123.25,
             TimePixelsPerSecond = 176.5,
             BeatPixelsPerBeat = 65.75,
@@ -250,6 +277,7 @@ public sealed class PlaybackViewerSettingsStoreTests
             {
                 KeyWidth = 12,
                 LiftDip = 38,
+                CoverPermille = 1000,
                 MeasureLineOpacity = 100,
                 FlashJudgmentLine = false,
                 NoteSkin = PlaybackChartViewerNoteSkin.PmsBeatPulse,
@@ -278,6 +306,7 @@ public sealed class PlaybackViewerSettingsStoreTests
                 JudgmentLineThickness = 3.5,
                 ViewHeight = 501.5,
                 LiftDip = 87.25,
+                CoverPermille = 237,
                 MeasureLineOpacity = 27,
                 ShowMeasureNumbers = false,
                 ShowBpm = false,

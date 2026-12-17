@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Wpf;
 using BeMusicSeeker.Views;
 using Ribbit.BMS;
@@ -1397,6 +1398,128 @@ public sealed partial class PlaybackViewerPanelTests
         });
     }
 
+    /// <summary>50%のカバーは同じ投影でノーツ頭と横のSC線を移動させ、演奏の中央だけを覆います。DPの間隔への塗り漏れや他軸への誤適用も検出します。</summary>
+    /// <remarks>リフト60 DIP、実高240 DIPのWARP実描画を読み戻し、中央と横の短線の位置を物理画素で別々に確認します。</remarks>
+    [TestMethod]
+    [DataRow(false, 1d)]
+    [DataRow(true, 2d)]
+    public void ViewerLaneCoverProjectsNotesAndLeavesSideMarkersAndDoubleGap(bool pms, double dpi)
+    {
+        TestUiDispatcherHost.Invoke(() =>
+        {
+            PlaybackChartViewerSettings baseline = (pms ? PmsSettings(PlaybackChartViewerNoteSkin.PmsBeat) : SkinProbe.Settings) with
+            {
+                Mode = PlaybackChartViewerMode.Game,
+                GameTravelMilliseconds = 500,
+            };
+            if (!pms)
+            {
+                baseline = baseline with { Skin = baseline.Skin with { NoteSkin = PlaybackChartViewerNoteSkin.Simple } };
+            }
+
+            var source = new PlaybackDisplayData(pms ? PlaybackLaneMode.Popn9 : PlaybackLaneMode.Beat14, 120, 120,
+                [SkinTap(1, .25)], [], [new(SkinPoint(.625), PlaybackDisplayControlKind.Scroll, 1)])
+            { IsBms = true };
+            var chart = new SkinProbe(source, baseline);
+            PlaybackChartViewerSettings covered = baseline with { Skin = baseline.Skin with { CoverPermille = 500 } };
+            SkinPixels plain = chart.Render(0, baseline, dpi);
+            SkinPixels half = chart.Render(0, covered, dpi);
+            int x = Pixel(chart.LaneCenter(1));
+            uint coverColor = pms ? 0u : 0x2a2a2a;
+            Assert.AreNotEqual(coverColor, plain.At(x, Pixel(40)), "0%では上部のレーン背景を覆わない。");
+            Assert.AreEqual(coverColor, half.At(x, Pixel(40)));
+            Assert.AreEqual(coverColor, half.At(x, Pixel(90) - 1), "カバーは実効判定位置180 DIPの半分まで。");
+            Assert.AreNotEqual(coverColor, half.At(x, Pixel(90)), "90 DIPより下へカバーを延ばさない。");
+            int headRow = Pixel(135) - 1;
+            Assert.AreNotEqual(plain.At(x, headRow), half.At(x, headRow), "250 ms先の頭の判定基準位置は135 DIP。");
+            Assert.AreNotEqual(half.At(x, Pixel(110)), half.At(x, headRow), "頭を消さず、カバー外のノーツ色を描く。");
+            int markerX = Pixel(chart.Left - 4);
+            int markerBottom = Pixel(67.5);
+            Assert.AreEqual(0xffff00u, half.At(markerX, markerBottom - 1), "625 ms先のSCの横短線は67.5 DIPの直上。");
+            Assert.AreNotEqual(0xffff00u, half.At(markerX, markerBottom));
+            if (!pms)
+            {
+                int gap = Pixel(chart.Left + (chart.Layout.PlayFields[0].Width + chart.Layout.PlayFields[1].X) / 2);
+                Assert.AreEqual(0u, half.At(gap, Pixel(40)), "二つのプレイ面の中央間隔を塗りません。");
+                Assert.AreEqual(coverColor, half.At(Pixel(chart.LaneCenter(9)), Pixel(40)), "2Pにもカバーを描きます。");
+            }
+
+            foreach (PlaybackChartViewerMode guide in new[] { PlaybackChartViewerMode.Time, PlaybackChartViewerMode.Beat })
+            {
+                SkinPixels sameGuide = chart.Render(0, baseline with { Mode = guide }, dpi);
+                SkinPixels coveredGuide = chart.Render(0, covered with { Mode = guide }, dpi);
+                Assert.IsFalse(sameGuide.DiffersFrom(coveredGuide, new Int32Rect(0, 0, Pixel(chart.Width), Pixel(SkinProbe.Height))),
+                    $"{guide}ではカバーが投影や画素を変えません。");
+            }
+
+            int Pixel(double dip) => (int)Math.Floor(dip * dpi);
+        });
+    }
+
+    /// <summary>100%ではPMSの判定帯と中央揃えの頭を隠し、判定線より下に頭を漏らしません。ボム・判定文字・コンボはカバーより手前に残ります。</summary>
+    [TestMethod]
+    public void ViewerFullLaneCoverHidesThePmsHeadBelowTheJudgmentLineButKeepsEffects()
+    {
+        TestUiDispatcherHost.Invoke(() =>
+        {
+            PlaybackChartViewerSettings baseline = PmsSettings(PlaybackChartViewerNoteSkin.PmsBeat) with
+            {
+                Mode = PlaybackChartViewerMode.Game,
+                Skin = PmsSettings(PlaybackChartViewerNoteSkin.PmsBeat).Skin with { JudgmentLineThickness = 8 },
+            };
+            var source = new PlaybackDisplayData(PlaybackLaneMode.Popn9, 120, 120,
+                [SkinTap(2, 1), SkinTap(5, 1.0625)], [new(1, SkinPoint(1.0625))], [])
+            { IsBms = true };
+            var chart = new SkinProbe(source, baseline);
+            PlaybackChartViewerSettings covered = baseline with { Skin = baseline.Skin with { CoverPermille = 1000 } };
+            SkinPixels visible = chart.Render(1.0625, baseline);
+            SkinPixels full = chart.Render(1.0625, covered);
+            int judgeX = chart.LaneCenter(8);
+            Assert.AreNotEqual(0u, visible.At(judgeX, 176), "比較元では判定線が見える。");
+            Assert.AreEqual(0u, full.At(judgeX, 176));
+            Assert.AreEqual(0u, full.At(judgeX, 179), "カバーの下端は判定位置180 DIPに揃える。");
+            int headX = chart.LaneCenter(5);
+            Assert.AreNotEqual(visible.At(headX, 190), visible.At(headX, 182), "比較元のPMSの頭は判定線より下にも出る。");
+            Assert.AreEqual(visible.At(headX, 190), full.At(headX, 182), "全閉では下半分にも頭や判定帯が漏れない。");
+
+            SkinPixels judgment = chart.Render(1.0625, covered with { Skin = covered.Skin with { ShowJudgmentText = true } });
+            Assert.IsTrue(judgment.DiffersFrom(full, new Int32Rect(0, 113, chart.Width, 14)), "判定文字はカバーの手前。");
+            Assert.IsTrue(judgment.DiffersFrom(full, new Int32Rect(0, 128, chart.Width, 14)), "コンボもカバーの手前。");
+            SkinPixels bomb = chart.Render(1.0625, covered with { Skin = covered.Skin with { ShowHitExplosion = true } });
+            Assert.IsTrue(bomb.DiffersFrom(full, new Int32Rect(0, 155, chart.Width, 25)), "ボムは覆われた領域にも描く。");
+        });
+    }
+
+    /// <summary>同じ7KEYSでも、LR2風のBMSにはレーンカバーを適用し、bmsonの演奏軸には適用しません。</summary>
+    /// <remarks>実解析から描画用の出自を渡すため、レーン数や時計のnull判定だけで形式を代用する誤りを区別できます。</remarks>
+    [TestMethod]
+    public void ViewerLaneCoverUsesChartFormatNotTheLr2Clock()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string bms = workspace.GetPath("cover.bms");
+        string bmson = workspace.GetPath("cover.bmson");
+        File.WriteAllText(bms, "#PLAYER 1\n#TITLE LR2 cover\n#BPM 120\n#WAV01 tone.wav\n#00018:0001\n");
+        File.WriteAllText(bmson, """
+            {"version":"1.0.0","info":{"title":"bmson cover","mode_hint":"beat-7k","init_bpm":120,"resolution":240},
+             "lines":[{"y":0},{"y":960}],"sound_channels":[{"name":"tone.wav","notes":[{"x":6,"y":480}]}]}
+            """);
+        PlaybackDisplayData lr2 = PlaybackChart.Load(bms, BmsPlaybackTimingMode.Lr2).CreateDisplayData();
+        PlaybackDisplayData ownClock = PlaybackChart.Load(bmson, BmsPlaybackTimingMode.Lr2).CreateDisplayData();
+        Assert.IsNotNull(lr2.Lr2Clock);
+        Assert.AreEqual(PlaybackLaneMode.Beat7, lr2.Mode);
+        Assert.AreEqual(lr2.Mode, ownClock.Mode);
+
+        TestUiDispatcherHost.Invoke(() =>
+        {
+            PlaybackChartViewerSettings baseline = SkinProbe.Settings;
+            PlaybackChartViewerSettings covered = baseline with { Skin = baseline.Skin with { CoverPermille = 500 } };
+            var lr2Chart = new SkinProbe(lr2, covered);
+            Assert.AreEqual(0x2a2a2au, lr2Chart.Render(.25, covered).At(lr2Chart.LaneCenter(6), 40));
+            var bmsonChart = new SkinProbe(ownClock, covered);
+            Assert.IsFalse(bmsonChart.Render(.25, baseline).DiffersFrom(bmsonChart.Render(.25, covered), bmsonChart.Frame));
+        });
+    }
+
     private static PlaybackChartViewerSettings PmsSettings(PlaybackChartViewerNoteSkin style) =>
         SkinProbe.Settings with
         {
@@ -1473,11 +1596,16 @@ public sealed partial class PlaybackViewerPanelTests
 
         internal SkinProbe(PlaybackLaneMode mode, PlaybackDisplayNote[] notes, PlaybackChartViewerSettings? settings = null,
             PlaybackMeasureLine[]? measures = null, PlaybackDisplayControl[]? controls = null)
+            : this(new PlaybackDisplayData(mode, 120, 120, notes, measures ?? [], controls ?? []), settings)
+        {
+        }
+
+        internal SkinProbe(PlaybackDisplayData source, PlaybackChartViewerSettings? settings = null)
         {
             settings ??= Settings;
-            placement = new PlaybackChartViewerPlacement(mode, settings);
+            placement = new PlaybackChartViewerPlacement(source.Mode, settings);
             Layout = new PlaybackChartViewerLanes(placement, settings);
-            data = new PlaybackChartViewerData(new PlaybackDisplayData(mode, 120, 120, notes, measures ?? [], controls ?? []));
+            data = new PlaybackChartViewerData(source);
         }
 
         internal PlaybackChartViewerLanes Layout { get; }

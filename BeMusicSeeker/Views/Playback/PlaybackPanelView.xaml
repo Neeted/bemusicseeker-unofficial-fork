@@ -280,11 +280,11 @@
                       <Button x:Name="playerHighSpeedUpButton" Content="HS UP" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="2,0" Command="{Binding IncreaseHighSpeedCommand}" />
                       <Button x:Name="playerHighSpeedDownButton" Content="HS DOWN" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="2,0" Command="{Binding DecreaseHighSpeedCommand}" />
                     </UniformGrid>
-                    <UniformGrid Rows="1" Margin="0,2" Visibility="{Binding CanShowInfo, Converter={StaticResource Playback.BooleanToVisibilityConverter}}">
-                      <Button x:Name="playerInfoButton" Content="Info" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="2,0" IsEnabled="{Binding IsInfoAvailable}" Click="gridBMSPlayerControlsShowInfoButtonClicked" />
-                      <Button x:Name="playerEffectButton" Content="Effect" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="2,0" Visibility="{Binding CanShowEffect, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsEnabled="{Binding IsPlaybackReady}" Command="{Binding ShowEffectCommand}" />
-                      <Button x:Name="playerPlaysideButton" Content="1P/2P" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="2,0" Visibility="{Binding CanChangePlayside, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsEnabled="{Binding IsPlaybackReady}" Command="{Binding ChangePlaysideCommand}" />
-                    </UniformGrid>
+                    <v:PlaybackSettingsItemRow Margin="2,2" Visibility="{Binding CanShowInfo, Converter={StaticResource Playback.BooleanToVisibilityConverter}}">
+                      <Button x:Name="playerInfoButton" Content="Info" Style="{StaticResource App.Canonical.CompactButtonStyle}" IsEnabled="{Binding IsInfoAvailable}" Click="gridBMSPlayerControlsShowInfoButtonClicked" />
+                      <Button x:Name="playerEffectButton" Content="Effect" Style="{StaticResource App.Canonical.CompactButtonStyle}" Visibility="{Binding CanShowEffect, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsEnabled="{Binding IsPlaybackReady}" Command="{Binding ShowEffectCommand}" />
+                      <Button x:Name="playerPlaysideButton" Content="1P/2P" Style="{StaticResource App.Canonical.CompactButtonStyle}" Visibility="{Binding CanChangePlayside, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsEnabled="{Binding IsPlaybackReady}" Command="{Binding ChangePlaysideCommand}" />
+                    </v:PlaybackSettingsItemRow>
                     <Grid Margin="2,4" Grid.IsSharedSizeScope="True">
                       <Grid.Resources>
                         <Style x:Key="AudioLabelStyle" TargetType="TextBlock">
@@ -402,23 +402,29 @@
                       </Grid>
                     </Grid>
                     <StackPanel Visibility="{Binding SupportsAbsoluteSeek, Converter={StaticResource Playback.BooleanToVisibilityConverter}}">
-                      <DockPanel Margin="0,2">
-                        <CheckBox x:Name="playerPracticeLoopCheckBox" DockPanel.Dock="Right" Margin="6,0,2,0" AutomationProperties.AutomationId="PlaybackPracticeLoop" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_PracticeRepeat, Mode=OneWay}" Style="{StaticResource App.Canonical.CheckBoxStyle}" IsEnabled="{Binding CanToggleLoop}" IsChecked="{Binding IsPracticeLoopEnabled, Mode=TwoWay}" />
-                        <UniformGrid Rows="1">
-                          <Button x:Name="playerPracticeSetAButton" AutomationProperties.AutomationId="PlaybackPracticeSetA" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_PracticeSetA, Mode=OneWay}" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="2,0" IsEnabled="{Binding CanSetLoopPoint}" Command="{Binding SetLoopStartCommand}" />
-                          <Button x:Name="playerPracticeSetBButton" AutomationProperties.AutomationId="PlaybackPracticeSetB" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_PracticeSetB, Mode=OneWay}" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="2,0" IsEnabled="{Binding CanSetLoopPoint}" Command="{Binding SetLoopEndCommand}" />
-                        </UniformGrid>
-                      </DockPanel>
+                      <Grid Margin="2,2">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="Auto" />
+                          <ColumnDefinition Width="*" MinWidth="8" />
+                          <ColumnDefinition Width="Auto" />
+                          <ColumnDefinition Width="*" MinWidth="8" />
+                          <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <!-- 画面ではA、B、反復の順。Tabでは従来どおり反復からA、Bへ進む。 -->
+                        <CheckBox Grid.Column="4" x:Name="playerPracticeLoopCheckBox" AutomationProperties.AutomationId="PlaybackPracticeLoop" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_PracticeRepeat, Mode=OneWay}" Style="{StaticResource App.Canonical.CheckBoxStyle}" IsEnabled="{Binding CanToggleLoop}" IsChecked="{Binding IsPracticeLoopEnabled, Mode=TwoWay}" />
+                        <Button Grid.Column="0" x:Name="playerPracticeSetAButton" AutomationProperties.AutomationId="PlaybackPracticeSetA" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_PracticeSetA, Mode=OneWay}" Style="{StaticResource App.Canonical.CompactButtonStyle}" IsEnabled="{Binding CanSetLoopPoint}" Command="{Binding SetLoopStartCommand}" />
+                        <Button Grid.Column="2" x:Name="playerPracticeSetBButton" AutomationProperties.AutomationId="PlaybackPracticeSetB" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_PracticeSetB, Mode=OneWay}" Style="{StaticResource App.Canonical.CompactButtonStyle}" IsEnabled="{Binding CanSetLoopPoint}" Command="{Binding SetLoopEndCommand}" />
+                      </Grid>
                       <UniformGrid Rows="1" Margin="0,2">
                         <Button x:Name="playerPracticePreviousMeasureButton" AutomationProperties.AutomationId="PlaybackPracticePreviousMeasure" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_PracticePreviousMeasure, Mode=OneWay}" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="2,0" IsEnabled="{Binding CanSeekPreviousMeasure}" Command="{Binding SeekPreviousMeasureCommand}" />
                         <Button x:Name="playerPracticeNextMeasureButton" AutomationProperties.AutomationId="PlaybackPracticeNextMeasure" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Player_PracticeNextMeasure, Mode=OneWay}" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="2,0" IsEnabled="{Binding CanSeekNextMeasure}" Command="{Binding SeekNextMeasureCommand}" />
                       </UniformGrid>
                     </StackPanel>
-                    <UniformGrid Rows="1" Margin="0,2">
+                    <v:PlaybackSettingsItemRow Margin="0,2">
                       <CheckBox x:Name="playerRepeatCheckBox" AutomationProperties.AutomationId="PlaybackRepeat" Content="REPEAT" Style="{StaticResource App.Canonical.CheckBoxStyle}" Visibility="{Binding CanNavigatePlayback, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsChecked="{Binding RepeatPlayMode, Mode=TwoWay}" />
                       <CheckBox x:Name="playerFolderSkipCheckBox" Content="FOLDER SKIP" Style="{StaticResource App.Canonical.CheckBoxStyle}" Visibility="{Binding CanNavigatePlayback, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsChecked="{Binding FolderSkipPlayMode, Mode=TwoWay}" />
                       <CheckBox x:Name="playerSinglePlayCheckBox" Content="SINGLE PLAY" Style="{StaticResource App.Canonical.CheckBoxStyle}" Visibility="{Binding CanConfigureAutomaticPlayback, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" IsChecked="{Binding SinglePlayMode, Mode=TwoWay}" />
-                    </UniformGrid>
+                    </v:PlaybackSettingsItemRow>
                   </StackPanel>
                   <v:PlaybackChartViewerSettingsEditor x:Name="viewerSettingsEditor"
                                                        Visibility="{Binding SupportsAbsoluteSeek, Converter={StaticResource Playback.BooleanToVisibilityConverter}}" />

@@ -305,7 +305,9 @@ List playback with uBMplay, BMIIDXView2015, and LR2 is deprecated. There are no 
 
 Even in standalone mode, you can specify LR2body as the playback application. This is separate from whether the application integrates with the LR2 DB.
 
-**Chart parsing** chooses how the internal player interprets the timing of BMS charts. You can change it in the application settings or in **Player settings** on the playback panel. For ordinary playback, use **Standard (default)**. **LR2-style** timing skips ahead on a negative STOP, reverses on a negative extended BPM, and ignores SCROLL events. The setting applies to audio, the chart display, BGA, and seeking the next time you start a BMS, BME, BML, or PMS chart. To try it on the current chart, double-click the chart in the list to start it again. The setting does not affect bmson playback or audio file conversion.
+**Chart parsing** sets the timing for audio, BGA, chart duration, and seeking the next time you start a BMS, BME, BML, or PMS chart. Change it in the application's **Playback** settings or in **Player settings** on the playback panel. **LR2-style** skips ahead at a negative STOP, reverses on a negative extended BPM, and ignores SCROLL and SPEED. To apply the setting to the current chart, double-click it in the list to start it again. This setting does not affect bmson playback or audio file conversion.
+
+To compare how SCROLL and SPEED are drawn without changing the sound, start playback with **Standard** chart parsing and switch the playback panel's [Draw style](#viewing-the-chart-and-bga).
 
 ### Audio
 
@@ -879,13 +881,21 @@ Open **Player settings**, then choose a view under **Chart viewer → View**. Yo
 
 | View | What it shows |
 | --- | --- |
-| Play (default) | Follow changes in speed or direction caused by BPM, STOP, and SCROLL. Shorten **Note time** under **Play options** to make notes move faster. At the reference BPM with SCROLL at 1, a note takes the same time to reach the judgment line even when you change the speed. |
+| Play (default) | See how BPM, STOP, SCROLL, and SPEED affect note movement. Shorten **Note time** under **Play options** to make notes move faster. At the reference BPM with SCROLL and SPEED both at 1, a note takes the same time to reach the judgment line even if you change playback speed. |
 | Time axis | Set the distance for one second of playback. At half speed, the gap between the same two notes doubles. This view also shows the time between hits across a STOP. |
 | Beat axis | Set the distance per beat and read the notes against a grid of beats and sixteenth notes. Beat spacing stays the same across BPM and speed changes. |
 
 For **Reference BPM** under **Play options**, choose MAIN (main BPM), START (initial), MAX (fastest), MIN (slowest), or OFF(150). For example, choose MAX to make the fastest passage easier to follow. OFF(150) uses BPM 150 as the reference regardless of the chart, so notes move faster in charts with a higher BPM. If a chart combines an extremely high BPM with STOPs and its notes appear stacked near the judgment line, choose OFF(150).
 
-![Chart viewer with Beat axis and With note density selected, followed by the Play options and Skin settings](img/manual/en/playback-viewer-settings.png)
+**Draw style** is beside **View** and **Chart parsing** in **Player settings**. For a BMS chart playing with Standard chart parsing, you can switch styles even while paused. The **Play** view and the speed lines on the density seek bar update immediately. The notes on the **Time axis** and **Beat axis**, playback timing, and audio stay the same. Your choice is saved but does not apply to LR2-style chart parsing, bmson, or unsupported charts. You can also choose a style before starting playback.
+
+| Draw style | SCROLL and SPEED |
+| --- | --- |
+| Standard (default) | Uses the original SCROLL positions and applies SPEED, including zero and negative values. |
+| OpenLR2-style | Uses the original SCROLL positions and ignores SPEED. |
+| BMZ-style | Aligns SCROLL positions to BMZ Player's increments and uses only positive SPEED values. |
+
+![Player settings with View, Chart parsing, and Draw style, plus Lane height, Cover, and Lift under Skin](img/manual/en/playback-viewer-settings.png)
 
 Use **Play side** to put the scratch of a five- or seven-key single-play chart on the left (1P) or right (2P) of the keys. On 24-key single-play charts, the same setting moves both wheel directions together. While a double-play chart is playing, the same field becomes **DP FLIP**. In double play, scratches and wheels stay at the outer edges. DP FLIP swaps only the left and right parts, including their scratches or wheels. Each side of the screen keeps its own key arrangement.
 
@@ -910,13 +920,14 @@ To keep an arrangement you like or change a few keys, switch to **Enter key orde
 
 In **Player settings**, the last row of **Play options** shows **Note time** for the current view. Each view keeps its own speed, shared by all skins. Use the arrows beside a number or type a value and press Enter or move to another field to apply it.
 
-- In **Play**, set how many milliseconds a note takes to travel from the top to the judgment line. **Green number** beside it shows the same time as an integer (milliseconds × 3/5). Enter either value and the other follows. For example, a green number of 300 equals 500 ms.
+- In **Play**, set how many milliseconds a note takes to travel from the top of the visible lanes to the judgment line. If you use a cover, the visible lanes start at its lower edge. **Green number** beside it shows the same time as an integer (milliseconds × 3/5). Enter either value and the other follows. For example, a green number of 300 equals 500 ms.
 - For **Time axis**, set the distance in DIP per second of playback. For **Beat axis**, set the distance in DIP per beat.
 
 Under **Skin**, adjust the appearance of 5KEYS, 7KEYS, 9KEYS, 10KEYS, 14KEYS, 24KEYS, and 48KEYS separately. The editor starts on 7KEYS and switches to the matching skin whenever a chart starts playing. Five-lane PMS charts use 9KEYS but keep their five lanes.
 
-You can select a different skin to edit while playing or paused. For example, changing the 14KEYS lane width while playing a seven-key chart leaves the current chart untouched. **Reset selected skin** restores only that skin. It keeps your speeds, key arrangements, BGA, seek bar, and other skins.
+You can select a different skin to edit while playing or paused. For example, changing the 14KEYS lane width while playing a seven-key chart leaves the current chart untouched. **Reset selected skin** restores only that skin. It keeps your draw style, speeds, key arrangements, BGA, seek bar, and other skins.
 
+- In the **Play** view of a BMS chart, **Cover (%)** hides part of the lanes from the top down toward the judgment line. Set it from 0 to 100.0% in steps of 0.1%. At 0% (default) there is no cover; at 50% it covers half the distance to the judgment line. Note travel adjusts to the visible height. At 100%, the judgment line and notes are hidden, but side annotations, hit explosions, judgments, and combo remain visible. Cover does not apply to Time axis, Beat axis, or bmson.
 - **Lift** raises the judgment line from the bottom of the lanes. Set it to 0 to put the line at the bottom. With a lane height of 321 DIP and a lift of 80 DIP, the line sits 241 DIP from the top. If the panel gets too small, the viewer leaves at least one pixel above the line and restores the full lift when space permits.
 - **Bar opacity** defaults to 50%. Set it to 0% to hide measure lines without hiding measure numbers, beat grid lines, or event markers. Setting **Lane shade** or **Divider shade** to 0% makes the corresponding areas black. Divider widths and the center line on 48-key charts stay the same.
 - White keys, black keys, and scratches or wheels have separate width settings. On 10- and 14-key charts, use **DP gap** to adjust the gap between the two sides (42 DIP by default). In 9KEYS, **Lower width** controls odd-numbered lanes from the left (36 DIP by default) and **Upper width** controls even-numbered lanes (30 DIP).
@@ -949,7 +960,7 @@ Toggle measure numbers, BPM changes, SCROLL changes, STOP markers, and invisible
 
 The loop works independently of the list's REPEAT and SINGLE PLAY options. Seeking outside the range turns looping off and keeps the markers. Stopping playback or starting a new chart, including restarting the same chart, clears both endpoints.
 
-On charts with speed changes, turn on **Speed lines** to show the effective speed of each section. Standard timing multiplies BPM by the SCROLL value. LR2-style timing ignores SCROLL and follows skips and reversals on the playback clock. Speed is zero during a positive STOP.
+On charts with speed changes, turn on **Speed lines** to show the effective speed of each section. For BMS charts using Standard chart parsing, the lines use your draw style's SCROLL and SPEED rules. LR2-style chart parsing ignores SCROLL and SPEED. Speed is zero during a positive STOP.
 
 Zero and negative speeds appear in magenta at the bottom. The graph shows positive speeds on a logarithmic scale from one eighth to eight times the main BPM. Speeds below this range appear at the bottom, and speeds above it appear at the top. A speed matching the main BPM appears in green at the center, even if it is the lowest or highest. Otherwise, blue marks the chart’s lowest positive speed, red its highest positive speed, and yellow all others. If the lowest and highest positive speeds are equal, blue takes precedence over red.
 

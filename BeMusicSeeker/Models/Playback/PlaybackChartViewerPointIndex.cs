@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using Distance = BeMusicSeeker.Models.PlaybackChartViewerDistance;
 
 namespace BeMusicSeeker.Models;
 
@@ -37,29 +38,32 @@ internal sealed partial class PlaybackChartViewerPointIndex
     private readonly PlaybackChartViewerMark[] game;
     private readonly GameBlock[]? blocks;
     private readonly int blockSize;
-    private readonly int lane;
+    /// <summary>OpenLR2風で参照する打切りのレーン番号です。小節・制御は0です。</summary>
+    internal int Lane { get; }
     private readonly PlaybackChartViewerMarkKind kind;
+    private readonly bool paired;
 
     /// <summary>座標順の点を索引し、演奏軸で時系列と座標順が逆転する系列だけをブロックに分けます。</summary>
-    internal PlaybackChartViewerPointIndex(int lane, PlaybackChartViewerMarkKind kind, List<PlaybackChartViewerMark> marks, CancellationToken cancellationToken)
+    internal PlaybackChartViewerPointIndex(int lane, PlaybackChartViewerMarkKind kind, bool paired, List<PlaybackChartViewerMark> marks, CancellationToken cancellationToken)
     {
-        this.lane = lane;
+        Lane = lane;
         this.kind = kind;
+        this.paired = paired;
         time = marks.ToArray();
         Array.Sort(time, static (a, b) => a.Point.Key.CompareTo(b.Point.Key));
         beat = Sorted(marks, PlaybackChartViewerMode.Beat, cancellationToken);
 
         int finiteCount = 0;
-        double previousGame = double.NegativeInfinity;
+        Distance previousGame = double.NegativeInfinity;
         bool gameIsMonotone = true;
         foreach (PlaybackChartViewerMark mark in time)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            double coordinate = mark.Point.Game;
-            if (double.IsFinite(coordinate))
+            Distance coordinate = mark.Point.Game;
+            if (double.IsFinite(coordinate.Value))
             {
                 finiteCount++;
-                gameIsMonotone &= coordinate >= previousGame;
+                gameIsMonotone &= coordinate.CompareTo(previousGame) >= 0;
                 previousGame = coordinate;
             }
         }
@@ -73,7 +77,7 @@ internal sealed partial class PlaybackChartViewerPointIndex
             foreach (PlaybackChartViewerMark mark in time)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (double.IsFinite(mark.Point.Game))
+                if (double.IsFinite(mark.Point.Game.Value))
                 {
                     game[i++] = mark;
                 }
@@ -108,7 +112,9 @@ internal sealed partial class PlaybackChartViewerPointIndex
     internal void Collect(PlaybackChartViewerProjection view, PlaybackChartViewerKey start, PlaybackChartViewerKey cutoff,
         PlaybackChartViewerFrame frame, bool centeredHeads)
     {
-        if (kind == PlaybackChartViewerMarkKind.Invisible && !frame.Settings.Skin.ShowInvisible
+        // BMZ風のLNは両端を一緒に範囲判定し、胴と同じ索引から頭・尾を置きます。終端なしのLNは単独の頭です。
+        if (paired && view.DrawStyle == PlaybackChartViewerDrawStyle.Bmz && view.Scale != 0
+            || kind == PlaybackChartViewerMarkKind.Invisible && !frame.Settings.Skin.ShowInvisible
             || kind == PlaybackChartViewerMarkKind.Bpm && !frame.Settings.Skin.ShowBpm
             || kind == PlaybackChartViewerMarkKind.Stop && !frame.Settings.Skin.ShowStop
             || kind == PlaybackChartViewerMarkKind.Scroll && !frame.Settings.Skin.ShowScroll)
@@ -131,24 +137,46 @@ internal sealed partial class PlaybackChartViewerPointIndex
             _ => view.HeadThickness,
         };
         bool centered = centeredHeads && kind < PlaybackChartViewerMarkKind.Mine;
-        double low;
-        double high;
+        bool gameMode = view.Mode == PlaybackChartViewerMode.Game;
+        bool headMark = kind < PlaybackChartViewerMarkKind.Measure;
+        bool clamp = headMark && view.DrawStyle == PlaybackChartViewerDrawStyle.OpenLr2;
+        double minY = 0;
+        double maxY = thickness > 0 ? Math.BitDecrement(view.Height + thickness) : view.Height;
         if (centered)
         {
             // 描画基準は投影値そのものではなく切り下げた行。最大拡大時に交わる行を丸ごと検索する。
             PlaybackHeadGeometry head = frame.Head;
-            double firstRow = Math.Floor(-head.Below - head.MaxExtra) + 1;
-            double endRow = Math.Ceiling(view.Height * view.Dpi + head.Above + head.MaxExtra);
-            low = Math.BitIncrement(view.Coordinate(endRow / view.Dpi));
-            high = view.Coordinate(firstRow / view.Dpi);
+            minY = head.FirstVisibleCenter(view.Dpi);
+            maxY = Math.BitDecrement(Math.Ceiling(view.Height * view.Dpi + head.Above + head.MaxExtra) / view.Dpi);
         }
-        else
+
+        if (headMark && view.DrawStyle == PlaybackChartViewerDrawStyle.Bmz)
         {
-            (low, high) = BottomAnchoredCoordinateRange(view, thickness);
+            maxY = view.Judge;
         }
-        if (view.Mode != PlaybackChartViewerMode.Game)
+        var range = new Range(minY, maxY, clamp);
+        if (!view.DrawStyle.HasValue && view.Scale > 0)
         {
-            CollectRows(view.Mode == PlaybackChartViewerMode.Time ? time : beat, low, high, view, frame, displayed, centered);
+            // 既存のbmson・LR2・調査軸では、逆変換時の画面端の丸め規則も含めて従来の範囲を使います。
+            (double low, double high) = centered
+                ? (Math.BitIncrement(view.Coordinate(Math.BitIncrement(maxY))), view.Coordinate(minY))
+                : BottomAnchoredCoordinateRange(view, thickness);
+            range = new Range(low, high, false, ByCoordinate: true);
+        }
+        if (!gameMode)
+        {
+            CollectRows(view.Mode == PlaybackChartViewerMode.Time ? time : beat, range, view, frame, displayed, centered);
+            return;
+        }
+
+        if (view.Scale == 0)
+        {
+            // 全点が判定線に重なるので、積算値が表現できない位置も含めて先頭の一点だけを採ります。
+            int index = LowerTime(start, time);
+            if (index < time.Length && time[index].Point.Key.CompareTo(cutoff) < 0)
+            {
+                Add(time[index], view.Judge, frame, displayed, centered);
+            }
             return;
         }
 
@@ -161,8 +189,7 @@ internal sealed partial class PlaybackChartViewerPointIndex
 
         if (blocks == null)
         {
-            // 等しい演奏座標でも開始と打切りを正しく適用できるよう、時刻範囲を先に切ります。
-            CollectRows(game.AsSpan(first, last - first), low, high, view, frame, displayed, centered);
+            CollectRows(game.AsSpan(first, last - first), range, view, frame, displayed, centered);
             return;
         }
 
@@ -172,11 +199,7 @@ internal sealed partial class PlaybackChartViewerPointIndex
             int blockEnd = Math.Min(blockStart + blockSize, game.Length);
             if (first <= blockStart && last >= blockEnd)
             {
-                GameBlock block = blocks[i];
-                if (block.High >= low && block.Low <= high)
-                {
-                    CollectRows(block.Marks, low, high, view, frame, displayed, centered);
-                }
+                CollectRows(blocks[i].Marks, range, view, frame, displayed, centered);
             }
             else
             {
@@ -184,18 +207,16 @@ internal sealed partial class PlaybackChartViewerPointIndex
                 for (int j = Math.Max(first, blockStart); j < Math.Min(last, blockEnd); j++)
                 {
                     PlaybackChartViewerMark mark = game[j];
-                    if (mark.Point.Game >= low && mark.Point.Game <= high)
+                    if (range.Compare(mark, view) == 0)
                     {
-                        Add(mark, view.Y(mark.Point.Game), frame, displayed, centered);
+                        Add(mark, range.Y(mark, view), frame, displayed, centered);
                     }
                 }
             }
         }
     }
 
-    /// <summary>
-    /// 投影位置を下端とする点の座標抽出範囲を返します。短線と、その注記を補う候補とで同じ端点を使います。
-    /// </summary>
+    /// <summary>従来の正の尺度で投影位置を下端とする短線と補足注記に共通の抽出範囲です。</summary>
     internal static (double Low, double High) BottomAnchoredCoordinateRange(PlaybackChartViewerProjection view, double thickness)
     {
         double low = view.Coordinate(view.Height + thickness);
@@ -203,29 +224,88 @@ internal sealed partial class PlaybackChartViewerPointIndex
         return (low, view.Coordinate(0));
     }
 
-    private void CollectRows(ReadOnlySpan<PlaybackChartViewerMark> marks, double low, double high, PlaybackChartViewerProjection view,
-        PlaybackChartViewerFrame frame, PlaybackChartViewerMarkKind displayed, bool centered)
+    private readonly record struct Range(double Low, double High, bool Clamp, bool ByCoordinate = false)
     {
-        PlaybackChartViewerMode mode = view.Mode;
-        if (!marks.IsEmpty && marks[^1].Point.Coordinate(mode) > high)
+        // 下から上へ走査します。演奏軸では負SPや巨大な積算値を逆変換せず投影後に比較します。
+        internal int Compare(PlaybackChartViewerMark mark, PlaybackChartViewerProjection view)
         {
-            marks = marks[..LowerCoordinate(marks, Math.BitIncrement(high), mode)];
+            if (ByCoordinate)
+            {
+                double value = mark.Point.Coordinate(view.Mode).Value;
+                return value < Low ? -1 : value > High ? 1 : 0;
+            }
+
+            double y = Y(mark, view);
+            return y > High ? -1 : y < Low ? 1 : 0;
         }
 
-        int i = LowerCoordinate(marks, low, mode);
+        internal double Y(PlaybackChartViewerMark mark, PlaybackChartViewerProjection view)
+        {
+            double y = view.Y(mark.Point.Coordinate(view.Mode));
+            return Clamp ? Math.Min(y, view.Judge) : y;
+        }
+    }
+
+    private static PlaybackChartViewerMark At(ReadOnlySpan<PlaybackChartViewerMark> marks, int index, bool reverse)
+        => reverse ? marks[^(index + 1)] : marks[index];
+
+    private void CollectRows(ReadOnlySpan<PlaybackChartViewerMark> marks, Range range, PlaybackChartViewerProjection view,
+        PlaybackChartViewerFrame frame, PlaybackChartViewerMarkKind displayed, bool centered)
+    {
+        bool reverse = view.Scale < 0;
+        if (marks.IsEmpty || range.Compare(At(marks, marks.Length - 1, reverse), view) < 0
+            || range.Compare(At(marks, 0, reverse), view) > 0)
+        {
+            return;
+        }
+
+        int i = 0;
+        int right = marks.Length;
+        while (i < right)
+        {
+            int mid = i + (right - i) / 2;
+            if (range.Compare(At(marks, mid, reverse), view) < 0)
+            {
+                i = mid + 1;
+            }
+            else
+            {
+                right = mid;
+            }
+        }
+
         while (i < marks.Length)
         {
-            PlaybackChartViewerMark mark = marks[i];
-            double coordinate = mark.Point.Coordinate(mode);
-            double y = view.Y(coordinate);
+            PlaybackChartViewerMark mark = At(marks, i, reverse);
+            if (range.Compare(mark, view) > 0)
+            {
+                break;
+            }
+            double y = range.Y(mark, view);
             int row = view.Row(y);
-            int next = NextRow(marks, i + 1, row, view);
-            // 座標順では画面の下側から走査します。下端の外にある頭は行の最後を選び、
-            // ほとんど画面に掛からない先頭の候補で、同じ行の見える頭が消えるのを防ぎます。
+            int next = i + 1;
+            if (next < marks.Length && view.Row(range.Y(At(marks, next, reverse), view)) == row)
+            {
+                right = marks.Length;
+                while (next < right)
+                {
+                    int mid = next + (right - next) / 2;
+                    if (view.Row(range.Y(At(marks, mid, reverse), view)) == row)
+                    {
+                        next = mid + 1;
+                    }
+                    else
+                    {
+                        right = mid;
+                    }
+                }
+            }
+
+            // 下端の外にある頭は行の最後を選び、先頭候補で同じ行の見える頭が消えるのを防ぎます。
             if (centered && y > view.Height && next > i + 1)
             {
-                mark = marks[next - 1];
-                y = view.Y(mark.Point.Coordinate(mode));
+                mark = At(marks, next - 1, reverse);
+                y = range.Y(mark, view);
             }
             Add(mark, y, frame, displayed, centered);
             i = next;
@@ -233,62 +313,17 @@ internal sealed partial class PlaybackChartViewerPointIndex
     }
 
     private void Add(PlaybackChartViewerMark mark, double y, PlaybackChartViewerFrame frame, PlaybackChartViewerMarkKind displayed,
-        bool centered) => frame.AddMark(new PlaybackChartViewerMarkAt(lane, displayed, y, mark.Point.Key, mark.Value), centered);
+        bool centered) => frame.AddMark(new PlaybackChartViewerMarkAt(Lane, displayed, y, mark.Point.Key, mark.Value), centered);
 
-    private static int NextRow(ReadOnlySpan<PlaybackChartViewerMark> marks, int left, int row, PlaybackChartViewerProjection view)
+    private int LowerTime(PlaybackChartViewerKey key, PlaybackChartViewerMark[]? marks = null)
     {
-        int right = marks.Length;
-        if (left == right || view.Row(view.Y(marks[left].Point.Coordinate(view.Mode))) < row)
-        {
-            return left;
-        }
-
-        left++;
-        while (left < right)
-        {
-            int mid = left + (right - left) / 2;
-            if (view.Row(view.Y(marks[mid].Point.Coordinate(view.Mode))) >= row)
-            {
-                left = mid + 1;
-            }
-            else
-            {
-                right = mid;
-            }
-        }
-
-        return left;
-    }
-
-    private int LowerTime(PlaybackChartViewerKey key)
-    {
-        int left = 0;
-        int right = game.Length;
-        while (left < right)
-        {
-            int mid = left + (right - left) / 2;
-            if (game[mid].Point.Key.CompareTo(key) < 0)
-            {
-                left = mid + 1;
-            }
-            else
-            {
-                right = mid;
-            }
-        }
-
-        return left;
-    }
-
-    private static int LowerCoordinate(ReadOnlySpan<PlaybackChartViewerMark> marks, double coordinate, PlaybackChartViewerMode mode)
-    {
+        marks ??= game;
         int left = 0;
         int right = marks.Length;
         while (left < right)
         {
             int mid = left + (right - left) / 2;
-            double value = marks[mid].Point.Coordinate(mode);
-            if (value < coordinate)
+            if (marks[mid].Point.Key.CompareTo(key) < 0)
             {
                 left = mid + 1;
             }
@@ -308,7 +343,7 @@ internal sealed partial class PlaybackChartViewerPointIndex
         foreach (PlaybackChartViewerMark mark in marks)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (double.IsFinite(mark.Point.Coordinate(mode)))
+            if (double.IsFinite(mark.Point.Coordinate(mode).Value))
             {
                 result.Add(mark);
             }
@@ -325,11 +360,7 @@ internal sealed partial class PlaybackChartViewerPointIndex
         return coordinate != 0 ? coordinate : a.Point.Key.CompareTo(b.Point.Key);
     }
 
-    private readonly record struct GameBlock(PlaybackChartViewerMark[] Marks)
-    {
-        internal double Low => Marks[0].Point.Game;
-        internal double High => Marks[^1].Point.Game;
-    }
+    private readonly record struct GameBlock(PlaybackChartViewerMark[] Marks);
 }
 
 /// <summary>演奏表示で上端を最初に越えた譜面位置を探す時系列索引です。</summary>
@@ -338,69 +369,118 @@ internal sealed class PlaybackChartViewerGameCutoff
     /// <summary>上端を越える譜面位置がない場合の範囲上限です。</summary>
     internal static PlaybackChartViewerKey NoCutoff { get; } = PlaybackChartViewerKey.EndOf(TimeSpan.MaxValue);
 
-    private readonly PlaybackChartViewerKey[] keys;
-    private readonly double[] maximum;
+    // 各ブロックの両極を保持し、SPで向きが入れ替わっても、時系列では必ず最初の越境行を探します。
+    private const int BlockSize = 32;
+    private readonly PlaybackChartViewerPoint[] rows;
+    private readonly Distance[] maximum;
+    private readonly Distance[] minimum;
     private readonly int leafCount;
 
-    /// <summary>描画スイッチとは独立に、小節・制御・全種の頭とLN終端を登録します。</summary>
+    /// <summary>打切り候補の時刻と拍をまとめ、描画スイッチとは独立に索引します。</summary>
     internal PlaybackChartViewerGameCutoff(List<PlaybackChartViewerPoint> points, CancellationToken cancellationToken)
     {
         points.Sort(static (a, b) => a.Key.CompareTo(b.Key));
-        var distinct = new List<PlaybackChartViewerPoint>(points.Count);
-        foreach (PlaybackChartViewerPoint point in points)
+        int count = 0;
+        for (int i = 0; i < points.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (double.IsFinite(point.Game) && (distinct.Count == 0 || distinct[^1].Key != point.Key))
+            PlaybackChartViewerPoint point = points[i];
+            if (double.IsFinite(point.Game.Value) && (count == 0 || points[count - 1].Key != point.Key))
             {
-                distinct.Add(point);
+                points[count++] = point;
             }
         }
-
-        keys = new PlaybackChartViewerKey[distinct.Count];
+        rows = new PlaybackChartViewerPoint[count];
+        points.CopyTo(0, rows, 0, count);
         leafCount = 1;
-        while (leafCount < distinct.Count)
+        while (leafCount * BlockSize < count)
         {
             leafCount *= 2;
         }
-
-        maximum = new double[leafCount * 2];
-        Array.Fill(maximum, double.NegativeInfinity);
-        for (int i = 0; i < distinct.Count; i++)
+        maximum = new Distance[leafCount * 2];
+        minimum = new Distance[leafCount * 2];
+        Array.Fill(maximum, new Distance(double.NegativeInfinity));
+        Array.Fill(minimum, new Distance(double.PositiveInfinity));
+        for (int i = 0; i < count; i++)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            keys[i] = distinct[i].Key;
-            maximum[leafCount + i] = distinct[i].Game;
+            int leaf = leafCount + i / BlockSize;
+            Distance value = rows[i].Game;
+            if (value.CompareTo(maximum[leaf]) > 0)
+            {
+                maximum[leaf] = value;
+            }
+            if (value.CompareTo(minimum[leaf]) < 0)
+            {
+                minimum[leaf] = value;
+            }
         }
 
         for (int i = leafCount - 1; i > 0; i--)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            maximum[i] = Math.Max(maximum[2 * i], maximum[2 * i + 1]);
+            int a = i * 2;
+            maximum[i] = maximum[a].CompareTo(maximum[a + 1]) >= 0 ? maximum[a] : maximum[a + 1];
+            minimum[i] = minimum[a].CompareTo(minimum[a + 1]) <= 0 ? minimum[a] : minimum[a + 1];
         }
     }
 
-    /// <summary>現在以後に上端の猶予を厳密に越える最初の点です。</summary>
-    internal PlaybackChartViewerKey Find(PlaybackChartViewerKey start, double upper)
+    /// <summary>時刻・拍で指定する排他上限です。標準は越境行も処理し、OpenLR2風は頭の厚さを含めて判定します。</summary>
+    internal PlaybackChartViewerKey Find(PlaybackChartViewerKey start, PlaybackChartViewerProjection view)
     {
-        int index = Array.BinarySearch(keys, start);
-        int first = FindFirst(1, 0, leafCount, index >= 0 ? index : ~index, upper);
-        return first < 0 ? NoCutoff : keys[first];
-    }
-
-    private int FindFirst(int node, int left, int right, int start, double upper)
-    {
-        if (right <= start || maximum[node] <= upper)
+        if (rows.Length == 0 || view.Scale == 0)
         {
-            return -1;
+            return NoCutoff;
         }
-
-        if (right - left == 1)
+        int left = 0;
+        int right = rows.Length;
+        while (left < right)
         {
-            return left;
+            int mid = left + (right - left) / 2;
+            if (rows[mid].Key.CompareTo(start) < 0)
+            {
+                left = mid + 1;
+            }
+            else
+            {
+                right = mid;
+            }
         }
+        int first = FindFirst(1, 0, leafCount * BlockSize);
+        if (first < 0)
+        {
+            return NoCutoff;
+        }
+        PlaybackChartViewerKey key = rows[first].Key;
+        return view.DrawStyle == PlaybackChartViewerDrawStyle.Standard ? key with { Beat = Math.BitIncrement(key.Beat) } : key;
 
-        int mid = left + (right - left) / 2;
-        int first = FindFirst(node * 2, left, mid, start, upper);
-        return first >= 0 ? first : FindFirst(node * 2 + 1, mid, right, start, upper);
+        bool Exits(Distance point) => view.DrawStyle switch
+        {
+            PlaybackChartViewerDrawStyle.Standard => view.Y(point) < 0,
+            PlaybackChartViewerDrawStyle.OpenLr2 => view.Y(point) <= -view.HeadThickness,
+            _ => point.Value > view.Coordinate(-view.HeadThickness - 24),
+        };
+
+        int FindFirst(int node, int begin, int end)
+        {
+            if (end <= left || begin >= rows.Length || !Exits(view.Scale < 0 ? minimum[node] : maximum[node]))
+            {
+                return -1;
+            }
+            if (node >= leafCount)
+            {
+                for (int i = Math.Max(begin, left); i < Math.Min(end, rows.Length); i++)
+                {
+                    if (Exits(rows[i].Game))
+                    {
+                        return i;
+                    }
+                }
+                return -1;
+            }
+
+            int mid = begin + (end - begin) / 2;
+            int index = FindFirst(node * 2, begin, mid);
+            return index >= 0 ? index : FindFirst(node * 2 + 1, mid, end);
+        }
     }
 }

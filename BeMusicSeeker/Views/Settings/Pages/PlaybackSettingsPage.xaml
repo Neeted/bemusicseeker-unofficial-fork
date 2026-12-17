@@ -26,6 +26,12 @@
               <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_bms_timing_lr2, Mode=OneWay}" />
             </ComboBox>
           </settings:SettingsField>
+          <settings:SettingsField x:Name="InternalViewerDrawStyleGuidance" Margin="26,8,0,0"
+                                  Visibility="{Binding IsChecked, ElementName=radioButtonInternalPlayer, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                  Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_draw_style, Mode=OneWay}"
+                                  Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_draw_style_description, Mode=OneWay}"
+                                  AutomationProperties.Name="{Binding Header, RelativeSource={RelativeSource Self}}"
+                                  AutomationProperties.HelpText="{Binding Description, RelativeSource={RelativeSource Self}}" />
           <StackPanel Margin="26,8,0,0" Visibility="{Binding IsChecked, ElementName=radioButtonInternalPlayer, Converter={StaticResource BooleanToVisibilityConverter}}">
             <CheckBox x:Name="AutoTogglePlayerPanelCheckBox" IsChecked="{Binding AutoTogglePlayerPanel, Mode=TwoWay}"
                       AutomationProperties.HelpText="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_auto_toggle_panel_description, Mode=OneWay}"

@@ -23,6 +23,7 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
     private const int JudgmentColor = 0xff0000;
     private const int BeatGridColor = 0x808080;
     private const int SubdivisionGridColor = 0x404040;
+    private const int CoverColor = 0x2a2a2a;
     private const double LabelSpace = 84;
 
     private readonly ID2D1DeviceContext3 target;
@@ -118,9 +119,13 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
                 FillColumns(band.Color, Columns(left + band.X * xScale, band.Width * xScale, pmsField), 0, (int)Math.Ceiling(height * dpi.DpiScaleY));
             }
 
-            foreach (PlaybackChartViewerGridLine line in frame.Grid)
+            bool fullyCovered = frame.Projection.IsFullyCovered;
+            if (!fullyCovered)
             {
-                DrawLaneLine(line.IsBeat ? BeatGridColor : SubdivisionGridColor, line.Y, settings.Skin.MeasureLineThickness);
+                foreach (PlaybackChartViewerGridLine line in frame.Grid)
+                {
+                    DrawLaneLine(line.IsBeat ? BeatGridColor : SubdivisionGridColor, line.Y, settings.Skin.MeasureLineThickness);
+                }
             }
 
             double markerWidth = 8 * xScale;
@@ -128,7 +133,7 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
             {
                 switch (mark.Kind)
                 {
-                    case PlaybackChartViewerMarkKind.Measure:
+                    case PlaybackChartViewerMarkKind.Measure when !fullyCovered:
                         DrawLaneLine(White, mark.Y, settings.Skin.MeasureLineThickness, settings.Skin.MeasureLineOpacity / 100);
                         break;
                     case PlaybackChartViewerMarkKind.Bpm:
@@ -146,80 +151,16 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
             // 判定線を基準とする演出も、画素行へ揃えた判定線の下端を使います。
             int judgeRow = frame.Projection.Row(frame.Projection.Judge);
             double judge = judgeRow / dpi.DpiScaleY;
-            int judgmentPixels = PixelsY(settings.Skin.JudgmentLineThickness);
-            if (frame.GlowPhase is double phase)
-            {
-                skin.DrawGlow(layout, left, xScale, (judgeRow - judgmentPixels) / dpi.DpiScaleY, phase);
-            }
-
-            if (pmsField is { } beamField)
-            {
-                DrawPmsBeams(layout, left, xScale, judge, beamField);
-                FillColumns(Black, beamField, judgeRow - judgmentPixels, judgeRow);
-                skin.DrawPmsJudgmentBand(beamField.Left / dpi.DpiScaleX, (beamField.Right - beamField.Left) / dpi.DpiScaleX,
-                    judge, judgmentPixels / dpi.DpiScaleY, settings.Skin.JudgmentLineThickness, frame.JudgmentFlashOpacity);
-            }
-            else
-            {
-                DrawLaneLine(JudgmentColor, frame.Projection.Judge, settings.Skin.JudgmentLineThickness);
-                foreach (PlaybackChartViewerEffectAt effect in frame.Effects)
-                {
-                    PlaybackChartViewerLane lane = lanes[effect.Lane];
-                    (int laneLeft, int laneRight) = Columns(left + lane.X * xScale, lane.Width * xScale);
-                    skin.DrawBeam(effect, lane, settings, laneLeft / dpi.DpiScaleX, (laneRight - laneLeft) / dpi.DpiScaleX, judge);
-                }
-            }
-
-            spriteCount = 0;
             int unit = PixelsY(settings.Skin.NoteThickness);
-            DrawBodies(frame.Bodies, false, held: false);
-            DrawBodies(frame.HeldLongs, false, held: true);
-            DrawBodies(frame.Bodies, true, held: false);
-            DrawBodies(frame.HeldLongs, true, held: true);
-            bool centered = layout.IsPopn && settings.Skin.CenteredHeads;
-            if (centered)
+            if (!fullyCovered)
             {
-                // 描画順だけを変える。配送・判定や同じ行の集約には触らない。
-                headOrder.Clear();
-                for (int i = 0; i < frame.Marks.Count; i++)
-                {
-                    PlaybackChartViewerMarkAt mark = frame.Marks[i];
-                    if (mark.Kind < PlaybackChartViewerMarkKind.Invisible && layout.TryGetJudgmentLane(mark.Lane, out PlaybackChartViewerJudgmentLane column))
-                    {
-                        headOrder.Add((frame.Projection.Row(mark.Y), column.Order, i));
-                    }
-                }
-                headOrder.Sort();
-                foreach ((int Row, int Order, int Index) entry in headOrder)
-                {
-                    DrawHead(frame.Marks[entry.Index]);
-                }
-            }
-            else
-            {
-                DrawHeads(false);
-                DrawHeads(true);
+                DrawCentralChart();
             }
 
-            foreach (PlaybackChartViewerMarkAt mark in frame.Marks)
+            if (frame.Projection.CoverEnd > 0)
             {
-                if (mark.Kind == PlaybackChartViewerMarkKind.Invisible)
-                {
-                    DrawOutline(mark);
-                }
-            }
-
-            if (pmsField is { } noteField)
-            {
-                // 頭の幅は列内で確定済み。保持の縁も演奏フィールドの外には出さない。
-                target.PushAxisAlignedClip(Rectangle(noteField.Left / dpi.DpiScaleX, 0,
-                    (noteField.Right - noteField.Left) / dpi.DpiScaleX, height), AntialiasMode.Aliased);
-                try { SubmitNotes(); }
-                finally { target.PopAxisAlignedClip(); }
-            }
-            else
-            {
-                SubmitNotes();
+                // 付帯の短線と文字を覆わず、判定線と同じ物理画素行に下端を揃えます。
+                DrawPlayFieldBand(layout.IsPopn ? Black : CoverColor, 0, PhysicalRow(frame.Projection.CoverEnd));
             }
 
             if (settings.Skin.ShowHitExplosion && frame.Effects.Count > 0)
@@ -234,6 +175,84 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
 
             skin.DrawJudgments(frame, layout, left, xScale, judge);
             DrawAnnotationLabels(left - markerWidth, right + markerWidth, size.Width, height);
+
+            void DrawCentralChart()
+            {
+                int judgmentPixels = PixelsY(settings.Skin.JudgmentLineThickness);
+                if (frame.GlowPhase is double phase)
+                {
+                    skin.DrawGlow(layout, left, xScale, (judgeRow - judgmentPixels) / dpi.DpiScaleY, phase);
+                }
+
+                if (pmsField is { } beamField)
+                {
+                    DrawPmsBeams(layout, left, xScale, judge, beamField);
+                    FillColumns(Black, beamField, judgeRow - judgmentPixels, judgeRow);
+                    skin.DrawPmsJudgmentBand(beamField.Left / dpi.DpiScaleX, (beamField.Right - beamField.Left) / dpi.DpiScaleX,
+                        judge, judgmentPixels / dpi.DpiScaleY, settings.Skin.JudgmentLineThickness, frame.JudgmentFlashOpacity);
+                }
+                else
+                {
+                    DrawLaneLine(JudgmentColor, frame.Projection.Judge, settings.Skin.JudgmentLineThickness);
+                    foreach (PlaybackChartViewerEffectAt effect in frame.Effects)
+                    {
+                        PlaybackChartViewerLane lane = lanes[effect.Lane];
+                        (int laneLeft, int laneRight) = Columns(left + lane.X * xScale, lane.Width * xScale);
+                        skin.DrawBeam(effect, lane, settings, laneLeft / dpi.DpiScaleX, (laneRight - laneLeft) / dpi.DpiScaleX, judge);
+                    }
+                }
+
+                spriteCount = 0;
+                DrawBodies(frame.Bodies, false, held: false);
+                DrawBodies(frame.HeldLongs, false, held: true);
+                DrawBodies(frame.Bodies, true, held: false);
+                DrawBodies(frame.HeldLongs, true, held: true);
+                bool centered = layout.IsPopn && settings.Skin.CenteredHeads;
+                if (centered)
+                {
+                    // 描画順だけを変える。配送・判定や同じ行の集約には触らない。
+                    headOrder.Clear();
+                    for (int i = 0; i < frame.Marks.Count; i++)
+                    {
+                        PlaybackChartViewerMarkAt mark = frame.Marks[i];
+                        if (mark.Kind < PlaybackChartViewerMarkKind.Invisible && layout.TryGetJudgmentLane(mark.Lane, out PlaybackChartViewerJudgmentLane column))
+                        {
+                            headOrder.Add((frame.Projection.Row(mark.Y), column.Order, i));
+                        }
+                    }
+                    headOrder.Sort();
+                    foreach ((int Row, int Order, int Index) entry in headOrder)
+                    {
+                        DrawHead(frame.Marks[entry.Index]);
+                    }
+                }
+                else
+                {
+                    DrawHeads(false);
+                    DrawHeads(true);
+                }
+
+                foreach (PlaybackChartViewerMarkAt mark in frame.Marks)
+                {
+                    if (mark.Kind == PlaybackChartViewerMarkKind.Invisible)
+                    {
+                        DrawOutline(mark);
+                    }
+                }
+
+                if (pmsField is { } noteField)
+                {
+                    // 頭の幅は列内で確定済み。保持の縁も演奏フィールドの外には出さない。
+                    target.PushAxisAlignedClip(Rectangle(noteField.Left / dpi.DpiScaleX, 0,
+                        (noteField.Right - noteField.Left) / dpi.DpiScaleX, height), AntialiasMode.Aliased);
+                    try { SubmitNotes(); }
+                    finally { target.PopAxisAlignedClip(); }
+                }
+                else
+                {
+                    SubmitNotes();
+                }
+            }
 
             void DrawBodies(List<PlaybackChartViewerBody> bodies, bool overlay, bool held)
             {
@@ -305,18 +324,24 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
         {
             if (opacity <= 0 || thickness <= 0) { return; }
             if (opacity < 1) { solidBrushes[color].Opacity = (float)opacity; }
+            int bottom = PhysicalRow(y);
+            DrawPlayFieldBand(color, bottom - PixelsY(thickness), bottom);
+            if (opacity < 1) { solidBrushes[color].Opacity = 1; }
+        }
+
+        void DrawPlayFieldBand(int color, int top, int bottom)
+        {
             if (layout.HasSeparatedFields)
             {
                 foreach (PlaybackChartViewerLaneSpan field in layout.PlayFields)
                 {
-                    Line(color, left + field.X * xScale, field.Width * xScale, y, thickness);
+                    FillColumns(color, Columns(left + field.X * xScale, field.Width * xScale), top, bottom);
                 }
             }
             else
             {
-                Line(color, left, width, y, thickness);
+                FillColumns(color, Columns(left, width), top, bottom);
             }
-            if (opacity < 1) { solidBrushes[color].Opacity = 1; }
         }
     }
 
@@ -353,7 +378,7 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
     {
         var colors = new HashSet<int>
         {
-            Black, White, BpmColor, ScrollColor, StopColor, JudgmentColor, BeatGridColor, SubdivisionGridColor,
+            Black, White, BpmColor, ScrollColor, StopColor, JudgmentColor, BeatGridColor, SubdivisionGridColor, CoverColor,
         };
         foreach (PlaybackChartViewerLaneBand band in nextLayout.Bands)
         {

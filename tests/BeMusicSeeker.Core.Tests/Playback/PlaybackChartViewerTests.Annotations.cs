@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using BeMusicSeeker.Models;
 using Ribbit.BMS;
+using Kind = BeMusicSeeker.Models.PlaybackChartViewerMarkKind;
 
 namespace BeMusicSeeker.Tests;
 
@@ -52,6 +53,168 @@ public sealed partial class PlaybackChartViewerTests
         Assert.AreEqual(expected, DescribeAnnotations(frame));
         CollectionAssert.IsSubsetOf(input.Split(' ').Where(token => token[0] != 'B').Select(MarkKindOf).Distinct().ToArray(),
             frame.Marks.Select(mark => mark.Kind).Distinct().ToArray(), "間引いた注記の短線は残します。");
+    }
+
+    /// <summary>標準演奏の一定尺度で実Yがちょうど12 DIPのSCROLLを残します。同種、優先の低いSTOP、実Yが12 DIP未満の場合を分けて照合します。</summary>
+    [TestMethod]
+    [DataRow("0.5", false, true)]
+    [DataRow("0.499999999999999", false, false)]
+    [DataRow("0.5", true, true)]
+    [DataRow("0.499999999999999", true, false)]
+    public void StandardGameAnnotationsKeepTwelveDipAtACompensatedBoundary(string multiplier, bool stop, bool separated)
+    {
+        string second = stop ? "#00009:00000000000001000000" : "#000SC:00000000000002000000";
+        var data = new PlaybackChartViewerData(Load($"""
+            #BPM 120
+            #SCROLL01 {multiplier}
+            #SCROLL02 2
+            #STOP01 48
+            #000SC:00000000010000000000
+            {second}
+            #00011:01
+            """, ".bms").CreateDisplayData());
+        var frame = new PlaybackChartViewerFrame();
+        PlaybackChartViewerSettings settings = AnnotationSettings with
+        {
+            Mode = PlaybackChartViewerMode.Game,
+            GameTravelMilliseconds = 2000,
+        };
+        foreach (double dpi in new[] { 1d, 1.25 })
+        {
+            data.Collect(TimeSpan.Zero, 120, dpi, settings, frame);
+            Assert.IsFalse(frame.Projection.Interpolating);
+            PlaybackChartViewerMarkAt[] marks = [.. frame.Marks.Where(mark => mark.Kind is PlaybackChartViewerMarkKind.Scroll or PlaybackChartViewerMarkKind.Stop).OrderBy(mark => mark.Key)];
+            Assert.HasCount(2, marks);
+            Assert.AreEqual(72d, marks[0].Y);
+            if (separated)
+            {
+                Assert.AreEqual(60d, marks[1].Y);
+            }
+            else
+            {
+                Assert.IsLessThan(12d, marks[0].Y - marks[1].Y);
+            }
+
+            double[] labels = [.. frame.Annotations.Where(row => row.Scroll != null || !row.IsRight && row.BpmOrStop != null).Select(row => row.Y).OrderDescending()];
+            CollectionAssert.AreEqual(separated ? new[] { 72d, 60d } : new[] { 72d }, labels);
+        }
+    }
+
+    /// <summary>
+    /// 12 DIP弱で落ちた2番目のSCROLLには、次のSTOPも同位置の3番目のSCROLLも譲りません。
+    /// 正負のSPで12 DIPちょうどの採用と未満の棄却を区別し、短線や他の候補を巻き添えにしないことを確かめます。
+    /// </summary>
+    [TestMethod]
+    [DataRow(1, "0.499999999999999", "2e-15", false, 2, DisplayName = "最初のSCからSTOPまでちょうど12 DIP")]
+    [DataRow(1, "0.499999999999999", "2e-15", true, 2, DisplayName = "同種の次のSCとSTOPを同じ行に置く")]
+    [DataRow(1, "1.2", "0.25", false, 2, DisplayName = "12分割のSCからSTOPまで14.5 DIP")]
+    [DataRow(1, "0.5", "2e-15", false, 1, DisplayName = "2番目のSCまでちょうど12 DIPなら優先")]
+    [DataRow(1, "0.499999999999999", "1e-16", false, 0, DisplayName = "STOPまで12 DIP未満")]
+    [DataRow(-1, "0.499999999999999", "2e-15", false, 2, DisplayName = "負SPでSTOPまでちょうど12 DIP")]
+    [DataRow(-1, "0.5", "2e-15", false, 1, DisplayName = "負SPで2番目のSCまでちょうど12 DIP")]
+    public void GameAnnotationsSkipRejectedBlockers(int speed, string first, string second, bool thirdScroll, int last)
+    {
+        // 短線を時刻順にSC1・SC2・STOPと数え、最後に採る添字が0ならSC1だけです。
+        string scroll = first == "1.2" ? "000000000001020000000000" : thirdScroll ? "00000000010002030000" : "00000000010002000000";
+        string stop = first == "1.2" ? "000000000000000100000000" : "00000000000000010000";
+        var data = new PlaybackChartViewerData(Load($"""
+            #BPM 120
+            #SPEED01 {speed}
+            #SCROLL01 {first}
+            #SCROLL02 {second}
+            #SCROLL03 2
+            #STOP01 48
+            #000SP:01
+            #000SC:{scroll}
+            #00009:{stop}
+            #00011:01
+            """, ".bms").CreateDisplayData());
+        int lift = speed < 0 ? 120 : 0;
+        PlaybackChartViewerSettings settings = DrawSettings with
+        {
+            Skin = DrawSettings.Skin with { ShowMeasureNumbers = false, LiftDip = lift },
+        };
+        var frame = new PlaybackChartViewerFrame();
+        foreach (double dpi in new[] { 1d, 1.25 })
+        {
+            data.Collect(TimeSpan.Zero, 120 + lift, dpi, settings, frame);
+            Assert.AreEqual(30d * speed, frame.Projection.Scale);
+            PlaybackChartViewerMarkAt[] lines = [.. frame.Marks.Where(mark => mark.Kind is Kind.Scroll or Kind.Stop).OrderBy(mark => mark.Key)];
+            CollectionAssert.AreEqual(new[] { Kind.Scroll, Kind.Scroll, Kind.Stop }, lines.Select(mark => mark.Kind).ToArray());
+            double gap = Math.Abs(lines[0].Y - lines[1].Y);
+            Assert.AreEqual(last == 1 ? 0 : -1, gap.CompareTo(12d));
+            double stopGap = Math.Abs(lines[0].Y - lines[2].Y);
+            if (last == 2)
+            {
+                Assert.AreEqual(first == "1.2" ? 14.5 : 12d, stopGap);
+            }
+            else if (last == 0)
+            {
+                Assert.IsLessThan(12d, stopGap);
+            }
+
+            var expected = new List<PlaybackChartViewerAnnotationAt> { new(false, lines[0].Y, lines[0].Key, null, lines[0].Value, null) };
+            if (last != 0)
+            {
+                expected.Add(new(false, lines[last].Y, lines[last].Key, null, last == 1 ? lines[1].Value : thirdScroll ? 2 : null,
+                    last == 2 ? 0.5 : null));
+            }
+            CollectionAssert.AreEqual(expected, frame.Annotations);
+            PlaybackChartViewerAnnotationLayout? layout = frame.AnnotationLayout;
+            data.Collect(TimeSpan.FromSeconds(0.1), 120 + lift, dpi, settings, frame);
+            data.Collect(TimeSpan.Zero, 120 + lift, dpi, settings, frame);
+            Assert.AreSame(layout, frame.AnnotationLayout);
+            CollectionAssert.AreEqual(expected, frame.Annotations);
+        }
+    }
+
+    /// <summary>
+    /// 負SPの下端と正SPの上端で、積算の残差を含むBPMを実Yが端に一致すれば表示し、外なら隠します。
+    /// 先に画面内まで進めてから巻き戻しても、初回と同じ短線・文字になり、逆変換の丸めで文字だけ欠けないことを検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(-1, "1.5", 0)]
+    [DataRow(-1, "1", 0)]
+    [DataRow(-1, "1.4999", 1)]
+    [DataRow(-1, "1.5001", -1)]
+    [DataRow(1, "4", 0)]
+    [DataRow(1, "3.9999", 1)]
+    [DataRow(1, "4.0001", -1)]
+    public void GameAnnotationsMatchAtProjectedEdgesAfterRewind(int speed, string scroll, int inside)
+    {
+        // 4分割だけ残差なし、5分割は拍0.8で倍率を変え、拍1.6のBPMを画面端の内側・ちょうど・外側へ置きます。
+        var data = new PlaybackChartViewerData(Load($"""
+            #BPM 120
+            #BPM01 150
+            #SPEED01 {speed}
+            #SCROLL01 {scroll}
+            #000SP:01
+            #000SC:{(scroll == "1" ? "00010000" : "0001000000")}
+            #00008:{(scroll == "1" ? "00000100" : "0000010000")}
+            #00011:0101000000
+            """, ".bms").CreateDisplayData());
+        PlaybackChartViewerFrame fresh = Project(data, PlaybackChartViewerDrawStyle.Standard);
+        PlaybackChartViewerFrame reused = Project(data, PlaybackChartViewerDrawStyle.Standard, 0.1);
+        PlaybackChartViewerAnnotationLayout? layout = reused.AnnotationLayout;
+        Assert.IsTrue(reused.Annotations.Any(row => row.IsRight && row.BpmOrStop == 150));
+        Project(data, PlaybackChartViewerDrawStyle.Standard, frame: reused);
+        Assert.AreSame(layout, reused.AnnotationLayout);
+        CollectionAssert.AreEqual(fresh.Marks, reused.Marks);
+        Assert.AreEqual(64d * speed, fresh.Projection.Scale);
+        PlaybackChartViewerMarkAt[] lines = [.. fresh.Marks.Where(mark => mark.Kind == Kind.Bpm && mark.Value == 150)];
+        // 下端直下は線の厚みだけが見え、上端を越えた場合は短線も見えません。
+        Assert.HasCount(speed > 0 && inside < 0 ? 0 : 1, lines);
+        if (lines.Length > 0)
+        {
+            Assert.AreEqual(inside, Math.Sign(speed < 0 ? 384 - lines[0].Y : lines[0].Y));
+        }
+        PlaybackChartViewerAnnotationAt[] bpms = [.. fresh.Annotations.Where(row => row.IsRight)];
+        Assert.HasCount(inside >= 0 ? 1 : 0, bpms);
+        if (inside >= 0)
+        {
+            Assert.AreEqual(new PlaybackChartViewerAnnotationAt(true, lines[0].Y, lines[0].Key, null, null, 150), bpms[0]);
+        }
+        CollectionAssert.AreEqual(fresh.Annotations, reused.Annotations);
     }
 
     /// <summary>

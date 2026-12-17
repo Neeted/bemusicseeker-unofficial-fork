@@ -31,8 +31,8 @@ namespace BeMusicSeeker.Tests;
 [DoNotParallelize]
 public sealed partial class PlaybackViewerPanelTests
 {
-    /// <summary>同じ再生設定ポップアップで数値・方式・密度・譜面演出を続けて確定します。無効値の棄却、未確定・同値の保存抑止、保存失敗からの表示復帰と、選択したスキンだけが初期化されることを検査します。</summary>
-    /// <remarks>実ポップアップで増減ボタンによる小数の保持と保存、未フォーカスのホイールイベントが処理されないことを確認します。フォーカス中のホイールから増減への接続は静的レビューで確認します。</remarks>
+    /// <summary>再生前の実ポップアップで描画方式とスキン別のカバーを含む設定を確定します。0.1%の増減、無効値の棄却、保存失敗と再表示、選択スキンだけの初期化を検査します。</summary>
+    /// <remarks>日本語・フランス語の実ポップアップで、三項目の自然幅・間隔・文字の可読性と、小数入力を確認します。未フォーカスのホイールを処理しないことと、増減ボタン・上下キーの接続を確認し、フォーカス中のホイールは共通入力欄の静的レビューへ分担します。</remarks>
     [TestMethod]
     public void ViewerSettingsInOpenPopupCommitRestoreAndRejectInvalidText()
     {
@@ -65,6 +65,7 @@ public sealed partial class PlaybackViewerPanelTests
         {
             Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
             using IDisposable culture = TestCultureScope.UseCulture("fr-FR");
+            string previousLanguage = ResourceService.Current.DisplayCulture.Name;
             List<Exception> failures = [];
             PlaybackPanelViewModel panel = CreateViewerPanel(new FakeBmsPlayer(), settings, reportSettingsSaveFailure: failures.Add);
             var view = new PlaybackPanelView { DataContext = panel };
@@ -76,10 +77,15 @@ public sealed partial class PlaybackViewerPanelTests
                 scope.ShowAndWaitForContentRendered(window);
                 scope.TrackPopup(popup);
                 var settingsButton = (Button)view.FindName("playerSettingsButton");
+                ResourceService.Current.ChangeCulture("ja-JP");
                 Click(settingsButton);
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsTrue(popup.IsOpen);
                 var editor = (PlaybackChartViewerSettingsEditor)view.FindName("viewerSettingsEditor");
+                AssertViewerRows(editor);
+                ResourceService.Current.ChangeCulture("fr-FR");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                AssertViewerRows(editor);
                 openedEditor = editor;
                 var widthField = (PlaybackViewerNumberInput)editor.FindName("KeyWidth");
                 TextBox width = widthField.TextEditor;
@@ -88,6 +94,11 @@ public sealed partial class PlaybackViewerPanelTests
                 var mode = (ComboBox)editor.FindName("ViewerMode");
                 var seek = (ComboBox)editor.FindName("SeekDisplay");
                 var timing = (ComboBox)editor.FindName("BmsTimingMode");
+                var drawStyle = (ComboBox)editor.FindName("ViewerDrawStyle");
+                var coverField = (PlaybackViewerNumberInput)editor.FindName("CoverPercent");
+                TextBox cover = coverField.TextEditor;
+                var increaseCover = (Button)coverField.FindName("IncreaseButton");
+                var skinMode = (ComboBox)editor.FindName("SkinMode");
                 var surface = (PlaybackChartViewerSurface)view.FindName("chartViewerSurface");
                 var travelMilliseconds = (PlaybackViewerNumberInput)editor.FindName("GameTravelMilliseconds");
                 var greenNumber = (PlaybackViewerNumberInput)editor.FindName("GreenNumber");
@@ -111,6 +122,47 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.AreEqual(22.5, ReadSavedPreferences().Skins.Keys7.KeyWidth);
                 Click(decreaseWidth);
                 Assert.AreEqual(21.5, ReadSavedPreferences().Skins.Keys7.KeyWidth);
+
+                SelectChoice(drawStyle, Resources.Playback_viewer_draw_style_bmz);
+                Assert.AreEqual(PlaybackChartViewerDrawStyle.Bmz, surface.Settings.DrawStyle);
+                Assert.AreEqual(PlaybackChartViewerDrawStyle.Bmz, ReadSavedPreferences().Chart.DrawStyle);
+                Assert.AreEqual(Resources.Playback_viewer_draw_style, new ComboBoxAutomationPeer(drawStyle).GetName());
+                Assert.AreEqual(Resources.Playback_viewer_cover, new TextBoxAutomationPeer(cover).GetName());
+                Assert.AreEqual("0,0", cover.Text);
+                cover.Text = "99,9";
+                Assert.AreEqual(0, ReadSavedPreferences().Skins.Keys7.CoverPermille, "直接入力は確定時だけ保存する。");
+                Assert.IsTrue(PressKey(cover, Key.Enter));
+                Assert.AreEqual(999, ReadSavedPreferences().Skins.Keys7.CoverPermille);
+                Click(increaseCover);
+                Assert.AreEqual("100,0", cover.Text);
+                Assert.AreEqual(1000, surface.Settings.Skin.CoverPermille);
+                Click(increaseCover);
+                Assert.AreEqual("100,0", cover.Text);
+                Assert.AreEqual(1000, ReadSavedPreferences().Skins.Keys7.CoverPermille);
+                Assert.IsTrue(PressKey(cover, Key.Down));
+                Assert.AreEqual("99,9", cover.Text);
+                Assert.AreEqual(999, ReadSavedPreferences().Skins.Keys7.CoverPermille);
+                foreach (string invalid in new[] { "100,1", "-0,1", "99,99", "99.9", "invalide" })
+                {
+                    cover.Text = invalid;
+                    cover.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent, cover));
+                    Assert.AreEqual("99,9", cover.Text);
+                    Assert.AreEqual(999, ReadSavedPreferences().Skins.Keys7.CoverPermille);
+                }
+                var coverWheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -120) { RoutedEvent = Mouse.PreviewMouseWheelEvent };
+                Assert.IsFalse(cover.IsKeyboardFocused);
+                cover.RaiseEvent(coverWheel);
+                Assert.IsFalse(coverWheel.Handled);
+                Assert.AreEqual("99,9", cover.Text);
+
+                SelectChoice(skinMode, "9KEYS");
+                Assert.AreEqual("0,0", cover.Text);
+                cover.Text = "12,3";
+                PressKey(cover, Key.Enter);
+                Assert.AreEqual(123, ReadSavedPreferences().Skins.Keys9.CoverPermille);
+                Assert.AreEqual(999, surface.Settings.Skin.CoverPermille, "別枠の編集を現在の7KEYSへ適用しない。");
+                SelectChoice(skinMode, "7KEYS");
+                Assert.AreEqual("99,9", cover.Text);
 
                 var showKeyBeam = (CheckBox)editor.FindName("ShowKeyBeam");
                 ((IToggleProvider)new CheckBoxAutomationPeer(showKeyBeam)).Toggle();
@@ -198,6 +250,8 @@ public sealed partial class PlaybackViewerPanelTests
                 Click(settingsButton);
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.AreEqual("22,5", width.Text, "再度開くと直前の保存値を読み込みます。");
+                Assert.AreEqual("99,9", cover.Text);
+                Assert.AreEqual(Resources.Playback_viewer_draw_style_bmz, ((ComboBoxItem)drawStyle.SelectedItem).Content);
                 SelectChoice(timing, Resources.Settings_playback_bms_timing_lr2);
                 SelectChoice(seek, Resources.Playback_viewer_standard);
                 // スキン初期化の対象外となる共通設定を変えておく。
@@ -219,14 +273,16 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.AreEqual(PlaybackChartViewerPlayside.P2, changedBeforeReset.Chart.Playside);
                 Assert.AreEqual(PlaybackChartViewerArrangement.Split1P, changedBeforeReset.Chart.Left.Arrangement);
                 Assert.AreEqual(PlaybackChartViewerArrangement.Random2356, changedBeforeReset.Chart.Right.Arrangement);
-                PlaybackViewerSkin editedKeys7 = seededSkins.Keys7 with { KeyWidth = 22.5, ShowKeyBeam = false };
-                Assert.AreEqual(seededSkins with { Keys7 = editedKeys7 }, changedBeforeReset.Skins);
+                PlaybackViewerSkin editedKeys7 = seededSkins.Keys7 with { KeyWidth = 22.5, ShowKeyBeam = false, CoverPermille = 999 };
+                PlaybackViewerSkin editedKeys9 = seededSkins.Keys9 with { CoverPermille = 123 };
+                Assert.AreEqual(seededSkins with { Keys7 = editedKeys7, Keys9 = editedKeys9 }, changedBeforeReset.Skins);
                 Click((Button)editor.FindName("ResetViewer"));
                 Settings reloaded = TestSettingsFactory.OpenSettings(path);
                 Assert.AreEqual(BmsPlaybackTimingMode.Lr2, reloaded.InternalBmsPlaybackTimingMode);
                 Assert.AreEqual(27, reloaded.uBMplayVolume);
-                PlaybackViewerSkins resetSkins = seededSkins with { Keys7 = PlaybackViewerSkin.Default };
+                PlaybackViewerSkins resetSkins = seededSkins with { Keys7 = PlaybackViewerSkin.Default, Keys9 = editedKeys9 };
                 Assert.AreEqual(changedBeforeReset with { Skins = resetSkins }, ReadSavedPreferences());
+                Assert.AreEqual("0,0", cover.Text);
                 Assert.AreEqual(PlaybackChartViewerSettings.Default.Skin.KeyWidth, surface.Settings.Skin.KeyWidth);
                 Assert.AreEqual("625", travelMilliseconds.TextEditor.Text, "スキンの初期化で演奏設定は変えません。");
                 Assert.AreEqual("375", greenNumber.TextEditor.Text);
@@ -235,7 +291,8 @@ public sealed partial class PlaybackViewerPanelTests
             finally
             {
                 popup.IsOpen = false;
-                ClosePanel(panel, view, previousDispatcher);
+                try { ClosePanel(panel, view, previousDispatcher); }
+                finally { ResourceService.Current.ChangeCulture(previousLanguage); }
             }
         });
 
@@ -261,6 +318,90 @@ public sealed partial class PlaybackViewerPanelTests
             Assert.AreEqual(wasEnabled, judgmentSkin.IsEnabled);
             Assert.IsFalse(ReadSavedPreferences().Skins.Keys7.ShowJudgmentText);
             ((IToggleProvider)new CheckBoxAutomationPeer(judgmentText)).Toggle();
+        }
+    }
+
+    private static void AssertViewerRows(PlaybackChartViewerSettingsEditor editor)
+    {
+        FrameworkElement Item(string name)
+        {
+            var input = (FrameworkElement)editor.FindName(name);
+            return input is CheckBox ? input : (FrameworkElement)VisualTreeHelper.GetParent(input);
+        }
+
+        // 先に変更前から自然幅だった判定線の行を照合して、同じ判定基準を各設定に適用します。
+        AssertNaturalSettingsRow(Item("JudgmentLineThickness"), Item("MeasureLineThickness"), Item("MeasureLineOpacity"));
+        AssertNaturalSettingsRow(Item("ViewerMode"), Item("BmsTimingMode"), Item("ViewerDrawStyle"));
+        AssertNaturalSettingsRow(Item("viewerShowBga"), Item("BgaAspectRatio"), Item("BgaPosition"));
+        AssertNaturalSettingsRow(Item("ViewHeight"), Item("CoverPercent"), Item("LiftDip"));
+        AssertNaturalSettingsRow(Item("ScratchWidth"), Item("KeyWidth"), Item("BlackKeyWidth"));
+    }
+
+    private static void AssertNaturalSettingsRow(params FrameworkElement[] items)
+    {
+        const double minimumGap = 8;
+        var row = (FrameworkElement)VisualTreeHelper.GetParent(items[0]);
+        double pixel = 1 / VisualTreeHelper.GetDpi(row).DpiScaleX;
+        string condition = $"{ResourceService.Current.DisplayCulture.Name}: {string.Join(" / ", items.Select(ItemName))}";
+        Rect[] bounds = items.Select(item =>
+        {
+            Assert.AreSame(row, VisualTreeHelper.GetParent(item), condition);
+            Assert.IsTrue(item.IsVisible && item.ActualWidth > 0, condition);
+            Assert.AreEqual(item.DesiredSize.Width, item.ActualWidth, pixel, condition + " の自然幅");
+            if (item is not DockPanel cell) { return BoundsWithin(item, row); }
+
+            Label label = cell.Children.OfType<Label>().Single(child => child.IsVisible);
+            AssertTextFits(label, label, (string)label.Content);
+            FrameworkElement input = cell.Children.OfType<FrameworkElement>().Single(child => child is not Label);
+            Assert.IsTrue(input.IsVisible && input.ActualWidth > 0, condition);
+            if (input is ComboBox combo)
+            {
+                var caption = (ContentPresenter)combo.Template.FindName("SelectionContent", combo);
+                AssertTextFits(combo, caption, (string)((ComboBoxItem)combo.SelectedItem).Content);
+            }
+
+            Rect span = BoundsWithin(label, row);
+            span.Union(BoundsWithin(input, row));
+            return span;
+        }).ToArray();
+
+        Assert.AreEqual(0, bounds[0].Left, pixel, condition);
+        Assert.AreEqual(row.ActualWidth, bounds[2].Right, pixel, condition);
+        double leftGap = bounds[1].Left - bounds[0].Right;
+        double rightGap = bounds[2].Left - bounds[1].Right;
+        Assert.IsTrue(leftGap >= minimumGap - pixel && rightGap >= minimumGap - pixel, condition + " の最小間隔");
+        Assert.AreEqual(leftGap, rightGap, pixel, condition + " の左右の間隔");
+        double centerY = (bounds[0].Top + bounds[0].Bottom) / 2;
+        Assert.IsTrue(bounds.All(bound => Math.Abs((bound.Top + bound.Bottom) / 2 - centerY) <= pixel), condition + " は一行");
+        Assert.AreEqual(items.Sum(item => item.DesiredSize.Width) + 2 * minimumGap,
+            row.DesiredSize.Width - row.Margin.Left - row.Margin.Right, pixel, condition + " の必要幅");
+
+        static string ItemName(FrameworkElement item) => item is DockPanel cell
+            ? cell.Children.OfType<Label>().Single(child => child.IsVisible).Content?.ToString() ?? ""
+            : ((ContentControl)item).Content?.ToString() ?? "";
+
+        void AssertTextFits(Control format, FrameworkElement visible, string text)
+        {
+            var measured = new FormattedText(text, ResourceService.Current.DisplayCulture, format.FlowDirection,
+                new Typeface(format.FontFamily, format.FontStyle, format.FontWeight, format.FontStretch),
+                format.FontSize, Brushes.Black, VisualTreeHelper.GetDpi(visible).PixelsPerDip);
+            Assert.IsTrue(visible.ActualWidth + pixel >= measured.Width, $"表示に必要な幅が足りません: {text}");
+        }
+    }
+
+    private static Rect BoundsWithin(FrameworkElement item, FrameworkElement row) =>
+        new(item.TranslatePoint(new Point(), row), item.RenderSize);
+
+    private static void AssertCompactedSettingsRow(params FrameworkElement[] items)
+    {
+        var row = (FrameworkElement)VisualTreeHelper.GetParent(items[0]);
+        double pixel = 1 / VisualTreeHelper.GetDpi(row).DpiScaleX;
+        Assert.IsTrue(items.All(item => item.IsVisible && item.ActualWidth > 0));
+        Assert.AreEqual(0, BoundsWithin(items[0], row).Left, pixel, "先頭に非表示の枠を残さない。");
+        Assert.AreEqual(row.ActualWidth, BoundsWithin(items[^1], row).Right, pixel, "末尾に非表示の枠を残さない。");
+        if (items.Length == 2)
+        {
+            Assert.AreEqual(items[0].ActualWidth, items[1].ActualWidth, pixel, "二項目は従来どおり均等割付けする。");
         }
     }
 
@@ -346,7 +487,8 @@ public sealed partial class PlaybackViewerPanelTests
 
     private readonly record struct SettingsLayout(Rect Bounds, double Limit);
 
-    /// <summary>停止中に内蔵とmBMplayを切り替えて設定を開き直し、前の方式の寸法で配置や高さが制限されないことを両方向で確認します。</summary>
+    /// <summary>停止中の内蔵・mBMplayを両方向に切り替えても再表示の寸法を保ち、uBMplayを含む共通操作は表示できる項目数に応じて余分な空きを作らないことを検査します。</summary>
+    /// <remarks>実ポップアップで三項目の自然幅と余白を測り、ボタンの可否や区間反復そのものは既存の再生操作の検証に分担します。レガシープレイヤーは起動しません。</remarks>
     [TestMethod]
     public void PlayerSettingsReopenAtTheCurrentPlayersInitialSizeAndPosition()
     {
@@ -388,7 +530,11 @@ public sealed partial class PlaybackViewerPanelTests
                     Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
                     window.Content = view;
                     scope.TrackPopup(popup);
-                    return (OpenAndClose(startInternal), OpenAndClose(!startInternal));
+                    PlaybackPlayerKind first = startInternal ? PlaybackPlayerKind.Internal : PlaybackPlayerKind.Mbmplay;
+                    PlaybackPlayerKind second = startInternal ? PlaybackPlayerKind.Mbmplay : PlaybackPlayerKind.Internal;
+                    (SettingsLayout, SettingsLayout) result = (OpenAndClose(first), OpenAndClose(second));
+                    if (startInternal) { OpenAndClose(PlaybackPlayerKind.Ubmplay); }
+                    return result;
                 }
                 finally
                 {
@@ -397,22 +543,23 @@ public sealed partial class PlaybackViewerPanelTests
                     ClosePanel(panel, view, previousDispatcher);
                 }
 
-                SettingsLayout OpenAndClose(bool useInternal)
+                SettingsLayout OpenAndClose(PlaybackPlayerKind kind)
                 {
-                    if (useInternal)
+                    if (kind == PlaybackPlayerKind.Mbmplay)
                     {
-                        runtime.UsePlayerForNextPlayback(PlaybackPlayerKind.Internal, () => new FakeBmsPlayer(), supportsBmson: true);
+                        runtime.UseExternalProgramForNextPlayback(external);
                     }
                     else
                     {
-                        runtime.UseExternalProgramForNextPlayback(external);
+                        runtime.UsePlayerForNextPlayback(kind, () => new FakeBmsPlayer(), supportsBmson: kind == PlaybackPlayerKind.Internal);
                     }
 
                     TestUiDispatcherHost.ProcessQueuedPresentation();
                     Click(button);
                     TestUiDispatcherHost.ProcessQueuedPresentation();
                     Assert.IsTrue(popup.IsOpen);
-                    Assert.AreEqual(useInternal, editor.IsVisible);
+                    Assert.AreEqual(kind == PlaybackPlayerKind.Internal, editor.IsVisible);
+                    AssertCommonRows(kind);
                     var bounds = new Rect(new Point(popup.HorizontalOffset, popup.VerticalOffset), content.RenderSize);
                     double limit = content.MaxHeight;
                     var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -425,6 +572,42 @@ public sealed partial class PlaybackViewerPanelTests
                     }
                     finally { popup.Closed -= OnClosed; }
                     return new SettingsLayout(bounds, limit);
+                }
+
+                void AssertCommonRows(PlaybackPlayerKind kind)
+                {
+                    FrameworkElement Field(string name) => (FrameworkElement)view.FindName(name);
+
+                    FrameworkElement info = Field("playerInfoButton");
+                    FrameworkElement effect = Field("playerEffectButton");
+                    FrameworkElement playside = Field("playerPlaysideButton");
+                    FrameworkElement repeat = Field("playerRepeatCheckBox");
+                    FrameworkElement folder = Field("playerFolderSkipCheckBox");
+                    FrameworkElement single = Field("playerSinglePlayCheckBox");
+                    if (kind == PlaybackPlayerKind.Ubmplay)
+                    {
+                        AssertNaturalSettingsRow(info, effect, playside);
+                    }
+                    else
+                    {
+                        Assert.IsFalse(effect.IsVisible || playside.IsVisible);
+                        if (kind == PlaybackPlayerKind.Internal) { AssertCompactedSettingsRow(info); }
+                    }
+
+                    if (kind == PlaybackPlayerKind.Mbmplay)
+                    {
+                        Assert.IsFalse(single.IsVisible);
+                        AssertCompactedSettingsRow(repeat, folder);
+                    }
+                    else
+                    {
+                        AssertNaturalSettingsRow(repeat, folder, single);
+                    }
+
+                    if (kind == PlaybackPlayerKind.Internal)
+                    {
+                        AssertNaturalSettingsRow(Field("playerPracticeSetAButton"), Field("playerPracticeSetBButton"), Field("playerPracticeLoopCheckBox"));
+                    }
                 }
             }
         });
@@ -1224,20 +1407,32 @@ public sealed partial class PlaybackViewerPanelTests
         });
     }
 
-    /// <summary>標準へ変更しても一時停止中の曲と位置、LR2の密度集計を保ち、次回の開始で標準の時刻を使います。</summary>
-    /// <remarks>未定義STOPの直後の鍵が異なる秒へ集計される譜面を実ロードし、どの方式の時刻が表示へ接続されたかを識別します。</remarks>
+    /// <summary>譜面解釈は次の開始時だけ採用し、標準時計のBMSだけで描画方式を直ちに変えます。時計・譜面・密度の索引やBGAを更新してしまう誤りを検出します。</summary>
+    /// <remarks>実内蔵再生とシーク入力を通し、未定義STOPによる打鍵の秒境界と、SC・符号付きSPによる頭と速度線の表示を観測します。同じ7KEYSのbmsonは描画方式の対象にしません。</remarks>
     [TestMethod]
     public void ViewerAndDensityKeepTheCurrentTimingUntilANewStart()
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string chartPath = workspace.GetPath("timing.bms");
+        string bmsonPath = workspace.GetPath("timing.bmson");
         string settingsPath = workspace.GetPath("user.config");
-        // BPM25の1小節9.6秒を96等分し、0.5秒に未定義STOP、1秒に鍵を置きます。
-        // LR2ではSTOPの後に時計が50ms戻ります。末尾の鍵は操作中の自然終了を防ぎます。
-        string TimingRow(int slot) => string.Concat(Enumerable.Range(0, 96).Select(index => index == slot ? "01" : "00"));
-        File.WriteAllText(chartPath, "#PLAYER 1\n#TITLE timing\n#BPM 25\n"
-            + $"#00009:{TimingRow(5)}\n#00011:{TimingRow(10)}\n"
+        // BPM25の1小節9.6秒を96等分。0.5秒の未定義STOPのあと、1秒に鍵を置く（LR2では0.95秒）。
+        // 2秒でSCを2、SPを-1とする。0秒のSP 0.5をBMZ風では保ち、OpenLR2風では両方のSPを無視する。
+        string Row(int slot, string id = "01", int otherSlot = -1, string otherId = "00") =>
+            string.Concat(Enumerable.Range(0, 96).Select(index => index == slot ? id : index == otherSlot ? otherId : "00"));
+        File.WriteAllText(chartPath, "#PLAYER 1\n#TITLE timing\n#BPM 25\n#WAV01 tone.wav\n#BMP01 frame.png\n#00004:01\n"
+            + "#SCROLL01 2\n#SPEED01 -1\n#SPEED02 0.5\n"
+            + $"#00009:{Row(5)}\n#00011:{Row(10)}\n#00018:{Row(21)}\n#000SC:{Row(20)}\n#000SP:{Row(20, otherSlot: 0, otherId: "02")}\n"
             + "#01011:01\n");
+        File.WriteAllText(bmsonPath, """
+            {
+              "version": "1.0.0",
+              "info": {"title":"timing bmson", "mode_hint":"beat-7k", "init_bpm":120, "resolution":240},
+              "lines": [{"y":0}, {"y":960}],
+              "sound_channels": [{"name":"tone.wav", "notes":[{"x":6, "y":240}, {"x":1, "y":4800}]}]
+            }
+            """);
+        File.WriteAllBytes(workspace.GetPath("tone.wav"), ScheduledAudioFixture.BuildFloatWave(48000, Enumerable.Repeat(0.125f, 48000).ToArray()));
         Settings values = TestSettingsFactory.OpenSettings(settingsPath);
         values.InternalBmsPlaybackTimingMode = BmsPlaybackTimingMode.Lr2;
         values.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
@@ -1246,10 +1441,14 @@ public sealed partial class PlaybackViewerPanelTests
 
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
+            WriteBgaImage(workspace.GetPath("frame.png"), _ => Colors.Blue);
             Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
             var settings = new SettingsPlaybackSettingsStore(() => values);
-            settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { SeekDisplay = PlaybackViewerSeekDisplay.Density });
-            PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, ChartTestValues.Empty() with { Path = chartPath });
+            PlaybackViewerPreferences preferences = PlaybackViewerPreferences.Default;
+            settings.CommitViewerPreferences(preferences.WithSkin(PlaybackSkinMode.Keys7,
+                preferences.Skins.Keys7 with { LiftDip = 60, NoteSkin = PlaybackChartViewerNoteSkin.Simple, ShowKeyBeam = false }));
+            PlaybackPanelViewModel panel = CreateViewerPanel(player, settings,
+                [ChartTestValues.Empty() with { Path = chartPath }, ChartTestValues.Empty(ChartFileKind.Bmson) with { Path = bmsonPath }]);
             var view = new PlaybackPanelView { DataContext = panel, ViewerAvailableHeight = 350 };
             var window = new Window { Content = view, Width = 760, Height = 540, ShowInTaskbar = false };
             var popup = (Popup)view.FindName("playerSettingsPopup");
@@ -1260,40 +1459,139 @@ public sealed partial class PlaybackViewerPanelTests
                 scope.TrackPopup(popup);
                 var density = (PlaybackChartViewerDensitySurface)view.FindName("viewerDensitySurface");
                 var slider = (Slider)view.FindName("sliderPlayer");
-
-                StartPausedWithDensity("viewer-timing-lr2");
-                var position = TimeSpan.FromSeconds(0.5);
-                slider.SetCurrentValue(Slider.ValueProperty, position.TotalSeconds);
-
-                Click((Button)view.FindName("playerSettingsButton"));
-                TestUiDispatcherHost.ProcessQueuedPresentation();
                 var editor = (PlaybackChartViewerSettingsEditor)view.FindName("viewerSettingsEditor");
                 var timing = (ComboBox)editor.FindName("BmsTimingMode");
-                timing.SetCurrentValue(Selector.SelectedIndexProperty, 0);
+                var drawStyle = (ComboBox)editor.FindName("ViewerDrawStyle");
+
+                PlaybackViewerPlayback lr2 = StartPausedWithDensity(0, "LR2風で開始");
+                SetSeekPosition(slider, lr2, 0.5);
+                (PlaybackViewerScene Scene, PlaybackClockFrame Clock, PlaybackViewerFrameTiming Timing) lr2Frame = AwaitStyle(lr2, PlaybackChartViewerDrawStyle.Standard, 0.5, "LR2風の時計");
+                Assert.IsFalse(lr2Frame.Scene.Data?.SupportsDrawStyle);
+                AssertFirstSecondKeys(1);
+                OpenSettings();
+                Assert.IsFalse(drawStyle.IsEnabled);
+                SelectChoice(timing, Resources.Settings_playback_bms_timing_standard);
                 Assert.AreEqual(BmsPlaybackTimingMode.Standard, TestSettingsFactory.OpenSettings(settingsPath).InternalBmsPlaybackTimingMode);
+                Assert.IsFalse(drawStyle.IsEnabled, "次回の時計を変えても、今のLR2風では描画方式を選べない。");
                 Assert.AreEqual(chartPath, panel.NowPlayingChart?.Path);
                 Assert.IsTrue(panel.IsPaused);
-                Assert.AreEqual(position, panel.CurrentlyPlayingTime);
+                Assert.AreEqual(TimeSpan.FromSeconds(.5), panel.CurrentlyPlayingTime);
                 AssertFirstSecondKeys(1);
+                Stop("LR2風を終了");
 
-                popup.IsOpen = false;
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(view.RequestStopPlayback(), "viewer-timing-stop");
-                StartPausedWithDensity("viewer-timing-standard");
+                PlaybackViewerPlayback standard = StartPausedWithDensity(0, "標準の時計で開始");
                 AssertFirstSecondKeys(0);
+                SetSeekPosition(slider, standard, 2);
+                (PlaybackViewerScene Scene, PlaybackClockFrame Clock, PlaybackViewerFrameTiming Timing) initial = AwaitStyle(standard, PlaybackChartViewerDrawStyle.Standard, 2, "標準の描画");
+                PlaybackChart metadata = standard.Chart;
+                TimeSpan duration = standard.Duration;
+                Assert.IsTrue(initial.Scene.Data?.SupportsDrawStyle);
+                CheckDrawing(initial.Scene, multiplier: -1, Colors.Magenta, "標準の描画");
 
-                void StartPausedWithDensity(string stage)
+                OpenSettings();
+                Assert.IsTrue(drawStyle.IsEnabled);
+                SelectChoice(timing, Resources.Settings_playback_bms_timing_lr2);
+                Assert.AreEqual(BmsPlaybackTimingMode.Lr2, TestSettingsFactory.OpenSettings(settingsPath).InternalBmsPlaybackTimingMode);
+                Assert.IsTrue(drawStyle.IsEnabled, "次回がLR2風でも、今の標準時計で選択できる。");
+                ChangeDrawStyle(Resources.Playback_viewer_draw_style_open_lr2, PlaybackChartViewerDrawStyle.OpenLr2, 1, Colors.Red);
+                ChangeDrawStyle(Resources.Playback_viewer_draw_style_bmz, PlaybackChartViewerDrawStyle.Bmz, .5, Colors.Lime);
+                Stop("標準の時計を終了");
+
+                PlaybackViewerPlayback nextLr2 = StartPausedWithDensity(0, "次回でLR2風を採用");
+                SetSeekPosition(slider, nextLr2, 0.5);
+                Assert.IsNotNull(nextLr2.Chart.Bms?.Lr2Clock);
+                AssertFirstSecondKeys(1);
+                Assert.IsFalse(AwaitStyle(nextLr2, PlaybackChartViewerDrawStyle.Standard, 0.5, "保存済みBMZ風をLR2風に適用しない").Scene.Data?.SupportsDrawStyle);
+                OpenSettings();
+                Assert.IsFalse(drawStyle.IsEnabled);
+                Assert.AreEqual(Resources.Playback_viewer_draw_style_bmz, ((ComboBoxItem)drawStyle.SelectedItem).Content);
+                Stop("LR2風の再開を終了");
+
+                PlaybackViewerPlayback bmson = StartPausedWithDensity(1, "同じ7KEYSのbmsonで開始");
+                SetSeekPosition(slider, bmson, 2);
+                (PlaybackViewerScene Scene, PlaybackClockFrame Clock, PlaybackViewerFrameTiming Timing) bmsonFrame = AwaitStyle(bmson, PlaybackChartViewerDrawStyle.Standard, 2, "保存済みBMZ風をbmsonに適用しない");
+                Assert.IsNull(bmson.Chart.Bms, "LR2風のBMSとは異なる入力で確認する。");
+                Assert.AreEqual(PlaybackLaneMode.Beat7, bmsonFrame.Scene.Data?.LaneMode);
+                Assert.IsFalse(bmsonFrame.Scene.Data?.SupportsDrawStyle);
+                Assert.AreEqual(PlaybackChartViewerDrawStyle.Standard, density.DrawStyle);
+                OpenSettings();
+                Assert.IsFalse(drawStyle.IsEnabled);
+                drawStyle.SetCurrentValue(Selector.SelectedIndexProperty, 1);
+                Assert.AreEqual(Resources.Playback_viewer_draw_style_bmz, ((ComboBoxItem)drawStyle.SelectedItem).Content);
+                Assert.AreEqual(PlaybackChartViewerDrawStyle.Bmz, new SettingsPlaybackSettingsStore(
+                    () => TestSettingsFactory.OpenSettings(settingsPath)).LoadViewerPreferences().Chart.DrawStyle);
+
+                void OpenSettings()
                 {
-                    TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), stage + "-start");
-                    TestUiDispatcherHost.AwaitTaskOnDispatcher(view.RequestPlaybackFromPlayButton(), stage + "-pause");
-                    AwaitViewerObservation(window, () => panel.IsPaused && slider.IsVisible
-                        && density.IsVisible && density.Data is not null, stage + "-index");
+                    Click((Button)view.FindName("playerSettingsButton"));
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.IsTrue(popup.IsOpen);
                 }
+
+                void Stop(string stage)
+                {
+                    popup.IsOpen = false;
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(view.RequestStopPlayback(), stage);
+                }
+
+                PlaybackViewerPlayback StartPausedWithDensity(int row, string stage)
+                {
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(row), stage + " 開始");
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(view.RequestPlaybackFromPlayButton(), stage + " 一時停止");
+                    AwaitViewerObservation(window, () => panel.IsPaused && slider.IsVisible
+                        && density.IsVisible && density.Data is not null, stage + " の密度索引");
+                    return panel.ViewerPlayback ?? throw new AssertFailedException(stage + " の採用譜面がありません。");
+                }
+
+                (PlaybackViewerScene Scene, PlaybackClockFrame Clock, PlaybackViewerFrameTiming Timing) AwaitStyle(
+                    PlaybackViewerPlayback playback, PlaybackChartViewerDrawStyle style, double seconds, string stage) =>
+                    AwaitViewerPresentation(view, stage, (scene, clock) => ReferenceEquals(scene.Playback, playback)
+                        && scene.Data is not null && scene.Settings.DrawStyle == style && clock.Position == TimeSpan.FromSeconds(seconds)
+                        && (playback.Chart.Bms is null || scene.ReadBga is not null));
 
                 void AssertFirstSecondKeys(int expected)
                 {
                     PlaybackChartViewerDensity? data = density.Data;
                     Assert.IsNotNull(data);
                     Assert.AreEqual(expected, data.GetColumn(TimeSpan.FromSeconds(2), 0, 2).Keys);
+                }
+
+                void ChangeDrawStyle(string choice, PlaybackChartViewerDrawStyle style, double multiplier, Color lineColor)
+                {
+                    SelectChoice(drawStyle, choice);
+                    (PlaybackViewerScene Scene, PlaybackClockFrame Clock, PlaybackViewerFrameTiming Timing) next = AwaitStyle(standard, style, 2, choice);
+                    Assert.AreSame(standard, panel.ViewerPlayback);
+                    Assert.AreSame(metadata, standard.Chart);
+                    Assert.AreEqual(duration, standard.Duration);
+                    Assert.AreEqual(initial.Clock.Revision, next.Clock.Revision);
+                    Assert.AreSame(initial.Scene.Data, next.Scene.Data);
+                    Assert.AreSame(initial.Scene.Data?.Density, density.Data);
+                    Assert.AreSame(initial.Scene.ReadBga, next.Scene.ReadBga);
+                    Assert.AreEqual(initial.Scene.BgaBounds, next.Scene.BgaBounds);
+                    Assert.AreSame(initial.Timing.DeviceIdentity, next.Timing.DeviceIdentity);
+                    Assert.AreEqual(style, density.DrawStyle);
+                    AssertFirstSecondKeys(0);
+                    CheckDrawing(next.Scene, multiplier, lineColor, choice);
+                }
+
+                void CheckDrawing(PlaybackViewerScene scene, double multiplier, Color lineColor, string stage)
+                {
+                    // 基準BPMの0.1秒の拍差、SC=2、通過500ms。線位置を描画から逆算せず、頭の内側の行を読む。
+                    double judge = scene.ChartBounds.Height - 60;
+                    double y = scene.ChartBounds.Top + judge * (1 - 0.4 * multiplier) - scene.Settings.Skin.NoteThickness / 2;
+                    AwaitViewerPixels(view, stage + "のノーツ頭", image =>
+                    {
+                        int row = (int)(y * scene.Dpi.DpiScaleY);
+                        int left = (int)Math.Ceiling(scene.ChartBounds.Left * scene.Dpi.DpiScaleX);
+                        int width = (int)Math.Floor(scene.ChartBounds.Right * scene.Dpi.DpiScaleX) - left;
+                        uint[] pixels = new uint[width];
+                        image.CopyPixels(new Int32Rect(left, row, width, 1), pixels, width * sizeof(uint), 0);
+                        return pixels.Any(pixel => (pixel & 0xffffff) == 0x5074fe);
+                    });
+                    double sample = 3 / standard.Duration.TotalSeconds * density.ActualWidth;
+                    PlaybackChartViewerDensitySurfaceTests.Pixels pixels = PlaybackChartViewerDensitySurfaceTests.Capture(density);
+                    Assert.IsTrue(pixels.HasColor(sample, lineColor),
+                        $"{stage}の実効速度線: 期待色 {lineColor} / 実際 {pixels.ColorsInColumn(sample)} / 幅 {density.ActualWidth:F1}, 列 {sample:F1} DIP。");
                 }
             }
             finally

@@ -50,6 +50,9 @@ internal readonly record struct PlaybackHeadGeometry(int Height, int Above, int 
         return new(height, height - below, below, skin.Pulses ? height * ExtraHeight / 2 : 0);
     }
 
+    /// <summary>中心基準の頭が最も大きいとき、上端に触れるだけの物理行を除いた最初の打点位置です。</summary>
+    internal double FirstVisibleCenter(double dpi) => (Math.Floor(-Below - MaxExtra) + 1) / dpi;
+
     /// <summary>拍頭での等倍に対する高さの増分です。</summary>
     internal const double ExtraHeight = 0.12;
 }
@@ -167,6 +170,8 @@ internal sealed partial class PlaybackChartViewerData
     private readonly PlaybackChartViewerAxes axes;
     private readonly TimeSpan? reverseTime;
     private readonly PlaybackChartViewerGameCutoff cutoff;
+    private readonly Dictionary<int, PlaybackChartViewerGameCutoff> laneCutoffs = [];
+    private readonly Lazy<PlaybackChartViewerData>? bmz;
     private readonly PlaybackChartViewerPointIndex[] points;
     private readonly LaneNotes[] lanes;
     private readonly double[] gridStarts;
@@ -175,14 +180,28 @@ internal sealed partial class PlaybackChartViewerData
 
     /// <summary>再生側から得た譜面だけを使用し、準備中の曲替えに伴う取消を受けます。</summary>
     internal PlaybackChartViewerData(PlaybackDisplayData source, CancellationToken cancellationToken = default, TimeSpan? duration = null)
+        : this(source, cancellationToken, duration, null)
+    {
+    }
+
+    private PlaybackChartViewerData(PlaybackDisplayData source, CancellationToken cancellationToken, TimeSpan? duration,
+        PlaybackChartViewerDensity? sharedDensity)
     {
         cancellationToken.ThrowIfCancellationRequested();
         LaneMode = source.Mode;
+        SupportsDrawStyle = source.SupportsDrawStyle;
         reverseTime = source.Lr2Clock?.ReverseTime;
-        Density = new PlaybackChartViewerDensity(source, cancellationToken, duration ?? source.Duration);
         axes = new PlaybackChartViewerAxes(source, cancellationToken);
+        Density = sharedDensity ?? new PlaybackChartViewerDensity(source, cancellationToken, duration, axes);
+        if (sharedDensity == null && Density.BmzSource is { } variant)
+        {
+            // 通常は三方式で同じ索引です。整数tickでSCROLLが変わる場合だけ初回選択時に別の座標を索引します。
+            bmz = new Lazy<PlaybackChartViewerData>(() => new PlaybackChartViewerData(variant.Value, CancellationToken.None, duration, Density));
+        }
+        bool buildCutoffs = sharedDensity == null;
+        var laneHeads = new Dictionary<int, List<PlaybackChartViewerPoint>>();
         var timeline = new List<PlaybackChartViewerPoint>(source.Notes.Count);
-        var markGroups = new Dictionary<(int Lane, PlaybackChartViewerMarkKind Kind), List<PlaybackChartViewerMark>>();
+        var markGroups = new Dictionary<(int Lane, PlaybackChartViewerMarkKind Kind, bool Paired), List<PlaybackChartViewerMark>>();
         var laneGroups = new Dictionary<int, (List<TimeSpan> Presses, List<TimeSpan> Hits, List<PlaybackChartViewerLong> Longs)>();
 
         var starts = new List<double>();
@@ -216,16 +235,54 @@ internal sealed partial class PlaybackChartViewerData
         measureBeats = measureStarts.ToArray();
         gridStarts = starts.ToArray();
         gridEnds = ends.ToArray();
-        foreach (PlaybackDisplayControl control in source.Controls)
+        double bpm = source.InitialBpm;
+        double scroll = 1;
+        // 折り返しのない通常譜面は、上へ抜けた後の再入もなく、レーン別の時系列索引は不要です。
+        // PMSだけは上端からはみ出す拍拡大があるため、頭の厚さによる打切りも適用します。
+        bool needsLaneCutoffs = PlaybackChartViewerPlacement.IsPms(LaneMode);
+        for (int n = 0; n < source.Controls.Count; n++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            PlaybackDisplayControl control = source.Controls[n];
             PlaybackChartViewerMarkKind kind = control.Kind switch
             {
                 PlaybackDisplayControlKind.Bpm => PlaybackChartViewerMarkKind.Bpm,
                 PlaybackDisplayControlKind.Stop => PlaybackChartViewerMarkKind.Stop,
                 _ => PlaybackChartViewerMarkKind.Scroll,
             };
-            AddMark(0, kind, axes.Project(control.Position), control.Value);
+            bool row = true;
+            if (SupportsDrawStyle)
+            {
+                // 同値のSCROLL等も短線には残しますが、探索を止めるのはその拍で実効値が変わる行だけです。
+                bool last = n + 1 == source.Controls.Count || source.Controls[n + 1].Position != control.Position
+                    || source.Controls[n + 1].Kind != control.Kind;
+                row = last && control.Kind switch
+                {
+                    PlaybackDisplayControlKind.Bpm => control.Value != bpm,
+                    PlaybackDisplayControlKind.Scroll => control.Value != scroll,
+                    _ => control.Value > 0,
+                };
+                if (last && kind == PlaybackChartViewerMarkKind.Bpm)
+                {
+                    bpm = control.Value;
+                }
+                if (last && kind == PlaybackChartViewerMarkKind.Scroll)
+                {
+                    scroll = control.Value;
+                    needsLaneCutoffs |= scroll < 0;
+                }
+            }
+            AddMark(0, kind, axes.Project(control.Position), control.Value, row);
+        }
+
+        if (SupportsDrawStyle && buildCutoffs)
+        {
+            // SPだけは同値を含む明示点すべてが探索行です。線・文字は描きません。
+            foreach (PlaybackDisplaySpeed speed in source.Speeds)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                timeline.Add(axes.Project(speed.Position));
+            }
         }
 
         foreach (PlaybackDisplayNote note in source.Notes)
@@ -241,7 +298,17 @@ internal sealed partial class PlaybackChartViewerData
                 _ => PlaybackChartViewerMarkKind.Long,
             };
             PlaybackChartViewerPoint head = axes.Project(note.Start);
-            AddMark(note.Lane, kind, head);
+            bool hasEnd = kind is (PlaybackChartViewerMarkKind.Long or PlaybackChartViewerMarkKind.Charge
+                or PlaybackChartViewerMarkKind.HellCharge) && note.Start != note.End;
+            AddMark(note.Lane, kind, head, paired: hasEnd);
+            if (needsLaneCutoffs && SupportsDrawStyle && buildCutoffs && kind != PlaybackChartViewerMarkKind.Invisible)
+            {
+                if (!laneHeads.TryGetValue(note.Lane, out List<PlaybackChartViewerPoint>? heads))
+                {
+                    laneHeads.Add(note.Lane, heads = []);
+                }
+                heads.Add(head);
+            }
             if (kind >= PlaybackChartViewerMarkKind.Mine)
             {
                 continue;
@@ -253,7 +320,6 @@ internal sealed partial class PlaybackChartViewerData
                 laneGroups.Add(note.Lane, group);
             }
 
-            bool hasEnd = kind != PlaybackChartViewerMarkKind.Normal && note.Start != note.End;
             if (source.Lr2Clock?.IsDispatched(note.Start.Time) != false)
             {
                 if (!hasEnd || note.End.Time <= note.Start.Time)
@@ -279,14 +345,17 @@ internal sealed partial class PlaybackChartViewerData
             switch (kind)
             {
                 case PlaybackChartViewerMarkKind.Charge:
-                    AddMark(note.Lane, PlaybackChartViewerMarkKind.ChargeEnd, tail);
+                    AddMark(note.Lane, PlaybackChartViewerMarkKind.ChargeEnd, tail, paired: true);
                     break;
                 case PlaybackChartViewerMarkKind.HellCharge:
-                    AddMark(note.Lane, PlaybackChartViewerMarkKind.HellChargeEnd, tail);
+                    AddMark(note.Lane, PlaybackChartViewerMarkKind.HellChargeEnd, tail, paired: true);
                     break;
                 default:
                     // 通常LNの終端は頭を描かなくても、演奏軸の探索を打ち切る点には含めます。
-                    timeline.Add(tail);
+                    if (buildCutoffs)
+                    {
+                        timeline.Add(tail);
+                    }
                     break;
             }
 
@@ -303,7 +372,7 @@ internal sealed partial class PlaybackChartViewerData
             Array.Sort(presses);
             Array.Sort(hits);
             PlaybackChartViewerLongIndex? longIndex = group.Longs.Count == 0
-                ? null : new PlaybackChartViewerLongIndex(lane, group.Longs, source.Lr2Clock != null, cancellationToken);
+                ? null : new PlaybackChartViewerLongIndex(lane, group.Longs, source.Lr2Clock != null, cancellationToken, SupportsDrawStyle);
             // PMSの離鍵だけは打点（CN・HCNの始端も含む）と別に、配送済みの自然順の終端を引く。
             TimeSpan[] releases = [];
             if (longIndex is not null && PlaybackChartViewerPlacement.IsPms(LaneMode))
@@ -324,12 +393,16 @@ internal sealed partial class PlaybackChartViewerData
         }
 
         cutoff = new PlaybackChartViewerGameCutoff(timeline, cancellationToken);
+        foreach ((int lane, List<PlaybackChartViewerPoint> heads) in laneHeads)
+        {
+            laneCutoffs.Add(lane, new PlaybackChartViewerGameCutoff(heads, cancellationToken));
+        }
         points = new PlaybackChartViewerPointIndex[markGroups.Count];
         int i = 0;
-        foreach (((int lane, PlaybackChartViewerMarkKind kind), List<PlaybackChartViewerMark> group) in markGroups)
+        foreach (((int lane, PlaybackChartViewerMarkKind kind, bool paired), List<PlaybackChartViewerMark> group) in markGroups)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var index = new PlaybackChartViewerPointIndex(lane, kind, group, cancellationToken);
+            var index = new PlaybackChartViewerPointIndex(lane, kind, paired, group, cancellationToken);
             points[i++] = index;
             switch (kind)
             {
@@ -348,13 +421,16 @@ internal sealed partial class PlaybackChartViewerData
             }
         }
 
-        void AddMark(int lane, PlaybackChartViewerMarkKind kind, PlaybackChartViewerPoint point, double value = 0)
+        void AddMark(int lane, PlaybackChartViewerMarkKind kind, PlaybackChartViewerPoint point, double value = 0, bool row = true, bool paired = false)
         {
-            timeline.Add(point);
-            if (!markGroups.TryGetValue((lane, kind), out List<PlaybackChartViewerMark>? group))
+            if (buildCutoffs && row)
+            {
+                timeline.Add(point);
+            }
+            if (!markGroups.TryGetValue((lane, kind, paired), out List<PlaybackChartViewerMark>? group))
             {
                 group = [];
-                markGroups.Add((lane, kind), group);
+                markGroups.Add((lane, kind, paired), group);
             }
 
             group.Add(new PlaybackChartViewerMark(point, value));
@@ -363,6 +439,9 @@ internal sealed partial class PlaybackChartViewerData
 
     /// <summary>レーンを地図化できない場合は、パネルが説明文を表示できます。</summary>
     internal bool IsSupported => LaneMode != PlaybackLaneMode.Unsupported;
+
+    /// <summary>この譜面と時計で標準・OpenLR2風・BMZ風を切り替えられます。</summary>
+    internal bool SupportsDrawStyle { get; }
 
     /// <summary>描画面が採用する物理入力の配置です。</summary>
     internal PlaybackLaneMode LaneMode { get; }
@@ -382,6 +461,11 @@ internal sealed partial class PlaybackChartViewerData
     internal void Collect(PlaybackClockFrame playback, double height, double dpi, PlaybackChartViewerSettings settings,
         PlaybackChartViewerFrame frame, PlaybackChartViewerLanes? layout = null)
     {
+        if (settings.Mode == PlaybackChartViewerMode.Game && settings.DrawStyle == PlaybackChartViewerDrawStyle.Bmz && bmz != null)
+        {
+            bmz.Value.Collect(playback, height, dpi, settings, frame, layout);
+            return;
+        }
         TimeSpan position = playback.Position;
         double referenceBpm = settings.ReferenceBpm switch
         {
@@ -391,7 +475,9 @@ internal sealed partial class PlaybackChartViewerData
             PlaybackChartViewerReferenceBpm.Off => FixedReferenceBpm,
             _ => Speeds.MainBpm,
         };
-        PlaybackChartViewerProjection view = axes.At(playback, height, dpi, settings, referenceBpm);
+        PlaybackChartViewerSpeedTimeline speedTimeline = settings.Mode == PlaybackChartViewerMode.Game
+            ? Density.SpeedTimelineFor(settings.DrawStyle) : Density.SpeedTimeline;
+        PlaybackChartViewerProjection view = axes.At(playback, height, dpi, settings, referenceBpm, speedTimeline);
         frame.Reset(settings, view);
         if (!IsSupported || !view.IsValid)
         {
@@ -403,8 +489,19 @@ internal sealed partial class PlaybackChartViewerData
             ? PlaybackChartViewerKey.EndOf(reverse)
             : PlaybackChartViewerKey.StartOf(position);
         PlaybackChartViewerKey upper = view.Mode == PlaybackChartViewerMode.Game
-            ? cutoff.Find(start, view.Coordinate(-view.HeadThickness - 24))
-            : PlaybackChartViewerGameCutoff.NoCutoff;
+            && view.DrawStyle is null or PlaybackChartViewerDrawStyle.Standard
+            ? cutoff.Find(start, view) : PlaybackChartViewerGameCutoff.NoCutoff;
+        // OpenLR2風は他レーン・小節・制御・LN尾では打ち切りません。同じレーンの各系列で頭の上限を共有します。
+        bool checkLanes = laneCutoffs.Count != 0 && view.DrawStyle == PlaybackChartViewerDrawStyle.OpenLr2 && view.Scale != 0;
+        Span<PlaybackChartViewerKey> laneLimits = stackalloc PlaybackChartViewerKey[checkLanes ? 17 : 0];
+        if (!laneLimits.IsEmpty)
+        {
+            laneLimits.Fill(upper);
+            foreach ((int lane, PlaybackChartViewerGameCutoff laneCutoff) in laneCutoffs)
+            {
+                laneLimits[lane] = laneCutoff.Find(PlaybackChartViewerKey.EndOf(position), view);
+            }
+        }
 
         bool gameMode = view.Mode == PlaybackChartViewerMode.Game;
         bool showBeam = gameMode && settings.Skin.ShowKeyBeam;
@@ -417,6 +514,7 @@ internal sealed partial class PlaybackChartViewerData
         Span<JudgedHit> latestHits = stackalloc JudgedHit[judgmentLayout?.JudgmentGroups.Count ?? 0];
         latestHits.Clear();
         bool pms = PlaybackChartViewerPlacement.IsPms(LaneMode);
+        bool centered = pms && settings.Skin.CenteredHeads;
         bool pulse = pms && settings.Skin.Pulses;
         bool glow = gameMode && settings.Skin.ShowHitGlow;
         if ((pulse || glow) && double.IsFinite(view.Beat))
@@ -444,7 +542,7 @@ internal sealed partial class PlaybackChartViewerData
             PlaybackChartViewerLong? held = null;
             if (lane.LongIndex is { } index)
             {
-                index.Collect(view, start, upper, frame);
+                index.Collect(view, start, laneLimits.IsEmpty ? upper : laneLimits[lane.Lane], frame, centered);
                 if (showHeld || showBeam || showHeldBomb)
                 {
                     held = index.FindHeldLong(position, reverseTime);
@@ -453,9 +551,12 @@ internal sealed partial class PlaybackChartViewerData
 
             if (showHeld && held is { } note)
             {
-                double endY = note.End.Key.CompareTo(upper) >= 0 ? 0 : view.Y(note.End.Game);
-                double top = double.IsFinite(endY) ? Math.Clamp(endY, 0, view.Judge) : view.Judge;
-                frame.HeldLongs.Add(new PlaybackChartViewerBody(lane.Lane, top, view.Judge));
+                double endY = !view.DrawStyle.HasValue && note.End.Key.CompareTo(upper) >= 0 ? 0 : view.Y(note.End.Game);
+                if (view.DrawStyle != PlaybackChartViewerDrawStyle.Bmz || !double.IsFinite(endY) || endY <= view.Judge)
+                {
+                    double top = double.IsFinite(endY) ? Math.Clamp(endY, 0, view.Judge) : view.Judge;
+                    frame.HeldLongs.Add(new PlaybackChartViewerBody(lane.Lane, top, view.Judge));
+                }
             }
 
             int pressIndex = showBeam ? LatestIndex(lane.Presses, position) : -1;
@@ -507,10 +608,9 @@ internal sealed partial class PlaybackChartViewerData
             AddJudgments(judgmentLayout, latestHits, frame.Judgments);
         }
 
-        bool centered = pms && settings.Skin.CenteredHeads;
         foreach (PlaybackChartViewerPointIndex index in points)
         {
-            index.Collect(view, start, upper, frame, centered);
+            index.Collect(view, start, laneLimits.IsEmpty ? upper : laneLimits[index.Lane], frame, centered);
         }
 
         CollectAnnotations(view, start, upper, frame);

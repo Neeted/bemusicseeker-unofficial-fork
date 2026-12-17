@@ -5172,7 +5172,12 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Settings_playback_legacy_players_description" xml:space="preserve"><value>レガシープレイヤーは非推奨です。潜在的な不具合を今後修正する予定はありません。可能であれば、mBMplayなどへの移行をおすすめします。</value></data>
   <data name="Settings_playback_install_notice" xml:space="preserve"><value>保留譜面を INSTL DST に仮配置して試聴できるのは、内蔵プレイヤーだけです。</value></data>
   <data name="Settings_playback_bms_timing" xml:space="preserve"><value>譜面解釈</value></data>
-  <data name="Settings_playback_bms_timing_description" xml:space="preserve"><value>変更は次に開始するBMS系譜面の再生から適用されます。LR2風では、負数のSTOPでスキップし、負数のBPMで逆走し、SCROLLを無視します。</value></data>
+  <data name="Settings_playback_bms_timing_description" xml:space="preserve"><value>BMS系譜面の音声・曲長・シークに使う時刻を、再生開始時に決めます。LR2風は負のSTOPでスキップし、負のBPMで逆走し、SCROLLとSPEEDを無視します。bmsonは対象外です。</value></data>
+  <data name="Playback_viewer_draw_style" xml:space="preserve"><value>描画方式</value></data>
+  <data name="Settings_playback_draw_style_description" xml:space="preserve"><value>標準の譜面解釈で再生中のBMS系譜面では、再生パネルの「プレイヤー設定」でSCROLLとSPEEDの表示をすぐに切り替えられます。再生時刻や音声は変わりません。</value></data>
+  <data name="Playback_viewer_draw_style_open_lr2" xml:space="preserve"><value>OpenLR2風</value></data>
+  <data name="Playback_viewer_draw_style_bmz" xml:space="preserve"><value>BMZ風</value></data>
+  <data name="Playback_viewer_cover" xml:space="preserve"><value>カバー(%)</value></data>
   <data name="Settings_playback_bms_timing_standard" xml:space="preserve"><value>標準（既定）</value></data>
   <data name="Settings_playback_bms_timing_lr2" xml:space="preserve"><value>LR2風</value></data>
   <data name="Lr2PlaybackTimingUnsupportedValue" xml:space="preserve"><value>LR2互換の再生時刻を確定できません（{0}）。</value></data>

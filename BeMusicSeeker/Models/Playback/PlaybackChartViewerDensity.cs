@@ -19,11 +19,26 @@ internal sealed class PlaybackChartViewerDensity
     private readonly long[] seconds;
     private readonly PlaybackChartViewerDensityCount[] maximum;
     private readonly int leafCount;
+    private readonly Lazy<PlaybackChartViewerSpeedTimeline>? openLr2;
+    private readonly Lazy<PlaybackChartViewerSpeedTimeline>? bmz;
 
     /// <summary>末端位置はこの索引から推定せず、実際の再生曲長を描画時に受け取ります。</summary>
-    internal PlaybackChartViewerDensity(PlaybackDisplayData source, CancellationToken cancellationToken, TimeSpan? duration = null)
+    internal PlaybackChartViewerDensity(PlaybackDisplayData source, CancellationToken cancellationToken, TimeSpan? duration = null,
+        PlaybackChartViewerAxes? axes = null)
     {
-        SpeedTimeline = new PlaybackChartViewerSpeedTimeline(source, duration ?? source.Duration, cancellationToken);
+        TimeSpan end = duration ?? source.Duration;
+        SpeedTimeline = new PlaybackChartViewerSpeedTimeline(source, end, cancellationToken);
+        BmzSource = PlaybackChartViewerAxes.BmzVariant(source, axes, cancellationToken);
+        if (source.SupportsDrawStyle && source.Speeds.Count > 0)
+        {
+            openLr2 = new Lazy<PlaybackChartViewerSpeedTimeline>(() =>
+                new PlaybackChartViewerSpeedTimeline(source with { Speeds = [] }, end, CancellationToken.None));
+        }
+        if (BmzSource != null || SpeedTimeline.HasNonPositiveSpeed)
+        {
+            bmz = new Lazy<PlaybackChartViewerSpeedTimeline>(() =>
+                new PlaybackChartViewerSpeedTimeline(BmzSource?.Value ?? source, end, CancellationToken.None, positiveOnly: true));
+        }
         var counts = new SortedDictionary<long, PlaybackChartViewerDensityCount>();
         foreach (PlaybackDisplayNote note in source.Notes)
         {
@@ -67,6 +82,17 @@ internal sealed class PlaybackChartViewerDensity
 
     /// <summary>採用した再生時計に沿う速度の区間です。</summary>
     internal PlaybackChartViewerSpeedTimeline SpeedTimeline { get; }
+
+    /// <summary>整数tickのSCROLL座標が異なる譜面だけ、密度線と演奏軸で共有する表示用の差し替え元です。</summary>
+    internal Lazy<PlaybackDisplayData>? BmzSource { get; }
+
+    /// <summary>選択方式の速度線とSPの補間時計です。違いのない方式では標準の索引を共有します。</summary>
+    internal PlaybackChartViewerSpeedTimeline SpeedTimelineFor(PlaybackChartViewerDrawStyle style) => style switch
+    {
+        PlaybackChartViewerDrawStyle.OpenLr2 when openLr2 != null => openLr2.Value,
+        PlaybackChartViewerDrawStyle.Bmz when bmz != null => bmz.Value,
+        _ => SpeedTimeline,
+    };
 
     /// <summary>一画素にかかる秒区間のうち合計が最大の内訳を返します。同率なら手前の秒です。</summary>
     internal PlaybackChartViewerDensityCount GetColumn(TimeSpan duration, int column, double widthInPixels)

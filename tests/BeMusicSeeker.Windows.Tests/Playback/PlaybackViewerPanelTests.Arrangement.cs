@@ -322,7 +322,7 @@ public sealed partial class PlaybackViewerPanelTests
 
     /// <summary>
     /// 24鍵・48鍵だけ配置とDP右が縦に並び、停止すると横並びに戻ることを実パネルで確認します。
-    /// 鍵数とDPの取り違え、配置欄の重なり、プレイサイドとDP FLIPの切替誤りや皿幅・DP右の無効化を検出します。
+    /// 鍵数とDPの取り違え、配置欄の重なり、プレイサイドとDP FLIPの切替誤り、PMSで皿幅の空枠が残る誤りを検出します。
     /// 編集先は閉じている間の採用や同じ譜面の再開でも実モードに同期し、手動で変えても配置は変わりません。
     /// </summary>
     [TestMethod]
@@ -367,8 +367,8 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.IsTrue(Named<FrameworkElement>(fixture, "FlashJudgmentLine").IsVisible);
                 Assert.AreEqual(Resources.Playback_viewer_lower_width, Named<Label>(fixture, "KeyWidthPmsLabel").Content);
                 Assert.AreEqual(Resources.Playback_viewer_upper_width, Named<Label>(fixture, "BlackKeyWidthPmsLabel").Content);
-                Assert.AreEqual(((FrameworkElement)Named<FrameworkElement>(fixture, "KeyWidth").Parent).ActualWidth,
-                    ((FrameworkElement)Named<FrameworkElement>(fixture, "BlackKeyWidth").Parent).ActualWidth, 1);
+                AssertCompactedSettingsRow((FrameworkElement)Named<FrameworkElement>(fixture, "KeyWidth").Parent,
+                    (FrameworkElement)Named<FrameworkElement>(fixture, "BlackKeyWidth").Parent);
                 SelectChoice(target, "7KEYS");
                 if (row == 1)
                 {

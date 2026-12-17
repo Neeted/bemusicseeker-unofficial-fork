@@ -37,7 +37,7 @@ public sealed class Lr2PlaybackTimingTests
         Assert.AreEqual(1d, clock.GetBeatAt(TimeSpan.FromSeconds(0.5 + stopSeconds / 2)), 1e-9);
     }
 
-    /// <summary>未定義・-1・ゼロのSTOPは特殊STOPになり、有効な正値を非正の再宣言で失いません。SCによる位置変化も検出します。</summary>
+    /// <summary>未定義・-1・ゼロのSTOPは特殊STOPになり、有効な正値を非正の再宣言で失いません。SC・SPを取り込む誤りも検出します。</summary>
     [TestMethod]
     [DataRow("", 4.75d)]
     [DataRow("#STOP01 -1", 4.75d)]
@@ -51,6 +51,8 @@ public sealed class Lr2PlaybackTimingTests
             #WAV01 note.wav
             {stopDefinition}
             #SCROLL01 -2
+            #SPEED01 3
+            #000SP:00010000
             #00009:00010000
             #000SC:00010000
             #00011:00000100
@@ -58,6 +60,7 @@ public sealed class Lr2PlaybackTimingTests
         PlaybackDisplayData display = chart.CreateDisplayData();
         Assert.AreEqual(expectedNextNote, AudioStarts(chart).Single(), 1e-9);
         Assert.AreEqual(expectedNextNote, display.Notes.Single().Start.Time.TotalSeconds, 1e-9);
+        Assert.IsEmpty(display.Speeds);
         Assert.IsFalse(display.Controls.Any(control => control.Kind == PlaybackDisplayControlKind.Scroll));
         Lr2PlaybackClock? clock = chart.Bms?.Lr2Clock;
         Assert.IsNotNull(clock);

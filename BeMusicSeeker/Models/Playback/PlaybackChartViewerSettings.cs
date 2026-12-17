@@ -21,6 +21,15 @@ internal enum PlaybackChartViewerMode
     Beat,
 }
 
+/// <summary>標準時計のBMSで、音や判定時刻を変えずに演奏軸と密度帯へ適用する描画方式です。</summary>
+[JsonConverter(typeof(PlaybackViewerEnumConverter<PlaybackChartViewerDrawStyle>))]
+internal enum PlaybackChartViewerDrawStyle
+{
+    Standard,
+    OpenLr2,
+    Bmz,
+}
+
 /// <summary>演奏の通過時間を換算するためのBPM基準です。</summary>
 [JsonConverter(typeof(PlaybackViewerEnumConverter<PlaybackChartViewerReferenceBpm>))]
 internal enum PlaybackChartViewerReferenceBpm
@@ -237,6 +246,9 @@ internal record PlaybackChartViewerOptions
     /// <summary>現在の表示方式です。</summary>
     public PlaybackChartViewerMode Mode { get; init; }
 
+    /// <summary>すべてのプレイモードに共通の描画方式です。非対応の譜面でも選択は保持します。</summary>
+    public PlaybackChartViewerDrawStyle DrawStyle { get; init; }
+
     /// <summary>選択した基準BPM・等速で表示上端から判定線まで通過する時間です。</summary>
     public double GameTravelMilliseconds { get; init; } = 500;
 
@@ -264,6 +276,7 @@ internal record PlaybackChartViewerOptions
     /// <summary>共通設定の範囲外の項目だけを既定値へ戻します。</summary>
     internal PlaybackChartViewerOptions Normalize() => this with
     {
+        DrawStyle = Enum.IsDefined(DrawStyle) ? DrawStyle : PlaybackChartViewerDrawStyle.Standard,
         Mode = Enum.IsDefined(Mode) ? Mode : PlaybackChartViewerMode.Game,
         ReferenceBpm = Enum.IsDefined(ReferenceBpm) ? ReferenceBpm : PlaybackChartViewerReferenceBpm.Main,
         Playside = Enum.IsDefined(Playside) ? Playside : PlaybackChartViewerPlayside.P1,
@@ -366,6 +379,9 @@ internal sealed record PlaybackViewerSkin
     /// <summary>レーン下端から希望する判定線下端までの距離です。実効値は描画高とDPIから決めます。</summary>
     public double LiftDip { get; init; }
 
+    /// <summary>BMSの演奏軸で上端から判定線までのうち覆う割合です。0.1%単位で、1000は全閉です。</summary>
+    public int CoverPermille { get; init; }
+
     /// <summary>小節線の白の不透明度です。拍の補助線や番号は含みません。</summary>
     public double MeasureLineOpacity { get; init; } = 50;
 
@@ -450,6 +466,7 @@ internal sealed record PlaybackViewerSkin
             EventLineThickness = InRange(EventLineThickness, 0, 16, defaults.EventLineThickness),
             JudgmentLineThickness = InRange(JudgmentLineThickness, 0, 16, defaults.JudgmentLineThickness),
             ViewHeight = InRange(ViewHeight, 80, 1080, defaults.ViewHeight),
+            CoverPermille = CoverPermille is >= 0 and <= 1000 ? CoverPermille : defaults.CoverPermille,
             LiftDip = InRange(LiftDip, 0, 1080, defaults.LiftDip),
             MeasureLineOpacity = InRange(MeasureLineOpacity, 0, 100, defaults.MeasureLineOpacity),
         };

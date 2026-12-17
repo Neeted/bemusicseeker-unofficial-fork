@@ -294,8 +294,8 @@ public sealed class SettingsWindowCompiledBehaviorTests
         });
     }
 
-    /// <summary>再生設定で選んだLR2風のタイミングを保存し、設定を開き直すと選択を復元します。</summary>
-    /// <remarks>実ページの選択を入力し、Bindingの誤りによる保存漏れと、再読込み後の表示の取り違えを検出します。</remarks>
+    /// <summary>実再生ページで譜面解釈の選択が再表示でも復元され、描画方式の説明が別の項目として表示されます。</summary>
+    /// <remarks>compiledページで時刻方式の保存と説明への接続を通し、説明の取り違えや、再生パネル専用の描画方式の選択欄を重複させる誤りを検出します。</remarks>
     [TestMethod]
     public void PlaybackPage_TimingSelectionPersistsAcrossReopen()
     {
@@ -305,7 +305,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
         values.Save();
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
-            void ShowPlaybackSettings(Action<ComboBox> verify)
+            void ShowPlaybackSettings(Action<PlaybackSettingsPage, ComboBox> verify)
             {
                 IUiDialogService dialogs = UndeclaredDialogs.Create();
                 using var harness = SettingsDialogHarness.Create(TestSettingsFactory.OpenSettings(path), dialogs: dialogs);
@@ -316,20 +316,30 @@ public sealed class SettingsWindowCompiledBehaviorTests
                     ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayback");
                     TestUiDispatcherHost.ProcessQueuedPresentation();
                     var page = (PlaybackSettingsPage)SettingsTabs.SelectedPage(window);
-                    verify((ComboBox)page.FindName("InternalBmsPlaybackTimingComboBox"));
+                    verify(page, (ComboBox)page.FindName("InternalBmsPlaybackTimingComboBox"));
                 }
                 finally { window.CloseForOwnerShutdown(); }
             }
 
-            ShowPlaybackSettings(combo =>
+            ShowPlaybackSettings((page, combo) =>
             {
+                var drawStyle = (SettingsField)page.FindName("InternalViewerDrawStyleGuidance");
+                Assert.IsTrue(drawStyle.IsVisible);
+                Assert.IsNull(drawStyle.Content, "描画方式は再生パネルで選びます。");
+                Assert.AreEqual(Resources.Playback_viewer_draw_style, AutomationProperties.GetName(drawStyle));
+                Assert.AreEqual(Resources.Settings_playback_draw_style_description, AutomationProperties.GetHelpText(drawStyle));
+                var description = (TextBlock)drawStyle.Template.FindName("FieldDescription", drawStyle);
+                Assert.IsTrue(description.IsVisible);
+                Assert.AreEqual(Resources.Settings_playback_draw_style_description, description.Text);
+                Assert.AreEqual(Resources.Settings_playback_bms_timing_description, AutomationProperties.GetHelpText(combo));
+
                 ComboBoxItem lr2 = combo.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Content, Resources.Settings_playback_bms_timing_lr2));
                 combo.SetCurrentValue(Selector.SelectedItemProperty, lr2);
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.AreEqual(BmsPlaybackTimingMode.Lr2, TestSettingsFactory.OpenSettings(path).InternalBmsPlaybackTimingMode);
             });
 
-            ShowPlaybackSettings(combo =>
+            ShowPlaybackSettings((_, combo) =>
                 Assert.AreEqual(Resources.Settings_playback_bms_timing_lr2, ((ComboBoxItem)combo.SelectedItem).Content));
         });
     }

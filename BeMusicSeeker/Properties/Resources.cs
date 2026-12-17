@@ -4092,8 +4092,23 @@ public class Resources
     /// <summary>内蔵プレイヤーのBMS再生タイミングを選ぶ欄の見出しです。</summary>
     public static string Settings_playback_bms_timing => ResourceManager.GetString("Settings_playback_bms_timing", resourceCulture);
 
-    /// <summary>再生タイミングの変更が適用される時機の案内です。</summary>
+    /// <summary>BMSの再生時刻を決める範囲と、譜面解釈の変更が適用される時機の案内です。</summary>
     public static string Settings_playback_bms_timing_description => ResourceManager.GetString("Settings_playback_bms_timing_description", resourceCulture);
+
+    /// <summary>演奏と速度線に用いる描画方式の見出しです。</summary>
+    public static string Playback_viewer_draw_style => ResourceManager.GetString("Playback_viewer_draw_style", resourceCulture);
+
+    /// <summary>再生パネルで描画方式を選ぶ場所と、切替が再生時刻や音声に及ばないことの案内です。</summary>
+    public static string Settings_playback_draw_style_description => ResourceManager.GetString("Settings_playback_draw_style_description", resourceCulture);
+
+    /// <summary>OpenLR2方式に合わせる描画方式の選択肢です。</summary>
+    public static string Playback_viewer_draw_style_open_lr2 => ResourceManager.GetString("Playback_viewer_draw_style_open_lr2", resourceCulture);
+
+    /// <summary>BMZ Player方式に合わせる描画方式の選択肢です。</summary>
+    public static string Playback_viewer_draw_style_bmz => ResourceManager.GetString("Playback_viewer_draw_style_bmz", resourceCulture);
+
+    /// <summary>スキンで設定するレーンカバーの割合の見出しです。</summary>
+    public static string Playback_viewer_cover => ResourceManager.GetString("Playback_viewer_cover", resourceCulture);
 
     /// <summary>既定のBMS再生タイミングの選択肢です。</summary>
     public static string Settings_playback_bms_timing_standard => ResourceManager.GetString("Settings_playback_bms_timing_standard", resourceCulture);

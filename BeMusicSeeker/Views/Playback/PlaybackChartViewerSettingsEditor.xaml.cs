@@ -86,6 +86,7 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         AddSkinNumber(EventLineThickness, chart => chart.EventLineThickness, (chart, value) => chart with { EventLineThickness = value });
         AddSkinNumber(JudgmentLineThickness, chart => chart.JudgmentLineThickness, (chart, value) => chart with { JudgmentLineThickness = value });
         AddSkinNumber(ViewHeight, chart => chart.ViewHeight, (chart, value) => chart with { ViewHeight = value });
+        AddCoverPercent();
         AddSkinNumber(LiftDip, chart => chart.LiftDip, (chart, value) => chart with { LiftDip = value });
         AddPreferenceNumber(GameTravelMilliseconds, preferences => preferences.Chart.GameTravelMilliseconds,
             (preferences, value) => preferences with { Chart = preferences.Chart with { GameTravelMilliseconds = value } });
@@ -114,6 +115,8 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
 
         AddChoice(ViewerMode, [PlaybackChartViewerMode.Game, PlaybackChartViewerMode.Time, PlaybackChartViewerMode.Beat],
             preferences => preferences.Chart.Mode, (preferences, value) => preferences with { Chart = preferences.Chart with { Mode = value } });
+        AddChoice(ViewerDrawStyle, [PlaybackChartViewerDrawStyle.Standard, PlaybackChartViewerDrawStyle.OpenLr2, PlaybackChartViewerDrawStyle.Bmz],
+            preferences => preferences.Chart.DrawStyle, (preferences, value) => preferences with { Chart = preferences.Chart with { DrawStyle = value } });
         AddChoice(SeekDisplay, [PlaybackViewerSeekDisplay.Standard, PlaybackViewerSeekDisplay.Density],
             preferences => preferences.SeekDisplay, (preferences, value) => preferences with { SeekDisplay = value });
         AddChoice(BgaAspectRatio, [PlaybackViewerBgaAspect.Square, PlaybackViewerBgaAspect.Widescreen],
@@ -182,9 +185,10 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         }
     }
 
-    /// <summary>画面が採用した再生と、その描画にも使う確定済みの鍵配置を受け取ります。</summary>
-    internal void SetPlayback(PlaybackViewerPlayback? current, PlaybackChartViewerPlacement? currentPlacement)
+    /// <summary>採用した再生・鍵配置と、同じ曲で描画方式を選択できるかを受け取ります。</summary>
+    internal void SetPlayback(PlaybackViewerPlayback? current, PlaybackChartViewerPlacement? currentPlacement, bool canChooseDrawStyle)
     {
+        ViewerDrawStyle.IsEnabled = canChooseDrawStyle;
         if (ReferenceEquals(playback, current) && ReferenceEquals(placement, currentPlacement)) { return; }
         // 曲替え中の直接入力やIMEの確定を次の編集枠に送らない。再抽選は同じ再生なので編集先を保つ。
         if (!ReferenceEquals(playback, current))
@@ -357,7 +361,10 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
                 return;
             }
 
-            panel.CommitViewerPreferences(edit(panel.ViewerPreferences, values[combo.SelectedIndex]));
+            if (combo.IsEnabled)
+            {
+                panel.CommitViewerPreferences(edit(panel.ViewerPreferences, values[combo.SelectedIndex]));
+            }
             RefreshFields();
         };
     }
@@ -406,16 +413,37 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
 
             ApplyFields(panel.ViewerPreferences);
         };
-        input.PreviewKeyDown += (_, args) =>
+        ConnectNumberCommit(input, CommitGreen);
+    }
+
+    private void AddCoverPercent()
+    {
+        TextBox input = CoverPercent.TextEditor;
+        AutomationProperties.SetLabeledBy(input, CoverPercentLabel);
+        updateFields.Add(preferences =>
+            input.Text = (preferences.Skins[editing].CoverPermille / 10m).ToString("F1", CultureInfo.CurrentCulture));
+
+        void CommitCover(int direction)
         {
-            if (args.Key == Key.Enter)
+            if (updating || DataContext is not PlaybackPanelViewModel panel) { return; }
+            const NumberStyles format = NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite
+                | NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint;
+            if (decimal.TryParse(input.Text, format, CultureInfo.CurrentCulture, out decimal percent) && percent is >= 0 and <= 100)
             {
-                args.Handled = true;
-                CommitGreen();
+                decimal entered = percent * 10;
+                decimal next = entered + direction;
+                // 表示の0.1%を保存値の1と対応させ、入力の丸めや範囲外からの増減で別の値を採用しない。
+                if (entered == decimal.Truncate(entered) && next is >= 0 and <= 1000)
+                {
+                    PlaybackViewerPreferences preferences = panel.ViewerPreferences;
+                    panel.CommitViewerPreferences(preferences.WithSkin(editing, preferences.Skins[editing] with { CoverPermille = (int)next }));
+                }
             }
-        };
-        input.LostFocus += (_, _) => CommitGreen();
-        input.LostKeyboardFocus += (_, _) => CommitGreen();
+            ApplyFields(panel.ViewerPreferences);
+        }
+
+        CoverPercent.StepRequested += CommitCover;
+        ConnectNumberCommit(input, () => CommitCover(0));
     }
 
     private void AddSkinNumber(PlaybackViewerNumberInput numberInput, Func<PlaybackViewerSkin, double> read,
@@ -461,16 +489,21 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
             panel.CommitViewerPreferences(candidate);
             ApplyFields(panel.ViewerPreferences);
         };
+        ConnectNumberCommit(input, CommitNumber);
+    }
+
+    private static void ConnectNumberCommit(TextBox input, Action commit)
+    {
         input.PreviewKeyDown += (_, args) =>
         {
             if (args.Key == Key.Enter)
             {
                 args.Handled = true;
-                CommitNumber();
+                commit();
             }
         };
-        input.LostFocus += (_, _) => CommitNumber();
-        input.LostKeyboardFocus += (_, _) => CommitNumber();
+        input.LostFocus += (_, _) => commit();
+        input.LostKeyboardFocus += (_, _) => commit();
     }
 
     private void AddSkinToggle(CheckBox input, Func<PlaybackViewerSkin, bool> read,
