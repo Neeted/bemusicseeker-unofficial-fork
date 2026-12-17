@@ -13,7 +13,7 @@
   "Playback_viewer_draw_style_open_lr2": "OpenLR2 방식",
   "Playback_viewer_draw_style_bmz": "BMZ 방식",
   "Playback_viewer_cover": "커버 (%)",
-  "Settings_playback_bms_timing_standard": "표준(기본값)",
+  "Settings_playback_bms_timing_standard": "표준",
   "Settings_playback_bms_timing_lr2": "LR2 방식",
   "Lr2PlaybackTimingUnsupportedValue": "LR2 호환 재생 타이밍을 결정할 수 없습니다({0}).",
   "Settings_playback_arguments": "재생 인수",

@@ -13,7 +13,7 @@
   "Playback_viewer_draw_style_open_lr2": "OpenLR2 风格",
   "Playback_viewer_draw_style_bmz": "BMZ 风格",
   "Playback_viewer_cover": "遮挡 (%)",
-  "Settings_playback_bms_timing_standard": "标准（默认）",
+  "Settings_playback_bms_timing_standard": "标准",
   "Settings_playback_bms_timing_lr2": "LR2 风格",
   "Lr2PlaybackTimingUnsupportedValue": "无法确定与 LR2 兼容的播放时序（{0}）。",
   "Settings_playback_arguments": "播放参数",

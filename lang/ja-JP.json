@@ -13,7 +13,7 @@
   "Playback_viewer_draw_style_open_lr2": "OpenLR2風",
   "Playback_viewer_draw_style_bmz": "BMZ風",
   "Playback_viewer_cover": "カバー(%)",
-  "Settings_playback_bms_timing_standard": "標準（既定）",
+  "Settings_playback_bms_timing_standard": "標準",
   "Settings_playback_bms_timing_lr2": "LR2風",
   "Lr2PlaybackTimingUnsupportedValue": "LR2互換の再生時刻を確定できません（{0}）。",
   "Settings_playback_arguments": "再生引数",

@@ -146,7 +146,8 @@
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="30" />
+            <!-- 矢印の幅と ComboBoxChrome.ArrowMargin だけを確保する。省スペース用Styleが余白を詰める。 -->
+            <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
           <ToggleButton x:Name="DropDownToggle"
                         Grid.ColumnSpan="2"
@@ -159,13 +160,17 @@
                 </Border>
               </ControlTemplate>
             </ToggleButton.Template>
-            <Path Width="8"
-                  Height="5"
-                  HorizontalAlignment="Right"
-                  Margin="0,0,11,0"
-                  Fill="{DynamicResource App.TextBrush}"
-                  Data="M 0 0 L 4 4 L 8 0 Z" />
           </ToggleButton>
+          <!-- 開閉の入力は全幅のトグルが受けるため、矢印はヒットテストに参加させない。 -->
+          <Path x:Name="DropDownArrow"
+                Grid.Column="1"
+                Width="8"
+                Height="5"
+                Margin="{TemplateBinding v:ComboBoxChrome.ArrowMargin}"
+                VerticalAlignment="Center"
+                IsHitTestVisible="False"
+                Fill="{DynamicResource App.TextBrush}"
+                Data="M 0 0 L 4 4 L 8 0 Z" />
           <ContentPresenter x:Name="SelectionContent"
                             Margin="{TemplateBinding Padding}"
                             VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
@@ -1236,6 +1241,8 @@
   <Style x:Key="App.Canonical.CompactComboBoxStyle" TargetType="{x:Type ComboBox}" BasedOn="{StaticResource App.Canonical.ComboBoxStyle}">
     <Setter Property="MinHeight" Value="24" />
     <Setter Property="Padding" Value="6,2" />
+    <!-- 文字と矢印の間を Padding の右側だけにし、矢印の右も枠と文字の間と同じ幅にする。 -->
+    <Setter Property="v:ComboBoxChrome.ArrowMargin" Value="0,0,6,0" />
   </Style>
 
   <Style x:Key="App.Canonical.ComboBoxItemStyle" TargetType="{x:Type ComboBoxItem}" BasedOn="{x:Null}">

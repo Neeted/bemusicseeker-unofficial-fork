@@ -1117,7 +1117,7 @@
                   <!--
                     入力の幅は固定せず、選択肢のうち表示が最も長いものが収まる幅にする。選択中の値は幅へ影響させず、表示言語の切替にも追従する。
                     閉じた状態の幅は選択中の値で決まるため、同じ選択肢を非表示で重ねて並べた要素を同じ表の中に置き、その最大幅（共通のテンプレートの
-                    余白6+6、矢印の列30、枠2を加えた値）を表の幅にして、入力を表の幅へ広げる。共通のテンプレートとほかの画面の入力は変えない。
+                    余白6+6、矢印の幅8と右余白6、枠2を加えた値）を表の幅にして、入力を表の幅へ広げる。共通のテンプレートとほかの画面の入力は変えない。
                   -->
                   <Style x:Key="splitPlacementCriteriaChoiceHostStyle" TargetType="{x:Type Grid}">
                     <Setter Property="VerticalAlignment" Value="Center" />
@@ -1129,7 +1129,7 @@
                     <Setter Property="Focusable" Value="False" />
                     <Setter Property="IsTabStop" Value="False" />
                     <Setter Property="FontSize" Value="12" />
-                    <Setter Property="Margin" Value="6,0,38,0" />
+                    <Setter Property="Margin" Value="6,0,22,0" />
                     <Setter Property="VerticalAlignment" Value="Center" />
                     <Setter Property="ItemsPanel">
                       <Setter.Value>

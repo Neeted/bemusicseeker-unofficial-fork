@@ -5178,7 +5178,7 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Playback_viewer_draw_style_open_lr2" xml:space="preserve"><value>OpenLR2風</value></data>
   <data name="Playback_viewer_draw_style_bmz" xml:space="preserve"><value>BMZ風</value></data>
   <data name="Playback_viewer_cover" xml:space="preserve"><value>カバー(%)</value></data>
-  <data name="Settings_playback_bms_timing_standard" xml:space="preserve"><value>標準（既定）</value></data>
+  <data name="Settings_playback_bms_timing_standard" xml:space="preserve"><value>標準</value></data>
   <data name="Settings_playback_bms_timing_lr2" xml:space="preserve"><value>LR2風</value></data>
   <data name="Lr2PlaybackTimingUnsupportedValue" xml:space="preserve"><value>LR2互換の再生時刻を確定できません（{0}）。</value></data>
   <data name="Settings_playback_arguments" xml:space="preserve"><value>再生引数</value></data>

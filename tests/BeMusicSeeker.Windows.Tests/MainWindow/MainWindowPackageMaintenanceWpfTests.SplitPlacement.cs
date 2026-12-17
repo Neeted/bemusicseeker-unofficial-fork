@@ -626,6 +626,8 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                     foreach ((string name, ComboBox combo) in inputs)
                     {
                         double? width = null;
+                        double widestText = 0d;
+                        double available = 0d;
                         for (int index = 0; index < combo.Items.Count; index++)
                         {
                             combo.SelectedIndex = index;
@@ -636,8 +638,9 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                             Assert.AreEqual(width.Value, actual, 0.5, $"{culture} {name} #{index}: 幅は選択中の値によらず等しい");
                             var selection = (ContentPresenter)combo.Template.FindName("SelectionContent", combo);
                             var shown = (TextBlock)System.Windows.Media.VisualTreeHelper.GetChild(selection, 0);
-                            // 閉じた状態の表示が収まる幅は、枠・矢印の列（30）・余白を除いた配置済みの幅です。表示の文言を同じ書体で測り直して比べます。
-                            double available = actual - combo.BorderThickness.Left - combo.BorderThickness.Right - 30d - combo.Padding.Left - combo.Padding.Right;
+                            // 閉じた状態の表示が収まる幅は、選択内容の配置枠から余白を除いた幅です。テンプレートの寸法を写さず、配置済みの枠から求めます。
+                            Rect slot = System.Windows.Controls.Primitives.LayoutInformation.GetLayoutSlot(selection);
+                            available = slot.Width - selection.Margin.Left - selection.Margin.Right;
                             var probe = new TextBlock
                             {
                                 Text = shown.Text,
@@ -650,8 +653,12 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                             probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
                             Assert.IsTrue(probe.DesiredSize.Width <= available + 0.5,
                                 $"{culture} {name} #{index}: 「{shown.Text}」（{probe.DesiredSize.Width}）が配置された幅（{available}）に収まる");
+                            widestText = Math.Max(widestText, probe.DesiredSize.Width);
                             if (combo == inputs[0].Combo) { Assert.IsTrue(shown.Text.EndsWith('%'), "共有率は閉じた状態でも「%」を付けて表示する"); }
                         }
+                        // 幅を測る要素がテンプレートの寸法と一致していれば、最も長い選択肢で余りが出ない。
+                        double pixel = 1d / System.Windows.Media.VisualTreeHelper.GetDpi(combo).DpiScaleX;
+                        Assert.AreEqual(widestText, available, pixel, $"{culture} {name}: 最も長い選択肢に合わせた幅で、余りを残さない");
                         if (combo == inputs[2].Combo) { basisWidthByCulture[culture] = width!.Value; }
                     }
                 }

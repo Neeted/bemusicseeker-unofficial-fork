@@ -13,7 +13,7 @@
   "Playback_viewer_draw_style_open_lr2": "Style OpenLR2",
   "Playback_viewer_draw_style_bmz": "Style BMZ",
   "Playback_viewer_cover": "Cache (%)",
-  "Settings_playback_bms_timing_standard": "Standard (par défaut)",
+  "Settings_playback_bms_timing_standard": "Standard",
   "Settings_playback_bms_timing_lr2": "Style LR2",
   "Lr2PlaybackTimingUnsupportedValue": "Impossible de déterminer le timing de lecture compatible avec LR2 ({0}).",
   "Settings_playback_arguments": "Arguments de lecture",

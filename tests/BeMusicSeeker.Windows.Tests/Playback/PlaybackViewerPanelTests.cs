@@ -392,6 +392,45 @@ public sealed partial class PlaybackViewerPanelTests
     private static Rect BoundsWithin(FrameworkElement item, FrameworkElement row) =>
         new(item.TranslatePoint(new Point(), row), item.RenderSize);
 
+    /// <summary>
+    /// 可視項目だけを、行の幅を項目数で等分した同じ幅の列に一行で置くことを表明します。
+    /// ボタンは列の幅いっぱいに広げ、チェックボックスはチェック枠を列の左端から置きます。非表示の項目の列は残しません。
+    /// </summary>
+    private static void AssertUniformSettingsRow(params FrameworkElement[] items)
+    {
+        var row = (FrameworkElement)VisualTreeHelper.GetParent(items[0]);
+        double pixel = 1 / VisualTreeHelper.GetDpi(row).DpiScaleX;
+        string condition = $"{ResourceService.Current.DisplayCulture.Name}: {string.Join(" / ", items.Select(item => item.Name))}";
+        int visibleCount = LogicalTreeHelper.GetChildren(row).OfType<UIElement>().Count(child => child.Visibility != Visibility.Collapsed);
+        Assert.AreEqual(items.Length, visibleCount, condition + " の可視項目数");
+        double column = row.ActualWidth / items.Length;
+        double centerY = double.NaN;
+        for (int index = 0; index < items.Length; index++)
+        {
+            FrameworkElement item = items[index];
+            Assert.AreSame(row, VisualTreeHelper.GetParent(item), condition);
+            Assert.IsTrue(item.IsVisible && item.ActualWidth > 0, condition);
+            Rect slot = LayoutInformation.GetLayoutSlot(item);
+            Assert.AreEqual(index * column, slot.Left, pixel, $"{condition} #{index} の列の位置");
+            Assert.AreEqual(column, slot.Width, pixel, $"{condition} #{index} の列の幅");
+            Assert.IsLessThanOrEqualTo(slot.Width + pixel, item.DesiredSize.Width, $"{condition} #{index} は列に収まる");
+            Rect bounds = BoundsWithin(item, row);
+            if (item is Button)
+            {
+                Assert.AreEqual(slot.Width - item.Margin.Left - item.Margin.Right, item.ActualWidth, pixel, $"{condition} #{index} のボタンは列の幅に広がる");
+            }
+            else if (item is CheckBox checkBox)
+            {
+                var mark = (FrameworkElement)checkBox.Template.FindName("CheckChrome", checkBox);
+                Assert.AreEqual(slot.Left + item.Margin.Left, mark.TranslatePoint(new Point(), row).X, pixel, $"{condition} #{index} のチェック枠は列の左端");
+            }
+
+            double itemCenterY = (bounds.Top + bounds.Bottom) / 2;
+            if (double.IsNaN(centerY)) { centerY = itemCenterY; }
+            Assert.AreEqual(centerY, itemCenterY, pixel, condition + " は一行");
+        }
+    }
+
     private static void AssertCompactedSettingsRow(params FrameworkElement[] items)
     {
         var row = (FrameworkElement)VisualTreeHelper.GetParent(items[0]);
@@ -488,7 +527,10 @@ public sealed partial class PlaybackViewerPanelTests
     private readonly record struct SettingsLayout(Rect Bounds, double Limit);
 
     /// <summary>停止中の内蔵・mBMplayを両方向に切り替えても再表示の寸法を保ち、uBMplayを含む共通操作は表示できる項目数に応じて余分な空きを作らないことを検査します。</summary>
-    /// <remarks>実ポップアップで三項目の自然幅と余白を測り、ボタンの可否や区間反復そのものは既存の再生操作の検証に分担します。レガシープレイヤーは起動しません。</remarks>
+    /// <remarks>
+    /// 実ポップアップで、A・B・区間反復の行とREPEATの行は可視項目数で等分した同じ幅の列（ボタンは列の幅、チェックボックスは左詰め、非表示の列なし）、
+    /// Info・Effect・1P/2Pの行は三項目の自然幅と均等な余白を測ります。ボタンの可否や区間反復そのものは既存の再生操作の検証に分担します。レガシープレイヤーは起動しません。
+    /// </remarks>
     [TestMethod]
     public void PlayerSettingsReopenAtTheCurrentPlayersInitialSizeAndPosition()
     {
@@ -597,16 +639,16 @@ public sealed partial class PlaybackViewerPanelTests
                     if (kind == PlaybackPlayerKind.Mbmplay)
                     {
                         Assert.IsFalse(single.IsVisible);
-                        AssertCompactedSettingsRow(repeat, folder);
+                        AssertUniformSettingsRow(repeat, folder);
                     }
                     else
                     {
-                        AssertNaturalSettingsRow(repeat, folder, single);
+                        AssertUniformSettingsRow(repeat, folder, single);
                     }
 
                     if (kind == PlaybackPlayerKind.Internal)
                     {
-                        AssertNaturalSettingsRow(Field("playerPracticeSetAButton"), Field("playerPracticeSetBButton"), Field("playerPracticeLoopCheckBox"));
+                        AssertUniformSettingsRow(Field("playerPracticeSetAButton"), Field("playerPracticeSetBButton"), Field("playerPracticeLoopCheckBox"));
                     }
                 }
             }
