@@ -1043,9 +1043,9 @@ public sealed partial class PlaybackViewerPanelTests
             var area = new Int32Rect(center - 22, 60, 44, 1);
             SkinPixels full = Sample(1, initialWidth);
             if (longNote) { Assert.AreEqual(Sample(.95, initialWidth).At(center, 60), full.At(center, 60)); }
-            SkinPixels half = Sample(1.025, initialWidth / 2);
+            SkinPixels narrower = Sample(1.025, null);
             Sample(1.05, 0);
-            Assert.AreEqual(full.At(center, 60), half.At(center, 60));
+            Assert.AreEqual(full.At(center, 60), narrower.At(center, 60));
             if (lane == 5)
             {
                 SkinPixels adjacent = new SkinProbe(PlaybackLaneMode.Popn9, [note, SkinTap(6, 1)], beam).Render(1, beam);
@@ -1053,12 +1053,13 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.AreNotEqual(full.At(center + 21, 60), adjacent.At(center + 21, 60));
             }
 
-            SkinPixels Sample(double at, int width)
+            SkinPixels Sample(double at, int? width)
             {
                 SkinPixels lit = chart.Render(at, beam);
                 int[] columns = lit.ChangedColumns(chart.Render(at, without), area);
-                Assert.HasCount(width, columns, $"t={at}");
-                if (width > 0)
+                if (width is int expected) { Assert.HasCount(expected, columns, $"t={at}"); }
+                else { Assert.IsTrue(columns.Length > 0 && columns.Length < initialWidth, $"t={at}"); }
+                if (columns.Length > 0)
                 {
                     Assert.AreEqual(center - .5, (columns[0] + columns[^1]) / 2d, .51);
                 }

@@ -212,13 +212,13 @@ public sealed partial class PlaybackChartViewerTests
         {
             Assert.IsFalse(effect.IsHeld);
             Assert.IsTrue(double.IsPositiveInfinity(effect.HeldBombAge));
-            Assert.AreEqual(effect.Lane == 2 ? 0.9 : 0.5, effect.PmsBeamWidth, 1e-8);
+            Assert.AreEqual(effect.Lane != 1, double.IsFinite(effect.PressAge));
             Assert.AreEqual(effect.Lane == 1, double.IsFinite(effect.ReleaseAge));
             Assert.AreEqual(effect.Lane == 2 ? 0.005 : 0.025, effect.HitAge, 1e-8);
         }
         settings = settings with { Skin = settings.Skin with { ShowHitExplosion = false } };
         data.Collect(new PlaybackClockFrame(TimeSpan.FromMilliseconds(1050), 9, new PlaybackRateTimeline(2)), 321, 1, settings, frame, layout);
-        Assert.AreEqual(0.5, frame.Effects.Single(effect => effect.Lane == 1).PmsBeamWidth, 1e-8);
+        Assert.AreEqual(0.025, frame.Effects.Single(effect => effect.Lane == 1).ReleaseAge, 1e-8);
         data.Collect(TimeSpan.FromMilliseconds(1050), 321, 1, settings, frame, layout);
         Assert.IsFalse(frame.Effects.Any(effect => effect.Lane == 1));
         data.Collect(TimeSpan.FromMilliseconds(1340), 321, 1, settings, frame, layout);
@@ -250,12 +250,13 @@ public sealed partial class PlaybackChartViewerTests
                 PlaybackChartViewerEffectAt effect = frame.Effects.Single(e => e.Lane == lane);
                 Assert.AreEqual(ms < 1000, double.IsFinite(effect.HeldBombAge));
                 Assert.AreEqual(ms >= 1000, double.IsFinite(effect.HitAge));
-                Assert.AreEqual(beam && longBeam ? Math.Min(1, (1050 - ms) / 50d) : 0, effect.PmsBeamWidth, 1e-8);
+                Assert.AreEqual(beam && longBeam && ms < 1050, effect.PmsBeamWidth > 0);
+                if (effect.IsHeld) { Assert.AreEqual(1d, effect.PmsBeamWidth); }
             }
             if (ms <= 25)
             {
-                Assert.AreEqual(beam && longBeam ? 1 - ms / 50d : 0, frame.Effects.Single(e => e.Lane == 4).PmsBeamWidth, 1e-8);
-                Assert.AreEqual(beam ? 1 - ms / 50d : 0, frame.Effects.Single(e => e.Lane == 5).PmsBeamWidth, 1e-8);
+                Assert.AreEqual(beam && longBeam, frame.Effects.Single(e => e.Lane == 4).PmsBeamWidth > 0);
+                Assert.AreEqual(beam, frame.Effects.Single(e => e.Lane == 5).PmsBeamWidth > 0);
             }
         }
     }

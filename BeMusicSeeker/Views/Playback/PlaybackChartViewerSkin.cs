@@ -72,7 +72,7 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
         if (popn && settings.Skin.JudgmentLineThickness > 2 * PmsJudgmentBorder)
         {
             // 演奏軸の投影が確定しないフレームでも静止した判定線を描けるようにします。
-            popnJudgmentBand ??= CreateJudgmentGradient(
+            popnJudgmentBand ??= CreateGradient(
                 [new(0, PmsBandEdge), new(0.5f, PmsBandCenter), new(1, PmsBandEdge)]);
             if (settings.Mode == PlaybackChartViewerMode.Game && settings.Skin.FlashJudgmentLine)
             {
@@ -100,9 +100,47 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
             }
             else
             {
-                whiteKeyBeam ??= CreateBeam(0x4f, 0x9f, 0xff);
-                blackKeyBeam ??= CreateBeam(0x9f, 0xfe, 0xff);
-                scratchBeam ??= CreateBeam(0xae, 0xff, 0xff);
+                // 574 DIPの見本の上端を0、判定線を1として、伸長中も同じ比率で色を配置します。
+                whiteKeyBeam ??= CreateGradient(
+                [
+                    ColorStop(0, 0, 0, 0, 0),
+                    ColorStop(.14f, 0, 0, 0, 61),
+                    ColorStop(.25f, 7, 15, 28, 147),
+                    ColorStop(.37f, 20, 40, 74, 229),
+                    ColorStop(.435f, 28, 55, 103),
+                    ColorStop(.5f, 36, 71, 132),
+                    ColorStop(.75f, 62, 124, 223),
+                    ColorStop(.86f, 73, 148, 247),
+                    ColorStop(1, 81, 167, 255),
+                ]);
+                blackKeyBeam ??= CreateGradient(
+                [
+                    ColorStop(0, 0, 0, 0, 0),
+                    ColorStop(.14f, 0, 0, 0, 58),
+                    ColorStop(.25f, 9, 14, 23, 145),
+                    ColorStop(.37f, 24, 37, 60, 228),
+                    ColorStop(.435f, 33, 51, 82),
+                    ColorStop(.5f, 43, 65, 103),
+                    ColorStop(.58f, 55, 84, 127),
+                    ColorStop(.65f, 81, 122, 168),
+                    ColorStop(.75f, 114, 172, 211),
+                    ColorStop(.86f, 140, 210, 234),
+                    ColorStop(1, 168, 251, 255),
+                ]);
+                scratchBeam ??= CreateGradient(
+                [
+                    ColorStop(0, 0, 0, 0, 0),
+                    ColorStop(.14f, 6, 24, 24, 66),
+                    ColorStop(.25f, 13, 55, 55, 150),
+                    ColorStop(.37f, 21, 92, 92, 230),
+                    ColorStop(.435f, 26, 115, 115),
+                    ColorStop(.5f, 32, 137, 137),
+                    ColorStop(.75f, 55, 211, 211),
+                    ColorStop(.87f, 68, 236, 236),
+                    ColorStop(.89f, 82, 249, 249),
+                    ColorStop(.94f, 132, 252, 252),
+                    ColorStop(1, 176, 252, 252),
+                ]);
             }
         }
 
@@ -134,11 +172,11 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
         }
     }
 
-    /// <summary>レーンの内容幅に判定線まで伸びるキービームを描きます。</summary>
+    /// <summary>判定線から伸びるビームを描き、通常押下の末尾と離鍵直後は高さを保って中央へ縮めます。</summary>
     internal void DrawBeam(PlaybackChartViewerEffectAt effect, PlaybackChartViewerLane lane,
         PlaybackChartViewerSettings settings, double x, double width, double judge)
     {
-        if (!double.IsFinite(effect.PressAge))
+        if (!double.IsFinite(effect.PressAge) && !double.IsFinite(effect.ReleaseAge))
         {
             return;
         }
@@ -151,9 +189,14 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
         };
         if (brush is not null)
         {
-            double opacity = effect.IsHeld ? 1 : 1 - effect.PressAge / PlaybackChartViewerEffectAt.TransientPressSeconds;
-            SetBeam(brush, judge, settings.Skin.KeyBeamLength, opacity);
-            FillBeam(brush, x, width, judge, settings.Skin.KeyBeamLength);
+            double growth = Math.Min(1, effect.PressAge / 0.05);
+            double height = settings.Skin.KeyBeamLength * (1 + 2 * growth) / 3;
+            double remaining = double.IsFinite(effect.ReleaseAge)
+                ? PlaybackChartViewerEffectAt.BeamShrinkSeconds - effect.ReleaseAge
+                : PlaybackChartViewerEffectAt.TransientPressSeconds - effect.PressAge;
+            double beamWidth = effect.IsHeld ? width : width * Math.Min(1, remaining / PlaybackChartViewerEffectAt.BeamShrinkSeconds);
+            SetBeam(brush, judge, height, 1);
+            FillBeam(brush, x + (width - beamWidth) / 2, beamWidth, judge, height);
         }
     }
 
@@ -456,12 +499,10 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
     private ID2D1LinearGradientBrush CreateBeam(byte red, byte green, byte blue)
     {
         var color = new Color4(red / 255f, green / 255f, blue / 255f, 0);
-        using ID2D1GradientStopCollection stops = target.CreateGradientStopCollection(
-            [new(0, color), new(1, new Color4(color.R, color.G, color.B, 1))]);
-        return target.CreateLinearGradientBrush(new(default, Vector2.UnitY), stops);
+        return CreateGradient([new(0, color), new(1, new Color4(color.R, color.G, color.B, 1))]);
     }
 
-    private ID2D1LinearGradientBrush CreateJudgmentGradient(Vortice.Direct2D1.GradientStop[] gradient)
+    private ID2D1LinearGradientBrush CreateGradient(Vortice.Direct2D1.GradientStop[] gradient)
     {
         using ID2D1GradientStopCollection stops = target.CreateGradientStopCollection(gradient);
         return target.CreateLinearGradientBrush(new(default, Vector2.UnitY), stops);
@@ -472,14 +513,14 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
     {
         Vortice.Direct2D1.GradientStop[] half =
         [
-            LineStop(0f, 17, 4, 3),
-            LineStop(.09f, 42, 2, 1),
-            LineStop(.18f, 99, 1, 1),
-            LineStop(.27f, 164, 5, 3),
-            LineStop(.34f, 191, 14, 10),
-            LineStop(.41f, 212, 28, 20),
-            LineStop(.47f, 222, 42, 33),
-            LineStop(.50f, 224, 50, 43),
+            ColorStop(0f, 17, 4, 3),
+            ColorStop(.09f, 42, 2, 1),
+            ColorStop(.18f, 99, 1, 1),
+            ColorStop(.27f, 164, 5, 3),
+            ColorStop(.34f, 191, 14, 10),
+            ColorStop(.41f, 212, 28, 20),
+            ColorStop(.47f, 222, 42, 33),
+            ColorStop(.50f, 224, 50, 43),
         ];
         var gradient = new Vortice.Direct2D1.GradientStop[2 * half.Length - 1];
         half.CopyTo(gradient, 0);
@@ -487,27 +528,27 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
         {
             gradient[gradient.Length - 1 - i] = new(1 - half[i].Position, half[i].Color);
         }
-        return CreateJudgmentGradient(gradient);
+        return CreateGradient(gradient);
     }
 
     // 最大時は中央付近に橙寄りの細い芯を置き、上下端でも赤を消しません。
     private ID2D1LinearGradientBrush CreateJudgmentPeak() =>
-        CreateJudgmentGradient(
+        CreateGradient(
         [
-            LineStop(0f, 119, 19, 14),
-            LineStop(.11f, 185, 43, 35),
-            LineStop(.24f, 236, 78, 70),
-            LineStop(.34f, 252, 108, 95),
-            LineStop(.46f, 251, 171, 150),
-            LineStop(.545f, 255, 188, 171),
-            LineStop(.65f, 255, 139, 132),
-            LineStop(.76f, 245, 92, 83),
-            LineStop(.89f, 189, 53, 44),
-            LineStop(1f, 128, 36, 31),
+            ColorStop(0f, 119, 19, 14),
+            ColorStop(.11f, 185, 43, 35),
+            ColorStop(.24f, 236, 78, 70),
+            ColorStop(.34f, 252, 108, 95),
+            ColorStop(.46f, 251, 171, 150),
+            ColorStop(.545f, 255, 188, 171),
+            ColorStop(.65f, 255, 139, 132),
+            ColorStop(.76f, 245, 92, 83),
+            ColorStop(.89f, 189, 53, 44),
+            ColorStop(1f, 128, 36, 31),
         ]);
 
-    private static Vortice.Direct2D1.GradientStop LineStop(float position, byte red, byte green, byte blue) =>
-        new(position, new Color4(red / 255f, green / 255f, blue / 255f, 1));
+    private static Vortice.Direct2D1.GradientStop ColorStop(float position, byte red, byte green, byte blue, byte alpha = 255) =>
+        new(position, new Color4(red / 255f, green / 255f, blue / 255f, alpha / 255f));
 
     private static void SetBeam(ID2D1LinearGradientBrush brush, double bottom, double height, double opacity)
     {

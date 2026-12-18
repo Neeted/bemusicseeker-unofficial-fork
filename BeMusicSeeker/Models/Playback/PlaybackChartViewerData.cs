@@ -14,13 +14,16 @@ internal readonly record struct PlaybackChartViewerEffectAt(int Lane, double Pre
     double ReleaseAge = double.PositiveInfinity)
 {
     /// <summary>タップなど保持のない入力でキービームが見える秒数です。</summary>
-    internal const double TransientPressSeconds = 0.12;
+    internal const double TransientPressSeconds = 0.15;
+
+    /// <summary>PMS以外で通常押下の末尾と離鍵直後に全幅から中央へ縮む秒数です。</summary>
+    internal const double BeamShrinkSeconds = 0.067;
 
     /// <summary>PMSの通常押下と離鍵からビームが消えるまでの秒数です。</summary>
     internal const double PmsBeamSeconds = 0.05;
 
-    /// <summary>PMSでは保持中だけ全幅を保ち、通常押下と離鍵の直後から中央へ縮めます。</summary>
-    internal double PmsBeamWidth => IsHeld ? 1 : Math.Max(0, 1 - Math.Min(PressAge, ReleaseAge) / PmsBeamSeconds);
+    /// <summary>PMSでは保持中と通常押下・離鍵から16msは全幅を保ち、残り34msで中央へ縮めます。</summary>
+    internal double PmsBeamWidth => IsHeld ? 1 : Math.Clamp((PmsBeamSeconds - Math.Min(PressAge, ReleaseAge)) / 0.034, 0, 1);
 
     /// <summary>ボムが見える秒数です。</summary>
     internal const double BombSeconds = 0.25;
@@ -354,7 +357,7 @@ internal sealed partial class PlaybackChartViewerData
             if (source.Lr2Clock?.IsDispatched(note.End.Time) != false)
             {
                 group.Hits.Add(note.End.Time);
-                if (pms && note.End.Time > note.Start.Time)
+                if (note.End.Time > note.Start.Time)
                 {
                     group.Releases.Add(note.End.Time);
                 }
@@ -519,6 +522,7 @@ internal sealed partial class PlaybackChartViewerData
         bool pms = PlaybackChartViewerPlacement.IsPms(LaneMode);
         bool showLongBeam = showBeam && (!pms || settings.Skin.ShowLongKeyBeam);
         double pressDuration = pms ? PlaybackChartViewerEffectAt.PmsBeamSeconds : PlaybackChartViewerEffectAt.TransientPressSeconds;
+        double releaseDuration = pms ? PlaybackChartViewerEffectAt.PmsBeamSeconds : PlaybackChartViewerEffectAt.BeamShrinkSeconds;
         bool centered = pms && settings.Skin.CenteredHeads;
         bool pulse = pms && settings.Skin.Pulses;
         bool glow = gameMode && settings.Skin.ShowHitGlow;
@@ -576,7 +580,7 @@ internal sealed partial class PlaybackChartViewerData
                 ? playback.AgeSince(active.Start.Key.Time) : double.PositiveInfinity;
             bool isHeld = showLongBeam && double.IsFinite(heldAge) && heldAge <= press;
             double releaseAge = double.PositiveInfinity;
-            if (pms && showLongBeam && !isHeld && lane.Releases.Length != 0)
+            if (showLongBeam && !isHeld && lane.Releases.Length != 0)
             {
                 int release = LatestIndex(lane.Releases, position);
                 if (release >= 0 && (pressIndex < 0 || lane.Releases[release] > lane.Presses[pressIndex]))
@@ -584,7 +588,7 @@ internal sealed partial class PlaybackChartViewerData
                     // 離鍵後の残光は保持やボムを延ばさず、同時刻以降の押し直しは常に優先する。
                     press = double.PositiveInfinity;
                     double age = playback.AgeSince(lane.Releases[release]);
-                    if (age < PlaybackChartViewerEffectAt.PmsBeamSeconds) { releaseAge = age; }
+                    if (age < releaseDuration) { releaseAge = age; }
                 }
             }
             bool hasHeldBomb = showHeldBomb && double.IsFinite(heldAge);
