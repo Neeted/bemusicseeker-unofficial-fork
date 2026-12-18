@@ -39,6 +39,26 @@
 </FrameworkContentElement.Resources>
 <List>
 <ListItem>
+<Paragraph FontWeight="Bold">3.6.1.0:</Paragraph>
+<List MarkerStyle="Box">
+<ListItem>
+<Paragraph>譜面ビューアのキービームや判定線などの表示を調整し、連続再生で曲が切り替わるときの描画を安定させました。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>9KEYS（PMS）の外観を刷新し、アニメーション付きのPOPノーツや打鍵位置に応じた判定文字を追加しました。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>#SPEED命令に対応し、#SCROLLによる逆走時の表示をbeatorajaに近づけました。「描画方式」で標準・OpenLR2風・BMZ風を切り替えられます。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>レーンカバーを追加し、プレイモードごとにスキンを保存できるようにしました。v3.6.0.0からの更新時は譜面ビューアの設定が既定値に戻ります。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>曲を替えてもRANDOM系の鍵配置を維持します。「数値指定」では番号タイルをドラッグして並べ替えられます。</Paragraph>
+</ListItem>
+</List>
+</ListItem>
+<ListItem>
 <Paragraph FontWeight="Bold">3.6.0.0:</Paragraph>
 <List MarkerStyle="Box">
 <ListItem>
