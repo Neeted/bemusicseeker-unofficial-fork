@@ -32,7 +32,14 @@ namespace BeMusicSeeker.Tests;
 public sealed partial class PlaybackViewerPanelTests
 {
     /// <summary>再生前の実ポップアップで描画方式とスキン別のカバーを含む設定を確定します。0.1%の増減、無効値の棄却、保存失敗と再表示、選択スキンだけの初期化を検査します。</summary>
-    /// <remarks>日本語・フランス語の実ポップアップで、三項目の自然幅・間隔・文字の可読性と、小数入力を確認します。未フォーカスのホイールを処理しないことと、増減ボタン・上下キーの接続を確認し、フォーカス中のホイールは共通入力欄の静的レビューへ分担します。</remarks>
+    /// <remarks>
+    /// 日本語・フランス語の実ポップアップで、三項目の自然幅・間隔・文字の可読性と、小数入力を確認します。
+    /// 譜面ビューア以降の各行とスキン欄の行の左右端が共通操作の行と揃い、共通操作の行の左右の余白が等しいことも確認し、行や項目の右側に余白を重ねる誤りを検出します。
+    /// 未選曲で正規から数値指定に切り替えると保存順が戻り、数列欄とタイルがEnterの確定や保存失敗に揃って追随します。
+    /// 閉じている間に設定画面の入口で変えた描画方式を、開き直した設定欄が表示することも確認します。
+    /// 増減ボタンと未フォーカスのホイールはイベントで、上下キーの増減と対象外入力の非消費はキーと修飾を明示して確認します。
+    /// 実キーボードからのキー・修飾の受渡しとフォーカス中のホイールは、共通入力欄の静的レビューへ分担します。
+    /// </remarks>
     [TestMethod]
     public void ViewerSettingsInOpenPopupCommitRestoreAndRejectInvalidText()
     {
@@ -59,6 +66,7 @@ public sealed partial class PlaybackViewerPanelTests
         {
             SeekDisplay = PlaybackViewerSeekDisplay.Standard,
             Skins = seededSkins,
+            Chart = new() { Right = new() { Arrangement = PlaybackChartViewerArrangement.Normal, Keys7 = "3157246" } },
         });
 
         TestUiDispatcherHost.RunWindowTest(scope =>
@@ -82,10 +90,10 @@ public sealed partial class PlaybackViewerPanelTests
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsTrue(popup.IsOpen);
                 var editor = (PlaybackChartViewerSettingsEditor)view.FindName("viewerSettingsEditor");
-                AssertViewerRows(editor);
+                AssertViewerRows(view, editor);
                 ResourceService.Current.ChangeCulture("fr-FR");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
-                AssertViewerRows(editor);
+                AssertViewerRows(view, editor);
                 openedEditor = editor;
                 var widthField = (PlaybackViewerNumberInput)editor.FindName("KeyWidth");
                 TextBox width = widthField.TextEditor;
@@ -139,9 +147,15 @@ public sealed partial class PlaybackViewerPanelTests
                 Click(increaseCover);
                 Assert.AreEqual("100,0", cover.Text);
                 Assert.AreEqual(1000, ReadSavedPreferences().Skins.Keys7.CoverPermille);
-                Assert.IsTrue(PressKey(cover, Key.Down));
+                Assert.IsTrue(coverField.HandleStepKey(Key.Down, ModifierKeys.None));
                 Assert.AreEqual("99,9", cover.Text);
                 Assert.AreEqual(999, ReadSavedPreferences().Skins.Keys7.CoverPermille);
+                foreach ((Key key, ModifierKeys modifiers) in new[] { (Key.Down, ModifierKeys.Shift), (Key.Left, ModifierKeys.None) })
+                {
+                    Assert.IsFalse(coverField.HandleStepKey(key, modifiers));
+                    Assert.AreEqual("99,9", cover.Text);
+                    Assert.AreEqual(999, ReadSavedPreferences().Skins.Keys7.CoverPermille);
+                }
                 foreach (string invalid in new[] { "100,1", "-0,1", "99,99", "99.9", "invalide" })
                 {
                     cover.Text = invalid;
@@ -174,7 +188,7 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.AreEqual(21.5, ReadSavedPreferences().Skins.Keys7.KeyWidth, "入力値が範囲外なら、減算後の64が範囲内でも保存しません。");
 
                 width.Text = "invalid";
-                Assert.IsTrue(PressKey(width, Key.Down));
+                Assert.IsTrue(widthField.HandleStepKey(Key.Down, ModifierKeys.None));
                 Assert.AreEqual("invalid", width.Text);
                 width.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent, width));
                 Assert.AreEqual(fractional, width.Text, "通常の離脱時は従来の表示値へ戻します。");
@@ -220,6 +234,20 @@ public sealed partial class PlaybackViewerPanelTests
 
                 AssertAccessibleNames();
 
+                // 未選曲の正規から数値指定に切り替えると、その側の保存順が戻る。Enterの確定は両欄に届く。
+                SelectChoice((ComboBox)editor.FindName("RightArrangement"), Resources.Playback_viewer_arrangement_numeric);
+                var preplayRight = (TextBox)editor.FindName("RightSequence");
+                var preplayOrder = (PlaybackKeyOrderEditor)editor.FindName("RightOrder");
+                Assert.IsTrue(preplayRight.IsVisible && !preplayRight.IsReadOnly);
+                Assert.AreEqual("3157246", ReadSavedPreferences().Chart.Right.Keys7);
+                Assert.AreEqual("3157246", preplayRight.Text);
+                Assert.AreEqual("3157246", DisplayedSequence(preplayOrder));
+                preplayRight.Text = "7654321";
+                PressKey(preplayRight, Key.Enter);
+                Assert.AreEqual("7654321", ReadSavedPreferences().Chart.Right.Keys7);
+                Assert.AreEqual("7654321", preplayRight.Text);
+                Assert.AreEqual("7654321", DisplayedSequence(preplayOrder));
+
                 File.Move(path, savedCopy);
                 Directory.CreateDirectory(path);
                 try
@@ -235,6 +263,16 @@ public sealed partial class PlaybackViewerPanelTests
                     SelectChoice(timing, Resources.Settings_playback_bms_timing_lr2);
                     Assert.HasCount(2, failures);
                     Assert.AreEqual(BmsPlaybackTimingMode.Standard, values.InternalBmsPlaybackTimingMode);
+                    preplayRight.Text = "2456137";
+                    PressKey(preplayRight, Key.Enter);
+                    Assert.HasCount(3, failures);
+                    Assert.AreEqual("7654321", preplayRight.Text);
+                    Assert.AreEqual("7654321", DisplayedSequence(preplayOrder));
+                    Assert.IsTrue(preplayOrder.HandleKeyDown(Key.End, ModifierKeys.Control));
+                    Assert.HasCount(4, failures);
+                    Assert.AreEqual("7654321", preplayRight.Text);
+                    Assert.AreEqual("7654321", DisplayedSequence(preplayOrder), "タイル操作の保存に失敗しても確定順に戻します。");
+                    Assert.AreEqual("7654321", panel.ViewerPreferences.Chart.Right.Keys7);
                     Assert.IsTrue(popup.IsOpen);
                 }
                 finally
@@ -243,28 +281,24 @@ public sealed partial class PlaybackViewerPanelTests
                     File.Move(savedCopy, path);
                 }
 
-                Assert.IsTrue(PressKey(width, Key.Up));
+                Assert.AreEqual("7654321", ReadSavedPreferences().Chart.Right.Keys7);
+                Assert.IsTrue(widthField.HandleStepKey(Key.Up, ModifierKeys.None));
                 Click(settingsButton);
                 Assert.IsFalse(popup.IsOpen);
                 TestUiDispatcherHost.ProcessQueuedPresentation();
+                // 閉じている間に設定画面の入口で描画方式を変えると、開き直した設定欄はその確定値を表示する（E6）。
+                ((ISettingsDialogPlaybackRuntimePort)panel).CommitViewerDrawStyle(PlaybackChartViewerDrawStyle.OpenLr2);
                 Click(settingsButton);
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.AreEqual("22,5", width.Text, "再度開くと直前の保存値を読み込みます。");
                 Assert.AreEqual("99,9", cover.Text);
-                Assert.AreEqual(Resources.Playback_viewer_draw_style_bmz, ((ComboBoxItem)drawStyle.SelectedItem).Content);
+                Assert.AreEqual(Resources.Playback_viewer_draw_style_open_lr2, ((ComboBoxItem)drawStyle.SelectedItem).Content);
                 SelectChoice(timing, Resources.Settings_playback_bms_timing_lr2);
                 SelectChoice(seek, Resources.Playback_viewer_standard);
                 // スキン初期化の対象外となる共通設定を変えておく。
                 SelectChoice((ComboBox)editor.FindName("BgaAspectRatio"), "16:9");
                 SelectChoice((ComboBox)editor.FindName("BgaPosition"), Resources.Playback_viewer_position_left);
                 SelectChoice((ComboBox)editor.FindName("Playside"), "2P");
-                // 再生前でもDP右の方式と数列を変更・保存できる（D6）。
-                SelectChoice((ComboBox)editor.FindName("RightArrangement"), Resources.Playback_viewer_arrangement_numeric);
-                var preplayRight = (TextBox)editor.FindName("RightSequence");
-                Assert.IsTrue(preplayRight.IsVisible && !preplayRight.IsReadOnly);
-                preplayRight.Text = "7654321";
-                PressKey(preplayRight, Key.Enter);
-                Assert.AreEqual("7654321", ReadSavedPreferences().Chart.Right.Keys7);
                 SelectChoice((ComboBox)editor.FindName("LeftArrangement"), "SPLIT(1P)");
                 SelectChoice((ComboBox)editor.FindName("RightArrangement"), "RANDOM(2356)");
                 PlaybackViewerPreferences changedBeforeReset = ReadSavedPreferences();
@@ -321,8 +355,9 @@ public sealed partial class PlaybackViewerPanelTests
         }
     }
 
-    private static void AssertViewerRows(PlaybackChartViewerSettingsEditor editor)
+    private static void AssertViewerRows(PlaybackPanelView view, PlaybackChartViewerSettingsEditor editor)
     {
+        AssertViewerRowsAlignWithCommonRow(view, editor);
         FrameworkElement Item(string name)
         {
             var input = (FrameworkElement)editor.FindName(name);
@@ -335,6 +370,155 @@ public sealed partial class PlaybackViewerPanelTests
         AssertNaturalSettingsRow(Item("viewerShowBga"), Item("BgaAspectRatio"), Item("BgaPosition"));
         AssertNaturalSettingsRow(Item("ViewHeight"), Item("CoverPercent"), Item("LiftDip"));
         AssertNaturalSettingsRow(Item("ScratchWidth"), Item("KeyWidth"), Item("BlackKeyWidth"));
+    }
+
+    /// <summary>
+    /// 譜面ビューア以降の各行（項目の行、配置の左右、スキン欄のスクロール内の行）の左右端が、共通操作のInfoの行の左右端と揃い、
+    /// 共通操作の行の左右の余白が等しいことを表明します。行や項目の右側に余白を重ねて右端が内側へずれる誤りを検出します。
+    /// スキン編集先と初期化は、外側の10 DIPと列間の8 DIPを除いた幅を二等分します。
+    /// </summary>
+    private static void AssertViewerRowsAlignWithCommonRow(PlaybackPanelView view, PlaybackChartViewerSettingsEditor editor)
+    {
+        var content = (Border)view.FindName("playerSettingsContent");
+        var info = (FrameworkElement)view.FindName("playerInfoButton");
+        double pixel = 1 / VisualTreeHelper.GetDpi(content).DpiScaleX;
+        string culture = ResourceService.Current.DisplayCulture.Name;
+        Rect Bounds(FrameworkElement element) => element.TransformToAncestor(content).TransformBounds(new Rect(element.RenderSize));
+        Assert.IsTrue(info.IsVisible, "前提: 内蔵方式ではInfoの行を表示します。");
+        Rect reference = Bounds(info);
+        double inner = content.ActualWidth - content.BorderThickness.Left - content.BorderThickness.Right;
+        Assert.AreEqual(reference.Left - content.BorderThickness.Left, content.ActualWidth - content.BorderThickness.Right - reference.Right, pixel,
+            culture + ": 共通操作の行の左右の余白は等しい。");
+        Assert.IsLessThan(inner, reference.Width);
+
+        Rect skinMode = Bounds((FrameworkElement)editor.FindName("SkinMode"));
+        Rect reset = Bounds((FrameworkElement)editor.FindName("ResetViewer"));
+        Rect editorBounds = Bounds(editor);
+        Assert.AreEqual(10d, skinMode.Left - editorBounds.Left, pixel, culture + ": スキン編集先の左余白");
+        Assert.AreEqual(10d, editorBounds.Right - reset.Right, pixel, culture + ": 初期化の右余白");
+        Assert.AreEqual(8d, reset.Left - skinMode.Right, pixel, culture + ": スキン編集先と初期化の間隔");
+        Assert.AreEqual(skinMode.Width, reset.Width, pixel, culture + ": スキン編集先と初期化の等幅");
+
+        var rows = new List<FrameworkElement>();
+        void Collect(DependencyObject parent)
+        {
+            for (int index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(parent, index);
+                if (child is PlaybackSettingsItemRow { IsVisible: true } row) { rows.Add(row); }
+                else { Collect(child); }
+            }
+        }
+
+        Collect(editor);
+        Assert.IsTrue(rows.Any(row => editor.SkinSettingsItems.IsAncestorOf(row)), "前提: スキン欄の行も対象にします。");
+        rows.Add((FrameworkElement)editor.FindName("LeftArrangementSide"));
+        var right = (FrameworkElement)editor.FindName("RightArrangementSide");
+        foreach (FrameworkElement row in rows)
+        {
+            Rect bounds = Bounds(row);
+            string condition = $"{culture}: {row.Name} ({bounds})";
+            Assert.AreEqual(reference.Left, bounds.Left, pixel, condition + " の左端");
+            if (row.Name != "LeftArrangementSide")
+            {
+                Assert.AreEqual(reference.Right, bounds.Right, pixel, condition + " の右端");
+            }
+        }
+
+        if (right.IsVisible)
+        {
+            Assert.AreEqual(reference.Right, Bounds(right).Right, pixel, culture + ": 右の配置の右端");
+        }
+    }
+
+    /// <summary>外側のバーが重ならない実パネルで、スキン欄の右10 DIPだけが入力を取り、そのすぐ左の入力欄を操作できることを確認します。</summary>
+    private static void AssertSkinScrollBarInputArea(PlaybackPanelView view, string context)
+    {
+        var content = (Border)view.FindName("playerSettingsContent");
+        var outer = (ScrollViewer)view.FindName("playerSettingsScroll");
+        var editor = (PlaybackChartViewerSettingsEditor)view.FindName("viewerSettingsEditor");
+        ScrollViewer skin = editor.SkinSettingsScroll;
+        var bar = (ScrollBar)skin.Template.FindName("PART_VerticalScrollBar", skin);
+        var outerBar = (ScrollBar)outer.Template.FindName("PART_VerticalScrollBar", outer);
+        Assert.IsTrue(bar.IsVisible && !outerBar.IsVisible, context + ": スキン欄のバーだけが操作できます。");
+        var input = (FrameworkElement)editor.FindName("LiftDip");
+        double right = content.ActualWidth - content.BorderThickness.Right;
+        Point edge = input.TranslatePoint(new Point(input.ActualWidth, input.ActualHeight / 2), content);
+        Assert.AreEqual(right - 10, edge.X, 1 / VisualTreeHelper.GetDpi(content).DpiScaleX, context + ": 行の右余白");
+        AssertVerticalBarChrome(bar, () =>
+        {
+            Assert.IsTrue(InputReaches(content, new Point(right - 9, edge.Y), bar), context + ": 右端10 DIPの内側はバーに届きます。");
+            Assert.IsTrue(InputReaches(content, new Point(right - 11, edge.Y), input), context + ": 拡大背景が重なる2 DIPも、入力は隣の欄に届きます。");
+        });
+    }
+
+    /// <summary>高さ制限で表示した共通バーはスキン欄と同じ外観で、右16 DIPで入力を受けます。</summary>
+    private static void AssertSkinScrollBarMatchesCommonBar(PlaybackPanelView view)
+    {
+        var outer = (ScrollViewer)view.FindName("playerSettingsScroll");
+        var editor = (PlaybackChartViewerSettingsEditor)view.FindName("viewerSettingsEditor");
+        ScrollViewer skin = editor.SkinSettingsScroll;
+        var bar = (ScrollBar)skin.Template.FindName("PART_VerticalScrollBar", skin);
+        var common = (ScrollBar)outer.Template.FindName("PART_VerticalScrollBar", outer);
+        Assert.IsTrue(bar.IsVisible && common.IsVisible);
+        Assert.AreSame(common.Template, bar.Template, "両方のバーに同じホバー・キャプチャの描画条件を使います。");
+        AssertVerticalBarChrome(common, () =>
+        {
+            Point Inside(double distance) => common.TranslatePoint(new Point(common.ActualWidth - distance, common.ActualHeight / 2), outer);
+            Assert.IsTrue(InputReaches(outer, Inside(15), common));
+            Assert.IsFalse(InputReaches(outer, Inside(17), common));
+        });
+    }
+
+    private static bool InputReaches(FrameworkElement surface, Point point, Visual target)
+        => surface.InputHitTest(point) is Visual hit && (ReferenceEquals(target, hit) || target.IsAncestorOf(hit));
+
+    /// <summary>共通テンプレートの通常寸法と拡大寸法を実際に配置し、外観のクリップと入力先を別々に確かめます。</summary>
+    private static void AssertVerticalBarChrome(ScrollBar bar, Action assertInput)
+    {
+        var background = (Border)bar.Template.FindName("TrackChrome", bar);
+        Thumb thumb = ((Track)bar.Template.FindName("PART_Track", bar)).Thumb;
+        var thumbChrome = (Border)thumb.Template.FindName("ThumbChrome", thumb);
+        double pixel = 1 / VisualTreeHelper.GetDpi(bar).DpiScaleX;
+        CheckGeometry(7, 3);
+        assertInput();
+
+        // 画面外の共有ホストではOSのホバーやキャプチャを要求せず、共通トリガーが与える拡大寸法で検査する。
+        try
+        {
+            background.Width = 12;
+            background.Opacity = 0.35;
+            thumbChrome.Width = 8;
+            bar.UpdateLayout();
+            CheckGeometry(12, 8);
+            Point leftEdge = new(bar.ActualWidth - 11, bar.ActualHeight / 2);
+            bool paints = false;
+            VisualTreeHelper.HitTest(bar, null, result =>
+            {
+                // 入力を無効にした装飾も含む描画ジオメトリで、左端2 DIPが祖先に切られていないことを判定する。
+                paints |= ReferenceEquals(result.VisualHit, background);
+                return paints ? HitTestResultBehavior.Stop : HitTestResultBehavior.Continue;
+            }, new PointHitTestParameters(leftEdge));
+            Assert.IsTrue(paints, "拡大した背景は、右端から11 DIPの位置にも描かれます。");
+            assertInput();
+        }
+        finally
+        {
+            background.ClearValue(FrameworkElement.WidthProperty);
+            background.ClearValue(UIElement.OpacityProperty);
+            thumbChrome.ClearValue(FrameworkElement.WidthProperty);
+            bar.UpdateLayout();
+        }
+
+        void CheckGeometry(double trackWidth, double thumbWidth)
+        {
+            Rect trackBounds = BoundsWithin(background, bar);
+            Rect thumbBounds = BoundsWithin(thumbChrome, bar);
+            Assert.AreEqual(bar.ActualWidth, trackBounds.Right, pixel, "背景の右端");
+            Assert.AreEqual(trackWidth, trackBounds.Width, pixel, "背景の幅");
+            Assert.AreEqual(bar.ActualWidth - 2, thumbBounds.Right, pixel, "つまみの右余白");
+            Assert.AreEqual(thumbWidth, thumbBounds.Width, pixel, "つまみの幅");
+        }
     }
 
     private static void AssertNaturalSettingsRow(params FrameworkElement[] items)
@@ -440,7 +624,8 @@ public sealed partial class PlaybackViewerPanelTests
         Assert.AreEqual(row.ActualWidth, BoundsWithin(items[^1], row).Right, pixel, "末尾に非表示の枠を残さない。");
         if (items.Length == 2)
         {
-            Assert.AreEqual(items[0].ActualWidth, items[1].ActualWidth, pixel, "二項目は従来どおり均等割付けする。");
+            Assert.AreEqual(items[0].ActualWidth, items[1].ActualWidth, pixel, "二項目は同じ幅の列に置く。");
+            Assert.AreEqual(8, BoundsWithin(items[1], row).Left - BoundsWithin(items[0], row).Right, pixel, "二項目の列の間だけを8 DIP空ける。");
         }
     }
 
@@ -494,10 +679,10 @@ public sealed partial class PlaybackViewerPanelTests
         Click(decrease);
         Assert.AreEqual(500d, Saved());
         Assert.AreEqual("300", greenText.Text);
-        Assert.IsTrue(PressKey(greenText, Key.Down));
+        Assert.IsTrue(green.HandleStepKey(Key.Down, ModifierKeys.None));
         Assert.AreEqual(498.33, Saved());
         Assert.AreEqual("299", greenText.Text);
-        Assert.IsTrue(PressKey(greenText, Key.Up));
+        Assert.IsTrue(green.HandleStepKey(Key.Up, ModifierKeys.None));
         Assert.AreEqual(500d, Saved());
 
         travelText.Text = Format(5000);
@@ -749,6 +934,8 @@ public sealed partial class PlaybackViewerPanelTests
     /// 初回に開いた直後と開き直した直後に、スキン欄の上下とメニューの末尾に空白がなく、作業領域で制限されない限りスキン欄が6行分で、
     /// 全要素を再計測しても配置が変わらないことを確認します。祖先が高さ制限前の計測結果を保ち、スキン欄が広い枠の中央に置かれる誤りを検出します。
     /// 作業領域の判定とは別に、開いた後に高さを制限し、内外のスクロールと固定部分の位置も確認します。
+    /// スキン欄の縦バーは入力領域だけを内容の右余白と同じ幅に狭め、背景とつまみの見た目は外側のバーと同じであることを確認します。
+    /// 抽選しない方式では再抽選ボタンを枠ごと隠すことを確認し、グレーアウトで代用する誤りを検出します。
     /// </remarks>
     [TestMethod]
     public void ViewerSettingsFollowTheAdoptedChartWithoutPreparingHiddenSurfaces()
@@ -824,16 +1011,21 @@ public sealed partial class PlaybackViewerPanelTests
                 double openedWidth = content.ActualWidth;
                 double openedX = popup.HorizontalOffset;
                 AssertOpenedMenuLayout(view, "初回に開いた直後");
+                AssertSkinScrollBarInputArea(view, "初回に開いた直後");
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "hidden-viewer-dp-ready");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsTrue(popup.IsOpen && leftArrangement.IsVisible && rightArrangement.IsVisible);
                 Assert.AreEqual("14KEYS", ((ComboBoxItem)skinMode.SelectedItem).Content);
-                // 配置表示欄は常に表示し、方式に合わない内容と無効な再抽選ボタンは操作できない（D2・D7）。
+                // 配置表示欄は常に表示し、方式に合わない内容は操作できない。抽選しない方式では再抽選ボタンを枠ごと隠す（D2・D7・B2）。
                 var leftKeys = (PlaybackKeyArrangementView)editor.FindName("LeftKeys");
                 var rightKeys = (PlaybackKeyArrangementView)editor.FindName("RightKeys");
                 var rightRotation = (ComboBox)editor.FindName("RightRotation");
                 Assert.IsFalse(left.IsVisible || right.IsVisible);
-                Assert.IsTrue(leftKeys.IsVisible && rightKeys.IsVisible && rightReroll.IsVisible && !rightReroll.IsEnabled);
+                Assert.IsTrue(leftKeys.IsVisible && rightKeys.IsVisible);
+                Assert.AreEqual(Visibility.Collapsed, rightReroll.Visibility);
+                var rightCell = (FrameworkElement)editor.FindName("RightArrangementCell");
+                Assert.AreEqual(rightCell.TranslatePoint(default, editor).X, rightKeys.TranslatePoint(default, editor).X,
+                    1d / VisualTreeHelper.GetDpi(rightCell).DpiScaleX, "隠した再抽選ボタンの枠を残しません。");
                 double fieldsHeightBeforeRows = fields.DesiredSize.Height;
 
                 SelectChoice(leftArrangement, Resources.Playback_viewer_arrangement_numeric);
@@ -841,7 +1033,7 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.AreEqual("7654321", ReadSavedChart().Left.Keys7);
 
                 SelectChoice(rightArrangement, Resources.Playback_viewer_arrangement_rotational);
-                Assert.IsTrue(left.IsVisible && rightRotation.IsVisible && rightRotation.IsEnabled && rightReroll.IsEnabled);
+                Assert.IsTrue(left.IsVisible && rightRotation.IsVisible && rightRotation.IsEnabled && rightReroll.IsVisible && rightReroll.IsEnabled);
                 // 数値欄・再抽選ボタン・数列欄・選択欄は、同じ画面の省スペースComboBoxと同じ高さ（1物理画素以内）。
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 TextBox numberInput = ((PlaybackViewerNumberInput)editor.FindName("KeyWidth")).TextEditor;
@@ -943,6 +1135,7 @@ public sealed partial class PlaybackViewerPanelTests
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsTrue(popup.IsOpen);
                 AssertOpenedMenuLayout(view, "開き直した直後");
+                AssertSkinScrollBarInputArea(view, "開き直した直後");
                 Assert.AreEqual("9KEYS", ((ComboBoxItem)skinMode.SelectedItem).Content);
                 SelectChoice(beatNotes, Resources.Playback_viewer_pms_beat);
                 Assert.AreEqual(PlaybackChartViewerNoteSkin.PmsBeat, panel.ViewerPreferences.Skins.Keys9.NoteSkin);
@@ -953,6 +1146,7 @@ public sealed partial class PlaybackViewerPanelTests
                 ScrollViewer inner = editor.SkinSettingsScroll;
                 Assert.IsTrue(content.ActualHeight <= 300 + pixel && inner.ActualHeight > 0);
                 Assert.IsTrue(settingsScroll.ScrollableHeight > 0 && inner.ScrollableHeight > 0);
+                AssertSkinScrollBarMatchesCommonBar(view);
                 settingsScroll.ScrollToTop();
                 inner.ScrollToTop();
                 TestUiDispatcherHost.ProcessQueuedPresentation();
@@ -987,7 +1181,7 @@ public sealed partial class PlaybackViewerPanelTests
     }
 
     /// <summary>数列配置の設定をEnterとフォーカス離脱で確定し、鍵が重複する入力は確定前の数列へ戻します。</summary>
-    /// <remarks>数列の制約は設定モデルで扱い、ここではEnterとフォーカス離脱が編集中の文字列を実際の譜面設定へ渡すことを確認します。</remarks>
+    /// <remarks>SPのDP右ではMIRRORを数値指定に変えても右の保存順を維持します。入力・保存・タイル表示がずれる誤りを検出します。</remarks>
     [TestMethod]
     public void ViewerCommitsNumericArrangement()
     {
@@ -1002,7 +1196,11 @@ public sealed partial class PlaybackViewerPanelTests
             {
                 ShowBga = false,
                 SeekDisplay = PlaybackViewerSeekDisplay.Standard,
-                Chart = new() { Left = new() { Arrangement = PlaybackChartViewerArrangement.Normal } },
+                Chart = new()
+                {
+                    Left = new() { Arrangement = PlaybackChartViewerArrangement.Normal },
+                    Right = new() { Arrangement = PlaybackChartViewerArrangement.Mirror, Keys7 = "3157246" },
+                },
             });
             PlaybackPanelViewModel panel = CreateViewerPanel(PlaybackPracticeTestSupport.CreatePlayer(), settings,
                 ChartTestValues.Empty() with { Path = path });
@@ -1030,6 +1228,8 @@ public sealed partial class PlaybackViewerPanelTests
                 sequence.Text = "3157244";
                 sequence.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent, sequence));
                 Assert.AreEqual("3157246", sequence.Text);
+                Assert.AreEqual("3157246", DisplayedSequence((PlaybackKeyOrderEditor)editor.FindName("LeftOrder")));
+                Assert.AreEqual("3157246", settings.LoadViewerPreferences().Chart.Left.Keys7);
                 sequence.Text = "1357246";
                 sequence.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent, sequence));
                 Assert.AreEqual("1357246", surface.Settings.Left.Keys7);
@@ -1041,11 +1241,16 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.IsTrue(rightArrangement.IsEnabled);
                 SelectChoice(rightArrangement, Resources.Playback_viewer_arrangement_numeric);
                 Assert.IsTrue(rightSequence.IsVisible && !rightSequence.IsReadOnly);
-                Assert.AreEqual("1234567", rightSequence.Text);
+                var rightOrder = (PlaybackKeyOrderEditor)editor.FindName("RightOrder");
+                Assert.AreEqual("3157246", settings.LoadViewerPreferences().Chart.Right.Keys7, "右に実配置のないMIRRORは保存順を上書きしません。");
+                Assert.AreEqual("3157246", rightSequence.Text);
+                Assert.AreEqual("3157246", DisplayedSequence(rightOrder));
                 rightSequence.Text = "7654321";
                 PressKey(rightSequence, Key.Enter);
                 Assert.AreEqual("7654321", surface.Settings.Right.Keys7);
                 Assert.AreEqual("7654321", settings.LoadViewerPreferences().Chart.Right.Keys7);
+                Assert.AreEqual("7654321", rightSequence.Text);
+                Assert.AreEqual("7654321", DisplayedSequence(rightOrder));
                 Assert.IsTrue(surface.Placement.SourceKeys(true).IsEmpty);
                 CollectionAssert.AreEqual(leftKeys, surface.Placement.SourceKeys(false).ToArray());
             }

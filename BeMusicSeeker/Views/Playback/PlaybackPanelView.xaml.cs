@@ -82,6 +82,8 @@ public partial class PlaybackPanelView : UserControl
 
         // 開くときにだけ接続し、未使用の設定コマンドを画面表示だけで生成しない。
         playerSettingsPopup.DataContext = DataContext;
+        // 設定画面など他の入口で変わった確定値を、測定の前に表示へ反映する。
+        viewerSettingsEditor.PrepareForOpening();
         playerSettingsLayout.PrepareOpening(PlacePlayerSettingsPopup);
         playerSettingsPopup.IsOpen = true;
     }
@@ -276,12 +278,12 @@ public partial class PlaybackPanelView : UserControl
 
     private void PlayerSettingsPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape && playerSettingsPopup.IsOpen)
-        {
-            e.Handled = true;
-            playerSettingsPopup.IsOpen = false;
-            playerSettingsButton.Focus();
-        }
+        if (e.Key != Key.Escape || !playerSettingsPopup.IsOpen) { return; }
+        e.Handled = true;
+        // Tabなどで別の欄へフォーカスが移っても、ドラッグ中のEscは設定を閉じずに並べ替えだけを取り消す。
+        if (viewerSettingsEditor.TryCancelKeyOrderDrag()) { return; }
+        playerSettingsPopup.IsOpen = false;
+        playerSettingsButton.Focus();
     }
 
     private void PlayerVolumeInputCompleted(object sender, RoutedEventArgs e) => CompletePlayerVolumeInput(sender);

@@ -21,17 +21,22 @@ public partial class PlaybackViewerNumberInput : UserControl
     /// <summary>入力テキストを基準に一段増減する方向（+1または-1）を設定の編集元へ渡します。</summary>
     internal event Action<int>? StepRequested;
 
+    /// <summary>修飾のない上下キーで、編集元へ一段の増減を要求します。</summary>
+    /// <returns>入力値の妥当性にかかわらず、増減キーとして受け付けた場合は真です。</returns>
+    internal bool HandleStepKey(Key key, ModifierKeys modifiers)
+    {
+        if (modifiers != ModifierKeys.None || key is not (Key.Up or Key.Down)) { return false; }
+        StepRequested?.Invoke(key == Key.Up ? 1 : -1);
+        return true;
+    }
+
     private void OnIncrease(object sender, RoutedEventArgs e) => StepRequested?.Invoke(1);
 
     private void OnDecrease(object sender, RoutedEventArgs e) => StepRequested?.Invoke(-1);
 
     private void OnEditorPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.Up or Key.Down)
-        {
-            StepRequested?.Invoke(e.Key == Key.Up ? 1 : -1);
-            e.Handled = true;
-        }
+        if (HandleStepKey(e.Key, Keyboard.Modifiers)) { e.Handled = true; }
     }
 
     private void OnPreviewWheel(object sender, MouseWheelEventArgs e)

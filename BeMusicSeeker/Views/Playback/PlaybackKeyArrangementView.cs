@@ -16,10 +16,10 @@ namespace BeMusicSeeker.Views;
 /// </remarks>
 public sealed class PlaybackKeyArrangementView : ContentControl
 {
-    private static readonly Brush BlackBackground = CreateBrush(0x43, 0x74, 0xB9);
-    private static readonly Brush BlackForeground = CreateBrush(0xFF, 0xFF, 0xFF);
-    private static readonly Brush WhiteBackground = CreateBrush(0xDE, 0xDF, 0xE3);
-    private static readonly Brush WhiteForeground = CreateBrush(0x30, 0x30, 0x30);
+    internal static readonly Brush BlackBackground = CreateBrush(0x43, 0x74, 0xB9);
+    internal static readonly Brush BlackForeground = CreateBrush(0xFF, 0xFF, 0xFF);
+    internal static readonly Brush WhiteBackground = CreateBrush(0xDE, 0xDF, 0xE3);
+    internal static readonly Brush WhiteForeground = CreateBrush(0x30, 0x30, 0x30);
 
     /// <summary>表示する元鍵番号です。空なら何も描きません。</summary>
     public static readonly DependencyProperty KeysProperty = DependencyProperty.Register(

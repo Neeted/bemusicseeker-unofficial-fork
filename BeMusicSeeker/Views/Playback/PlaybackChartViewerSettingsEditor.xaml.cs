@@ -59,7 +59,7 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
 
     private PlaybackSkinMode editing = PlaybackSkinMode.Keys7;
     private readonly List<Action<PlaybackViewerPreferences>> updateFields = [];
-    private readonly List<Action> updateSides = [];
+    private readonly List<Action<bool>> updateSides = [];
     private bool updating;
     private PlaybackViewerPlayback? playback;
     private PlaybackChartViewerPlacement? placement;
@@ -169,9 +169,13 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         };
         AddArrangement(LeftArrangement, isRight: false);
         AddArrangement(RightArrangement, isRight: true);
-        AddSide(isRight: false, LeftArrangementCell, LeftReroll, LeftSequence, LeftKeys, LeftRotation, LeftSplit, LeftSplitFirst, LeftSplitSecond);
-        AddSide(isRight: true, RightArrangementCell, RightReroll, RightSequence, RightKeys, RightRotation, RightSplit, RightSplitFirst, RightSplitSecond);
-        DataContextChanged += (_, _) => RefreshFields();
+        AddSide(isRight: false, LeftReroll, LeftNumeric, LeftOrder, LeftSequence, LeftKeys, LeftRotation, LeftSplit, LeftSplitFirst, LeftSplitSecond);
+        AddSide(isRight: true, RightReroll, RightNumeric, RightOrder, RightSequence, RightKeys, RightRotation, RightSplit, RightSplitFirst, RightSplitSecond);
+        DataContextChanged += (_, _) => RefreshFields(resetSequenceEdits: true);
+        IsVisibleChanged += (_, args) =>
+        {
+            if (args.NewValue is true) { RefreshFields(resetSequenceEdits: true); }
+        };
     }
 
     /// <summary>スキン欄の一行分の高さです。外側のメニューが、スキン欄の高さを行数で決めるために使います。</summary>
@@ -189,11 +193,14 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
     internal void SetPlayback(PlaybackViewerPlayback? current, PlaybackChartViewerPlacement? currentPlacement, bool canChooseDrawStyle)
     {
         ViewerDrawStyle.IsEnabled = canChooseDrawStyle;
-        if (ReferenceEquals(playback, current) && ReferenceEquals(placement, currentPlacement)) { return; }
+        bool samePlayback = ReferenceEquals(playback, current);
+        if (samePlayback && ReferenceEquals(placement, currentPlacement)) { return; }
         // 曲替え中の直接入力やIMEの確定を次の編集枠に送らない。再抽選は同じ再生なので編集先を保つ。
-        if (!ReferenceEquals(playback, current))
+        if (!samePlayback)
         {
             updating = true;
+            LeftOrder.CancelDrag();
+            RightOrder.CancelDrag();
             if (SkinSettingsItems.IsKeyboardFocusWithin)
             {
                 SkinMode.Focus();
@@ -206,8 +213,15 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         }
         playback = current;
         placement = currentPlacement;
-        RefreshFields();
+        RefreshFields(resetSequenceEdits: !samePlayback);
     }
+
+    /// <summary>これから開く内蔵設定の内容を、最初の幅・高さの測定に間に合うよう揃えます。外部方式では配置を要求しません。</summary>
+    internal void PrepareForOpening() => RefreshFields(resetSequenceEdits: true, opening: true);
+
+    /// <summary>フォーカスの位置によらず、編集中の鍵順ドラッグがあれば取り消します。</summary>
+    /// <returns>取り消したドラッグがあった場合は真です。</returns>
+    internal bool TryCancelKeyOrderDrag() => LeftOrder.CancelDrag() | RightOrder.CancelDrag();
 
     private void UpdateSkinFields(PlaybackViewerPreferences preferences)
     {
@@ -253,21 +267,35 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         };
     }
 
-    private void AddSide(bool isRight, FrameworkElement cell, Button reroll, TextBox sequence, PlaybackKeyArrangementView keys,
+    private void AddSide(bool isRight, Button reroll, DockPanel numeric, PlaybackKeyOrderEditor order, TextBox sequence, PlaybackKeyArrangementView keys,
         ComboBox rotation, StackPanel split, ComboBox first, ComboBox second)
     {
         var display = PlaybackChartViewerArrangementDisplay.Create(null, PlaybackChartViewerSettings.Default, isRight);
-        updateSides.Add(() =>
+        updateSides.Add(UpdateSide);
+
+        void UpdateSide(bool resetSequenceEdit)
         {
-            if (DataContext is not PlaybackPanelViewModel panel) { return; }
-            display = PlaybackChartViewerArrangementDisplay.Create(placement, panel.ViewerPreferences.Chart, isRight);
+            if (DataContext is not PlaybackPanelViewModel panel || panel.GetViewerArrangementDisplay(playback, isRight) is not { } current) { return; }
+            PlaybackChartViewerArrangementDisplay previous = display;
+            display = current;
             PlaybackChartViewerArrangementContent content = display.Content;
+            // 再抽選はRANDOM系で抽選できる鍵数のときだけ表示し、他の方式では枠も残さない。
+            reroll.Visibility = PlaybackChartViewerPlacement.CanRandomize(display.Arrangement, display.KeyCount) ? Visibility.Visible : Visibility.Collapsed;
             reroll.IsEnabled = display.CanReroll;
-            sequence.Visibility = content == PlaybackChartViewerArrangementContent.Numeric ? Visibility.Visible : Visibility.Collapsed;
+            numeric.Visibility = content == PlaybackChartViewerArrangementContent.Numeric ? Visibility.Visible : Visibility.Collapsed;
+            // 24鍵は並べ替え欄が長いため、数列欄をその下に置く。
+            DockPanel.SetDock(order, display.KeyCount > 9 ? Dock.Top : Dock.Left);
+            order.Margin = display.KeyCount > 9 ? new Thickness(0, 0, 0, 2) : new Thickness(0, 0, 4, 0);
+            order.IsColored = display.HasKeyColors;
+            if (content == PlaybackChartViewerArrangementContent.Numeric) { order.Keys = display.Keys; }
             keys.Visibility = content == PlaybackChartViewerArrangementContent.ReadOnly ? Visibility.Visible : Visibility.Collapsed;
             rotation.Visibility = content == PlaybackChartViewerArrangementContent.Rotation ? Visibility.Visible : Visibility.Collapsed;
             split.Visibility = content == PlaybackChartViewerArrangementContent.Split ? Visibility.Visible : Visibility.Collapsed;
-            sequence.Text = display.Sequence;
+            // 通常の再表示では、編集中の側の方式・鍵数・確定順が同じなら下書きを保つ。
+            if (resetSequenceEdit || display.Arrangement != previous.Arrangement || display.KeyCount != previous.KeyCount || display.Sequence != previous.Sequence)
+            {
+                sequence.Text = display.Sequence;
+            }
             keys.IsColored = display.IsColored;
             keys.Keys = display.Keys;
             SetChoices(rotation, display.RotationChoices, display.IsColored);
@@ -282,18 +310,21 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
             string white = Properties.Resources.Playback_viewer_split_white;
             AutomationProperties.SetName(first, display.FirstSplitIsBlack ? black : white);
             AutomationProperties.SetName(second, display.FirstSplitIsBlack ? white : black);
-        });
+        }
 
-        void CommitSequence()
+        void CommitSequence(string candidate)
         {
-            if (updating || sequence.Visibility != Visibility.Visible || DataContext is not PlaybackPanelViewModel panel)
+            if (updating || numeric.Visibility != Visibility.Visible || DataContext is not PlaybackPanelViewModel panel)
             {
                 return;
             }
 
-            panel.CommitViewerSequence(playback, isRight, sequence.Text);
+            panel.CommitViewerSequence(playback, isRight, candidate);
+            // フォーカスの離脱では保存だけを終え、既に隠れた欄は次に表示するときに揃える。
+            if (!numeric.IsVisible || !panel.SupportsAbsoluteSeek) { return; }
+            // 再生前・SP右・不正入力・保存失敗では実配置の変更通知が来ない。入力元によらず、この側だけを確定値に揃える。
             updating = true;
-            sequence.Text = PlaybackChartViewerArrangementDisplay.Create(placement, panel.ViewerPreferences.Chart, isRight).Sequence;
+            UpdateSide(resetSequenceEdit: true);
             updating = false;
         }
 
@@ -302,27 +333,31 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
             if (args.Key == Key.Enter)
             {
                 args.Handled = true;
-                CommitSequence();
+                CommitSequence(sequence.Text);
             }
         };
-        sequence.LostFocus += (_, _) => CommitSequence();
-        sequence.LostKeyboardFocus += (_, _) => CommitSequence();
+        sequence.LostFocus += (_, _) => CommitSequence(sequence.Text);
+        sequence.LostKeyboardFocus += (_, _) => CommitSequence(sequence.Text);
+        order.OrderCommitted += arranged => CommitSequence(PlaybackChartViewerSideSettings.FormatSequence(arranged));
         reroll.Click += (_, _) =>
         {
-            if (!updating && reroll.IsEnabled && playback is { } current && DataContext is PlaybackPanelViewModel panel)
+            if (!updating && reroll.IsEnabled && DataContext is PlaybackPanelViewModel panel)
             {
-                panel.RerollViewerArrangement(current, isRight);
+                panel.RerollViewerArrangement(playback, isRight);
+                // 再生前の保持値の変更は配置の通知を伴わないため、ここで表示し直す。
+                RefreshFields();
             }
         };
         rotation.SelectionChanged += (_, args) =>
         {
             if (updating || !ReferenceEquals(args.OriginalSource, rotation) || rotation.SelectedIndex < 0 || rotation.SelectedIndex >= display.RotationChoices.Count
-                || playback is not { } current || DataContext is not PlaybackPanelViewModel panel)
+                || DataContext is not PlaybackPanelViewModel panel)
             {
                 return;
             }
 
-            panel.SelectViewerArrangement(current, isRight, display.RotationChoices[rotation.SelectedIndex]);
+            panel.SelectViewerArrangement(playback, isRight, display.RotationChoices[rotation.SelectedIndex]);
+            RefreshFields();
         };
         first.SelectionChanged += (_, args) => SelectSplit(args, first, firstSelect: true);
         second.SelectionChanged += (_, args) => SelectSplit(args, second, firstSelect: false);
@@ -331,13 +366,14 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         {
             IReadOnlyList<int[]> choices = firstSelect ? display.FirstSplitChoices : display.SecondSplitChoices;
             if (updating || !ReferenceEquals(args.OriginalSource, choice) || choice.SelectedIndex < 0 || choice.SelectedIndex >= choices.Count
-                || playback is not { } current || DataContext is not PlaybackPanelViewModel panel)
+                || display.Current.Count == 0 || DataContext is not PlaybackPanelViewModel panel)
             {
                 return;
             }
 
-            int[] keys7 = display.WithSplitChoice(current.Placement.SourceKeys(isRight), firstSelect, choices[choice.SelectedIndex]);
-            panel.SelectViewerArrangement(current, isRight, keys7);
+            int[] keys7 = display.WithSplitChoice([.. display.Current], firstSelect, choices[choice.SelectedIndex]);
+            panel.SelectViewerArrangement(playback, isRight, keys7);
+            RefreshFields();
         }
     }
 
@@ -548,13 +584,18 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         updating = wasUpdating;
     }
 
-    private void RefreshFields()
+    private void RefreshFields(bool resetSequenceEdits = false, bool opening = false)
     {
-        if (DataContext is not PlaybackPanelViewModel panel) { return; }
+        // データの接続やReadyだけで非表示の側まで抽選しない。開く直前の測定だけは実際の表示内容を必要とする。
+        if (DataContext is not PlaybackPanelViewModel { SupportsAbsoluteSeek: true } panel || (!IsVisible && !opening)) { return; }
         updating = true;
         PlaybackViewerPreferences preferences = panel.ViewerPreferences;
         BmsTimingMode.SelectedIndex = panel.ViewerBmsTimingMode == BmsPlaybackTimingMode.Lr2 ? 1 : 0;
-        ArrangementSides.Columns = placement?.Mode is PlaybackLaneMode.Keyboard24 or PlaybackLaneMode.Keyboard48 ? 1 : 2;
+        bool stacked = placement?.Mode is PlaybackLaneMode.Keyboard24 or PlaybackLaneMode.Keyboard48;
+        ArrangementSides.Columns = stacked ? 1 : 2;
+        // 左右に並べるときだけ、両側の間に他の行と同じ8 DIPを空ける。上下では両端を外枠の余白に揃える。
+        LeftArrangementSide.Margin = stacked ? new Thickness(0, 1, 0, 1) : new Thickness(0, 1, 4, 1);
+        RightArrangementSide.Margin = stacked ? new Thickness(0, 1, 0, 1) : new Thickness(4, 1, 0, 1);
         bool isDouble = PlaybackChartViewerPlacement.IsDouble(placement?.Mode ?? PlaybackLaneMode.Unsupported);
         FlipDouble.Visibility = isDouble ? Visibility.Visible : Visibility.Hidden;
         PlaysideCell.Visibility = isDouble ? Visibility.Hidden : Visibility.Visible;
@@ -562,9 +603,9 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         {
             update(preferences);
         }
-        foreach (Action update in updateSides)
+        foreach (Action<bool> update in updateSides)
         {
-            update();
+            update(resetSequenceEdits);
         }
         updating = false;
     }

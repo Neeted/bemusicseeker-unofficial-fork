@@ -1362,7 +1362,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
                     && internalPlayer.ReadViewerPlayer() is { } readyPlayer)
                 {
                     var playback = new PlaybackViewerPlayback(readyPlayer, observation.Generation, viewerPreferences.Chart,
-                        temporaryBgaResources);
+                        temporaryBgaResources, viewerArrangements);
                     // アダプターからの曲長通知の配送順に依存せず、採用した世代の曲長でシークを開きます。
                     CurrentlyPlayingDuration = playback.Duration;
                     PublishViewerPlayback(playback);

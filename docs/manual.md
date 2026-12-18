@@ -64,6 +64,7 @@ This manual explains BeMusicSeeker Unofficial Fork, from registering your librar
     - [Playback Panel Controls](#playback-panel-controls)
     - [Adjusting Key Sounds, BGM, Speed, and Pitch](#adjusting-key-sounds-bgm-speed-and-pitch)
     - [Viewing the Chart and BGA](#viewing-the-chart-and-bga)
+    - [Changing the Key Order](#changing-the-key-order)
     - [Adjusting the Chart Skin and Hit Effects](#adjusting-the-chart-skin-and-hit-effects)
     - [Finding and Looping a Dense Passage](#finding-and-looping-a-dense-passage)
     - [Converting to Audio Files](#converting-to-audio-files)
@@ -289,7 +290,7 @@ Both settings use fonts installed on Windows. Characters missing from the select
 
 ### Playback
 
-![Playback Settings](img/manual/en/settings-playback.png)
+![Playback settings with Internal player selected and the Chart parsing and Draw style lists visible](img/manual/en/settings-playback.png)
 
 **Expanded panel view** chooses what the expanded panel shows while a chart is playing: the chart with **BMS player** (default), or only the artwork and song title with **Sound only**. This is the same setting as the button on the playback panel. See [Viewing the Chart and BGA](#viewing-the-chart-and-bga).
 
@@ -307,7 +308,7 @@ Even in standalone mode, you can specify LR2body as the playback application. Th
 
 **Chart parsing** sets the timing for audio, BGA, chart duration, and seeking the next time you start a BMS, BME, BML, or PMS chart. Change it in the application's **Playback** settings or in **Player settings** on the playback panel. **LR2-style** skips ahead at a negative STOP, reverses on a negative extended BPM, and ignores SCROLL and SPEED. To apply the setting to the current chart, double-click it in the list to start it again. This setting does not affect bmson playback or audio file conversion.
 
-To compare how SCROLL and SPEED are drawn without changing the sound, start playback with **Standard** chart parsing and switch the playback panel's [Draw style](#viewing-the-chart-and-bga).
+Select **Internal player** to change **Draw style**. This is the same setting as in [Player settings on the playback panel](#viewing-the-chart-and-bga). On BMS charts playing with Standard chart parsing, the SCROLL and SPEED display changes immediately without affecting playback timing or audio.
 
 ### Audio
 
@@ -887,7 +888,7 @@ Open **Player settings**, then choose a view under **Chart viewer → View**. Yo
 
 For **Reference BPM** under **Play options**, choose MAIN (main BPM), START (initial), MAX (fastest), MIN (slowest), or OFF(150). For example, choose MAX to make the fastest passage easier to follow. OFF(150) uses BPM 150 as the reference regardless of the chart, so notes move faster in charts with a higher BPM. If a chart combines an extremely high BPM with STOPs and its notes appear stacked near the judgment line, choose OFF(150).
 
-**Draw style** is beside **View** and **Chart parsing** in **Player settings**. For a BMS chart playing with Standard chart parsing, you can switch styles even while paused. The **Play** view and the speed lines on the density seek bar update immediately. The notes on the **Time axis** and **Beat axis**, playback timing, and audio stay the same. Your choice is saved but does not apply to LR2-style chart parsing, bmson, or unsupported charts. You can also choose a style before starting playback.
+Choose **Draw style** in **Player settings** on the panel or in the application’s [Playback settings](#playback). For a BMS chart playing with Standard chart parsing, you can switch styles even while paused. The **Play** view and the speed lines on the density seek bar update immediately. The notes on the **Time axis** and **Beat axis**, playback timing, and audio stay the same. Your choice is saved but does not apply to LR2-style chart parsing, bmson, or unsupported charts. You can also choose a style before starting playback.
 
 | Draw style | SCROLL and SPEED |
 | --- | --- |
@@ -897,24 +898,32 @@ For **Reference BPM** under **Play options**, choose MAIN (main BPM), START (ini
 
 ![Player settings with View, Chart parsing, and Draw style, plus Lane height, Cover, and Lift under Skin](img/manual/en/playback-viewer-settings.png)
 
+**BGA** is on by default. The chart and BGA are centered together in the panel. Use **Position** to place the BGA to the right (default) or left of the chart, and choose square (default) or 16:9 under **Aspect**. Increase **Outer background transparency** to reveal the panel artwork in the margins. Turning BGA off centers the chart on its own. Each BGA layer keeps its aspect ratio. Seeking shows the image at the new position, and pausing freezes video at the current frame. The player skips the video's own audio track. If a background asset cannot be displayed, the chart and audio continue.
+
+### Changing the Key Order
+
 Use **Play side** to put the scratch of a five- or seven-key single-play chart on the left (1P) or right (2P) of the keys. On 24-key single-play charts, the same setting moves both wheel directions together. While a double-play chart is playing, the same field becomes **DP FLIP**. In double play, scratches and wheels stay at the outer edges. DP FLIP swaps only the left and right parts, including their scratches or wheels. Each side of the screen keeps its own key arrangement.
 
-Choose the key arrangement under **Layout**. Single play and the left side of double play use **Layout**, and the right side of double play uses **DP right**. For 24-key and 48-key charts, **DP right** appears below **Layout**. You can change **DP right** before playback and while a single-play chart is playing.
+Under **Play options**, **Layout** applies to single play and the left side of double play; **DP right** applies to the right side of double play. Before you choose a chart, you can set both sides for seven keys. During single play, you can set **DP right** for the same key count as the left side. On 24- and 48-key charts, **DP right** appears below **Layout**.
 
 | Layout | Order |
 | --- | --- |
 | Normal (default) / MIRROR | Show the original order or its mirror image. |
 | RANDOM | Shuffle all keys. |
-| R-RANDOM | Keep the key order but shift it, and optionally reverse it. On seven-key charts, choose one of 12 orders from the list. |
-| RANDOM(2356) | On seven-key charts, shuffle the original white keys (1, 3, 5, 7) into lanes 2, 3, 5, and 6 and the original black keys (2, 4, 6) into lanes 1, 4, and 7. |
-| SPLIT(1P) / SPLIT(2P) | On seven-key charts, shuffle the original black keys into the three left lanes and the white keys into the four right lanes. SPLIT(2P) puts the white keys in the four left lanes and the black keys in the three right lanes. Use the black-key and white-key lists to choose each order. |
-| Enter key order | Use the order you type. |
+| R-RANDOM | Keep the key order but shift it, and optionally reverse it. With seven keys per side, choose one of 12 orders from the list. |
+| RANDOM(2356) | With seven keys per side, shuffle the original white keys (1, 3, 5, 7) into lanes 2, 3, 5, and 6 and the original black keys (2, 4, 6) into lanes 1, 4, and 7. |
+| SPLIT(1P) / SPLIT(2P) | With seven keys per side, shuffle the original black keys into the three left lanes and the white keys into the four right lanes. SPLIT(2P) puts the white keys in the four left lanes and the black keys in the three right lanes. Use the black-key and white-key lists to choose each order. |
+| Enter key order | Reorder the numbered tiles or type the sequence. |
 
-RANDOM, R-RANDOM, RANDOM(2356), and SPLIT show the current order using the original key numbers. On five- and seven-key charts, the original black keys (2, 4, 6) have a blue background and the white keys a gray one. Each song draws a new order. Click the refresh button on the left to draw a new order for that side only. An order you pick from the R-RANDOM or SPLIT lists applies only to the current playback. RANDOM(2356) and SPLIT work on seven-key charts only. Other charts use the normal layout.
+The numbers on the tiles are the original key numbers. On five- and seven-key charts other than PMS, black keys are blue and white keys are gray. RANDOM(2356) and SPLIT work only with seven keys per side; other key counts use the normal order.
 
-To keep an arrangement you like or change a few keys, switch to **Enter key order**. The field starts with the current arrangement and saves it for that side and key count. Enter the original key numbers in the order you want to see them from left to right. For example, `1357246` on a seven-key chart places the original second key in the fifth lane. On a 24-key chart, separate the numbers with spaces or commas. Press Enter or move to another field to apply the order. Seeking and A–B looping preserve the current arrangement.
+RANDOM, R-RANDOM, RANDOM(2356), and SPLIT keep a separate order for each side and key count until you close the app. Changing songs, seeking, or using an A–B loop does not reshuffle the keys. Even before you choose a chart, you can reshuffle just that side and key count, or pick an order from the R-RANDOM or SPLIT lists. The shuffle button appears only when you can use it. Switching to another layout discards the random orders for all key counts on that side only.
 
-**BGA** is on by default. The chart and BGA are centered together in the panel. Use **Position** to place the BGA to the right (default) or left of the chart, and choose square (default) or 16:9 under **Aspect**. Increase **Outer background transparency** to reveal the panel artwork in the margins. Turning BGA off centers the chart on its own. Each BGA layer keeps its aspect ratio. Seeking shows the image at the new position, and pausing freezes video at the current frame. The player skips the video's own audio track. If a background asset cannot be displayed, the chart and audio continue.
+**Enter key order** saves the order for each side and key count, even after you close the app. When you switch to it, you start with the order used by the chart on that side. If the chart has no keys on that side, or no chart is playing, you start with the random order shown there, if any. Otherwise you get your previously saved sequence, for example when switching from Normal or MIRROR before choosing a chart or on **DP right** during single play.
+
+- **Mouse:** Drag a numbered tile. Dropping it inserts it at that position and saves the new order. Press Esc before dropping to restore the original order.
+- **Keyboard:** Select a tile with the Left or Right arrow. Press Ctrl + Left or Ctrl + Right to move it one place, or Ctrl + Home or Ctrl + End to move it to the first or last position. Each move is saved.
+- **Sequence:** Type the original key numbers in the order you want from left to right. Press Enter or leave the field to apply the order. For example, `1357246` places the original second key in the fifth lane on a seven-key chart. For 24 keys, the field is below the tiles; separate the numbers with spaces or commas.
 
 ### Adjusting the Chart Skin and Hit Effects
 

@@ -6,8 +6,7 @@ using System.Windows;
 namespace BeMusicSeeker.Views;
 
 /// <summary>
-/// 共通ScrollBarテンプレートへ渡す背景の描画指定を保持します。
-/// 派生ScrollBarや保存状態を増やさず、一覧用Styleだけが不透明な背景を選べるようにします。
+/// 共通のスクロールバーテンプレートへ、表示と入力領域の指定を渡します。
 /// </summary>
 public static class ScrollBarChrome
 {
@@ -34,5 +33,23 @@ public static class ScrollBarChrome
     {
         ArgumentNullException.ThrowIfNull(element);
         element.SetValue(IsOpaqueBackgroundProperty, value);
+    }
+
+    /// <summary>スキン欄の縦バーで、描画幅を保ったまま右端10 DIPだけを入力に使うかを示します。</summary>
+    public static readonly DependencyProperty HasNarrowVerticalInputProperty =
+        DependencyProperty.RegisterAttached("HasNarrowVerticalInput", typeof(bool), typeof(ScrollBarChrome), new PropertyMetadata(false));
+
+    /// <summary>対象の縦バーが右端10 DIPだけで入力を受けるかを取得します。</summary>
+    public static bool GetHasNarrowVerticalInput(DependencyObject element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        return (bool)element.GetValue(HasNarrowVerticalInputProperty);
+    }
+
+    /// <summary>対象の縦バーで、共通の16 DIPの代わりに右端10 DIPを入力領域にします。</summary>
+    public static void SetHasNarrowVerticalInput(DependencyObject element, bool value)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        element.SetValue(HasNarrowVerticalInputProperty, value);
     }
 }

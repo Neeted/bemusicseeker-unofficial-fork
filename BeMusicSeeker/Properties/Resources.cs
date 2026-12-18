@@ -4098,7 +4098,7 @@ public class Resources
     /// <summary>演奏と速度線に用いる描画方式の見出しです。</summary>
     public static string Playback_viewer_draw_style => ResourceManager.GetString("Playback_viewer_draw_style", resourceCulture);
 
-    /// <summary>再生パネルで描画方式を選ぶ場所と、切替が再生時刻や音声に及ばないことの案内です。</summary>
+    /// <summary>描画方式の選択欄の説明です。再生パネルと共通の設定であることと、切替が再生時刻や音声に及ばないことを示します。</summary>
     public static string Settings_playback_draw_style_description => ResourceManager.GetString("Settings_playback_draw_style_description", resourceCulture);
 
     /// <summary>OpenLR2方式に合わせる描画方式の選択肢です。</summary>
@@ -4315,6 +4315,9 @@ public class Resources
 
     /// <summary>配置先の左から順に元の鍵番号を入力するための案内文を取得します。</summary>
     public static string Playback_viewer_key_sequence => ResourceManager.GetString("Playback_viewer_key_sequence", resourceCulture);
+
+    /// <summary>数値指定の鍵の並びをドラッグまたはキー操作で並べ替える方法の案内文を取得します。</summary>
+    public static string Playback_viewer_key_order => ResourceManager.GetString("Playback_viewer_key_order", resourceCulture);
 
     /// <summary>SPの皿・ホイールを置くプレイサイドを選ぶ欄の見出しです。</summary>
     public static string Playback_viewer_playside => ResourceManager.GetString("Playback_viewer_playside", resourceCulture);

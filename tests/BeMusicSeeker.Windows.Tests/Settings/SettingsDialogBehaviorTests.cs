@@ -744,6 +744,71 @@ public sealed class SettingsDialogBehaviorTests
         Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, TestSettingsFactory.OpenSettings(path).PlayerPanelExpandedView);
     }
 
+    /// <summary>
+    /// 設定画面の描画方式は、再生パネルと同じ確定値を開いた時点で表示し、選ぶと即時に保存して再生パネルの確定値と変更通知へ届けます。
+    /// 再生パネルの次回方式が外部プレイヤーで、パネル自身の設定欄からは保存できない状態でも保存します。
+    /// 保存に失敗した場合は失敗を一回通知し、確定値・パネル・選択欄を元のままにします。
+    /// </summary>
+    /// <remarks>
+    /// 実の設定ファイルと実の再生パネルを接続し、読取り専用の媒体で保存失敗を再現します。
+    /// 設定画面が独自に保存して再生パネルの保持値に上書きされる誤り、外部プレイヤーの選択中に保存を拒否する誤り、失敗時に選択欄だけ進む誤りを検出します。
+    /// </remarks>
+    [TestMethod]
+    public void InternalViewerDrawStyleSavesRegardlessOfPlayerAndReachesThePanel()
+    {
+        string root = CaseWorkspace.RootDirectory;
+        Settings values = OpenPersistedSettings(root);
+        string path = Path.Combine(root, "user.config");
+        var store = new SettingsPlaybackSettingsStore(() => values);
+        PlaybackViewerPreferences initial = PlaybackViewerPreferences.Default with
+        {
+            Chart = PlaybackViewerPreferences.Default.Chart with { DrawStyle = PlaybackChartViewerDrawStyle.Bmz },
+        };
+        store.CommitViewerPreferences(initial);
+        var panelFailures = new List<Exception>();
+        var panel = new PlaybackPanelViewModel(new FakeBmsPlayer(), new PlaybackPanelTestSupport.ImmediatePlaybackUiDispatcher(),
+            new MainChartListPlaybackQueue(new MainChartListViewModel()), store, new PlaybackPanelTestSupport.FakePlaybackDialogService(), _ => { },
+            new ChartFileOperationSynchronizer(), reportSettingsSaveFailure: panelFailures.Add);
+        Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse("--play {filePath}", out ExternalProgramArgumentTemplate arguments, out _));
+        panel.UseExternalProgramForNextPlayback(new ExternalPlaybackProgram(PlaybackPlayerKind.Mbmplay, Path.Combine(root, "mBMplay.exe"), arguments));
+        Assert.IsFalse(panel.SupportsAbsoluteSeek, "前提: 外部プレイヤーの選択中は、再生パネルの設定欄から保存できません。");
+        PlaybackViewerPreferences rejected = initial with { Chart = initial.Chart with { DrawStyle = PlaybackChartViewerDrawStyle.Standard } };
+        panel.CommitViewerPreferences(rejected);
+        Assert.AreEqual(initial, panel.ViewerPreferences, "前提: 再生パネルの設定欄の経路は拒否します。");
+
+        var panelChanges = new List<string?>();
+        panel.PropertyChanged += (_, e) => panelChanges.Add(e.PropertyName);
+        var dialogFailures = new List<Exception>();
+        using var harness = SettingsDialogHarness.Create(values, reportApplyFailure: dialogFailures.Add, playbackRuntime: panel);
+        SettingsDialogViewModel dialog = harness.Dialog;
+        var dialogChanges = new List<string?>();
+        dialog.PropertyChanged += (_, e) => dialogChanges.Add(e.PropertyName);
+        Assert.AreEqual(2, dialog.InternalViewerDrawStyleIndex, "開いた時点で確定値（BMZ）を表示します。");
+
+        dialog.InternalViewerDrawStyleIndex = 1;
+        Assert.AreEqual(PlaybackChartViewerDrawStyle.OpenLr2,
+            new SettingsPlaybackSettingsStore(() => TestSettingsFactory.OpenSettings(path)).LoadViewerPreferences().Chart.DrawStyle);
+        Assert.AreEqual(PlaybackChartViewerDrawStyle.OpenLr2, panel.ViewerPreferences.Chart.DrawStyle);
+        Assert.AreEqual(initial.Chart with { DrawStyle = PlaybackChartViewerDrawStyle.OpenLr2 }, panel.ViewerPreferences.Chart, "描画方式以外は変えません。");
+        Assert.Contains(nameof(PlaybackPanelViewModel.ViewerPreferences), panelChanges);
+        Assert.AreEqual(1, dialog.InternalViewerDrawStyleIndex);
+        Assert.Contains(nameof(SettingsDialogViewModel.InternalViewerDrawStyleIndex), dialogChanges);
+
+        panelChanges.Clear();
+        dialogChanges.Clear();
+        File.SetAttributes(path, FileAttributes.ReadOnly);
+        try { dialog.InternalViewerDrawStyleIndex = 0; }
+        finally { File.SetAttributes(path, FileAttributes.Normal); }
+        Assert.HasCount(1, panelFailures, "保存の失敗は一回通知します。");
+        Assert.IsEmpty(dialogFailures);
+        Assert.AreEqual(PlaybackChartViewerDrawStyle.OpenLr2, panel.ViewerPreferences.Chart.DrawStyle);
+        Assert.DoesNotContain(nameof(PlaybackPanelViewModel.ViewerPreferences), panelChanges);
+        Assert.AreEqual(1, dialog.InternalViewerDrawStyleIndex, "選択欄は確定値のままです。");
+        Assert.Contains(nameof(SettingsDialogViewModel.InternalViewerDrawStyleIndex), dialogChanges, "選択欄を確定値へ戻す通知を出します。");
+        Assert.AreEqual(PlaybackChartViewerDrawStyle.OpenLr2,
+            new SettingsPlaybackSettingsStore(() => TestSettingsFactory.OpenSettings(path)).LoadViewerPreferences().Chart.DrawStyle);
+    }
+
     /// <summary>プレイヤー選択を自動保存しても現在曲の再生と早巻きを保ち、停止中は次回方式のHSを無効にします。次の曲をBMIIDXViewで起動し、HS操作を届けます。</summary>
     /// <remarks>設定と再生パネル双方のcompiled controlを操作します。実BMIIDXViewの起動・キー送信を既存のprocessとwindowのgatewayで観測します。</remarks>
     [TestMethod]

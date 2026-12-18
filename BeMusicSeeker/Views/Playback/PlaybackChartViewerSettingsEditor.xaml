@@ -12,16 +12,12 @@
       <Setter Property="VerticalAlignment" Value="Center" />
       <Setter Property="Foreground" Value="{DynamicResource App.TextBrush}" />
     </Style>
-    <!-- 行内の項目は均等に割り付け、各項目は右に隣の項目との余白を持つ。 -->
-    <Style x:Key="PlaybackViewerRow" TargetType="{x:Type UniformGrid}">
+    <!-- 行内の項目は均等に割り付け、項目の間だけに余白を置く。行の右端は外枠の余白だけで左と揃える。 -->
+    <Style x:Key="PlaybackViewerRow" TargetType="{x:Type v:PlaybackSettingsItemRow}">
       <Setter Property="Margin" Value="0,1" />
+      <Setter Property="ColumnGap" Value="8" />
       <Style.Resources>
-        <Style TargetType="{x:Type DockPanel}">
-          <Setter Property="Margin" Value="0,0,8,0" />
-        </Style>
-        <Style TargetType="{x:Type CheckBox}" BasedOn="{StaticResource App.Canonical.CheckBoxStyle}">
-          <Setter Property="Margin" Value="0,0,8,0" />
-        </Style>
+        <Style TargetType="{x:Type CheckBox}" BasedOn="{StaticResource App.Canonical.CheckBoxStyle}" />
       </Style.Resources>
     </Style>
     <Style TargetType="{x:Type v:PlaybackViewerNumberInput}">
@@ -37,7 +33,7 @@
     <StackPanel x:Name="ViewerSettingsFields" Margin="10,4">
       <TextBlock x:Name="ViewerTitle" Margin="0,0,0,1" FontWeight="SemiBold" Foreground="{DynamicResource App.TextBrush}"
                  Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_title, Mode=OneWay}" />
-      <v:PlaybackSettingsItemRow Margin="0,1,8,1">
+      <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <DockPanel>
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_mode, Mode=OneWay}" Target="{Binding ElementName=ViewerMode}" Style="{StaticResource PlaybackViewerLabel}" />
             <ComboBox x:Name="ViewerMode" Style="{StaticResource App.Canonical.CompactComboBoxStyle}">
@@ -64,7 +60,7 @@
             </ComboBox>
           </DockPanel>
       </v:PlaybackSettingsItemRow>
-      <UniformGrid Rows="1" Style="{StaticResource PlaybackViewerRow}">
+      <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <DockPanel>
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_seek, Mode=OneWay}" Target="{Binding ElementName=SeekDisplay}" Style="{StaticResource PlaybackViewerLabel}" />
             <ComboBox x:Name="SeekDisplay" Style="{StaticResource App.Canonical.CompactComboBoxStyle}">
@@ -73,8 +69,8 @@
             </ComboBox>
           </DockPanel>
           <CheckBox x:Name="viewerShowSpeedLines" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_speed_lines, Mode=OneWay}" />
-      </UniformGrid>
-      <v:PlaybackSettingsItemRow Margin="0,1,8,1">
+      </v:PlaybackSettingsItemRow>
+      <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <CheckBox x:Name="viewerShowBga" Style="{StaticResource App.Canonical.CheckBoxStyle}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.PlaybackViewerShowBga, Mode=OneWay}" />
           <DockPanel>
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_bga_ratio, Mode=OneWay}" Target="{Binding ElementName=BgaAspectRatio}" Style="{StaticResource PlaybackViewerLabel}" />
@@ -91,15 +87,15 @@
             </ComboBox>
           </DockPanel>
       </v:PlaybackSettingsItemRow>
-      <UniformGrid Rows="1" Style="{StaticResource PlaybackViewerRow}">
+      <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <DockPanel>
             <v:PlaybackViewerNumberInput x:Name="OuterBackgroundTransparency" DockPanel.Dock="Right" />
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_outer_transparency, Mode=OneWay}" Target="{Binding ElementName=OuterBackgroundTransparency, Path=TextEditor}" Style="{StaticResource PlaybackViewerLabel}" />
           </DockPanel>
-      </UniformGrid>
+      </v:PlaybackSettingsItemRow>
       <TextBlock x:Name="PlayOptionsTitle" Margin="0,4,0,1" FontWeight="SemiBold" Foreground="{DynamicResource App.TextBrush}"
                  Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_play_options, Mode=OneWay}" />
-      <UniformGrid Rows="1" Style="{StaticResource PlaybackViewerRow}">
+      <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <DockPanel>
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_reference_bpm, Mode=OneWay}" Target="{Binding ElementName=ReferenceBpm}" Style="{StaticResource PlaybackViewerLabel}" />
             <ComboBox x:Name="ReferenceBpm" Style="{StaticResource App.Canonical.CompactComboBoxStyle}">
@@ -120,9 +116,9 @@
             </DockPanel>
             <CheckBox x:Name="FlipDouble" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_double_flip, Mode=OneWay}" />
           </Grid>
-      </UniformGrid>
-      <UniformGrid x:Name="ArrangementSides" Columns="2" Style="{StaticResource PlaybackViewerRow}">
-        <StackPanel Margin="0,1">
+      </v:PlaybackSettingsItemRow>
+      <UniformGrid x:Name="ArrangementSides" Columns="2" Margin="0,1">
+        <StackPanel x:Name="LeftArrangementSide" Margin="0,1,4,1">
           <DockPanel>
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_left_arrangement, Mode=OneWay}" Target="{Binding ElementName=LeftArrangement}" Style="{StaticResource PlaybackViewerLabel}" />
             <ComboBox x:Name="LeftArrangement" Style="{StaticResource App.Canonical.CompactComboBoxStyle}">
@@ -136,7 +132,7 @@
               <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_arrangement_numeric, Mode=OneWay}" />
             </ComboBox>
           </DockPanel>
-          <DockPanel x:Name="LeftArrangementCell" MinHeight="24" Margin="0,2,8,0">
+          <DockPanel x:Name="LeftArrangementCell" MinHeight="24" Margin="0,2,0,0">
             <Button x:Name="LeftReroll" DockPanel.Dock="Left" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="0,0,4,0" Padding="5,2"
                     AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_reroll_left, Mode=OneWay}"
                     ToolTip="{Binding RelativeSource={RelativeSource Self}, Path=(AutomationProperties.Name)}">
@@ -144,8 +140,14 @@
                              Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" />
             </Button>
             <Grid>
-              <TextBox x:Name="LeftSequence" Style="{StaticResource App.Canonical.CompactTextBoxStyle}" VerticalAlignment="Center"
-                       AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_sequence, Mode=OneWay}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_sequence, Mode=OneWay}" TextWrapping="Wrap" />
+              <DockPanel x:Name="LeftNumeric">
+                <v:PlaybackKeyOrderEditor x:Name="LeftOrder" DockPanel.Dock="Left" Margin="0,0,4,0"
+                                          AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_sequence, Mode=OneWay}"
+                                          AutomationProperties.HelpText="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_order, Mode=OneWay}"
+                                          ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_order, Mode=OneWay}" />
+                <TextBox x:Name="LeftSequence" Style="{StaticResource App.Canonical.CompactTextBoxStyle}" VerticalAlignment="Center" MinWidth="48"
+                         AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_sequence, Mode=OneWay}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_sequence, Mode=OneWay}" TextWrapping="Wrap" />
+              </DockPanel>
               <v:PlaybackKeyArrangementView x:Name="LeftKeys" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_sequence, Mode=OneWay}" />
               <ComboBox x:Name="LeftRotation" Style="{StaticResource App.Canonical.CompactComboBoxStyle}" ItemTemplate="{StaticResource KeyChoiceTemplate}"
                         AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_sequence, Mode=OneWay}" />
@@ -156,7 +158,7 @@
             </Grid>
           </DockPanel>
         </StackPanel>
-        <StackPanel Margin="0,1">
+        <StackPanel x:Name="RightArrangementSide" Margin="4,1,0,1">
           <DockPanel>
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_right_arrangement, Mode=OneWay}" Target="{Binding ElementName=RightArrangement}" Style="{StaticResource PlaybackViewerLabel}" />
             <ComboBox x:Name="RightArrangement" Style="{StaticResource App.Canonical.CompactComboBoxStyle}">
@@ -170,7 +172,7 @@
               <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_arrangement_numeric, Mode=OneWay}" />
             </ComboBox>
           </DockPanel>
-          <DockPanel x:Name="RightArrangementCell" MinHeight="24" Margin="0,2,8,0">
+          <DockPanel x:Name="RightArrangementCell" MinHeight="24" Margin="0,2,0,0">
             <Button x:Name="RightReroll" DockPanel.Dock="Left" Style="{StaticResource App.Canonical.CompactButtonStyle}" Margin="0,0,4,0" Padding="5,2"
                     AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_reroll_right, Mode=OneWay}"
                     ToolTip="{Binding RelativeSource={RelativeSource Self}, Path=(AutomationProperties.Name)}">
@@ -178,8 +180,14 @@
                              Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" />
             </Button>
             <Grid>
-              <TextBox x:Name="RightSequence" Style="{StaticResource App.Canonical.CompactTextBoxStyle}" VerticalAlignment="Center"
-                       AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_sequence, Mode=OneWay}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_sequence, Mode=OneWay}" TextWrapping="Wrap" />
+              <DockPanel x:Name="RightNumeric">
+                <v:PlaybackKeyOrderEditor x:Name="RightOrder" DockPanel.Dock="Left" Margin="0,0,4,0"
+                                          AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_sequence, Mode=OneWay}"
+                                          AutomationProperties.HelpText="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_order, Mode=OneWay}"
+                                          ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_order, Mode=OneWay}" />
+                <TextBox x:Name="RightSequence" Style="{StaticResource App.Canonical.CompactTextBoxStyle}" VerticalAlignment="Center" MinWidth="48"
+                         AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_sequence, Mode=OneWay}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_sequence, Mode=OneWay}" TextWrapping="Wrap" />
+              </DockPanel>
               <v:PlaybackKeyArrangementView x:Name="RightKeys" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_sequence, Mode=OneWay}" />
               <ComboBox x:Name="RightRotation" Style="{StaticResource App.Canonical.CompactComboBoxStyle}" ItemTemplate="{StaticResource KeyChoiceTemplate}"
                         AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_sequence, Mode=OneWay}" />
@@ -191,7 +199,7 @@
           </DockPanel>
         </StackPanel>
       </UniformGrid>
-      <Grid Margin="0,1,8,1">
+      <Grid Margin="0,1">
         <DockPanel x:Name="GameTravelRow">
           <v:PlaybackViewerNumberInput x:Name="GreenNumber" Width="60" Margin="2,0,0,0" DockPanel.Dock="Right" />
           <v:PlaybackViewerNumberInput x:Name="GameTravelMilliseconds" Width="60" DockPanel.Dock="Right" Margin="6,0,0,0" />
@@ -208,11 +216,7 @@
       </Grid>
       <TextBlock x:Name="SkinTitle" Margin="0,4,0,1" FontWeight="SemiBold" Foreground="{DynamicResource App.TextBrush}"
                  Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_skin, Mode=OneWay}" />
-      <Grid Margin="0,1,8,1">
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="*" />
-          <ColumnDefinition Width="Auto" />
-        </Grid.ColumnDefinitions>
+      <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
         <ComboBox x:Name="SkinMode" Style="{StaticResource App.Canonical.CompactComboBoxStyle}" AutomationProperties.LabeledBy="{Binding ElementName=SkinTitle}">
           <ComboBoxItem Content="5KEYS" />
           <ComboBoxItem Content="7KEYS" />
@@ -222,14 +226,15 @@
           <ComboBoxItem Content="24KEYS" />
           <ComboBoxItem Content="48KEYS" />
         </ComboBox>
-        <Button x:Name="ResetViewer" Grid.Column="1" Style="{StaticResource App.Canonical.CompactButtonStyle}" Click="ResetClicked"
-                Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_reset, Mode=OneWay}" Margin="8,0,0,0" />
-      </Grid>
+        <Button x:Name="ResetViewer" Style="{StaticResource App.Canonical.CompactButtonStyle}" Click="ResetClicked"
+                Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_reset, Mode=OneWay}" />
+      </v:PlaybackSettingsItemRow>
     </StackPanel>
-    <ScrollViewer x:Name="SkinSettingsScroll" Style="{StaticResource App.Canonical.ScrollViewerStyle}" Padding="10,0,16,0"
+    <ScrollViewer x:Name="SkinSettingsScroll" Style="{StaticResource App.Canonical.ScrollViewerStyle}" Padding="10,0"
+                  v:ScrollBarChrome.HasNarrowVerticalInput="True"
                   VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-      <StackPanel x:Name="SkinSettingsItems" Margin="0,0,2,0">
-        <v:PlaybackSettingsItemRow Margin="0,1,8,1">
+      <StackPanel x:Name="SkinSettingsItems">
+        <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <DockPanel>
             <v:PlaybackViewerNumberInput x:Name="ViewHeight" Width="60" DockPanel.Dock="Right" />
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_view_height, Mode=OneWay}" Target="{Binding ElementName=ViewHeight, Path=TextEditor}" Style="{StaticResource PlaybackViewerLabel}" />
@@ -244,7 +249,7 @@
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_lift, Mode=OneWay}" Target="{Binding ElementName=LiftDip, Path=TextEditor}" Style="{StaticResource PlaybackViewerLabel}" />
           </DockPanel>
         </v:PlaybackSettingsItemRow>
-        <Grid Margin="0,1,8,1">
+        <Grid Margin="0,1">
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="*" MinWidth="8" />
@@ -265,11 +270,11 @@
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_measure_opacity, Mode=OneWay}" Target="{Binding ElementName=MeasureLineOpacity, Path=TextEditor}" Style="{StaticResource PlaybackViewerLabel}" />
           </DockPanel>
         </Grid>
-        <DockPanel Margin="0,1,8,1">
+        <DockPanel Margin="0,1">
           <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_note_skin, Mode=OneWay}" Target="{Binding ElementName=NoteSkin}" Style="{StaticResource PlaybackViewerLabel}" />
           <ComboBox x:Name="NoteSkin" Style="{StaticResource App.Canonical.CompactComboBoxStyle}" />
         </DockPanel>
-        <v:PlaybackSettingsItemRow Margin="0,1,8,1">
+        <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <DockPanel x:Name="ScratchCell">
             <v:PlaybackViewerNumberInput x:Name="ScratchWidth" DockPanel.Dock="Right" />
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_scratch_width, Mode=OneWay}" Target="{Binding ElementName=ScratchWidth, Path=TextEditor}" Style="{StaticResource PlaybackViewerLabel}" />
@@ -285,7 +290,7 @@
             <Label x:Name="BlackKeyWidthPmsLabel" Visibility="Collapsed" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_upper_width, Mode=OneWay}" Target="{Binding ElementName=BlackKeyWidth, Path=TextEditor}" Style="{StaticResource PlaybackViewerLabel}" />
           </DockPanel>
         </v:PlaybackSettingsItemRow>
-        <UniformGrid Rows="1" Style="{StaticResource PlaybackViewerRow}">
+        <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <DockPanel>
             <v:PlaybackViewerNumberInput x:Name="NoteThickness" DockPanel.Dock="Right" />
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_note_thickness, Mode=OneWay}" Target="{Binding ElementName=NoteThickness, Path=TextEditor}" Style="{StaticResource PlaybackViewerLabel}" />
@@ -294,25 +299,25 @@
             <v:PlaybackViewerNumberInput x:Name="NoteWidthPercent" DockPanel.Dock="Right" />
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_note_width, Mode=OneWay}" Target="{Binding ElementName=NoteWidthPercent, Path=TextEditor}" Style="{StaticResource PlaybackViewerLabel}" />
           </DockPanel>
-        </UniformGrid>
-        <UniformGrid Rows="1" Style="{StaticResource PlaybackViewerRow}">
+        </v:PlaybackSettingsItemRow>
+        <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <CheckBox x:Name="ShowInvisible" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_invisible, Mode=OneWay}" />
           <CheckBox x:Name="HighlightHeldLong" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_held_long, Mode=OneWay}" />
-        </UniformGrid>
-        <UniformGrid Rows="1" Style="{StaticResource PlaybackViewerRow}">
+        </v:PlaybackSettingsItemRow>
+        <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <CheckBox x:Name="ShowKeyBeam" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_beam, Mode=OneWay}" />
           <DockPanel>
             <v:PlaybackViewerNumberInput x:Name="KeyBeamLength" Width="60" DockPanel.Dock="Right" />
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_beam_length, Mode=OneWay}" Target="{Binding ElementName=KeyBeamLength, Path=TextEditor}" Style="{StaticResource PlaybackViewerLabel}" />
           </DockPanel>
-        </UniformGrid>
-        <UniformGrid Rows="1" Style="{StaticResource PlaybackViewerRow}">
+        </v:PlaybackSettingsItemRow>
+        <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <DockPanel>
             <v:PlaybackViewerNumberInput x:Name="LaneBackgroundIntensity" DockPanel.Dock="Right" />
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_lane_background_intensity, Mode=OneWay}" Target="{Binding ElementName=LaneBackgroundIntensity, Path=TextEditor}" Style="{StaticResource PlaybackViewerLabel}" />
           </DockPanel>
-        </UniformGrid>
-        <UniformGrid Rows="1" Style="{StaticResource PlaybackViewerRow}">
+        </v:PlaybackSettingsItemRow>
+        <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <DockPanel>
             <v:PlaybackViewerNumberInput x:Name="LaneLineThickness" DockPanel.Dock="Right" />
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_lane_line, Mode=OneWay}" Target="{Binding ElementName=LaneLineThickness, Path=TextEditor}" Style="{StaticResource PlaybackViewerLabel}" />
@@ -321,14 +326,14 @@
             <v:PlaybackViewerNumberInput x:Name="LaneLineIntensity" DockPanel.Dock="Right" />
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_lane_line_intensity, Mode=OneWay}" Target="{Binding ElementName=LaneLineIntensity, Path=TextEditor}" Style="{StaticResource PlaybackViewerLabel}" />
           </DockPanel>
-        </UniformGrid>
-        <UniformGrid Rows="1" Style="{StaticResource PlaybackViewerRow}">
+        </v:PlaybackSettingsItemRow>
+        <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <DockPanel>
             <v:PlaybackViewerNumberInput x:Name="BeatDoubleGap" DockPanel.Dock="Right" />
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_double_gap, Mode=OneWay}" Target="{Binding ElementName=BeatDoubleGap, Path=TextEditor}" Style="{StaticResource PlaybackViewerLabel}" />
           </DockPanel>
-        </UniformGrid>
-        <UniformGrid Rows="1" Style="{StaticResource PlaybackViewerRow}">
+        </v:PlaybackSettingsItemRow>
+        <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <CheckBox x:Name="ShowJudgmentText" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_judgment_text, Mode=OneWay}" />
           <DockPanel>
             <ComboBox x:Name="JudgmentSkin" Style="{StaticResource App.Canonical.CompactComboBoxStyle}" AutomationProperties.LabeledBy="{Binding ElementName=ShowJudgmentText}">
@@ -339,8 +344,8 @@
               <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_skin_tricolor_static, Mode=OneWay}" />
             </ComboBox>
           </DockPanel>
-        </UniformGrid>
-        <UniformGrid Rows="1" Style="{StaticResource PlaybackViewerRow}">
+        </v:PlaybackSettingsItemRow>
+        <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <DockPanel>
             <v:PlaybackViewerNumberInput x:Name="JudgmentOffsetY" Width="68" DockPanel.Dock="Right" />
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_judgment_offset_y, Mode=OneWay}" Target="{Binding ElementName=JudgmentOffsetY, Path=TextEditor}" Style="{StaticResource PlaybackViewerLabel}" />
@@ -349,15 +354,15 @@
             <v:PlaybackViewerNumberInput x:Name="JudgmentScalePercent" DockPanel.Dock="Right" />
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_judgment_scale, Mode=OneWay}" Target="{Binding ElementName=JudgmentScalePercent, Path=TextEditor}" Style="{StaticResource PlaybackViewerLabel}" />
           </DockPanel>
-        </UniformGrid>
-        <UniformGrid Rows="1" Style="{StaticResource PlaybackViewerRow}">
+        </v:PlaybackSettingsItemRow>
+        <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <CheckBox x:Name="ShowHitExplosion" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_hit_explosion, Mode=OneWay}" />
           <DockPanel>
             <v:PlaybackViewerNumberInput x:Name="BombDiameter" DockPanel.Dock="Right" />
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_bomb_diameter, Mode=OneWay}" Target="{Binding ElementName=BombDiameter, Path=TextEditor}" Style="{StaticResource PlaybackViewerLabel}" />
           </DockPanel>
-        </UniformGrid>
-        <UniformGrid Rows="1" Style="{StaticResource PlaybackViewerRow}">
+        </v:PlaybackSettingsItemRow>
+        <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <DockPanel>
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_hit_explosion_skin, Mode=OneWay}" Target="{Binding ElementName=HitExplosionSkin}" Style="{StaticResource PlaybackViewerLabel}" />
             <ComboBox x:Name="HitExplosionSkin" Style="{StaticResource App.Canonical.CompactComboBoxStyle}">
@@ -372,25 +377,25 @@
               <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_skin_smog_star, Mode=OneWay}" />
             </ComboBox>
           </DockPanel>
-        </UniformGrid>
-        <UniformGrid Rows="1" Style="{StaticResource PlaybackViewerRow}">
+        </v:PlaybackSettingsItemRow>
+        <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <DockPanel>
             <v:PlaybackViewerNumberInput x:Name="EventLineThickness" DockPanel.Dock="Right" />
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_event_line, Mode=OneWay}" Target="{Binding ElementName=EventLineThickness, Path=TextEditor}" Style="{StaticResource PlaybackViewerLabel}" />
           </DockPanel>
-        </UniformGrid>
-        <UniformGrid Rows="1" Style="{StaticResource PlaybackViewerRow}">
+        </v:PlaybackSettingsItemRow>
+        <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <CheckBox x:Name="ShowMeasureNumbers" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_measure_numbers, Mode=OneWay}" />
           <CheckBox x:Name="ShowBpm" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_bpm, Mode=OneWay}" />
-        </UniformGrid>
-        <UniformGrid Rows="1" Style="{StaticResource PlaybackViewerRow}">
+        </v:PlaybackSettingsItemRow>
+        <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <CheckBox x:Name="ShowScroll" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_scroll, Mode=OneWay}" />
           <CheckBox x:Name="ShowStop" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_stop, Mode=OneWay}" />
-        </UniformGrid>
-        <UniformGrid Rows="1" Style="{StaticResource PlaybackViewerRow}">
+        </v:PlaybackSettingsItemRow>
+        <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <CheckBox x:Name="FlashJudgmentLine" Visibility="Collapsed" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_flash_line, Mode=OneWay}" />
           <CheckBox x:Name="ShowHitGlow" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_hit_glow, Mode=OneWay}" />
-        </UniformGrid>
+        </v:PlaybackSettingsItemRow>
       </StackPanel>
     </ScrollViewer>
   </StackPanel>

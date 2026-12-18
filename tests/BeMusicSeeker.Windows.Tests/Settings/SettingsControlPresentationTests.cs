@@ -194,10 +194,6 @@ public sealed class SettingsControlPresentationTests
                 var selectionToggle = (ToggleButton)selectionCombo.Template.FindName("DropDownToggle", selectionCombo);
                 var editableToggle = (ToggleButton)editableCombo.Template.FindName("DropDownToggle", editableCombo);
                 var editor = (TextBox)editableCombo.Template.FindName("PART_EditableTextBox", editableCombo);
-                var selectionPopup = (Popup)selectionCombo.Template.FindName("PART_Popup", selectionCombo);
-                var editablePopup = (Popup)editableCombo.Template.FindName("PART_Popup", editableCombo);
-                AssertPopupTemplate(selectionCombo, selectionPopup);
-                AssertPopupTemplate(editableCombo, editablePopup);
                 AssertDropDownArrowSpacing(selectionCombo, compact);
                 AssertDropDownArrowSpacing(editableCombo, compact);
                 AssertArrowCenterRoutesToToggle(selectionCombo, selectionToggle);
@@ -224,8 +220,6 @@ public sealed class SettingsControlPresentationTests
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.AreEqual("FirstZ", editableCombo.Text);
                 Assert.AreEqual("FirstZ", editor.Text);
-                AssertPopupTemplate(selectionCombo, selectionPopup);
-                AssertPopupTemplate(editableCombo, editablePopup);
                 AssertDropDownArrowSpacing(selectionCombo, compact);
                 AssertDropDownArrowSpacing(editableCombo, compact);
                 AssertArrowCenterRoutesToToggle(selectionCombo, selectionToggle);
@@ -933,8 +927,7 @@ public sealed class SettingsControlPresentationTests
                 AssertMaterializedScrollViewerConsumer(textContentHost, Orientation.Horizontal, "TextBox content host");
 
                 comboBox.ApplyTemplate();
-                var popup = (Popup)comboBox.Template.FindName("PART_Popup", comboBox);
-                AssertPopupTemplate(comboBox, popup);
+                Assert.IsInstanceOfType<Popup>(comboBox.Template.FindName("PART_Popup", comboBox));
 
                 listBox.ApplyTemplate();
                 ScrollViewer? listScroller = FindDescendant<ScrollViewer>(listBox);
@@ -1211,6 +1204,141 @@ public sealed class SettingsControlPresentationTests
         }
     }
 
+    /// <summary>
+    /// 共通テンプレートのComboBoxを開くと、候補一覧の外側の幅は選択欄の実測幅を下限にし、候補が広ければ候補の幅まで広げて横スクロールを出しません。
+    /// 画面を超える長さの候補でも、選択欄のある画面の作業領域の幅を超えません。閉じて選択欄の幅を変えた後に開き直すと、新しい幅に追随します。
+    /// 通常版・省スペース版と、非編集型・編集型のすべてで確認します。
+    /// </summary>
+    /// <remarks>
+    /// 一覧の幅を選択欄の幅に固定して長い候補に横スクロールを出す誤り、候補が狭いときに選択欄より狭くする誤り、
+    /// 作業領域の上限を外枠へ渡さず標準Popupの全画面幅に任せる誤り、開き直した幅に追随しない誤りを検出します。
+    /// </remarks>
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public void CanonicalComboBox_DropDownWidthUsesControlWidthAsMinimumAndWidensWithinWorkArea(bool compact, bool editable)
+    {
+        TestUiDispatcherHost.RunWindowTest(windowTest =>
+        {
+            Window? window = null;
+            try
+            {
+                Grid host = CreateSettingsControlHost();
+                var combo = new ComboBox
+                {
+                    ItemsSource = new[] { "A", "B" },
+                    SelectedIndex = 0,
+                    IsEditable = editable,
+                    Width = 200,
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Top,
+                };
+                if (compact)
+                {
+                    combo.Style = (Style)host.FindResource("App.Canonical.CompactComboBoxStyle");
+                }
+                host.Children.Add(combo);
+                window = new Window { Content = host, Width = 360, Height = 160 };
+                windowTest.ShowAndWaitForContentRendered(window);
+                combo.ApplyTemplate();
+                var popup = (Popup)combo.Template.FindName("PART_Popup", combo);
+                windowTest.TrackPopup(popup);
+                var border = (Border)popup.Child;
+
+                double Pixel() => 1d / VisualTreeHelper.GetDpi(border).DpiScaleX;
+                double AnchorWidth()
+                {
+                    Point left = combo.PointToScreen(new Point());
+                    Point right = combo.PointToScreen(new Point(combo.ActualWidth, 0));
+                    return Math.Abs(right.X - left.X) * Pixel();
+                }
+                double WorkWidth() => MonitorGeometry.WorkAreaAt(
+                    combo.PointToScreen(new Point(combo.ActualWidth / 2, combo.ActualHeight / 2))).Width * Pixel();
+
+                (double Width, ScrollViewer List) Open(string context)
+                {
+                    combo.IsDropDownOpen = true;
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.IsTrue(popup.IsOpen, context);
+                    ScrollViewer? list = FindDescendant<ScrollViewer>(border);
+                    Assert.IsNotNull(list, context);
+                    Assert.AreNotEqual(Visibility.Visible, list.ComputedHorizontalScrollBarVisibility, context + ": 横スクロールバー");
+                    return (border.ActualWidth, list!);
+                }
+
+                void Close()
+                {
+                    combo.IsDropDownOpen = false;
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                }
+
+                (double narrow, ScrollViewer narrowList) = Open("短い候補");
+                double pixel = Pixel();
+                Assert.AreEqual(AnchorWidth(), narrow, pixel, "候補が狭い間は、一覧の外側の幅は選択欄の実測幅です。");
+                Assert.AreEqual(0d, narrowList.ScrollableWidth, pixel);
+                Close();
+
+                string wideText = new('W', 60);
+                combo.ItemsSource = new[] { "A", wideText };
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                (double wide, ScrollViewer wideList) = Open("広い候補");
+                double workWidth = WorkWidth();
+                Assert.IsGreaterThan(AnchorWidth() + pixel, wide, "候補が広ければ、選択欄より広げます。");
+                Assert.IsLessThan(workWidth, wide, "前提: 60文字の候補は作業領域に収まります。");
+                Assert.AreEqual(0d, wideList.ScrollableWidth, pixel, "広げた一覧に横スクロールは出ません。");
+                var wideItem = (FrameworkElement)combo.ItemContainerGenerator.ContainerFromIndex(1);
+                Assert.IsGreaterThanOrEqualTo(wideItem.DesiredSize.Width - pixel, wideItem.ActualWidth, "候補の文字は欠けません。");
+                Close();
+
+                string hugeText = new('W', 3000);
+                var probe = new TextBlock { Text = hugeText, FontFamily = combo.FontFamily, FontSize = combo.FontSize };
+                probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                Assert.IsGreaterThan(workWidth, probe.DesiredSize.Width, "前提: 候補は作業領域より広い。");
+                combo.ItemsSource = new[] { "A", hugeText };
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                (double huge, _) = Open("作業領域を超える候補");
+                Assert.AreEqual(WorkWidth(), huge, Pixel(), "一覧は作業領域の幅まで広げます。");
+                Assert.IsGreaterThan(wide, huge);
+                // 外側のPopupに幅を制限させず、実際の一覧枠が作業幅で計測されることを確認する。
+                border.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                Assert.AreEqual(WorkWidth(), border.DesiredSize.Width, Pixel(), "作業領域の上限は候補一覧自体に適用します。");
+                Close();
+
+                combo.ItemsSource = new[] { "A", "B" };
+                combo.Width = 150;
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                (double reopened, _) = Open("幅の変更後");
+                Assert.AreEqual(AnchorWidth(), reopened, Pixel(), "閉じて幅を変えた後は、新しい実測幅に追随します。");
+                Close();
+            }
+            finally
+            {
+                window?.Close();
+            }
+        });
+    }
+
+    /// <summary>左右のモニターの全幅と作業幅が異なり、選択欄が画面をまたぐ場合に、中心側の作業幅と一覧のDPIで上下限を決めます。</summary>
+    /// <remarks>主画面・選択欄の左端・画面の全幅を使う誤りと、選択欄自体が作業幅を超えるときに下限を優先する誤りを、実際のOSの配置によらず検出します。</remarks>
+    [TestMethod]
+    public void CanonicalComboBox_DropDownBoundsUseAnchorMonitorsWorkAreaAndPopupDpi()
+    {
+        var leftMonitor = new Rect(-1600, 0, 1600, 900);
+        var rightMonitor = new Rect(0, 0, 1920, 1080);
+        Rect WorkAreaAt(Point point)
+        {
+            if (leftMonitor.Contains(point)) { return new Rect(-1500, 0, 1500, 900); }
+            if (rightMonitor.Contains(point)) { return new Rect(0, 0, 1800, 1080); }
+            throw new AssertFailedException($"選択欄の中心があるモニターを特定できません: {point}");
+        }
+
+        Assert.AreEqual((120d, 1000d), ComboBoxChrome.GetDropDownWidthBounds(new Rect(-100, 40, 180, 30), 1.5, WorkAreaAt));
+        Assert.AreEqual((144d, 1440d), ComboBoxChrome.GetDropDownWidthBounds(new Rect(-80, 40, 180, 30), 1.25, WorkAreaAt));
+        Assert.AreEqual((1440d, 1440d), ComboBoxChrome.GetDropDownWidthBounds(new Rect(-20, 40, 1860, 30), 1.25, WorkAreaAt));
+    }
+
     /// <summary>描画された矢印の中心を hit-test し、矢印自体ではなく開閉のトグルへ届くことを表明します。</summary>
     private static void AssertArrowCenterRoutesToToggle(ComboBox comboBox, ToggleButton toggle)
     {
@@ -1219,23 +1347,6 @@ public sealed class SettingsControlPresentationTests
         IInputElement hit = comboBox.InputHitTest(center);
         Assert.IsTrue(IsVisualDescendantOf(hit as DependencyObject, toggle),
             $"The ComboBox arrow center at {center} did not route to the dropdown toggle (editable={comboBox.IsEditable}).");
-    }
-
-    private static void AssertPopupTemplate(ComboBox comboBox, Popup popup)
-    {
-        Assert.IsFalse(popup.IsOpen, "The template contract is inspected while the ComboBox popup is closed.");
-        Assert.IsInstanceOfType<Border>(popup.Child);
-        var popupBorder = (Border)popup.Child;
-        Assert.AreEqual(
-            comboBox.ActualWidth,
-            popup.Width,
-            0.01d,
-            "The closed ComboBox popup width must follow the control's ActualWidth.");
-        Assert.AreEqual(
-            comboBox.ActualWidth,
-            popupBorder.Width,
-            0.01d,
-            "The closed outer ComboBox popup Border width must follow the control's ActualWidth.");
     }
 
     private static void AssertEffectiveTemplateRole(Style? actualStyle, Style? canonicalStyle, string controlName)

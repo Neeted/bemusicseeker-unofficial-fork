@@ -51,11 +51,18 @@ internal sealed class PlaybackChartViewerPlacement
     private readonly int[] right;
 
     /// <summary>採用譜面の鍵数と保存済みの設定から、その再生の初期配置を確定します。</summary>
-    internal PlaybackChartViewerPlacement(PlaybackLaneMode mode, PlaybackChartViewerOptions settings)
-        : this(mode, CreateKeys(KeyCount(mode), settings.Left),
-            IsDouble(mode) ? CreateKeys(KeyCount(mode), settings.Right) : [])
+    /// <param name="mode">採用譜面のレーンモードです。</param>
+    /// <param name="settings">保存済みの表示設定です。</param>
+    /// <param name="memory">RANDOM系の配置を起動中だけ保持する所です。nullなら、この再生のためだけに抽選します。</param>
+    internal PlaybackChartViewerPlacement(PlaybackLaneMode mode, PlaybackChartViewerOptions settings,
+        PlaybackChartViewerArrangementMemory? memory = null)
+        : this(mode, ResolveKeys(memory, false, KeyCount(mode), settings.Left),
+            IsDouble(mode) ? ResolveKeys(memory, true, KeyCount(mode), settings.Right) : [])
     {
     }
+
+    private static int[] ResolveKeys(PlaybackChartViewerArrangementMemory? memory, bool isRight, int count, PlaybackChartViewerSideSettings side)
+        => memory?.Resolve(isRight, count, side) ?? CreateKeys(count, side);
 
     private PlaybackChartViewerPlacement(PlaybackLaneMode mode, int[] left, int[] right)
     {
@@ -85,15 +92,18 @@ internal sealed class PlaybackChartViewerPlacement
         => mode is PlaybackLaneMode.Beat10 or PlaybackLaneMode.Beat14 or PlaybackLaneMode.Keyboard48;
 
     /// <summary>保存された変更を適用します。方式または使用中の数値指定が変わった側だけを確定し直します。</summary>
-    internal PlaybackChartViewerPlacement WithSettings(PlaybackChartViewerOptions previous, PlaybackChartViewerOptions next)
+    /// <remarks>方式が変わった側のRANDOM系は、呼出元が <paramref name="memory"/> の保持値を捨てた後の値を使います。</remarks>
+    internal PlaybackChartViewerPlacement WithSettings(PlaybackChartViewerOptions previous, PlaybackChartViewerOptions next,
+        PlaybackChartViewerArrangementMemory? memory = null)
     {
-        int[] nextLeft = ApplySide(left, previous.Left, next.Left);
-        int[] nextRight = ApplySide(right, previous.Right, next.Right);
+        int[] nextLeft = ApplySide(left, false, previous.Left, next.Left, memory);
+        int[] nextRight = ApplySide(right, true, previous.Right, next.Right, memory);
         return ReferenceEquals(nextLeft, left) && ReferenceEquals(nextRight, right)
             ? this
             : new PlaybackChartViewerPlacement(Mode, nextLeft, nextRight);
 
-        static int[] ApplySide(int[] keys, PlaybackChartViewerSideSettings previousSide, PlaybackChartViewerSideSettings nextSide)
+        static int[] ApplySide(int[] keys, bool isRight, PlaybackChartViewerSideSettings previousSide, PlaybackChartViewerSideSettings nextSide,
+            PlaybackChartViewerArrangementMemory? memory)
         {
             int count = keys.Length;
             if (count == 0 || previousSide == nextSide)
@@ -103,7 +113,7 @@ internal sealed class PlaybackChartViewerPlacement
 
             return previousSide.Arrangement != nextSide.Arrangement
                 || (nextSide.Arrangement == PlaybackChartViewerArrangement.Numeric && previousSide.Sequence(count) != nextSide.Sequence(count))
-                ? CreateKeys(count, nextSide)
+                ? ResolveKeys(memory, isRight, count, nextSide)
                 : keys;
         }
     }
@@ -114,26 +124,23 @@ internal sealed class PlaybackChartViewerPlacement
     /// <summary>確定した鍵列を表示・保存用の書式で返します。</summary>
     internal string Sequence(bool isRight) => PlaybackChartViewerSideSettings.FormatSequence(isRight ? right : left);
 
-    /// <summary>鍵列のある側で数値指定に切り替えた際に、表示中の列をその鍵数の設定に引き継ぎます。</summary>
-    internal PlaybackChartViewerSideSettings CaptureSequence(bool isRight, PlaybackChartViewerSideSettings settings)
-    {
-        int[] keys = isRight ? right : left;
-        return keys.Length > 0 ? settings.CaptureSequence(keys) : settings;
-    }
-
     /// <summary>対象側で自動配置を選んでいる場合、そこだけを直前と異なる配置へ変更します。</summary>
-    internal PlaybackChartViewerPlacement Reroll(bool isRight, PlaybackChartViewerSideSettings settings)
+    /// <remarks>変更した配置は <paramref name="memory"/> にも保持し、次の再生でも使います。</remarks>
+    internal PlaybackChartViewerPlacement Reroll(bool isRight, PlaybackChartViewerSideSettings settings,
+        PlaybackChartViewerArrangementMemory? memory = null)
     {
         ReadOnlySpan<int> keys = SourceKeys(isRight);
         if (keys.IsEmpty || !CanRandomize(settings.Arrangement, keys.Length)) { return this; }
 
         int[] next = CreateKeys(keys.Length, settings, keys);
+        memory?.Remember(isRight, next);
         return WithSide(isRight, next);
     }
 
     /// <summary>R-RANDOMまたはSPLITの選択欄で選んだ配置を、保存せずにその再生の対象側へ反映します。</summary>
-    /// <remarks>鍵列がない側、選択中の方式で選べない配置、現在と同じ配置は変更しません。</remarks>
-    internal PlaybackChartViewerPlacement WithSelectedKeys(bool isRight, PlaybackChartViewerSideSettings settings, ReadOnlySpan<int> selected)
+    /// <remarks>鍵列がない側、選択中の方式で選べない配置、現在と同じ配置は変更しません。反映した配置は <paramref name="memory"/> にも保持します。</remarks>
+    internal PlaybackChartViewerPlacement WithSelectedKeys(bool isRight, PlaybackChartViewerSideSettings settings, ReadOnlySpan<int> selected,
+        PlaybackChartViewerArrangementMemory? memory = null)
     {
         ReadOnlySpan<int> keys = SourceKeys(isRight);
         if (keys.IsEmpty || keys.SequenceEqual(selected) || !IsSelectable(settings.Arrangement, selected))
@@ -141,7 +148,9 @@ internal sealed class PlaybackChartViewerPlacement
             return this;
         }
 
-        return WithSide(isRight, selected.ToArray());
+        int[] next = selected.ToArray();
+        memory?.Remember(isRight, next);
+        return WithSide(isRight, next);
     }
 
     private PlaybackChartViewerPlacement WithSide(bool isRight, int[] keys)
@@ -231,7 +240,8 @@ internal sealed class PlaybackChartViewerPlacement
         return keys;
     }
 
-    private static bool IsSelectable(PlaybackChartViewerArrangement arrangement, ReadOnlySpan<int> keys)
+    /// <summary>R-RANDOMまたはSPLITの選択欄で、その方式に選べる配置かを判定します。</summary>
+    internal static bool IsSelectable(PlaybackChartViewerArrangement arrangement, ReadOnlySpan<int> keys)
     {
         if (arrangement == PlaybackChartViewerArrangement.RotationalRandom)
         {
@@ -304,7 +314,8 @@ internal sealed class PlaybackChartViewerPlacement
         return leftCount > 0 ? leftCount : SplitKeyCount;
     }
 
-    private static int[] CreateKeys(int count, PlaybackChartViewerSideSettings settings, ReadOnlySpan<int> excluded = default)
+    /// <summary>設定からその鍵数の配置を作ります。RANDOM系では <paramref name="excluded"/> と異なる配置を新たに抽選します。</summary>
+    internal static int[] CreateKeys(int count, PlaybackChartViewerSideSettings settings, ReadOnlySpan<int> excluded = default)
     {
         if (count == 0) { return []; }
         if (settings.Arrangement == PlaybackChartViewerArrangement.Numeric)

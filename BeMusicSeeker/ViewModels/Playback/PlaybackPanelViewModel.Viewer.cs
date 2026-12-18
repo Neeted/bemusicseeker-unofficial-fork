@@ -16,6 +16,8 @@ public sealed partial class PlaybackPanelViewModel
     private PlaybackViewerPlayback? viewerPlayback;
     private bool viewerSessionAccepted;
     private PlaybackViewerPreferences viewerPreferences;
+    // sessionGate 内で参照します。RANDOM系の配置を起動中だけ保ち、再生ごとには抽選しません。
+    private readonly PlaybackChartViewerArrangementMemory viewerArrangements = new();
     private BgaDisplay? bgaDisplay;
     private PlaybackBgaSession? bgaSession;
     private Task bgaRelease = Task.CompletedTask;
@@ -45,8 +47,23 @@ public sealed partial class PlaybackPanelViewModel
     /// <summary>有効な候補を保存し、成功した場合だけ現在の表示へ通知します。</summary>
     internal void CommitViewerPreferences(PlaybackViewerPreferences candidate)
     {
-        if (shutdownStarted || !SupportsAbsoluteSeek || viewerPreferences == candidate
-            || candidate != candidate.Normalize())
+        if (!SupportsAbsoluteSeek) { return; }
+        CommitViewerPreferencesCore(candidate);
+    }
+
+    PlaybackChartViewerDrawStyle ISettingsDialogPlaybackRuntimePort.ViewerDrawStyle => viewerPreferences.Chart.DrawStyle;
+
+    /// <summary>設定画面の描画方式を保存します。設定画面は現在の再生方式によらず内蔵プレイヤーの設定を編集するため、表示の可否で拒否しません。</summary>
+    void ISettingsDialogPlaybackRuntimePort.CommitViewerDrawStyle(PlaybackChartViewerDrawStyle value)
+    {
+        if (!Enum.IsDefined(value)) { return; }
+        PlaybackViewerPreferences preferences = viewerPreferences;
+        CommitViewerPreferencesCore(preferences with { Chart = preferences.Chart with { DrawStyle = value } });
+    }
+
+    private void CommitViewerPreferencesCore(PlaybackViewerPreferences candidate)
+    {
+        if (shutdownStarted || viewerPreferences == candidate || candidate != candidate.Normalize())
         {
             return;
         }
@@ -63,17 +80,20 @@ public sealed partial class PlaybackPanelViewModel
         // Readyでの配置生成と確定値の更新を同じ境界で順序付けます。保存と通知はロック外です。
         lock (sessionGate)
         {
+            // 方式を選び直した側は、選んだ時点の新しい配置を使うため、起動中の保持値を捨てます。
+            if (viewerPreferences.Chart.Left.Arrangement != candidate.Chart.Left.Arrangement) { viewerArrangements.Forget(false); }
+            if (viewerPreferences.Chart.Right.Arrangement != candidate.Chart.Right.Arrangement) { viewerArrangements.Forget(true); }
             if (ViewerPlayback is { } playback)
             {
-                playback.Placement = playback.Placement.WithSettings(viewerPreferences.Chart, candidate.Chart);
+                playback.Placement = playback.Placement.WithSettings(viewerPreferences.Chart, candidate.Chart, viewerArrangements);
             }
             viewerPreferences = candidate;
         }
         RaisePropertyChanged(nameof(ViewerPreferences));
     }
 
-    /// <summary>表示中の曲または再生前の、対応する側の方式を保存します。数値指定では鍵列のある側の実配置も同時に保存します。</summary>
-    /// <remarks>DP右は鍵列がなくても方式を変更できます。鍵列がない側は実配置を持たないため、数列は保存済みの値のままです。</remarks>
+    /// <summary>表示中の曲または再生前の、対応する側の方式を保存します。数値指定では表示中の配置も同時に保存します。</summary>
+    /// <remarks>DP右は鍵列がなくても方式を変更できます。表示中の配置は、その側の鍵列、なければ起動中に保持したRANDOM系の配置です。どちらもなければ数列は保存済みの値のままです。</remarks>
     internal void CommitViewerArrangement(PlaybackViewerPlayback? expected, bool isRight, PlaybackChartViewerArrangement arrangement)
     {
         if (!ReferenceEquals(expected, ViewerPlayback)) { return; }
@@ -81,11 +101,39 @@ public sealed partial class PlaybackPanelViewModel
         PlaybackViewerPreferences preferences = viewerPreferences;
         PlaybackChartViewerSideSettings side = ViewerSide(preferences.Chart, isRight);
         if (side.Arrangement == arrangement) { return; }
-        if (arrangement == PlaybackChartViewerArrangement.Numeric && expected is not null)
+        if (arrangement == PlaybackChartViewerArrangement.Numeric)
         {
-            side = expected.Placement.CaptureSequence(isRight, side);
+            int[]? shown;
+            lock (sessionGate)
+            {
+                shown = expected is not null && !expected.Placement.SourceKeys(isRight).IsEmpty
+                    ? expected.Placement.SourceKeys(isRight).ToArray()
+                    : viewerArrangements.Peek(isRight, PlaybackChartViewerPlacement.DisplayKeyCount(expected?.Placement, isRight));
+            }
+            if (shown is not null) { side = side.CaptureSequence(shown); }
         }
         CommitViewerSide(preferences, isRight, side with { Arrangement = arrangement });
+    }
+
+    /// <summary>これから表示する片側の配置です。再生前やSPの右など、再生で使っていない側のRANDOM系は初めて表示するときに抽選します。</summary>
+    /// <remarks>設定欄が受け取った再生が失効していればnullです。古い表示要求では次曲の配置を抽選しません。</remarks>
+    internal PlaybackChartViewerArrangementDisplay? GetViewerArrangementDisplay(PlaybackViewerPlayback? expected, bool isRight)
+    {
+        PlaybackChartViewerPlacement? placement;
+        PlaybackChartViewerOptions chart;
+        int[]? remembered = null;
+        lock (sessionGate)
+        {
+            if (!ReferenceEquals(expected, ViewerPlayback)) { return null; }
+            placement = expected?.Placement;
+            chart = viewerPreferences.Chart;
+            if (placement is null || placement.SourceKeys(isRight).IsEmpty)
+            {
+                int count = PlaybackChartViewerPlacement.DisplayKeyCount(placement, isRight);
+                remembered = viewerArrangements.Resolve(isRight, count, ViewerSide(chart, isRight));
+            }
+        }
+        return PlaybackChartViewerArrangementDisplay.Create(placement, chart, isRight, remembered);
     }
 
     /// <summary>画面に表示した曲（再生前はなし）が引き続き有効なときだけ、その側の数値指定を保存します。</summary>
@@ -102,26 +150,51 @@ public sealed partial class PlaybackPanelViewModel
         }
     }
 
-    /// <summary>表示中の曲の片側だけを再抽選し、保存済みの方式と数値指定を維持します。</summary>
-    internal void RerollViewerArrangement(PlaybackViewerPlayback expected, bool isRight)
+    /// <summary>片側だけを再抽選し、起動中の配置として保持します。保存済みの方式と数値指定は維持します。</summary>
+    /// <remarks>再生前やその側に鍵列がないときは、設定欄が表示している鍵数の保持値だけを引き直します。</remarks>
+    internal void RerollViewerArrangement(PlaybackViewerPlayback? expected, bool isRight)
     {
         lock (sessionGate)
         {
             if (!ReferenceEquals(expected, ViewerPlayback)) { return; }
-            PlaybackChartViewerPlacement next = expected.Placement.Reroll(isRight, ViewerSide(viewerPreferences.Chart, isRight));
+            PlaybackChartViewerSideSettings side = ViewerSide(viewerPreferences.Chart, isRight);
+            if (expected is null || expected.Placement.SourceKeys(isRight).IsEmpty)
+            {
+                int count = PlaybackChartViewerPlacement.DisplayKeyCount(expected?.Placement, isRight);
+                if (PlaybackChartViewerPlacement.CanRandomize(side.Arrangement, count))
+                {
+                    int[] current = viewerArrangements.Resolve(isRight, count, side);
+                    viewerArrangements.Remember(isRight, PlaybackChartViewerPlacement.CreateKeys(count, side, current));
+                }
+                return;
+            }
+
+            PlaybackChartViewerPlacement next = expected.Placement.Reroll(isRight, side, viewerArrangements);
             if (ReferenceEquals(next, expected.Placement)) { return; }
             expected.Placement = next;
         }
         RaisePropertyChanged(nameof(ViewerPlacement));
     }
 
-    /// <summary>R-RANDOMまたはSPLITの選択欄で選んだ配置を、表示中の曲のその側だけへ反映します。保存はしません。</summary>
-    internal void SelectViewerArrangement(PlaybackViewerPlayback expected, bool isRight, ReadOnlySpan<int> keys)
+    /// <summary>R-RANDOMまたはSPLITの選択欄で選んだ配置を、その側へ反映して起動中の配置として保持します。保存はしません。</summary>
+    /// <remarks>再生前やその側に鍵列がないときは、設定欄が表示している鍵数の保持値だけを変えます。</remarks>
+    internal void SelectViewerArrangement(PlaybackViewerPlayback? expected, bool isRight, ReadOnlySpan<int> keys)
     {
         lock (sessionGate)
         {
             if (!ReferenceEquals(expected, ViewerPlayback)) { return; }
-            PlaybackChartViewerPlacement next = expected.Placement.WithSelectedKeys(isRight, ViewerSide(viewerPreferences.Chart, isRight), keys);
+            PlaybackChartViewerSideSettings side = ViewerSide(viewerPreferences.Chart, isRight);
+            if (expected is null || expected.Placement.SourceKeys(isRight).IsEmpty)
+            {
+                if (keys.Length == PlaybackChartViewerPlacement.DisplayKeyCount(expected?.Placement, isRight)
+                    && PlaybackChartViewerPlacement.IsSelectable(side.Arrangement, keys))
+                {
+                    viewerArrangements.Remember(isRight, keys.ToArray());
+                }
+                return;
+            }
+
+            PlaybackChartViewerPlacement next = expected.Placement.WithSelectedKeys(isRight, side, keys, viewerArrangements);
             if (ReferenceEquals(next, expected.Placement)) { return; }
             expected.Placement = next;
         }

@@ -71,6 +71,22 @@ public partial class SettingsDialogViewModel
         }
     }
 
+    private static readonly PlaybackChartViewerDrawStyle[] ViewerDrawStyles =
+        [PlaybackChartViewerDrawStyle.Standard, PlaybackChartViewerDrawStyle.OpenLr2, PlaybackChartViewerDrawStyle.Bmz];
+
+    /// <summary>内蔵プレイヤーの譜面表示で使う描画方式を選択します。再生パネルの「プレイヤー設定」と同じ確定値を保存し、現在の再生へ即時に適用します。</summary>
+    public int InternalViewerDrawStyleIndex
+    {
+        get => Array.IndexOf(ViewerDrawStyles, playbackRuntimePort.ViewerDrawStyle);
+        set
+        {
+            if (value < 0 || value >= ViewerDrawStyles.Length || !IsIndependentSectionEnabled) { return; }
+            playbackRuntimePort.CommitViewerDrawStyle(ViewerDrawStyles[value]);
+            // 保存に失敗した場合も、選択欄を確定値へ戻します。
+            RaisePropertyChanged(nameof(InternalViewerDrawStyleIndex));
+        }
+    }
+
     /// <summary>一覧試聴でmBMplayを選択します。</summary>
     public bool UsePlayerMbmplay { get => playbackPlayerCandidate == PlaybackPlayerKind.Mbmplay; set => SelectPlaybackPlayer(value, PlaybackPlayerKind.Mbmplay); }
 
