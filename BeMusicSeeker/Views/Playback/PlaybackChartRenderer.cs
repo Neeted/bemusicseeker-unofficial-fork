@@ -77,6 +77,7 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
             if (chartSize.Width > 0)
             {
                 PrepareNoteAtlas(layout, settings, chartSize.Width, dpi);
+                PrepareCover(layout, settings, chartSize);
             }
 
             skin.Prepare(settings, layout.IsPopn, greatLabel, coolLabel, dpi);
@@ -104,6 +105,11 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
         double height = size.Height;
         data.Collect(clock, height, dpi.DpiScaleY, settings, frame, layout);
 
+        int judgeRow = PhysicalRow(frame.Projection.Judge);
+        double judge = judgeRow / dpi.DpiScaleY;
+        bool framed = !layout.IsPopn && settings.Mode == PlaybackChartViewerMode.Game;
+        int fieldCount = layout.HasSeparatedFields ? 2 : 1;
+
         Matrix3x2 transform = target.Transform;
         target.Transform = transform with
         {
@@ -116,7 +122,7 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
             Fill(Black, 0, 0, size.Width, height);
             foreach (PlaybackChartViewerLaneBand band in layout.Bands)
             {
-                FillColumns(band.Color, Columns(left + band.X * xScale, band.Width * xScale, pmsField), 0, (int)Math.Ceiling(height * dpi.DpiScaleY));
+                FillColumns(band.Color, Columns(left + band.X * xScale, band.Width * xScale, pmsField), 0, framed ? judgeRow : (int)Math.Ceiling(height * dpi.DpiScaleY));
             }
 
             bool fullyCovered = frame.Projection.IsFullyCovered;
@@ -148,19 +154,36 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
                 }
             }
 
-            // 判定線を基準とする演出も、画素行へ揃えた判定線の下端を使います。
-            int judgeRow = frame.Projection.Row(frame.Projection.Judge);
-            double judge = judgeRow / dpi.DpiScaleY;
             int unit = PixelsY(settings.Skin.NoteThickness);
             if (!fullyCovered)
             {
                 DrawCentralChart();
             }
 
-            if (frame.Projection.CoverEnd > 0)
+            int coverRow = PhysicalRow(frame.Projection.CoverEnd);
+            for (int i = 0; i < fieldCount; i++)
             {
-                // 付帯の短線と文字を覆わず、判定線と同じ物理画素行に下端を揃えます。
-                DrawPlayFieldBand(layout.IsPopn ? Black : CoverColor, 0, PhysicalRow(frame.Projection.CoverEnd));
+                var (outer, inner) = Field(i);
+                if (coverRow > 0 && inner.Right > inner.Left)
+                {
+                    if (!layout.IsPopn && settings.Skin.CoverSkin == PlaybackChartViewerCoverSkin.Default)
+                    {
+                        // 全閉時の絵を上下に移動し、上にはみ出す部分は譜面枠で切り取ります。
+                        cover?.Draw(new Rect(inner.Left / dpi.DpiScaleX, (coverRow - judgeRow) / dpi.DpiScaleY,
+                            (inner.Right - inner.Left) / dpi.DpiScaleX, judge));
+                    }
+                    else
+                    {
+                        int color = !layout.IsPopn && settings.Skin.CoverSkin == PlaybackChartViewerCoverSkin.Gray ? CoverColor : Black;
+                        FillColumns(color, inner, 0, coverRow);
+                    }
+                }
+                if (framed)
+                {
+                    FillColumns(White, (outer.Left, inner.Left), 0, judgeRow);
+                    FillColumns(White, (inner.Right, outer.Right), 0, judgeRow);
+                    FillColumns(White, outer, judgeRow, judgeRow + PixelsY(settings.Skin.LaneLineThickness));
+                }
             }
 
             if (settings.Skin.ShowHitExplosion && frame.Effects.Count > 0)
@@ -181,7 +204,14 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
                 int judgmentPixels = PixelsY(settings.Skin.JudgmentLineThickness);
                 if (frame.GlowPhase is double phase)
                 {
-                    skin.DrawGlow(layout, left, xScale, (judgeRow - judgmentPixels) / dpi.DpiScaleY, phase);
+                    for (int i = 0; i < fieldCount; i++)
+                    {
+                        var inner = Field(i).Inner;
+                        if (inner.Right > inner.Left)
+                        {
+                            skin.DrawGlow(inner.Left / dpi.DpiScaleX, (inner.Right - inner.Left) / dpi.DpiScaleX, judge, phase);
+                        }
+                    }
                 }
 
                 if (pmsField is { } beamField)
@@ -325,23 +355,25 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
             if (opacity <= 0 || thickness <= 0) { return; }
             if (opacity < 1) { solidBrushes[color].Opacity = (float)opacity; }
             int bottom = PhysicalRow(y);
-            DrawPlayFieldBand(color, bottom - PixelsY(thickness), bottom);
+            for (int i = 0; i < fieldCount; i++)
+            {
+                FillColumns(color, Field(i).Inner, bottom - PixelsY(thickness), bottom);
+            }
             if (opacity < 1) { solidBrushes[color].Opacity = 1; }
         }
 
-        void DrawPlayFieldBand(int color, int top, int bottom)
+        // 48鍵の中央線は面内に残し、独立した左右の外枠を持つbeat DPだけを二面に分けます。
+        ((int Left, int Right) Outer, (int Left, int Right) Inner) Field(int index)
         {
-            if (layout.HasSeparatedFields)
-            {
-                foreach (PlaybackChartViewerLaneSpan field in layout.PlayFields)
-                {
-                    FillColumns(color, Columns(left + field.X * xScale, field.Width * xScale), top, bottom);
-                }
-            }
-            else
-            {
-                FillColumns(color, Columns(left, width), top, bottom);
-            }
+            if (pmsField is { } pms) { return (pms, pms); }
+            var span = layout.HasSeparatedFields ? layout.PlayFields[index] : new PlaybackChartViewerLaneSpan(0, layout.Width);
+            double start = left + span.X * xScale;
+            double end = start + span.Width * xScale;
+            double edge = settings.Skin.LaneLineThickness * xScale;
+            var outer = Columns(start, span.Width * xScale);
+            int first = Math.Min(outer.Right, Columns(start, edge).Right);
+            int last = Math.Max(outer.Left, Columns(end - edge, edge).Left);
+            return (outer, (first, last));
         }
     }
 
@@ -493,6 +525,7 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
         foreach (ID2D1SolidColorBrush brush in solidBrushes.Values) { brush.Dispose(); }
         noteBatch?.Dispose();
         noteAtlas.Dispose();
+        cover?.Dispose();
         DisposeAnnotations();
     }
 }

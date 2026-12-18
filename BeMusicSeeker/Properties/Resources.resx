@@ -5177,6 +5177,9 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Settings_playback_draw_style_description" xml:space="preserve"><value>標準の譜面解釈で再生するBMS系譜面で、SCROLLとSPEEDをどう表示するかを選びます。再生パネルの「プレイヤー設定」と共通で、再生中も直ちに反映します。再生時刻や音声は変わりません。</value></data>
   <data name="Playback_viewer_draw_style_open_lr2" xml:space="preserve"><value>OpenLR2風</value></data>
   <data name="Playback_viewer_draw_style_bmz" xml:space="preserve"><value>BMZ風</value></data>
+  <data name="Playback_viewer_cover_skin" xml:space="preserve"><value>カバー</value></data>
+  <data name="Playback_viewer_cover_gray" xml:space="preserve"><value>単色(グレー)</value></data>
+  <data name="Playback_viewer_cover_black" xml:space="preserve"><value>単色(黒)</value></data>
   <data name="Playback_viewer_cover" xml:space="preserve"><value>カバー(%)</value></data>
   <data name="Settings_playback_bms_timing_standard" xml:space="preserve"><value>標準</value></data>
   <data name="Settings_playback_bms_timing_lr2" xml:space="preserve"><value>LR2風</value></data>

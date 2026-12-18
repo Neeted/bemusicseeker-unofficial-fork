@@ -12,7 +12,7 @@ public sealed partial class PlaybackChartViewerTests
     private static readonly PlaybackChartViewerSettings DrawSettings = PlaybackChartViewerSettings.Default with
     {
         GameTravelMilliseconds = 2000,
-        Skin = PlaybackViewerSkin.Default with { LiftDip = 128, NoteThickness = 1 },
+        Skin = PlaybackViewerSkin.Default with { LaneLineThickness = 0, LiftDip = 128, NoteThickness = 1 },
     };
 
     private static PlaybackChartViewerFrame Project(PlaybackChartViewerData data, Style style, double seconds = 0,

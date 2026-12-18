@@ -75,12 +75,14 @@ internal sealed class PlaybackChartViewerAxes
     private readonly ScrollAnchor[] scroll;
     private readonly Lr2PlaybackClock? lr2Clock;
     private readonly bool isBms;
+    private readonly bool isPms;
     private readonly bool supportsDrawStyle;
 
     /// <summary>制御は元譜面の拍順で受け取ります。</summary>
     internal PlaybackChartViewerAxes(PlaybackDisplayData source, CancellationToken cancellationToken)
     {
         isBms = source.IsBms;
+        isPms = PlaybackChartViewerPlacement.IsPms(source.Mode);
         supportsDrawStyle = source.SupportsDrawStyle;
         lr2Clock = source.Lr2Clock;
         if (lr2Clock != null)
@@ -173,8 +175,7 @@ internal sealed class PlaybackChartViewerAxes
     {
         TimeSpan position = playback.Position;
         if (!PlaybackChartViewerProjection.HasHeight(height, dpi)) { return default; }
-        // 下端からの希望距離は保存したまま、縮小中でも通過距離を1物理画素以上にする。
-        double judge = Math.Max(1 / dpi, height - settings.Skin.LiftDip);
+        double judge = PlaybackChartViewerProjection.JudgePosition(settings, isPms, height, dpi);
         double beat = settings.Mode == PlaybackChartViewerMode.Time && !settings.Skin.Pulses ? double.NaN : BeatAt(position);
         bool game = settings.Mode == PlaybackChartViewerMode.Game;
         double coverEnd = game && isBms ? judge * (settings.Skin.CoverPermille / 1000d) : 0;
@@ -416,6 +417,13 @@ internal readonly record struct PlaybackChartViewerProjection(
     /// <summary>レーン内に判定位置までの距離を1物理画素以上確保できるかを返します。</summary>
     internal static bool HasHeight(double height, double dpi) =>
         dpi > 0 && double.IsFinite(height * dpi) && height * dpi >= 1;
+
+    /// <summary>白枠の下端からリフトを取り、全閉時のカバーと投影で共通の判定位置を1物理画素以上確保します。</summary>
+    internal static double JudgePosition(PlaybackChartViewerSettings settings, bool isPms, double height, double dpi)
+    {
+        double border = settings.Mode == PlaybackChartViewerMode.Game && !isPms ? settings.Skin.LaneLineThickness : 0;
+        return Math.Max(1 / dpi, height - settings.Skin.LiftDip - border);
+    }
 
     /// <summary>カバーが判定線まで達し、中央だけを非表示にする状態です。横の短線・注記と演出は残します。</summary>
     internal bool IsFullyCovered => Judge > 0 && CoverEnd == Judge;

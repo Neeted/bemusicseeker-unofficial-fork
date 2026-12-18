@@ -4108,6 +4108,9 @@ public class Resources
     public static string Playback_viewer_draw_style_bmz => ResourceManager.GetString("Playback_viewer_draw_style_bmz", resourceCulture);
 
     /// <summary>スキンで設定するレーンカバーの割合の見出しです。</summary>
+    public static string Playback_viewer_cover_skin => ResourceManager.GetString("Playback_viewer_cover_skin", resourceCulture);
+    public static string Playback_viewer_cover_gray => ResourceManager.GetString("Playback_viewer_cover_gray", resourceCulture);
+    public static string Playback_viewer_cover_black => ResourceManager.GetString("Playback_viewer_cover_black", resourceCulture);
     public static string Playback_viewer_cover => ResourceManager.GetString("Playback_viewer_cover", resourceCulture);
 
     /// <summary>既定のBMS再生タイミングの選択肢です。</summary>

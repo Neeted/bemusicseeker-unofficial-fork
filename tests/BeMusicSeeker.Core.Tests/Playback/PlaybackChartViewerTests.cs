@@ -17,7 +17,7 @@ public sealed partial class PlaybackChartViewerTests
         ReferenceBpm = PlaybackChartViewerReferenceBpm.Main,
         TimePixelsPerSecond = 80,
         BeatPixelsPerBeat = 32,
-        Skin = PlaybackViewerSkin.Default with { LiftDip = 64 },
+        Skin = PlaybackViewerSkin.Default with { LaneLineThickness = 0, LiftDip = 64 },
     };
 
     /// <summary>リフトは設定高ではなく実高から引き、縮小時だけ通過距離を1画素に制限します。無効寸法の後の復帰と、演奏以外の尺度不変も検査します。</summary>
@@ -34,9 +34,9 @@ public sealed partial class PlaybackChartViewerTests
             PlaybackChartViewerSettings settings = CoordinateSettings with
             {
                 Mode = mode,
-                Skin = CoordinateSettings.Skin with { ViewHeight = 500, LiftDip = 80 },
+                Skin = CoordinateSettings.Skin with { ViewHeight = 500, LiftDip = 80, LaneLineThickness = 2 },
             };
-            Verify(321, 241);
+            Verify(321, mode == PlaybackChartViewerMode.Game ? 239 : 241);
             Verify(80, 1 / dpi);
             foreach ((double h, double d) in new[] { (0d, dpi), (0.5, dpi), (80, 0d), (80, -1d), (double.NaN, dpi), (80, double.PositiveInfinity) })
             {
@@ -44,11 +44,11 @@ public sealed partial class PlaybackChartViewerTests
                 Assert.IsFalse(frame.Projection.IsValid);
                 Assert.IsEmpty(frame.Marks);
             }
-            Verify(321, 241);
+            Verify(321, mode == PlaybackChartViewerMode.Game ? 239 : 241);
             settings = settings with { Skin = settings.Skin with { LiftDip = 1080 } };
             Verify(80, 1 / dpi);
             settings = settings with { Skin = settings.Skin with { LiftDip = 0 } };
-            Verify(1080, 1080);
+            Verify(1080, mode == PlaybackChartViewerMode.Game ? 1078 : 1080);
 
             void Verify(double height, double judge)
             {
@@ -126,7 +126,7 @@ public sealed partial class PlaybackChartViewerTests
             {
                 GameTravelMilliseconds = 500,
                 ReferenceBpm = reference,
-                Skin = PlaybackViewerSkin.Default with { LiftDip = 80 },
+                Skin = PlaybackViewerSkin.Default with { LaneLineThickness = 0, LiftDip = 80 },
             }, frame);
             AssertPositions(frame, (7, 240 - distance));
         }
@@ -151,7 +151,7 @@ public sealed partial class PlaybackChartViewerTests
             Mode = PlaybackChartViewerMode.Game,
             GameTravelMilliseconds = 500,
             ReferenceBpm = PlaybackChartViewerReferenceBpm.Off,
-            Skin = PlaybackViewerSkin.Default with { LiftDip = 64 },
+            Skin = PlaybackViewerSkin.Default with { LaneLineThickness = 0, LiftDip = 64 },
         };
         foreach ((int stop, double expected) in new[] { (144, atThreeBeats), (168, atThreeAndHalfBeats) })
         {

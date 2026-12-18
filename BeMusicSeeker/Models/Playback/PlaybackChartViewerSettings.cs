@@ -72,6 +72,15 @@ internal enum PlaybackChartViewerPlayside
     P2,
 }
 
+/// <summary>演奏時のカバーの外観です。PMSは既定の黒だけを使います。</summary>
+[JsonConverter(typeof(PlaybackViewerEnumConverter<PlaybackChartViewerCoverSkin>))]
+internal enum PlaybackChartViewerCoverSkin
+{
+    Default,
+    Gray,
+    Black,
+}
+
 /// <summary>各枠で選択するノーツ頭の外観です。beat系の4種は全枠、専用の5種は9KEYSだけで使えます。</summary>
 [JsonConverter(typeof(PlaybackViewerEnumConverter<PlaybackChartViewerNoteSkin>))]
 internal enum PlaybackChartViewerNoteSkin
@@ -343,6 +352,9 @@ internal sealed record PlaybackViewerSkin
     /// <summary>全軸に適用するノーツ頭の外観です。</summary>
     public PlaybackChartViewerNoteSkin NoteSkin { get; init; } = PlaybackChartViewerNoteSkin.Default;
 
+    /// <summary>プレイ面を覆うカバーの種類です。未設定では各モードの既定の外観を使います。</summary>
+    public PlaybackChartViewerCoverSkin CoverSkin { get; init; }
+
     /// <summary>配置先に白鍵・黒鍵の色を使う外観です。</summary>
     internal bool UsesBeatColors => NoteSkin is PlaybackChartViewerNoteSkin.Simple or PlaybackChartViewerNoteSkin.Default
         or PlaybackChartViewerNoteSkin.Pastel or PlaybackChartViewerNoteSkin.Light;
@@ -372,12 +384,12 @@ internal sealed record PlaybackViewerSkin
     public double EventLineThickness { get; init; } = 1;
 
     /// <summary>判定線の厚さです。</summary>
-    public double JudgmentLineThickness { get; init; } = 4;
+    public double JudgmentLineThickness { get; init; } = 3;
 
     /// <summary>希望する譜面表示の高さです。</summary>
     public double ViewHeight { get; init; } = 321;
 
-    /// <summary>レーン下端から希望する判定線下端までの距離です。実効値は描画高とDPIから決めます。</summary>
+    /// <summary>表示下端から判定線下端（PMS以外の演奏時は白枠下端）までの希望距離です。実効値は描画高とDPIから決めます。</summary>
     public double LiftDip { get; init; }
 
     /// <summary>BMSの演奏軸で上端から判定線までのうち覆う割合です。0.1%単位で、1000は全閉です。</summary>
@@ -450,6 +462,7 @@ internal sealed record PlaybackViewerSkin
         PlaybackViewerSkin defaults = popn ? PopnDefault : Default;
         return this with
         {
+            CoverSkin = !popn && Enum.IsDefined(CoverSkin) ? CoverSkin : defaults.CoverSkin,
             NoteSkin = Enum.IsDefined(NoteSkin) && (popn || UsesBeatColors) ? NoteSkin : defaults.NoteSkin,
             HitExplosionSkin = Enum.IsDefined(HitExplosionSkin) ? HitExplosionSkin : defaults.HitExplosionSkin,
             HeldLongExplosionSkin = Enum.IsDefined(HeldLongExplosionSkin) ? HeldLongExplosionSkin : defaults.HeldLongExplosionSkin,

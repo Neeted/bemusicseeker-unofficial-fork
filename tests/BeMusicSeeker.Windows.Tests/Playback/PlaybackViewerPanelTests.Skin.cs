@@ -182,10 +182,9 @@ public sealed partial class PlaybackViewerPanelTests
         {
             const int lane = 2;
             const double position = 1;
-            PlaybackChartViewerSettings settings = SkinProbe.Settings with
+            PlaybackChartViewerSettings settings = SkinProbe.TimeSettings with
             {
-                Mode = PlaybackChartViewerMode.Time,
-                Skin = SkinProbe.Settings.Skin with { NoteSkin = PlaybackChartViewerNoteSkin.PopStatic, NoteThickness = 6 },
+                Skin = SkinProbe.TimeSettings.Skin with { NoteSkin = PlaybackChartViewerNoteSkin.PopStatic, NoteThickness = 6 },
             };
             double edge = SkinProbe.Height + settings.Skin.NoteThickness;
             PlaybackDisplayNote visible = SkinTap(lane, AtY(edge - 0.98));
@@ -277,7 +276,7 @@ public sealed partial class PlaybackViewerPanelTests
             };
             double left = chart.Width - right;
             double bottomAboveJudge = tricolor ? 173 : 186;
-            double top = SkinProbe.Judge - (bottomAboveJudge + digitHeight / 2d) * materialScale - digitHeight / 2d * scale;
+            double top = SkinProbe.Judge + 1 - (bottomAboveJudge + digitHeight / 2d) * materialScale - digitHeight / 2d * scale;
             var labelBounds = new Rect(left, top + (digitHeight - labelHeight) * scale, labelWidth * scale, labelHeight * scale);
             var digitBounds = new Rect(left + digitOffset * scale, top, digitWidth * scale, digitHeight * scale);
             BitmapSource sheet = ReadSpriteSheet(tricolor ? "tricolor-judgment.png" : "default-judgment.png");
@@ -442,10 +441,9 @@ public sealed partial class PlaybackViewerPanelTests
                     new(SkinPoint(1.24), PlaybackDisplayControlKind.Stop, 0.5),
                     new(SkinPoint(1.36), PlaybackDisplayControlKind.Bpm, 150),
                 ]);
-            PlaybackChartViewerSettings settings = SkinProbe.Settings with
+            PlaybackChartViewerSettings settings = SkinProbe.TimeSettings with
             {
-                Mode = PlaybackChartViewerMode.Time,
-                Skin = SkinProbe.Settings.Skin with
+                Skin = SkinProbe.TimeSettings.Skin with
                 {
                     NoteSkin = PlaybackChartViewerNoteSkin.Simple,
                     NoteThickness = thickness,
@@ -522,7 +520,7 @@ public sealed partial class PlaybackViewerPanelTests
             PlaybackDisplayControl[] stops = [.. Enumerable.Range(0, 31).Select(dip =>
                 new PlaybackDisplayControl(SkinPoint(1 + dip / 200d), PlaybackDisplayControlKind.Stop, 0.006))];
             var chart = new SkinProbe(PlaybackLaneMode.Beat7, [], measures: [new(1, SkinPoint(1))], controls: stops);
-            PlaybackChartViewerSettings settings = SkinProbe.Settings with { Mode = PlaybackChartViewerMode.Time };
+            PlaybackChartViewerSettings settings = SkinProbe.TimeSettings;
             int textRight = (int)Math.Floor((chart.Left - 12) * scale);
             foreach (double row in new[] { 130.125, 130.375, 130.625, 130.875, 133.5, 136.25, 139.75 })
             {
@@ -570,7 +568,7 @@ public sealed partial class PlaybackViewerPanelTests
             const int lane = 1;
             var chart = new SkinProbe(PlaybackLaneMode.Beat7,
                 [new(lane, PlaybackNoteKind.Long, SkinPoint(0.8), SkinPoint(1))]);
-            PlaybackChartViewerSettings settings = SkinProbe.Settings with { Mode = PlaybackChartViewerMode.Time };
+            PlaybackChartViewerSettings settings = SkinProbe.TimeSettings;
             int x = (int)(chart.LaneCenter(lane) * scale);
             int end = NearestEdge(originY * scale) + row;
             // 白鍵の背景は30、胴は190×0.42を丸めた80です。
@@ -603,10 +601,9 @@ public sealed partial class PlaybackViewerPanelTests
             const int row = 130;
             var chart = new SkinProbe(PlaybackLaneMode.Beat7, [], measures: [new(1, SkinPoint(1))],
                 controls: [new(SkinPoint(1), PlaybackDisplayControlKind.Bpm, 120)]);
-            PlaybackChartViewerSettings settings = SkinProbe.Settings with
+            PlaybackChartViewerSettings settings = SkinProbe.TimeSettings with
             {
-                Mode = PlaybackChartViewerMode.Time,
-                Skin = SkinProbe.Settings.Skin with
+                Skin = SkinProbe.TimeSettings.Skin with
                 {
                     JudgmentLineThickness = 3,
                     EventLineThickness = 0.2,
@@ -645,10 +642,9 @@ public sealed partial class PlaybackViewerPanelTests
             const int lane = 1;
             const int row = 130;
             var chart = new SkinProbe(PlaybackLaneMode.Beat7, [new(lane, PlaybackNoteKind.Invisible, SkinPoint(1), SkinPoint(1))]);
-            PlaybackChartViewerSettings settings = SkinProbe.Settings with
+            PlaybackChartViewerSettings settings = SkinProbe.TimeSettings with
             {
-                Mode = PlaybackChartViewerMode.Time,
-                Skin = SkinProbe.Settings.Skin with { NoteThickness = thickness, ShowInvisible = true },
+                Skin = SkinProbe.TimeSettings.Skin with { NoteThickness = thickness, ShowInvisible = true },
             };
             SkinPixels image = chart.Render(chart.TimeAtRow(row + 0.375, scale, settings), settings, scale);
             int x = (int)(chart.LaneCenter(lane) * scale);
@@ -1453,7 +1449,7 @@ public sealed partial class PlaybackViewerPanelTests
                 [SkinTap(1, .25)], [], [new(SkinPoint(.625), PlaybackDisplayControlKind.Scroll, 1)])
             { IsBms = true };
             var chart = new SkinProbe(source, baseline);
-            PlaybackChartViewerSettings covered = baseline with { Skin = baseline.Skin with { CoverPermille = 500 } };
+            PlaybackChartViewerSettings covered = baseline with { Skin = baseline.Skin with { CoverPermille = 500, CoverSkin = PlaybackChartViewerCoverSkin.Gray } };
             SkinPixels plain = chart.Render(0, baseline, dpi);
             SkinPixels half = chart.Render(0, covered, dpi);
             int x = Pixel(chart.LaneCenter(1));
@@ -1546,7 +1542,8 @@ public sealed partial class PlaybackViewerPanelTests
             PlaybackChartViewerSettings baseline = SkinProbe.Settings;
             PlaybackChartViewerSettings covered = baseline with { Skin = baseline.Skin with { CoverPermille = 500 } };
             var lr2Chart = new SkinProbe(lr2, covered);
-            Assert.AreEqual(0x2a2a2au, lr2Chart.Render(.25, covered).At(lr2Chart.LaneCenter(6), 40));
+            int x = lr2Chart.LaneCenter(6);
+            Assert.AreNotEqual(lr2Chart.Render(.25, baseline).At(x, 40), lr2Chart.Render(.25, covered).At(x, 40));
             var bmsonChart = new SkinProbe(ownClock, covered);
             Assert.IsFalse(bmsonChart.Render(.25, baseline).DiffersFrom(bmsonChart.Render(.25, covered), bmsonChart.Frame));
         });
@@ -1613,7 +1610,7 @@ public sealed partial class PlaybackViewerPanelTests
             Skin = PlaybackViewerSkin.Default with
             {
                 ViewHeight = Height,
-                LiftDip = Height - Judge,
+                LiftDip = Height - Judge - PlaybackViewerSkin.Default.LaneLineThickness,
                 NoteThickness = 9,
                 ShowHitGlow = false,
                 ShowHitExplosion = false,
@@ -1621,6 +1618,13 @@ public sealed partial class PlaybackViewerPanelTests
                 HighlightHeldLong = false,
                 ShowJudgmentText = false,
             },
+        };
+
+        // 時間軸には下枠がないため、同じ判定位置に合わせるには下枠分だけリフトを増やします。
+        internal static readonly PlaybackChartViewerSettings TimeSettings = Settings with
+        {
+            Mode = PlaybackChartViewerMode.Time,
+            Skin = Settings.Skin with { LiftDip = Height - Judge },
         };
 
         private readonly PlaybackChartViewerPlacement placement;
@@ -1756,7 +1760,7 @@ public sealed partial class PlaybackViewerPanelTests
         /// </summary>
         internal void AssertLaneColors(SkinProbe chart, double scale, int[] drawnColors)
         {
-            HashSet<uint> known = [0x000000, 0x0a0a0a, 0x1e1e1e, 0x404040, 0xff0000, .. drawnColors.Select(color => (uint)color)];
+            HashSet<uint> known = [0x000000, 0x0a0a0a, 0x1e1e1e, 0x595959, 0x404040, 0xff0000, .. drawnColors.Select(color => (uint)color)];
             int left = (int)Math.Ceiling(chart.Left * scale) + 2;
             int right = (int)Math.Floor((chart.Left + chart.Layout.Width) * scale) - 2;
             int bottom = (int)Math.Floor(SkinProbe.Height * scale) - 2;

@@ -139,7 +139,7 @@ LN胴と保持強調は配置先、ホイールは方向に応じて色分けし
 | --- | ---: | --- |
 | 白鍵幅 / 黒鍵幅 / 皿・ホイール幅 | 22 / 17 / 41 DIP | 各1～64 DIP。境界幅を別途加算 |
 | ノーツ幅 / 厚さ | 100% / 6 DIP | レーン内幅の10～100%で中央揃え、厚さ1～32 DIP |
-| レーン境界 / 小節線 / イベント線 / 判定線 | 2 / 1 / 1 / 4 DIP | 各0～16 DIP |
+| レーン境界 / 小節線 / イベント線 / 判定線 | 2 / 1 / 1 / 3 DIP | 各0～16 DIP |
 | 小節線の濃さ | 50% | 0～100%。小節線だけの白の不透明度。0で線なし、100で白。小節番号・拍補助線・イベント線は独立 |
 | レーン背景の色強度 / レーン境界線の色強度 | 各100% | 各0～100% |
 | beat DPの中央間隔 | 42 DIP | 0～256 DIP。0で両面の境界が接する |
@@ -151,9 +151,11 @@ LN胴と保持強調は配置先、ホイールは方向に応じて色分けし
 
 9KEYSだけは下段幅36 DIP、上段幅30 DIP、ノーツ厚さ10 DIP、レーン境界1 DIP・強度0%、判定線8 DIPが既定です。
 
-リフトはレーンの下端から判定線の下端を上げる希望量です。縮小後の実レーン高を `H`、縦のDPI倍率を `d` とすると、上端から判定線までの距離は `max(1/d, H − リフト)` DIPです。演奏ではこの実効距離を表示尺度にも使います。時間軸と拍軸は基準位置だけを変えます。1物理画素に満たない高さや非有限の値、正でない倍率では投影・描画を見送り、有効な寸法に戻れば再び保存済みのリフトを適用します。実効値を設定へ書き戻しません。
+PMS以外では境界線の基準色を `#595959` とし、小節線・拍グリッド・判定線・グロー・カバーは左右の外枠を除いた幅で描きます。演奏では左右と下に境界線と同じ太さの白枠を描きます。色強度の影響は受けず、幅0で消えます。beat DPでは面ごとに囲みます。下枠より下に背景と縦線は描きません。
 
-カバーはBMS系（LR2風の時計を含む）の演奏表示で、上端から実効判定位置までの距離の指定割合を覆います。判定線は動かさず、ノーツ・小節線・横の短線と文字の距離尺度は露出部分に合わせます。0%では描かず、それ以外ではプレイ面ごとに濃い灰色（`#2A2A2A`）、PMSでは黒を使い、DPの間隔・BGA・横の注記を覆いません。100%では判定線と中央の譜面を隠し、判定文字・コンボ・ボム・横の注記は残ります。時間軸・拍軸・bmsonには適用しません。
+リフトは表示下端から白枠下端（白枠がない場合は判定線下端）を上げる希望量です。縮小後の実レーン高を `H`、縦のDPI倍率を `d` とすると、上端から判定線までの距離は `max(1/d, H − リフト − 下枠の厚さ)` DIPです。演奏ではこの実効距離を表示尺度にも使います。時間軸と拍軸は基準位置だけを変えます。1物理画素に満たない高さや非有限の値、正でない倍率では投影・描画を見送り、有効な寸法に戻れば再び保存済みのリフトを適用します。実効値を設定へ書き戻しません。
+
+カバーはBMS系（LR2風の時計を含む）の演奏表示で、上端から実効判定位置までの距離の指定割合を覆います。判定線は動かさず、ノーツ・小節線・横の短線と文字の距離尺度は露出部分に合わせます。0%では描かず、それ以外ではプレイ面ごとに描きます。Defaultは全閉時の内幅と判定線までの高さに合わせた図形をカバー下端に合わせて上下させます。単色(グレー)は `#2A2A2A`、単色(黒)は `#000000` です。PMSは黒のDefaultのみです。DPの間隔・BGA・横の注記を覆いません。100%では判定線と中央の譜面を隠し、判定文字・コンボ・ボム・横の注記は残ります。時間軸・拍軸・bmsonには適用しません。
 
 ##### 物理画素の整列
 
@@ -243,7 +245,7 @@ beat 10・14鍵では全軸で小節線・拍補助線・判定線をプレイ�
 | PMSの判定線 | 点滅時は曲内時刻の2秒を1周期とし、細い芯から両端まで、暗→中→暗→明→暗と滑らかに明るさが変わる。オフ、他軸、投影が非有限なら黒縁と赤帯で静止。太さ0は非表示、正で3 DIP以下は全体を黒にする |
 | 通常ボム | 通常タップ、通常LN終点、CN・HCN両端の配送で発光。ninth（既定）は150 msのアニメ、Originalは250 msで拡大して消える |
 | LNボム | Smog-Star（既定）/ なし。保持中は最新の始端で発光を繰り返し、同じレーンの始端以前の通常ボムを抑える。終端で通常ボムへ戻す。通常・LNの表示は一括で切り替え、ビームや保持強調とは独立 |
-| 拍同期グロー | 打鍵によらず直前の小節頭（なければ0拍）から拍ごとに判定線の上が光る。変拍子や逆走でも譜面拍に従う |
+| 拍同期グロー | 打鍵によらず直前の小節頭（なければ0拍）から拍ごとに判定線の下端から上へ20 DIPの範囲が透明からシアンのグラデーションで光る。判定線と重なる部分は判定線が覆う。変拍子や逆走でも譜面拍に従う |
 | 判定とコンボ | 通常ボムと同じ配送点を判定し、群ごとの最新打点からbeat・keyboardは500 ms未満、PMSは320 msまで表示する。不可視・地雷・LR2で配送されない点は除く。曲全体でコンボを共有し、同時打鍵は配置後の左から、中心が同じならレーン順（ホイールは上が先）。同レーンで重なる点も数える |
 
 beat・keyboardでは各プレイ面の中央に判定文字とその面の最新打点時点のコンボを横並びにし、同じ桁数なら位置を保ちます。Tricolor（既定）とOriginalはGREAT、Defaultは「すごーい！」です。TricolorとDefaultは30 msごとに3色を順に切り替え、Originalは125 ms周期で2通りの配色を交互に表示します。TricolorとDefaultのNot glowは最初の色を保ちます。色の切替は拍同期グローと独立です。
@@ -252,7 +254,7 @@ beat・keyboardでは各プレイ面の中央に判定文字とその面の最�
 
 9KEYSの判定文字は専用のDefaultだけで、保存済みのほかの選択もDefaultとして読み込みます。PMSでは9鍵は3・3・3、5鍵は2・1・2の各群中央にCOOL!!を表示し、最新の群の下だけにコンボを置きます。文字と数字は黒縁付きの図形で、判定線下端から71 DIP上を塗りの上端とし、数字はその約20.6 DIP下から約15.7 DIPの等幅で送ります。不透明度は打点から120 msまで57%、以後320 msの18%まで線形に下げます。
 
-判定の倍率と上下補正はbeat・keyboardでは全体の中心、PMSでは各群共通の文字上端を基準とします。ボムと判定は面の狭さや桁数で縮めず、注記の後ろで譜面枠まで表示します。
+判定の倍率と上下補正はbeat・keyboardでは判定線下端の1 DIP下を基点に配置した全体の中心、PMSでは各群共通の文字上端を基準とします。ボムと判定は面の狭さや桁数で縮めず、注記の後ろで譜面枠まで表示します。
 
 拍拡大とグローはSTOP中に止まり、POPの表情と判定線の点滅は進みます。ビーム・ボム・判定は各配送点からの再生実時間で進み、速度変更までの経過を引き継ぎます。一時停止中は表示を保ち、面の切替で復元します。シーク・反復は移動先の拍と配送点、その時点の速度に合わせます。SCROLLでの再通過やフレームの飛越しは発火条件にしません。
 
@@ -468,7 +470,7 @@ LR2風ではSCROLLを無視し、採用した互換時計に譜面・BGA・音�
 | 譜面ビューア | 表示・譜面解釈・描画方式を1行3列、シークバー・速度線、BGA・縦横比・位置、外側背景の透明度 |
 | 演奏オプション | 基準BPM・プレイサイド（DP再生中はDP FLIP）。配置・DP右は各数列と組にし、24・48鍵は上下、その他は左右。DP右の欄は常に表示し、[鍵配置](#鍵配置)に従って操作可能 |
 | ノーツ表示時間 | 右端を他の行に揃える。演奏はミリ秒と緑数字（間隔2 DIP）、時間軸はDIP/秒、拍軸はDIP/拍だけを表示し、非表示の値を保持。演奏以外は距離尺度とヘルプに示す |
-| スキン | 見出し直下に編集先と初期化ボタンを横並びで固定。スクロール内はレーン高・カバー（%）・リフトを1行3列、続いて判定線と小節線の太さ・小節線の濃さ、ノーツ、皿幅・白鍵幅・黒鍵幅の順。9KEYSでは皿幅を隠し、下段幅・上段幅を等分して判定線の点滅を表示。イベント線の太さは注記にまとめる |
+| スキン | 見出し直下に編集先と初期化ボタンを横並びで固定。スクロール内はレーン高・カバー（%）・リフトを1行3列、続いて判定線と小節線の太さ・小節線の濃さ、ノーツとカバーの外観、皿幅・白鍵幅・黒鍵幅の順。9KEYSでは皿幅を隠し、下段幅・上段幅を等分して判定線の点滅を表示。イベント線の太さは注記にまとめる |
 
 譜面ビューア以降の行は、共通操作の行と同じく、メニューの左右の外枠から10 DIPの範囲に置き、行や項目の右側に余白を重ねません。二項目の行は同じ幅の列に置き、列の間だけを8 DIP空けます。一行の三項目は判定線の行と同じく、各項目をラベルと入力に必要な幅にし、余った幅を項目間の二か所に等分します。項目間は8 DIP以上とし、非表示の項目の枠は残しません。ただし、A・B・区間反復の行とREPEAT・FOLDER SKIP・SINGLE PLAYの行は、表示している項目の数で行の幅を等分した同じ幅の列に置きます。A・Bのボタンは列の幅いっぱいに広げ、チェックボックスは列の左端から置き、非表示の項目の列は残しません。A・B・区間反復の行は画面ではA、B、区間反復の順に並べ、Tabでは区間反復、A、Bの順に移ります。音量などのラベル・スライダー・値は一つの設定として扱います。ラベルは左、入力は右です。シークバーのラベルと右隣の選択欄には共通の間隔を設けます。SPLITの選択欄は鍵数に合わせ、数値欄・再抽選ボタン・数列欄は省スペースの選択欄と同じ高さです。
 
@@ -757,7 +759,7 @@ LR2風ではSCROLLを無視し、採用した互換時計に譜面・BGA・音�
 | --- | --- | --- |
 | 編集先・ノーツの選択と初期化 | [設定エディター](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSettingsEditor.xaml.cs)、[7枠](../../../BeMusicSeeker/Models/Playback/PlaybackViewerPreferences.cs) | [実パネル](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.cs)：停止中と曲中の編集先、選択肢の切替、枠別の保存と初期化。 |
 | ノーツ・レーン・保持期間 | [レーン配置](../../../BeMusicSeeker/Models/Playback/PlaybackChartViewerLanes.cs)、[打点](../../../BeMusicSeeker/Models/Playback/PlaybackChartViewerData.cs) | [点の抽出](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackChartViewerTests.Skin.cs)：PMSの拍時計・表情、離鍵と再打鍵、配置先の段・幅・beat配色、LN種別ごとの頭・胴・判定・演奏の打切り。 |
-| レーンカバー | [設定エディター](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSettingsEditor.xaml.cs)、[投影](../../../BeMusicSeeker/Models/Playback/PlaybackChartViewerAxes.cs)、[譜面の描画](../../../BeMusicSeeker/Views/Playback/PlaybackChartRenderer.cs) | [設定入力](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.cs)で地域ごとの小数表示、0.1%の確定・増減・枠別リセットと3列配置を、[画素試験](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.Skin.cs)で短線・DPの間隔、全閉時の頭の抑止と演出、時計・形式・軸の条件を確認します。 |
+| レーンカバー | [既定の図形](../../../BeMusicSeeker/Views/Playback/PlaybackChartRenderer.Cover.cs)、[設定エディター](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSettingsEditor.xaml.cs)、[投影](../../../BeMusicSeeker/Models/Playback/PlaybackChartViewerAxes.cs)、[譜面の描画](../../../BeMusicSeeker/Views/Playback/PlaybackChartRenderer.cs) | [設定入力](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.cs)で地域ごとの小数表示、0.1%の確定・増減・枠別リセットと3列配置を、[画素試験](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.Skin.cs)で短線・DPの間隔、全閉時の頭の抑止と演出、時計・形式・軸の条件を確認します。 |
 | POP・PMS-beatの幅と拍拡大 | [譜面の描画](../../../BeMusicSeeker/Views/Playback/PlaybackChartRenderer.cs)、[頭の描画](../../../BeMusicSeeker/Views/Playback/PlaybackChartRenderer.Atlas.cs) | [画面外の譜面面](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.Skin.cs)：POPの弧・切断面・陰影・目、配置先別の安静幅と拡大、列内の幅、最小幅の重ね順と右端、上下端の抽出、拡大しない胴・地雷・不可視枠。 |
 | ビーム・ボム・背景 | [演出](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSkin.cs)、[素材](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSprites.cs) | [演出の画素](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.Skin.cs)：ビーム幅と濃さ、ボムの重なり・範囲・保持から通常への切替、48鍵の背景と境界線の色強度の独立。装飾と保持配色の細部は静的照合。 |
 | PMSの判定線 | [明滅の時刻](../../../BeMusicSeeker/Models/Playback/PlaybackChartViewerData.cs)、[`DrawPmsJudgmentBand`](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSkin.cs) | [判定線の画素](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.Skin.cs)：明滅周期と補間、細い芯と両端の発光、静止時の黒縁と赤帯、非有限の投影と細い線、グロー・小節線の濃さとの独立。 |

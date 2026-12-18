@@ -88,7 +88,15 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
 
         if (settings.Skin.ShowHitGlow)
         {
-            glow ??= CreateBeam(0x00, 0xe1, 0xd8);
+            glow ??= CreateGradient(
+            [
+                ColorStop(0, 0, 255, 248, 0),
+                ColorStop(.1f, 0, 255, 248, 0),
+                ColorStop(.25f, 0, 255, 248, 25),
+                ColorStop(.5f, 0, 255, 248, 86),
+                ColorStop(.75f, 0, 255, 248, 149),
+                ColorStop(1, 0, 255, 248, 181),
+            ]);
         }
 
         if (settings.Skin.ShowKeyBeam)
@@ -155,8 +163,8 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
         }
     }
 
-    /// <summary>判定線上端から上へグローを描き、拍の進行に合わせて明るさを落とします。</summary>
-    internal void DrawGlow(PlaybackChartViewerLanes layout, double left, double xScale, double judgmentTop, double phase)
+    /// <summary>判定線下端から上へグローを描き、拍の進行に合わせて明るさを落とします。</summary>
+    internal void DrawGlow(double x, double width, double judge, double phase)
     {
         if (glow is null)
         {
@@ -164,12 +172,8 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
         }
 
         const double height = 20;
-        SetBeam(glow, judgmentTop, height, 1 - 0.77 * Math.Min(1, phase / 0.7));
-        foreach (PlaybackChartViewerLaneSpan field in layout.PlayFields)
-        {
-            double x = left + field.X * xScale;
-            FillBeam(glow, x, field.Width * xScale, judgmentTop, height);
-        }
+        SetBeam(glow, judge, height, 1 - 0.77 * Math.Min(1, phase / 0.7));
+        FillBeam(glow, x, width, judge, height);
     }
 
     /// <summary>判定線から伸びるビームを描き、通常押下の末尾と離鍵直後は高さを保って幅と不透明度を同じ割合で減らします。</summary>
@@ -292,7 +296,7 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
             return;
         }
 
-        double judge = judgeLine - frame.Settings.Skin.JudgmentOffsetY;
+        double judge = judgeLine + 1 - frame.Settings.Skin.JudgmentOffsetY;
         double scale = frame.Settings.Skin.JudgmentScalePercent / 100;
         Span<char> number = stackalloc char[20];
         foreach (PlaybackChartViewerJudgmentAt judgment in frame.Judgments)

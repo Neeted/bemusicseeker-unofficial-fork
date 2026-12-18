@@ -1835,7 +1835,7 @@ public sealed partial class PlaybackViewerPanelTests
                 void CheckDrawing(PlaybackViewerScene scene, double multiplier, Color lineColor, string stage)
                 {
                     // 基準BPMの0.1秒の拍差、SC=2、通過500ms。線位置を描画から逆算せず、頭の内側の行を読む。
-                    double judge = scene.ChartBounds.Height - 60;
+                    double judge = scene.ChartBounds.Height - 60 - scene.Settings.Skin.LaneLineThickness;
                     double y = scene.ChartBounds.Top + judge * (1 - 0.4 * multiplier) - scene.Settings.Skin.NoteThickness / 2;
                     AwaitViewerPixels(view, stage + "のノーツ頭", image =>
                     {

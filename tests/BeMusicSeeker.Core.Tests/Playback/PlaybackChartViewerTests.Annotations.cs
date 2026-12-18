@@ -21,7 +21,7 @@ public sealed partial class PlaybackChartViewerTests
         BeatPixelsPerBeat = 64,
         GameTravelMilliseconds = 4000,
         ReferenceBpm = PlaybackChartViewerReferenceBpm.Main,
-        Skin = PlaybackViewerSkin.Default with { LiftDip = 0 },
+        Skin = PlaybackViewerSkin.Default with { LaneLineThickness = 0, LiftDip = 0 },
     };
 
     /// <summary>

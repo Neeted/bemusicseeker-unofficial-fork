@@ -1834,8 +1834,9 @@ For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword 
 <p>You can select a different skin to edit while playing or paused. For example, changing the 14KEYS lane width while playing a seven-key chart leaves the current chart untouched. <strong>Reset selected skin</strong> restores only that skin. It keeps your draw style, speeds, key arrangements, BGA, seek bar, and other skins.</p>
 <ul>
 <li>In the <strong>Play</strong> view of a BMS chart, <strong>Cover (%)</strong> hides part of the lanes from the top down toward the judgment line. Set it from 0 to 100.0% in steps of 0.1%. At 0% (default) there is no cover; at 50% it covers half the distance to the judgment line. Note travel adjusts to the visible height. At 100%, the judgment line and notes are hidden, but side annotations, hit explosions, judgments, and combo remain visible. Cover does not apply to Time axis, Beat axis, or bmson.</li>
-<li><strong>Lift</strong> raises the judgment line from the bottom of the lanes. Set it to 0 to put the line at the bottom. With a lane height of 321 DIP and a lift of 80 DIP, the line sits 241 DIP from the top. If the panel gets too small, the viewer leaves at least one pixel above the line and restores the full lift when space permits.</li>
-<li><strong>Bar opacity</strong> defaults to 50%. Set it to 0% to hide measure lines without hiding measure numbers, beat grid lines, or event markers. Setting <strong>Lane shade</strong> or <strong>Divider shade</strong> to 0% makes the corresponding areas black. Divider widths and the center line on 48-key charts stay the same.</li>
+<li>Use <strong>Cover</strong> next to <strong>Notes</strong> to choose the <strong>Default</strong> panel, <strong>Solid (gray)</strong>, or <strong>Solid (black)</strong>. For 9KEYS, only the black <strong>Default</strong> cover is available.</li>
+<li><strong>Lift</strong> raises the lanes from the bottom of the view. In <strong>Play</strong> view, all modes except 9KEYS have a white border on the sides and just below the judgment line. With a lane height of 321 DIP, a lift of 80 DIP, and a 2 DIP border, the bottom of the judgment line sits 239 DIP from the top. If the panel gets too small, the viewer leaves at least one pixel above the line and restores the full lift when space permits.</li>
+<li><strong>Bar opacity</strong> defaults to 50%. Set it to 0% to hide measure lines without hiding measure numbers, beat grid lines, or event markers. Setting <strong>Lane shade</strong> or <strong>Divider shade</strong> to 0% makes the corresponding areas black. Divider widths, the white border, and the center line on 48-key charts stay the same.</li>
 <li>White keys, black keys, and scratches or wheels have separate width settings. On 10- and 14-key charts, use <strong>DP gap</strong> to adjust the gap between the two sides (42 DIP by default). In 9KEYS, <strong>Lower width</strong> controls odd-numbered lanes from the left (36 DIP by default) and <strong>Upper width</strong> controls even-numbered lanes (30 DIP).</li>
 </ul>
 <p>The <strong>Notes</strong> list changes with the selected skin. You can also adjust note width and thickness. Thickness defaults to 10 DIP for 9KEYS and 6 DIP for the other skins.</p>
@@ -1865,13 +1866,14 @@ For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword 
 </tr>
 <tr>
 <td>Judgment text</td>
-<td>Choose Original, Tricolor (default), or Default. The “Not glow” versions keep the style static.</td>
+<td>9KEYS uses its own Default style (COOL!!). For other skins, choose Original, Tricolor (default), or Default. The “Not glow” versions keep the style static.</td>
 </tr>
 </tbody>
 </table></div>
 <p>In <strong>Play</strong>, judgments and combos are on by default. The glow above the line pulses on each beat and is on by default except in 9KEYS. In 9KEYS, <strong>Pulse judgment line</strong> controls the line itself separately. Note animations work independently of both settings and also appear in Time axis and Beat axis.</p>
 <p>On keyboard charts, judgments and combos appear at the center of each play area. On PMS charts, COOL!! appears over each button group hit (left, middle, or right). The combo for the whole chart appears below the most recently hit group.</p>
 <p>You can adjust the explosion diameter, key beam length, and the vertical position and scale of the judgment and combo. <strong>Bomb</strong> controls both the hit explosion and the LN bomb. <strong>Key beam</strong>, <strong>Highlight held LN</strong>, and <strong>Judgment text</strong> have separate switches. Playback speed doesn’t change how long regular explosions or judgments are visible, or how fast Smog-Star loops.</p>
+<p>In 9KEYS, turn on both <strong>Key beam</strong> and <strong>LN key beam</strong> to show beams for LN, CN, and HCN notes. <strong>LN key beam</strong> is off by default.</p>
 <p>Toggle measure numbers, BPM changes, SCROLL changes, STOP markers, and invisible notes individually. Each skin stores its own annotations and effects.</p>
 <p><img alt="The Play view with the judgment line raised using Lift. The hit explosions, key beams, judgment, and combo are visible." src="img/manual/en/playback-hit-effects.png"/></p>
 <h3 id="finding-and-looping-a-dense-passage">Finding and Looping a Dense Passage</h3>

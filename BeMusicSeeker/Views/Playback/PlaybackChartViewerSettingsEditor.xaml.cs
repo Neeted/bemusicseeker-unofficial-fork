@@ -151,6 +151,14 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
             RefreshFields();
         };
         AddSkinChoice(NoteSkin, BeatNotes, PmsNotes, skin => skin.NoteSkin, (skin, value) => skin with { NoteSkin = value });
+        AddSkinChoice<PlaybackChartViewerCoverSkin>(CoverSkin,
+            [
+                (PlaybackChartViewerCoverSkin.Default, nameof(Properties.Resources.Playback_viewer_skin_default)),
+                (PlaybackChartViewerCoverSkin.Gray, nameof(Properties.Resources.Playback_viewer_cover_gray)),
+                (PlaybackChartViewerCoverSkin.Black, nameof(Properties.Resources.Playback_viewer_cover_black)),
+            ],
+            [(PlaybackChartViewerCoverSkin.Default, nameof(Properties.Resources.Playback_viewer_skin_default))],
+            skin => skin.CoverSkin, (skin, value) => skin with { CoverSkin = value });
         AddSkinChoice(JudgmentSkin, BeatJudgments, PmsJudgments, skin => skin.JudgmentSkin, (skin, value) => skin with { JudgmentSkin = value });
         updateFields.Add(UpdateSkinFields);
         AddChoice(HitExplosionSkin, [PlaybackChartViewerHitExplosionSkin.Standard, PlaybackChartViewerHitExplosionSkin.Ninth],

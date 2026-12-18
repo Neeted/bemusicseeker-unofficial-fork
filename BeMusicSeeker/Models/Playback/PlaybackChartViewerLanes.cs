@@ -385,7 +385,7 @@ internal sealed class PlaybackChartViewerLanes
 
     private const int BeatDark = 0x0a0a0a;
     private const int BeatLight = 0x1e1e1e;
-    private const int Border = 0x404040;
+    private const int Border = 0x595959;
     private const int KeyboardDark = 0x000030;
     private const int KeyboardLight = 0x1a1a45;
     private static readonly int[] PopnColors = [0xc4c4c4, 0xfff500, 0x99ff67, 0x30b9f9, 0xff6c6c, 0x30b9f9, 0x99ff67, 0xfff500, 0xc4c4c4];
@@ -401,13 +401,13 @@ internal sealed class PlaybackChartViewerLanes
         double x = settings.Skin.LaneLineThickness;
         var lanes = new List<PlaybackChartViewerLane>();
         var bands = new List<PlaybackChartViewerLaneBand>();
-        int borderColor = PlaybackChartViewerLane.ScaleColor(Border, settings.Skin.LaneLineIntensity / 100);
+        IsPopn = PlaybackChartViewerPlacement.IsPms(mode);
+        int borderColor = PlaybackChartViewerLane.ScaleColor(IsPopn ? 0x404040 : Border, settings.Skin.LaneLineIntensity / 100);
         double backgroundIntensity = settings.Skin.LaneBackgroundIntensity / 100;
         AddBand(0, x, borderColor);
 
         bool isDouble = PlaybackChartViewerPlacement.IsDouble(mode);
         bool flip = isDouble && settings.FlipDouble;
-        IsPopn = PlaybackChartViewerPlacement.IsPms(mode);
         HasSeparatedFields = mode is PlaybackLaneMode.Beat10 or PlaybackLaneMode.Beat14;
         double leftFieldEnd = 0;
         double rightFieldStart = 0;

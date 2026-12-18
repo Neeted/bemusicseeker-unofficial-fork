@@ -270,10 +270,21 @@
             <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_measure_opacity, Mode=OneWay}" Target="{Binding ElementName=MeasureLineOpacity, Path=TextEditor}" Style="{StaticResource PlaybackViewerLabel}" />
           </DockPanel>
         </Grid>
-        <DockPanel Margin="0,1">
-          <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_note_skin, Mode=OneWay}" Target="{Binding ElementName=NoteSkin}" Style="{StaticResource PlaybackViewerLabel}" />
-          <ComboBox x:Name="NoteSkin" Style="{StaticResource App.Canonical.CompactComboBoxStyle}" />
-        </DockPanel>
+        <Grid Margin="0,1">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition />
+            <ColumnDefinition Width="8" />
+            <ColumnDefinition />
+          </Grid.ColumnDefinitions>
+          <DockPanel>
+            <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_note_skin, Mode=OneWay}" Target="{Binding ElementName=NoteSkin}" Style="{StaticResource PlaybackViewerLabel}" />
+            <ComboBox x:Name="NoteSkin" Style="{StaticResource App.Canonical.CompactComboBoxStyle}" />
+          </DockPanel>
+          <DockPanel Grid.Column="2">
+            <Label Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_cover_skin, Mode=OneWay}" Target="{Binding ElementName=CoverSkin}" Style="{StaticResource PlaybackViewerLabel}" />
+            <ComboBox x:Name="CoverSkin" Style="{StaticResource App.Canonical.CompactComboBoxStyle}" />
+          </DockPanel>
+        </Grid>
         <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <DockPanel x:Name="ScratchCell">
             <v:PlaybackViewerNumberInput x:Name="ScratchWidth" DockPanel.Dock="Right" />
