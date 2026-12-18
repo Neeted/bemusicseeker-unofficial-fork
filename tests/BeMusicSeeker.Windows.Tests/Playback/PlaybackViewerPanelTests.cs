@@ -1338,6 +1338,14 @@ public sealed partial class PlaybackViewerPanelTests
                 PlaybackChartViewerPlacement? placement = surface.Placement;
                 SelectChoice(skinMode, "9KEYS");
                 Assert.AreEqual(saves, settings.ViewerCommitCount);
+                var judgments = (ComboBox)editor.FindName("JudgmentSkin");
+                Assert.HasCount(1, judgments.Items);
+                Assert.AreEqual(Resources.Playback_viewer_skin_default, ((ComboBoxItem)judgments.SelectedItem).Content);
+                var longBeam = (CheckBox)editor.FindName("ShowLongKeyBeam");
+                Assert.AreEqual(Visibility.Visible, longBeam.Visibility);
+                Assert.IsFalse(longBeam.IsChecked);
+                ((IToggleProvider)new CheckBoxAutomationPeer(longBeam)).Toggle();
+                Assert.IsTrue(settings.LoadViewerPreferences().Skins.Keys9.ShowLongKeyBeam);
                 var notes = (ComboBox)editor.FindName("NoteSkin");
                 SelectChoice(notes, Resources.Playback_viewer_pms_skin_beat_light);
                 TextBox input = ((PlaybackViewerNumberInput)editor.FindName("ViewHeight")).TextEditor;
@@ -1356,7 +1364,10 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.AreEqual(saves + 1, settings.ViewerCommitCount);
                 Assert.AreEqual(PlaybackViewerSkin.PopnDefault, settings.LoadViewerPreferences().Skins.Keys9);
                 Assert.AreEqual(expected, surface.Settings);
+                Assert.IsFalse(longBeam.IsChecked);
                 SelectChoice(skinMode, "7KEYS");
+                Assert.HasCount(5, judgments.Items);
+                Assert.AreEqual(Visibility.Collapsed, longBeam.Visibility);
 
                 SelectSkin("HitExplosionSkin", Resources.Playback_viewer_skin_standard,
                     expected with { Skin = expected.Skin with { HitExplosionSkin = PlaybackChartViewerHitExplosionSkin.Standard } });

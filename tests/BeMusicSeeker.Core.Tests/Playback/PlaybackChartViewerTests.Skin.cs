@@ -196,6 +196,7 @@ public sealed partial class PlaybackChartViewerTests
     public void PmsReleaseIsSeparateFromHitAndNewerPress()
     {
         PlaybackChartViewerSettings settings = PlaybackViewerPreferences.Default.Resolve(PlaybackSkinMode.Keys9);
+        settings = settings with { Skin = settings.Skin with { ShowLongKeyBeam = true } };
         PlaybackChartViewerLanes layout = CreateLayout(PlaybackLaneMode.Popn9, settings);
         var frame = new PlaybackChartViewerFrame();
         var data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Popn9, 120, 120,
@@ -211,7 +212,8 @@ public sealed partial class PlaybackChartViewerTests
         {
             Assert.IsFalse(effect.IsHeld);
             Assert.IsTrue(double.IsPositiveInfinity(effect.HeldBombAge));
-            Assert.AreEqual(effect.Lane == 1 ? 0.5 : 1, effect.PmsBeamWidth, 1e-8);
+            Assert.AreEqual(effect.Lane == 2 ? 0.9 : 0.5, effect.PmsBeamWidth, 1e-8);
+            Assert.AreEqual(effect.Lane == 1, double.IsFinite(effect.ReleaseAge));
             Assert.AreEqual(effect.Lane == 2 ? 0.005 : 0.025, effect.HitAge, 1e-8);
         }
         settings = settings with { Skin = settings.Skin with { ShowHitExplosion = false } };
@@ -219,10 +221,43 @@ public sealed partial class PlaybackChartViewerTests
         Assert.AreEqual(0.5, frame.Effects.Single(effect => effect.Lane == 1).PmsBeamWidth, 1e-8);
         data.Collect(TimeSpan.FromMilliseconds(1050), 321, 1, settings, frame, layout);
         Assert.IsFalse(frame.Effects.Any(effect => effect.Lane == 1));
-        data.Collect(TimeSpan.FromMilliseconds(1519), 321, 1, settings, frame, layout);
+        data.Collect(TimeSpan.FromMilliseconds(1340), 321, 1, settings, frame, layout);
         Assert.AreEqual(7L, frame.Judgments.Single().Combo);
-        data.Collect(TimeSpan.FromMilliseconds(1520), 321, 1, settings, frame, layout);
+        data.Collect(TimeSpan.FromMilliseconds(1341), 321, 1, settings, frame, layout);
         Assert.IsEmpty(frame.Judgments);
+    }
+
+    /// <summary>5列でもLN・CN・HCNと保持できない始端は二つのスイッチに従い、ボム・保持強調・通常打鍵は独立します。</summary>
+    [TestMethod]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public void PmsLongBeamRequiresBothSwitches(bool beam, bool longBeam)
+    {
+        PlaybackChartViewerSettings settings = PlaybackViewerPreferences.Default.Resolve(PlaybackSkinMode.Keys9);
+        settings = settings with { Skin = settings.Skin with { ShowKeyBeam = beam, ShowLongKeyBeam = longBeam } };
+        PlaybackChartViewerLanes layout = CreateLayout(PlaybackLaneMode.Popn5, settings);
+        var data = new PlaybackChartViewerData(new PlaybackDisplayData(PlaybackLaneMode.Popn5, 120, 120,
+            [new(1, PlaybackNoteKind.Long, Point(0), Point(1)), new(2, PlaybackNoteKind.Charge, Point(0), Point(1)),
+             new(3, PlaybackNoteKind.HellCharge, Point(0), Point(1)), new(4, PlaybackNoteKind.Charge, Point(0), Point(0)), Tap(5, 0)], [], []));
+        var frame = new PlaybackChartViewerFrame();
+        foreach (int ms in new[] { 0, 25, 800, 1000, 1025, 1050 })
+        {
+            data.Collect(TimeSpan.FromMilliseconds(ms), 321, 1, settings, frame, layout);
+            Assert.HasCount(ms < 1000 ? 3 : 0, frame.HeldLongs);
+            foreach (int lane in new[] { 1, 2, 3 })
+            {
+                PlaybackChartViewerEffectAt effect = frame.Effects.Single(e => e.Lane == lane);
+                Assert.AreEqual(ms < 1000, double.IsFinite(effect.HeldBombAge));
+                Assert.AreEqual(ms >= 1000, double.IsFinite(effect.HitAge));
+                Assert.AreEqual(beam && longBeam ? Math.Min(1, (1050 - ms) / 50d) : 0, effect.PmsBeamWidth, 1e-8);
+            }
+            if (ms <= 25)
+            {
+                Assert.AreEqual(beam && longBeam ? 1 - ms / 50d : 0, frame.Effects.Single(e => e.Lane == 4).PmsBeamWidth, 1e-8);
+                Assert.AreEqual(beam ? 1 - ms / 50d : 0, frame.Effects.Single(e => e.Lane == 5).PmsBeamWidth, 1e-8);
+            }
+        }
     }
 
     private static void AssertCombosByGroup(PlaybackChartViewerFrame frame, params (int Group, long? Combo)[] expected)

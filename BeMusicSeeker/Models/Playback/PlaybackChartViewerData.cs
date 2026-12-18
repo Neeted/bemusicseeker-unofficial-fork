@@ -16,13 +16,11 @@ internal readonly record struct PlaybackChartViewerEffectAt(int Lane, double Pre
     /// <summary>タップなど保持のない入力でキービームが見える秒数です。</summary>
     internal const double TransientPressSeconds = 0.12;
 
-    /// <summary>PMSで実離鍵または通常押下の70ms後からビームが消えるまでの秒数です。</summary>
-    internal const double ReleaseSeconds = 0.05;
+    /// <summary>PMSの通常押下と離鍵からビームが消えるまでの秒数です。</summary>
+    internal const double PmsBeamSeconds = 0.05;
 
-    /// <summary>PMSの保持中と通常押下の最初の70msは全幅、離鍵後は濃度を変えず幅だけ縮めます。</summary>
-    internal double PmsBeamWidth => IsHeld ? 1 : double.IsFinite(ReleaseAge)
-        ? Math.Max(0, 1 - ReleaseAge / ReleaseSeconds)
-        : Math.Clamp((TransientPressSeconds - PressAge) / ReleaseSeconds, 0, 1);
+    /// <summary>PMSでは保持中だけ全幅を保ち、通常押下と離鍵の直後から中央へ縮めます。</summary>
+    internal double PmsBeamWidth => IsHeld ? 1 : Math.Max(0, 1 - Math.Min(PressAge, ReleaseAge) / PmsBeamSeconds);
 
     /// <summary>ボムが見える秒数です。</summary>
     internal const double BombSeconds = 0.25;
@@ -34,8 +32,14 @@ internal readonly record struct PlaybackChartViewerEffectAt(int Lane, double Pre
 /// <summary>判定群の最新打点からの進行実秒と、この時点で表示する共通コンボ値です。</summary>
 internal readonly record struct PlaybackChartViewerJudgmentAt(int Group, double Age, long? Combo)
 {
-    /// <summary>判定文字と数字が見える秒数です。</summary>
+    /// <summary>beat・keyboardの判定文字と数字が見える秒数です。</summary>
     internal const double VisibleSeconds = 0.5;
+
+    /// <summary>PMSの判定文字と数字を最後に表示する進行実秒です。</summary>
+    internal const double PmsEndSeconds = 0.32;
+
+    /// <summary>PMSの判定と数字は120ms後から同じ割合で薄くなります。</summary>
+    internal float PmsOpacity => (float)double.Lerp(0.57, 0.18, Math.Max(0, Age - 0.12) / (PmsEndSeconds - 0.12));
 }
 
 /// <summary>頭の基準の整数画素数と、打点の上下に必要な範囲です。奇数の余りは上側に含めます。</summary>
@@ -202,7 +206,7 @@ internal sealed partial class PlaybackChartViewerData
         var laneHeads = new Dictionary<int, List<PlaybackChartViewerPoint>>();
         var timeline = new List<PlaybackChartViewerPoint>(source.Notes.Count);
         var markGroups = new Dictionary<(int Lane, PlaybackChartViewerMarkKind Kind, bool Paired), List<PlaybackChartViewerMark>>();
-        var laneGroups = new Dictionary<int, (List<TimeSpan> Presses, List<TimeSpan> Hits, List<PlaybackChartViewerLong> Longs)>();
+        var laneGroups = new Dictionary<int, (List<TimeSpan> Presses, List<TimeSpan> Hits, List<TimeSpan> Releases, List<PlaybackChartViewerLong> Longs)>();
 
         var starts = new List<double>();
         var ends = new List<double>();
@@ -239,7 +243,8 @@ internal sealed partial class PlaybackChartViewerData
         double scroll = 1;
         // 折り返しのない通常譜面は、上へ抜けた後の再入もなく、レーン別の時系列索引は不要です。
         // PMSだけは上端からはみ出す拍拡大があるため、頭の厚さによる打切りも適用します。
-        bool needsLaneCutoffs = PlaybackChartViewerPlacement.IsPms(LaneMode);
+        bool pms = PlaybackChartViewerPlacement.IsPms(LaneMode);
+        bool needsLaneCutoffs = pms;
         for (int n = 0; n < source.Controls.Count; n++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -314,9 +319,9 @@ internal sealed partial class PlaybackChartViewerData
                 continue;
             }
 
-            if (!laneGroups.TryGetValue(note.Lane, out (List<TimeSpan> Presses, List<TimeSpan> Hits, List<PlaybackChartViewerLong> Longs) group))
+            if (!laneGroups.TryGetValue(note.Lane, out (List<TimeSpan> Presses, List<TimeSpan> Hits, List<TimeSpan> Releases, List<PlaybackChartViewerLong> Longs) group))
             {
-                group = ([], [], []);
+                group = ([], [], [], []);
                 laneGroups.Add(note.Lane, group);
             }
 
@@ -324,7 +329,15 @@ internal sealed partial class PlaybackChartViewerData
             {
                 if (!hasEnd || note.End.Time <= note.Start.Time)
                 {
-                    group.Presses.Add(note.Start.Time);
+                    // 保持できない長種別も、PMSでは離鍵と同じ設定・時間で短く光らせます。
+                    if (pms && kind != PlaybackChartViewerMarkKind.Normal)
+                    {
+                        group.Releases.Add(note.Start.Time);
+                    }
+                    else
+                    {
+                        group.Presses.Add(note.Start.Time);
+                    }
                 }
                 if (kind != PlaybackChartViewerMarkKind.Long)
                 {
@@ -341,6 +354,10 @@ internal sealed partial class PlaybackChartViewerData
             if (source.Lr2Clock?.IsDispatched(note.End.Time) != false)
             {
                 group.Hits.Add(note.End.Time);
+                if (pms && note.End.Time > note.Start.Time)
+                {
+                    group.Releases.Add(note.End.Time);
+                }
             }
             switch (kind)
             {
@@ -364,7 +381,7 @@ internal sealed partial class PlaybackChartViewerData
 
         lanes = new LaneNotes[laneGroups.Count];
         int laneIndex = 0;
-        foreach ((int lane, (List<TimeSpan> Presses, List<TimeSpan> Hits, List<PlaybackChartViewerLong> Longs) group) in laneGroups)
+        foreach ((int lane, (List<TimeSpan> Presses, List<TimeSpan> Hits, List<TimeSpan> Releases, List<PlaybackChartViewerLong> Longs) group) in laneGroups)
         {
             cancellationToken.ThrowIfCancellationRequested();
             TimeSpan[] presses = group.Presses.ToArray();
@@ -373,22 +390,8 @@ internal sealed partial class PlaybackChartViewerData
             Array.Sort(hits);
             PlaybackChartViewerLongIndex? longIndex = group.Longs.Count == 0
                 ? null : new PlaybackChartViewerLongIndex(lane, group.Longs, source.Lr2Clock != null, cancellationToken, SupportsDrawStyle);
-            // PMSの離鍵だけは打点（CN・HCNの始端も含む）と別に、配送済みの自然順の終端を引く。
-            TimeSpan[] releases = [];
-            if (longIndex is not null && PlaybackChartViewerPlacement.IsPms(LaneMode))
-            {
-                var endsInOrder = new List<TimeSpan>(group.Longs.Count);
-                foreach (PlaybackChartViewerLong note in group.Longs)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (note.End.Key.Time > note.Start.Key.Time && source.Lr2Clock?.IsDispatched(note.End.Key.Time) != false)
-                    {
-                        endsInOrder.Add(note.End.Key.Time);
-                    }
-                }
-                releases = endsInOrder.ToArray();
-                Array.Sort(releases);
-            }
+            TimeSpan[] releases = group.Releases.ToArray();
+            Array.Sort(releases);
             lanes[laneIndex++] = new LaneNotes(lane, presses, hits, releases, longIndex);
         }
 
@@ -514,6 +517,8 @@ internal sealed partial class PlaybackChartViewerData
         Span<JudgedHit> latestHits = stackalloc JudgedHit[judgmentLayout?.JudgmentGroups.Count ?? 0];
         latestHits.Clear();
         bool pms = PlaybackChartViewerPlacement.IsPms(LaneMode);
+        bool showLongBeam = showBeam && (!pms || settings.Skin.ShowLongKeyBeam);
+        double pressDuration = pms ? PlaybackChartViewerEffectAt.PmsBeamSeconds : PlaybackChartViewerEffectAt.TransientPressSeconds;
         bool centered = pms && settings.Skin.CenteredHeads;
         bool pulse = pms && settings.Skin.Pulses;
         bool glow = gameMode && settings.Skin.ShowHitGlow;
@@ -543,7 +548,7 @@ internal sealed partial class PlaybackChartViewerData
             if (lane.LongIndex is { } index)
             {
                 index.Collect(view, start, laneLimits.IsEmpty ? upper : laneLimits[lane.Lane], frame, centered);
-                if (showHeld || showBeam || showHeldBomb)
+                if (showHeld || showLongBeam || showHeldBomb)
                 {
                     held = index.FindHeldLong(position, reverseTime);
                 }
@@ -561,17 +566,17 @@ internal sealed partial class PlaybackChartViewerData
 
             int pressIndex = showBeam ? LatestIndex(lane.Presses, position) : -1;
             double press = pressIndex >= 0 ? playback.AgeSince(lane.Presses[pressIndex]) : double.PositiveInfinity;
-            if (press >= PlaybackChartViewerEffectAt.TransientPressSeconds)
+            if (press >= pressDuration)
             {
                 press = double.PositiveInfinity;
             }
 
             // 同じレーンに複数の押下があれば、描画時間内の最後の押下を使います。
-            double heldAge = (showBeam || showHeldBomb) && held is { } active
+            double heldAge = (showLongBeam || showHeldBomb) && held is { } active
                 ? playback.AgeSince(active.Start.Key.Time) : double.PositiveInfinity;
-            bool isHeld = showBeam && double.IsFinite(heldAge) && heldAge <= press;
+            bool isHeld = showLongBeam && double.IsFinite(heldAge) && heldAge <= press;
             double releaseAge = double.PositiveInfinity;
-            if (pms && showBeam && !isHeld && lane.Releases.Length != 0)
+            if (pms && showLongBeam && !isHeld && lane.Releases.Length != 0)
             {
                 int release = LatestIndex(lane.Releases, position);
                 if (release >= 0 && (pressIndex < 0 || lane.Releases[release] > lane.Presses[pressIndex]))
@@ -579,7 +584,7 @@ internal sealed partial class PlaybackChartViewerData
                     // 離鍵後の残光は保持やボムを延ばさず、同時刻以降の押し直しは常に優先する。
                     press = double.PositiveInfinity;
                     double age = playback.AgeSince(lane.Releases[release]);
-                    if (age < PlaybackChartViewerEffectAt.ReleaseSeconds) { releaseAge = age; }
+                    if (age < PlaybackChartViewerEffectAt.PmsBeamSeconds) { releaseAge = age; }
                 }
             }
             bool hasHeldBomb = showHeldBomb && double.IsFinite(heldAge);
@@ -592,7 +597,7 @@ internal sealed partial class PlaybackChartViewerData
                     hasHitBomb ? hitAge : double.PositiveInfinity, hasHeldBomb ? heldAge : double.PositiveInfinity, isHeld, releaseAge));
             }
 
-            if (judgmentLayout != null && hitAge < PlaybackChartViewerJudgmentAt.VisibleSeconds
+            if (judgmentLayout != null && (pms ? hitAge <= PlaybackChartViewerJudgmentAt.PmsEndSeconds : hitAge < PlaybackChartViewerJudgmentAt.VisibleSeconds)
                 && judgmentLayout.TryGetJudgmentLane(lane.Lane, out PlaybackChartViewerJudgmentLane target))
             {
                 var hit = new JudgedHit(lane.Hits[hitIndex], target.Order + 1, hitAge);

@@ -303,6 +303,7 @@
         <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <CheckBox x:Name="ShowInvisible" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_invisible, Mode=OneWay}" />
           <CheckBox x:Name="HighlightHeldLong" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_held_long, Mode=OneWay}" />
+          <CheckBox x:Name="ShowLongKeyBeam" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_long_key_beam, Mode=OneWay}" />
         </v:PlaybackSettingsItemRow>
         <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <CheckBox x:Name="ShowKeyBeam" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_key_beam, Mode=OneWay}" />
@@ -336,13 +337,7 @@
         <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">
           <CheckBox x:Name="ShowJudgmentText" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_judgment_text, Mode=OneWay}" />
           <DockPanel>
-            <ComboBox x:Name="JudgmentSkin" Style="{StaticResource App.Canonical.CompactComboBoxStyle}" AutomationProperties.LabeledBy="{Binding ElementName=ShowJudgmentText}">
-              <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_skin_standard, Mode=OneWay}" />
-              <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_skin_default, Mode=OneWay}" />
-              <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_skin_default_static, Mode=OneWay}" />
-              <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_skin_tricolor, Mode=OneWay}" />
-              <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_skin_tricolor_static, Mode=OneWay}" />
-            </ComboBox>
+            <ComboBox x:Name="JudgmentSkin" Style="{StaticResource App.Canonical.CompactComboBoxStyle}" AutomationProperties.LabeledBy="{Binding ElementName=ShowJudgmentText}" />
           </DockPanel>
         </v:PlaybackSettingsItemRow>
         <v:PlaybackSettingsItemRow Style="{StaticResource PlaybackViewerRow}">

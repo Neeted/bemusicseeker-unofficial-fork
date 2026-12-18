@@ -4334,6 +4334,9 @@ public class Resources
     /// <summary>押されたレーンにキービームを表示する設定の表示名を取得します。</summary>
     public static string Playback_viewer_key_beam => ResourceManager.GetString("Playback_viewer_key_beam", resourceCulture);
 
+    /// <summary>9KEYSで長押しにもキービームを出す設定の表示名です。</summary>
+    public static string Playback_viewer_long_key_beam => ResourceManager.GetString("Playback_viewer_long_key_beam", resourceCulture);
+
     /// <summary>DPの両面の間隔を入力する欄の表示名を取得します。</summary>
     public static string Playback_viewer_double_gap => ResourceManager.GetString("Playback_viewer_double_gap", resourceCulture);
 

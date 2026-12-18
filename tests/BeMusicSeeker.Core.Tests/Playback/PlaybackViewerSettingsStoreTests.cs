@@ -139,7 +139,7 @@ public sealed class PlaybackViewerSettingsStoreTests
         settings.Commit((nameof(Settings.PlaybackViewerPreferencesJson), """
             {"SeekDisplay":"Standard","BgaAspect":"Widescreen","BgaPosition":"Left",
              "Skins":{"Keys7":{"NoteSkin":"Light","HitExplosionSkin":"Standard","HeldLongExplosionSkin":"None",
-                               "JudgmentSkin":"DefaultStatic"},"Keys9":{"NoteSkin":"PmsSimple"}},
+                               "JudgmentSkin":"DefaultStatic"},"Keys9":{"NoteSkin":"PmsSimple","JudgmentSkin":"TricolorStatic"}},
              "Chart":{"Mode":"Time","DrawStyle":"Bmz","ReferenceBpm":"Minimum","Playside":"P2",
                       "Left":{"Arrangement":"Split2P"},"Right":{"Arrangement":"Random2356"}}}
             """));
@@ -153,6 +153,8 @@ public sealed class PlaybackViewerSettingsStoreTests
         Assert.AreEqual(PlaybackChartViewerPlayside.P2, loaded.Chart.Playside);
         Assert.AreEqual(PlaybackChartViewerNoteSkin.Light, loaded.Skins.Keys7.NoteSkin);
         Assert.AreEqual(PlaybackChartViewerNoteSkin.PmsSimple, loaded.Skins.Keys9.NoteSkin);
+        Assert.AreEqual(PlaybackChartViewerJudgmentSkin.Default, loaded.Skins.Keys9.JudgmentSkin);
+        Assert.IsFalse(loaded.Skins.Keys9.ShowLongKeyBeam);
         Assert.AreEqual(PlaybackChartViewerHitExplosionSkin.Standard, loaded.Skins.Keys7.HitExplosionSkin);
         Assert.AreEqual(PlaybackChartViewerHeldLongExplosionSkin.None, loaded.Skins.Keys7.HeldLongExplosionSkin);
         Assert.AreEqual(PlaybackChartViewerJudgmentSkin.DefaultStatic, loaded.Skins.Keys7.JudgmentSkin);
@@ -280,6 +282,7 @@ public sealed class PlaybackViewerSettingsStoreTests
                 CoverPermille = 1000,
                 MeasureLineOpacity = 100,
                 FlashJudgmentLine = false,
+                ShowLongKeyBeam = true,
                 NoteSkin = PlaybackChartViewerNoteSkin.PmsBeatPulse,
             },
             Keys10 = new() { KeyWidth = 14, LiftDip = 41 },

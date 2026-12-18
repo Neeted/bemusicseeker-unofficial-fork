@@ -5255,6 +5255,7 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Playback_viewer_held_long" xml:space="preserve"><value>LN保持を強調</value></data>
   <data name="Playback_viewer_hit_explosion" xml:space="preserve"><value>ボム</value></data>
   <data name="Playback_viewer_key_beam" xml:space="preserve"><value>キービーム</value></data>
+  <data name="Playback_viewer_long_key_beam" xml:space="preserve"><value>LNキービーム</value></data>
   <data name="Playback_viewer_judgment_text" xml:space="preserve"><value>判定文字</value></data>
   <data name="Playback_viewer_hit_glow" xml:space="preserve"><value>拍同期グロー</value></data>
   <data name="Playback_viewer_double_gap" xml:space="preserve"><value>DPの間隔(DIP)</value></data>

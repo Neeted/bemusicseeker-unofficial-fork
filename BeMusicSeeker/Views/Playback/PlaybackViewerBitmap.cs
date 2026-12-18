@@ -168,9 +168,9 @@ internal sealed class PlaybackViewerBitmap(ID2D1DeviceContext target) : IDisposa
     internal SizeI PixelSize => bitmap?.PixelSize ?? default;
 
     /// <summary>
-    /// 表示寸法で作った画像を、左上を物理画素の境目に揃えて等倍で描きます。拡縮しないため補間で輪郭がぼけません。
+    /// 表示寸法で作った画像を、左上を物理画素の境目に揃えて指定の不透明度で等倍に描きます。拡縮しないため補間で輪郭がぼけません。
     /// </summary>
-    internal void DrawAligned(Point topLeft, DpiScale dpi)
+    internal void DrawAligned(Point topLeft, DpiScale dpi, float opacity = 1)
     {
         if (bitmap is not null)
         {
@@ -178,7 +178,7 @@ internal sealed class PlaybackViewerBitmap(ID2D1DeviceContext target) : IDisposa
             SizeI size = bitmap.PixelSize;
             var destination = new RawRectF((float)origin.X, (float)origin.Y,
                 (float)(origin.X + size.Width / dpi.DpiScaleX), (float)(origin.Y + size.Height / dpi.DpiScaleY));
-            target.DrawBitmap(bitmap, destination, 1, BitmapInterpolationMode.NearestNeighbor, null);
+            target.DrawBitmap(bitmap, destination, opacity, BitmapInterpolationMode.NearestNeighbor, null);
         }
     }
 

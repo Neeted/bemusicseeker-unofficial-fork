@@ -949,13 +949,15 @@ The **Notes** list changes with the selected skin. You can also adjust note widt
 | Notes (9KEYS) | POP (animation on) is the default. POP (animation off) keeps the eyes and size fixed. PMS-beat stays still, while PMS-beat (beat pulse) expands on the beat. For both POP and PMS-beat, read the hit at the center of the note. Simple(PMS) and four “(beat)” styles are also available. |
 | Hit explosion | Choose ninth (default) or Original. |
 | LN bomb | Smog-Star (default) appears while a long note is held. Choose None to turn it off. The regular hit explosion appears at the end of the long note. |
-| Judgment text | Choose Original, Tricolor (default), or Default. The “Not glow” versions keep the style static. |
+| Judgment text | 9KEYS uses its own Default style (COOL!!). For other skins, choose Original, Tricolor (default), or Default. The “Not glow” versions keep the style static. |
 
 In **Play**, judgments and combos are on by default. The glow above the line pulses on each beat and is on by default except in 9KEYS. In 9KEYS, **Pulse judgment line** controls the line itself separately. Note animations work independently of both settings and also appear in Time axis and Beat axis.
 
 On keyboard charts, judgments and combos appear at the center of each play area. On PMS charts, COOL!! appears over each button group hit (left, middle, or right). The combo for the whole chart appears below the most recently hit group.
 
 You can adjust the explosion diameter, key beam length, and the vertical position and scale of the judgment and combo. **Bomb** controls both the hit explosion and the LN bomb. **Key beam**, **Highlight held LN**, and **Judgment text** have separate switches. Playback speed doesn’t change how long regular explosions or judgments are visible, or how fast Smog-Star loops.
+
+In 9KEYS, turn on both **Key beam** and **LN key beam** to show beams for LN, CN, and HCN notes. **LN key beam** is off by default.
 
 Toggle measure numbers, BPM changes, SCROLL changes, STOP markers, and invisible notes individually. Each skin stores its own annotations and effects.
 

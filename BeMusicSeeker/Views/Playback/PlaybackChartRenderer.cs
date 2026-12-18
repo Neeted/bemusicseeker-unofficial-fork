@@ -356,14 +356,14 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
             widths[effect.Lane] = effect.PmsBeamWidth;
         }
 
-        // 物理列の両隣の境界を含める。左から確定し、共有境界の重なる領域を一度だけ塗る。
+        // 境界は下段だけに含め、縮小表示で画素が重なっても一度だけ塗ります。
         int previousRight = field.Left;
-        double line = settings.Skin.LaneLineThickness;
         for (int i = 0; i < current.Lanes.Count; i++)
         {
             PlaybackChartViewerLane lane = current.Lanes[i];
             double ratio = widths[lane.Input];
             if (ratio <= 0) { continue; }
+            double line = lane.IsPmsUpper ? 0 : settings.Skin.LaneLineThickness;
             (int start, int end) = Columns(left + (lane.X - line) * xScale, (lane.Width + 2 * line) * xScale, field);
             double inset = (end - start) * (1 - ratio) / 2;
             int first = Math.Max(previousRight, (int)NearestEdge(start + inset));

@@ -1025,30 +1025,33 @@ public sealed partial class PlaybackViewerPanelTests
         });
     }
 
-    /// <summary>演奏軸のPMSビームは両境界まで全幅で伸び、通常押下は70ms後、保持は離鍵後に幅だけを50msかけて縮めます。</summary>
+    /// <summary>PMSは下段だけ両境界を含め、通常押下・LN離鍵から濃さを保ったまま50msで中央へ縮めます。</summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public void ViewerPmsBeamNarrowsWithoutDimming(bool longNote)
+    [DataRow(false, 5, 38)]
+    [DataRow(false, 6, 30)]
+    [DataRow(true, 5, 38)]
+    [DataRow(true, 6, 30)]
+    public void ViewerPmsBeamNarrowsWithoutDimming(bool longNote, int lane, int initialWidth)
     {
         TestUiDispatcherHost.Invoke(() =>
         {
             PlaybackChartViewerSettings without = PmsSettings(PlaybackChartViewerNoteSkin.PopStatic) with { Mode = PlaybackChartViewerMode.Game };
-            PlaybackChartViewerSettings beam = without with { Skin = without.Skin with { ShowKeyBeam = true } };
-            PlaybackDisplayNote note = longNote ? new(5, PlaybackNoteKind.Long, SkinPoint(.1), SkinPoint(1)) : SkinTap(5, 1);
+            PlaybackChartViewerSettings beam = without with { Skin = without.Skin with { ShowKeyBeam = true, ShowLongKeyBeam = longNote } };
+            PlaybackDisplayNote note = longNote ? new(lane, PlaybackNoteKind.Long, SkinPoint(.1), SkinPoint(1)) : SkinTap(lane, 1);
             var chart = new SkinProbe(PlaybackLaneMode.Popn9, [note], beam);
-            int center = chart.LaneCenter(5);
+            int center = chart.LaneCenter(lane);
             var area = new Int32Rect(center - 22, 60, 44, 1);
-            double release = longNote ? 1 : 1.07;
-            SkinPixels early = Sample(longNote ? .95 : 1, 38);
-            SkinPixels full = Sample(release, 38);
-            SkinPixels half = Sample(release + .025, 19);
-            Sample(release + .05, 0);
-            Assert.AreEqual(early.At(center, 60), full.At(center, 60));
+            SkinPixels full = Sample(1, initialWidth);
+            if (longNote) { Assert.AreEqual(Sample(.95, initialWidth).At(center, 60), full.At(center, 60)); }
+            SkinPixels half = Sample(1.025, initialWidth / 2);
+            Sample(1.05, 0);
             Assert.AreEqual(full.At(center, 60), half.At(center, 60));
-            SkinPixels adjacent = new SkinProbe(PlaybackLaneMode.Popn9, [note, SkinTap(6, 1)], beam).Render(release, beam);
-            Assert.AreEqual(full.At(center + 18, 60), adjacent.At(center + 18, 60), "共有する境界の輝度を二重に加算しません。");
-            Assert.AreNotEqual(full.At(center + 21, 60), adjacent.At(center + 21, 60));
+            if (lane == 5)
+            {
+                SkinPixels adjacent = new SkinProbe(PlaybackLaneMode.Popn9, [note, SkinTap(6, 1)], beam).Render(1, beam);
+                Assert.AreEqual(full.At(center + 18, 60), adjacent.At(center + 18, 60), "共有する境界の輝度を二重に加算しません。");
+                Assert.AreNotEqual(full.At(center + 21, 60), adjacent.At(center + 21, 60));
+            }
 
             SkinPixels Sample(double at, int width)
             {
@@ -1351,6 +1354,32 @@ public sealed partial class PlaybackViewerPanelTests
         });
     }
 
+    /// <summary>判定文字と数字の内部画素は120msまで57%、320msで18%になり、その直後に消えます。</summary>
+    [TestMethod]
+    public void ViewerPmsJudgmentFadesAsOne()
+    {
+        TestUiDispatcherHost.Invoke(() =>
+        {
+            PlaybackChartViewerSettings off = PmsSettings(PlaybackChartViewerNoteSkin.PopStatic) with { Mode = PlaybackChartViewerMode.Game };
+            PlaybackChartViewerSettings on = off with { Skin = off.Skin with { ShowJudgmentText = true } };
+            var chart = new SkinProbe(PlaybackLaneMode.Popn9, [SkinTap(5, 1)], on);
+            int x = chart.LaneCenter(5) * 2;
+            // 白い1の縦棒と、Oの縦棒に沿った同一点の緑成分を背景と比較します。
+            SkinPixels plain = chart.Render(1, off, 2);
+            SkinPixels first = chart.Render(1, on, 2);
+            foreach ((double age, double opacity) in new[] { (0d, .57), (.12, .57), (.22, .375), (.32, .18), (.321, 0d) })
+            {
+                SkinPixels image = chart.Render(1 + age, on, 2);
+                Assert.AreEqual(32 + 223 * opacity, SkinColor(image.At(x + 3, 276)).G, 2, $"数字 {age}");
+                int left = x - 10;
+                int background = SkinColor(plain.At(left, 236)).G;
+                int initial = SkinColor(first.At(left, 236)).G - background;
+                Assert.IsGreaterThan(30, initial);
+                Assert.AreEqual(background + initial * opacity / .57, SkinColor(image.At(left, 236)).G, 2, $"文字 {age}");
+            }
+        });
+    }
+
     /// <summary>PMSの判定文字と数字は新しい基準寸法と位置を使い、追加の上下補正と倍率、桁増加後の中央揃えを保ちます。</summary>
     [TestMethod]
     public void ViewerPmsComboAddsDigitsBelowTheFixedLabel()
@@ -1366,32 +1395,34 @@ public sealed partial class PlaybackViewerPanelTests
             SkinPixels ten = chart.Render(1.05, on, dpi);
             SkinPixels ninePlain = chart.Render(.95, off, dpi);
             SkinPixels tenPlain = chart.Render(1.05, off, dpi);
-            // 判定位置180 DIP、文字上端113 DIP、数字上端127.25 DIP。400%では高さは各57画素。
-            var label = new Int32Rect(center - 210, 452, 420, 57);
-            var digits = new Int32Rect(center - 65, 509, 130, 57);
-            CheckBounds(ten, tenPlain, label, 300);
-            CheckBounds(ten, tenPlain, digits, 84);
-            CheckBounds(nine, ninePlain, digits, 42);
+            // 判定位置180 DIPの71 DIP上から描き、輪郭は外側へ約0.8 DIP広がります。
+            var label = new Int32Rect(center - 210, 432, 420, 70);
+            var digits = new Int32Rect(center - 80, 515, 160, 67);
+            CheckBounds(ten, tenPlain, label, 299);
+            // 1は幅の細い字形のため、等幅セル中央から見た左余白が0より約10画素広くなります。
+            CheckBounds(ten, tenPlain, digits, 107, 5);
+            CheckBounds(nine, ninePlain, digits, 53, -1);
             Assert.IsFalse(nine.DiffersFrom(ten, label));
-            Assert.IsFalse(ten.DiffersFrom(tenPlain, new Int32Rect(center - 210, 0, 420, 452)));
-            Assert.IsFalse(ten.DiffersFrom(tenPlain, new Int32Rect(center - 210, 566, 420, 140)));
+            Assert.IsFalse(ten.DiffersFrom(tenPlain, new Int32Rect(center - 210, 0, 420, 432)));
+            Assert.IsFalse(ten.DiffersFrom(tenPlain, new Int32Rect(center - 210, 502, 420, 13)));
+            Assert.IsFalse(ten.DiffersFrom(tenPlain, new Int32Rect(center - 210, 582, 420, 124)));
 
-            // 正の7 DIPは上へ。120%にすると文字幅90 DIP、数字2桁25.2 DIP、高さ17.1 DIPになります。
+            // 正の7 DIPは上へ。倍率120%でも文字上端を基準に桁送りと行間を拡大します。
             PlaybackChartViewerSettings adjusted = on with { Skin = on.Skin with { JudgmentOffsetY = 7, JudgmentScalePercent = 120 } };
             SkinPixels shifted = chart.Render(1.05, adjusted, dpi);
-            CheckBounds(shifted, tenPlain, new Int32Rect(center - 210, 424, 420, 68), 360);
-            CheckBounds(shifted, tenPlain, new Int32Rect(center - 65, 492, 130, 68), 100);
-            Assert.IsFalse(shifted.DiffersFrom(tenPlain, new Int32Rect(center - 210, 0, 420, 424)));
-            Assert.IsFalse(shifted.DiffersFrom(tenPlain, new Int32Rect(center - 210, 560, 420, 146)));
+            CheckBounds(shifted, tenPlain, new Int32Rect(center - 210, 404, 420, 84), 359);
+            CheckBounds(shifted, tenPlain, new Int32Rect(center - 85, 503, 170, 80), 129, 6);
+            Assert.IsFalse(shifted.DiffersFrom(tenPlain, new Int32Rect(center - 210, 0, 420, 404)));
+            Assert.IsFalse(shifted.DiffersFrom(tenPlain, new Int32Rect(center - 210, 583, 420, 123)));
 
-            static void CheckBounds(SkinPixels image, SkinPixels plain, Int32Rect area, int width)
+            static void CheckBounds(SkinPixels image, SkinPixels plain, Int32Rect area, int width, int offset = 0)
             {
                 int[] columns = image.ChangedColumns(plain, area);
                 int[] rows = image.ChangedRows(plain, area);
                 Assert.IsNotEmpty(columns);
                 Assert.IsNotEmpty(rows);
                 Assert.AreEqual(width, columns[^1] - columns[0] + 1, 3);
-                Assert.AreEqual(center, (columns[0] + columns[^1] + 1) / 2d, 1.5);
+                Assert.AreEqual(center + offset, (columns[0] + columns[^1] + 1) / 2d, 1.5);
                 Assert.AreEqual(area.Y, rows[0], 1.0);
                 Assert.AreEqual(area.Y + area.Height - 1, rows[^1], 1.0);
             }

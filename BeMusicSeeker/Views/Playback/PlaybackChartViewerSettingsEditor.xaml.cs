@@ -36,6 +36,20 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
 
     private static readonly PlaybackSkinMode[] SkinModes = Enum.GetValues<PlaybackSkinMode>();
 
+    private static readonly (PlaybackChartViewerJudgmentSkin Skin, string Resource)[] BeatJudgments =
+    [
+        (PlaybackChartViewerJudgmentSkin.Standard, nameof(Properties.Resources.Playback_viewer_skin_standard)),
+        (PlaybackChartViewerJudgmentSkin.Default, nameof(Properties.Resources.Playback_viewer_skin_default)),
+        (PlaybackChartViewerJudgmentSkin.DefaultStatic, nameof(Properties.Resources.Playback_viewer_skin_default_static)),
+        (PlaybackChartViewerJudgmentSkin.Tricolor, nameof(Properties.Resources.Playback_viewer_skin_tricolor)),
+        (PlaybackChartViewerJudgmentSkin.TricolorStatic, nameof(Properties.Resources.Playback_viewer_skin_tricolor_static)),
+    ];
+
+    private static readonly (PlaybackChartViewerJudgmentSkin Skin, string Resource)[] PmsJudgments =
+    [
+        (PlaybackChartViewerJudgmentSkin.Default, nameof(Properties.Resources.Playback_viewer_skin_default)),
+    ];
+
     private static readonly (PlaybackChartViewerNoteSkin Skin, string Resource)[] BeatNotes =
     [
         (PlaybackChartViewerNoteSkin.Default, nameof(Properties.Resources.Playback_viewer_skin_default)),
@@ -109,6 +123,7 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         AddSkinToggle(HighlightHeldLong, chart => chart.HighlightHeldLong, (chart, value) => chart with { HighlightHeldLong = value });
         AddSkinToggle(ShowHitExplosion, chart => chart.ShowHitExplosion, (chart, value) => chart with { ShowHitExplosion = value });
         AddSkinToggle(ShowKeyBeam, chart => chart.ShowKeyBeam, (chart, value) => chart with { ShowKeyBeam = value });
+        AddSkinToggle(ShowLongKeyBeam, chart => chart.ShowLongKeyBeam, (chart, value) => chart with { ShowLongKeyBeam = value });
         AddSkinToggle(ShowJudgmentText, chart => chart.ShowJudgmentText, (chart, value) => chart with { ShowJudgmentText = value });
         AddSkinToggle(FlashJudgmentLine, chart => chart.FlashJudgmentLine, (chart, value) => chart with { FlashJudgmentLine = value });
         AddSkinToggle(ShowHitGlow, chart => chart.ShowHitGlow, (chart, value) => chart with { ShowHitGlow = value });
@@ -135,15 +150,8 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
             editing = SkinModes[SkinMode.SelectedIndex];
             RefreshFields();
         };
-        NoteSkin.SelectionChanged += (_, args) =>
-        {
-            if (updating || NoteSkin.SelectedIndex < 0 || !ReferenceEquals(args.OriginalSource, NoteSkin)
-                || DataContext is not PlaybackPanelViewModel panel) { return; }
-            PlaybackViewerPreferences preferences = panel.ViewerPreferences;
-            (PlaybackChartViewerNoteSkin Skin, string Resource)[] choices = editing == PlaybackSkinMode.Keys9 ? PmsNotes : BeatNotes;
-            panel.CommitViewerPreferences(preferences.WithSkin(editing, preferences.Skins[editing] with { NoteSkin = choices[NoteSkin.SelectedIndex].Skin }));
-            RefreshFields();
-        };
+        AddSkinChoice(NoteSkin, BeatNotes, PmsNotes, skin => skin.NoteSkin, (skin, value) => skin with { NoteSkin = value });
+        AddSkinChoice(JudgmentSkin, BeatJudgments, PmsJudgments, skin => skin.JudgmentSkin, (skin, value) => skin with { JudgmentSkin = value });
         updateFields.Add(UpdateSkinFields);
         AddChoice(HitExplosionSkin, [PlaybackChartViewerHitExplosionSkin.Standard, PlaybackChartViewerHitExplosionSkin.Ninth],
             preferences => preferences.Skins[editing].HitExplosionSkin,
@@ -151,11 +159,6 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         AddChoice(HeldLongExplosionSkin, [PlaybackChartViewerHeldLongExplosionSkin.None, PlaybackChartViewerHeldLongExplosionSkin.SmogStar],
             preferences => preferences.Skins[editing].HeldLongExplosionSkin,
             (preferences, value) => preferences.WithSkin(editing, preferences.Skins[editing] with { HeldLongExplosionSkin = value }));
-        AddChoice(JudgmentSkin,
-            [PlaybackChartViewerJudgmentSkin.Standard, PlaybackChartViewerJudgmentSkin.Default, PlaybackChartViewerJudgmentSkin.DefaultStatic,
-                PlaybackChartViewerJudgmentSkin.Tricolor, PlaybackChartViewerJudgmentSkin.TricolorStatic],
-            preferences => preferences.Skins[editing].JudgmentSkin,
-            (preferences, value) => preferences.WithSkin(editing, preferences.Skins[editing] with { JudgmentSkin = value }));
         BmsTimingMode.SelectionChanged += (_, args) =>
         {
             if (updating || DataContext is not PlaybackPanelViewModel panel || BmsTimingMode.SelectedIndex < 0
@@ -231,24 +234,41 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
         SkinMode.SelectedIndex = Array.IndexOf(SkinModes, editing);
         bool pms = editing == PlaybackSkinMode.Keys9;
         ScratchCell.Visibility = KeyWidthLabel.Visibility = BlackKeyWidthLabel.Visibility = pms ? Visibility.Collapsed : Visibility.Visible;
-        FlashJudgmentLine.Visibility = KeyWidthPmsLabel.Visibility = BlackKeyWidthPmsLabel.Visibility = pms ? Visibility.Visible : Visibility.Collapsed;
+        ShowLongKeyBeam.Visibility = FlashJudgmentLine.Visibility = KeyWidthPmsLabel.Visibility = BlackKeyWidthPmsLabel.Visibility = pms ? Visibility.Visible : Visibility.Collapsed;
+    }
 
-        (PlaybackChartViewerNoteSkin Skin, string Resource)[] choices = pms ? PmsNotes : BeatNotes;
-        if (NoteSkin.Items.Count != choices.Length)
+    private void AddSkinChoice<T>(ComboBox combo, (T Skin, string Resource)[] beat, (T Skin, string Resource)[] pms,
+        Func<PlaybackViewerSkin, T> read, Func<PlaybackViewerSkin, T, PlaybackViewerSkin> edit) where T : struct, Enum
+    {
+        (T Skin, string Resource)[]? displayed = null;
+        updateFields.Add(preferences =>
         {
-            NoteSkin.Items.Clear();
-            foreach ((PlaybackChartViewerNoteSkin Skin, string Resource) choice in choices)
+            (T Skin, string Resource)[] choices = editing == PlaybackSkinMode.Keys9 ? pms : beat;
+            if (displayed != choices)
             {
-                var item = new ComboBoxItem();
-                item.SetBinding(ContentControl.ContentProperty, new Binding($"{nameof(ResourceService.Resources)}.{choice.Resource}")
+                displayed = choices;
+                combo.Items.Clear();
+                foreach ((T Skin, string Resource) choice in choices)
                 {
-                    Source = ResourceService.Current,
-                    Mode = BindingMode.OneWay,
-                });
-                NoteSkin.Items.Add(item);
+                    var item = new ComboBoxItem { Tag = choice.Skin };
+                    item.SetBinding(ContentControl.ContentProperty, new Binding($"{nameof(ResourceService.Resources)}.{choice.Resource}")
+                    {
+                        Source = ResourceService.Current,
+                        Mode = BindingMode.OneWay,
+                    });
+                    combo.Items.Add(item);
+                }
             }
-        }
-        NoteSkin.SelectedIndex = Array.FindIndex(choices, option => option.Skin == preferences.Skins[editing].NoteSkin);
+            combo.SelectedIndex = Array.FindIndex(choices, option => option.Skin.Equals(read(preferences.Skins[editing])));
+        });
+        combo.SelectionChanged += (_, args) =>
+        {
+            if (updating || !ReferenceEquals(args.OriginalSource, combo) || combo.SelectedItem is not ComboBoxItem { Tag: T value }
+                || DataContext is not PlaybackPanelViewModel panel) { return; }
+            PlaybackViewerPreferences preferences = panel.ViewerPreferences;
+            panel.CommitViewerPreferences(preferences.WithSkin(editing, edit(preferences.Skins[editing], value)));
+            RefreshFields();
+        };
     }
 
     private void AddArrangement(ComboBox combo, bool isRight)

@@ -237,16 +237,20 @@ beat 10・14鍵では全軸で小節線・拍補助線・判定線をプレイ�
 
 | 演出 | 期待する表示 |
 | --- | --- |
-| LN保持強調・キービーム | 配送した始端から終端直前まで保持。保持できない始端では短いビームだけを表示。同じレーンは最新の押下を優先。ビームは胴の後ろで、beat・keyboardでは判定線の手前で薄れ、PMSでは判定線の後ろで濃さを保って中央へ縮む。PMSに限り、LN・CN・HCNの離鍵後はビームだけが50 msで消え、同時刻以降の再押下を優先する。保持強調・ボム・判定は延長しない |
+| LN保持強調・キービーム | 配送した始端から終端直前まで保持。保持できない始端では短いビームだけを表示。同じレーンは最新の押下を優先。ビームは胴の後ろで、beat・keyboardでは判定線の手前で薄れ、PMSでは判定線の後ろで濃さを保って中央へ縮む。PMSは下段のみ左右の境界を含め、上段は列内から開始。通常打鍵・保持できない始端・離鍵の直後から50 msで幅が線形にゼロになる。同時刻以降の再押下を優先する。保持強調・ボム・判定は延長しない |
 | PMSの判定線 | 点滅時は曲内時刻の2秒を1周期とし、細い芯から両端まで、暗→中→暗→明→暗と滑らかに明るさが変わる。オフ、他軸、投影が非有限なら黒縁と赤帯で静止。太さ0は非表示、正で3 DIP以下は全体を黒にする |
 | 通常ボム | 通常タップ、通常LN終点、CN・HCN両端の配送で発光。ninth（既定）は150 msのアニメ、Originalは250 msで拡大して消える |
 | LNボム | Smog-Star（既定）/ なし。保持中は最新の始端で発光を繰り返し、同じレーンの始端以前の通常ボムを抑える。終端で通常ボムへ戻す。通常・LNの表示は一括で切り替え、ビームや保持強調とは独立 |
 | 拍同期グロー | 打鍵によらず直前の小節頭（なければ0拍）から拍ごとに判定線の上が光る。変拍子や逆走でも譜面拍に従う |
-| 判定とコンボ | 通常ボムと同じ配送点を判定し、群ごとの最新打点から500 ms未満だけ表示する。不可視・地雷・LR2で配送されない点は除く。曲全体でコンボを共有し、同時打鍵は配置後の左から、中心が同じならレーン順（ホイールは上が先）。同レーンで重なる点も数える |
+| 判定とコンボ | 通常ボムと同じ配送点を判定し、群ごとの最新打点からbeat・keyboardは500 ms未満、PMSは320 msまで表示する。不可視・地雷・LR2で配送されない点は除く。曲全体でコンボを共有し、同時打鍵は配置後の左から、中心が同じならレーン順（ホイールは上が先）。同レーンで重なる点も数える |
 
 beat・keyboardでは各プレイ面の中央に判定文字とその面の最新打点時点のコンボを横並びにし、同じ桁数なら位置を保ちます。Tricolor（既定）とOriginalはGREAT、Defaultは「すごーい！」です。TricolorとDefaultは30 msごとに3色を順に切り替え、Originalは125 ms周期で2通りの配色を交互に表示します。TricolorとDefaultのNot glowは最初の色を保ちます。色の切替は拍同期グローと独立です。
 
-PMSは判定文字の選択によらず、9鍵は3・3・3、5鍵は2・1・2の各群中央にCOOL!!を表示し、最新の群の下だけにコンボを置きます。判定の倍率と上下補正はbeat・keyboardでは全体の中心、PMSでは各群共通の文字上端を基準とします。ボムと判定は面の狭さや桁数で縮めず、注記の後ろで譜面枠まで表示します。
+9KEYSでは「不可視ノーツ」行の末尾に「LNキービーム」（既定オフ）を表示します。「キービーム」と両方がオンの場合だけLN・CN・HCNにビームを出し、保持中は全幅です。通常打鍵・保持強調・ボム・判定には影響しません。
+
+9KEYSの判定文字は専用のDefaultだけで、保存済みのほかの選択もDefaultとして読み込みます。PMSでは9鍵は3・3・3、5鍵は2・1・2の各群中央にCOOL!!を表示し、最新の群の下だけにコンボを置きます。文字と数字は黒縁付きの図形で、判定線下端から71 DIP上を塗りの上端とし、数字はその約20.6 DIP下から約15.7 DIPの等幅で送ります。不透明度は打点から120 msまで57%、以後320 msの18%まで線形に下げます。
+
+判定の倍率と上下補正はbeat・keyboardでは全体の中心、PMSでは各群共通の文字上端を基準とします。ボムと判定は面の狭さや桁数で縮めず、注記の後ろで譜面枠まで表示します。
 
 拍拡大とグローはSTOP中に止まり、POPの表情と判定線の点滅は進みます。ビーム・ボム・判定は各配送点からの再生実時間で進み、速度変更までの経過を引き継ぎます。一時停止中は表示を保ち、面の切替で復元します。シーク・反復は移動先の拍と配送点、その時点の速度に合わせます。SCROLLでの再通過やフレームの飛越しは発火条件にしません。
 
@@ -755,7 +759,7 @@ LR2風ではSCROLLを無視し、採用した互換時計に譜面・BGA・音�
 | POP・PMS-beatの幅と拍拡大 | [譜面の描画](../../../BeMusicSeeker/Views/Playback/PlaybackChartRenderer.cs)、[頭の描画](../../../BeMusicSeeker/Views/Playback/PlaybackChartRenderer.Atlas.cs) | [画面外の譜面面](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.Skin.cs)：POPの弧・切断面・陰影・目、配置先別の安静幅と拡大、列内の幅、最小幅の重ね順と右端、上下端の抽出、拡大しない胴・地雷・不可視枠。 |
 | ビーム・ボム・背景 | [演出](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSkin.cs)、[素材](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSprites.cs) | [演出の画素](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.Skin.cs)：ビーム幅と濃さ、ボムの重なり・範囲・保持から通常への切替、48鍵の背景と境界線の色強度の独立。装飾と保持配色の細部は静的照合。 |
 | PMSの判定線 | [明滅の時刻](../../../BeMusicSeeker/Models/Playback/PlaybackChartViewerData.cs)、[`DrawPmsJudgmentBand`](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSkin.cs) | [判定線の画素](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.Skin.cs)：明滅周期と補間、細い芯と両端の発光、静止時の黒縁と赤帯、非有限の投影と細い線、グロー・小節線の濃さとの独立。 |
-| 判定の色・位置・倍率と桁数 | [文字と数字](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSkin.cs)、[素材の配置](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSprites.cs) | [画素試験](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.Skin.cs)：素材の動静、`ViewerCentersJudgmentWithFixedComboCells` で99→100の中央揃え、110～112の末尾以外の固定と狭い面での幅。`ViewerPmsComboAddsDigitsBelowTheFixedLabel` でPMSの寸法・位置・補正。 |
+| 判定の色・位置・倍率と桁数 | [文字と数字](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSkin.cs)、[素材の配置](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSprites.cs) | [画素試験](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackViewerPanelTests.Skin.cs)：素材の動静、`ViewerCentersJudgmentWithFixedComboCells` で99→100の中央揃え、110～112の末尾以外の固定と狭い面での幅。`ViewerPmsComboAddsDigitsBelowTheFixedLabel` でPMSの寸法・位置・補正、同ファイルで不透明度と上下段のビーム幅・消失時刻。 |
 | 判定・ボムの基準寸法と画質 | [基準寸法](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSkin.cs)、[Howanの固定換算](../../../BeMusicSeeker/Views/Playback/PlaybackChartViewerSprites.cs) | 判定とボムの基準寸法・素材の換算は静的照合。DPI・倍率・径に応じた輪郭の滑らかさは自動試験でなく実機で確認。 |
 
 ### 物理画素と注記の確認

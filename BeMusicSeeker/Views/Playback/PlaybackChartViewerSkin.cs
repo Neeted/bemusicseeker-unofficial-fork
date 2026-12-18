@@ -21,7 +21,11 @@ namespace BeMusicSeeker.Views;
 internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDisposable
 {
     private const double BeatLabelWidth = 77, BeatHeight = 35, BeatDigitWidth = 17, BeatGap = 3, BeatTopAboveJudge = 86;
-    private const double PopnLabelWidth = 75, PopnDigitWidth = 10.5, PopnTextHeight = 14.25, PopnTopAboveJudge = 67;
+    // 既定のレーン幅310 DIPに合わせた字形座標。縁の外側まで素材に含めます。
+    private const double PopnUnit = 0.448, PopnTopAboveJudge = 71;
+    private static readonly Rect PopnLabelBox = new(-2, -2, 167, 39);
+    // 7の下端の丸い縁は字形座標の35をわずかに越えます。
+    private static readonly Rect PopnDigitBox = new(-4, -2, 35, 37.25);
     private const double PmsJudgmentBorder = 1.5;
 
     private static readonly Color4 PmsBandEdge = new(0.48f, 0.065f, 0.095f, 1);
@@ -29,8 +33,6 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
 
     private static readonly Typeface JudgmentTypeface = new(
         new FontFamily("Segoe UI"), FontStyles.Italic, FontWeights.Black, FontStretches.Normal);
-    private static readonly Typeface PopnTypeface = new(
-        JudgmentTypeface.FontFamily, FontStyles.Normal, FontWeights.Black, FontStretches.Normal);
 
     private static readonly Brush JudgmentBluePink = Gradient(Color.FromRgb(0x59, 0xc9, 0xff), Color.FromRgb(0xff, 0x82, 0xd8));
     private static readonly Brush JudgmentRedGreen = Gradient(Color.FromRgb(0xff, 0x64, 0x70), Color.FromRgb(0xcc, 0xff, 0xad));
@@ -283,18 +285,19 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
 
         // コンボが移動しても全群の判定文字の上端と倍率を保ちます。
         double scale = frame.Settings.Skin.JudgmentScalePercent / 100;
-        double top = judgeLine - PopnTopAboveJudge - frame.Settings.Skin.JudgmentOffsetY;
+        double top = judgeLine - PopnTopAboveJudge - frame.Settings.Skin.JudgmentOffsetY - 2 * PopnUnit * scale;
         double digitWidth = glyphs.DigitPixels.Width / dpi.DpiScaleX;
         Span<char> number = stackalloc char[20];
         foreach (PlaybackChartViewerJudgmentAt judgment in frame.Judgments)
         {
             double center = laneLeft + layout.JudgmentGroups[judgment.Group].Center * xScale;
-            glyphs.Labels[0, 0]?.DrawAligned(new Point(center - PopnLabelWidth * scale / 2, top), dpi);
+            float opacity = judgment.PmsOpacity;
+            glyphs.Labels[0, 0]?.DrawAligned(new Point(center - glyphs.LabelPixels.Width / dpi.DpiScaleX / 2, top), dpi, opacity);
             if (judgment.Combo is long combo)
             {
                 combo.TryFormat(number, out int digitCount, provider: CultureInfo.InvariantCulture);
                 DrawDigits(glyphs, 0, number[..digitCount],
-                    new Point(center - digitWidth * digitCount / 2, top + PopnTextHeight * scale));
+                    new Point(center - digitWidth * digitCount / 2, top + 46 * PopnUnit * scale), opacity);
             }
         }
     }
@@ -325,8 +328,8 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
             return;
         }
 
-        SizeI labelPixels = popn ? Pixels(PopnLabelWidth, PopnTextHeight, scale) : Pixels(BeatLabelWidth, BeatHeight, scale);
-        SizeI digitPixels = popn ? Pixels(PopnDigitWidth, PopnTextHeight, scale) : Pixels(BeatDigitWidth, BeatHeight, scale);
+        SizeI labelPixels = popn ? Pixels(PopnLabelBox.Width, PopnLabelBox.Height, PopnUnit * scale) : Pixels(BeatLabelWidth, BeatHeight, scale);
+        SizeI digitPixels = popn ? Pixels(PopnDigitBox.Width, PopnDigitBox.Height, PopnUnit * scale) : Pixels(BeatDigitWidth, BeatHeight, scale);
         if (glyphs is not null && glyphs.Label == label && glyphs.LabelPixels == labelPixels && glyphs.DigitPixels == digitPixels)
         {
             return;
@@ -360,19 +363,14 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
             for (int index = 0; index < values.Length; index++)
             {
                 string value = values[index];
-                if (popn && isLabel)
+                if (popn)
                 {
-                    DrawingGroup drawing = BuildPopnLabel(value, dpi.PixelsPerDip);
-                    if (!drawing.Bounds.IsEmpty && drawing.Bounds.Width > 0 && drawing.Bounds.Height > 0)
-                    {
-                        textures[0, index] = PlaybackChartRenderer.CreateTexture(target, drawing.Bounds, pixels.Width, pixels.Height,
-                            dc => dc.DrawDrawing(drawing));
-                    }
-
+                    textures[0, index] = PlaybackChartRenderer.CreateTexture(target, isLabel ? PopnLabelBox : PopnDigitBox,
+                        pixels.Width, pixels.Height, dc => DrawPopnGlyph(dc, isLabel, index));
                     continue;
                 }
 
-                Geometry outline = FormatGlyph(value, popn ? PopnTypeface : JudgmentTypeface, dpi.PixelsPerDip).BuildGeometry(new Point());
+                Geometry outline = FormatGlyph(value, JudgmentTypeface, dpi.PixelsPerDip).BuildGeometry(new Point());
                 if (outline.Bounds.IsEmpty || outline.Bounds.Width <= 0 || outline.Bounds.Height <= 0)
                 {
                     continue;
@@ -380,7 +378,7 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
 
                 for (int palette = 0; palette < textures.GetLength(0); palette++)
                 {
-                    Brush brush = popn ? Brushes.White : palette == 0 ? JudgmentBluePink : JudgmentRedGreen;
+                    Brush brush = palette == 0 ? JudgmentBluePink : JudgmentRedGreen;
                     textures[palette, index] = PlaybackChartRenderer.CreateTexture(target, outline.Bounds, pixels.Width, pixels.Height,
                         dc => dc.DrawGeometry(brush, null, outline));
                 }
@@ -395,36 +393,62 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
         }
     }
 
-    private DrawingGroup BuildPopnLabel(string text, double pixelsPerDip)
+    private static readonly string[] PopnDigits =
+    [
+        "M0,10 Q0,0 10,0 H17 Q27,0 27,10 V23 Q27,33 17,33 H10 Q0,33 0,23 Z M9,11 Q9,10 11,10 H16 Q18,10 18,11 V22 Q18,23 16,23 H11 Q9,23 9,22 Z",
+        "M2,8 L10,1 Q16,-2 16,5 V28 C16,35 6.5,35 6.5,28 V15 C1,17 -2,11 2,8 Z",
+        "M5,0 H17 Q27,0 27,11 Q27,21 17,21 H10 Q9,21 9,23 H22 C29,23 29,33 22,33 H5 Q0,33 0,28 V22 Q0,13 10,13 H16 Q20,11 16,10 H5 C-1,10 -1,0 5,0 Z",
+        "M5,0 H17 Q26,0 26,10 Q26,14 23,16 Q27,19 27,24 Q27,33 17,33 H5 C-1,33 -1,24 5,24 H16 Q19,22 16,21 H6 C1,21 1,13 6,13 H16 Q19,11 16,10 H5 C-1,10 -1,0 5,0 Z",
+        "M0,5 C0,-1.5 10,-1.5 10,5 V12 H16 V5 C16,-1.5 26,-1.5 26,5 V28 C26,35 16,35 16,28 V21 H6 Q0,21 0,15 Z",
+        "M5,0 H21 C28,0 28,10 21,10 H9 V12 H17 Q27,12 27,22 Q27,33 17,33 H5 C-1,33 -1,24 5,24 H16 Q20,22 16,21 H5 Q0,21 0,16 V5 Q0,0 5,0 Z",
+        "M10,0 H21 C28,0 28,10 21,10 H11 Q9,10 9,12 H17 Q27,12 27,22 Q27,33 17,33 H10 Q0,33 0,23 V10 Q0,0 10,0 Z M10,20 V24 H16 Q19,22 16,20 Z",
+        "M5,0 H21 Q29,0 25,8 L12,30 C8,37 0,32 3,26 L13,10 H5 C-1,10 -1,0 5,0 Z",
+        "M10,0 H17 Q26,0 26,10 Q26,14 24,16 Q27,19 27,23 Q27,33 17,33 H10 Q0,33 0,23 Q0,19 3,16 Q0,14 0,10 Q0,0 10,0 Z M10,10 V13 H17 V10 Z M10,21 V24 H17 V21 Z",
+        "M10,0 H16 Q26,0 26,10 V23 Q26,33 16,33 H5 C-1,33 -1,24 5,24 H15 Q17,24 17,21 H10 Q0,21 0,11 Q0,0 10,0 Z M10,10 Q7,12 10,13 H17 V10 Z",
+    ];
+
+    private static void DrawPopnGlyph(DrawingContext dc, bool label, int index)
     {
-        var drawing = new DrawingGroup();
-        using (DrawingContext dc = drawing.Open())
+        var border = new Pen(Brushes.Black, 3.5) { LineJoin = PenLineJoin.Round };
+        if (label)
         {
-            double x = 0;
-            for (int i = 0; i < text.Length; i++)
-            {
-                FormattedText letter = FormatGlyph(text[i].ToString(), text[i] == '!' ? JudgmentTypeface : PopnTypeface, pixelsPerDip);
-                Brush brush = PopnLetters.Value[Math.Min(i, PopnLetters.Value.Length - 1)];
-                dc.DrawGeometry(brush, null, letter.BuildGeometry(new Point(x, 0)));
-                x += letter.WidthIncludingTrailingWhitespace;
-            }
+            const string o = "M0,10 Q0,0 10,0 H20 Q30,0 30,10 V25 Q30,35 20,35 H10 Q0,35 0,25 Z M11,11 Q11,9 13,9 H17 Q19,9 19,11 V24 Q19,26 17,26 H13 Q11,26 11,24 Z";
+            const string bang = "M0,0 H12 L11.5,21 H.5 Z M0,24 H12 V34 H0 Z";
+            Brush[] colors = PopnLetters.Value;
+            Draw(0, "M26,0 V9 H14 Q12,9 12,11 V23 Q12,25 14,25 H26 V34 H10 Q0,34 0,24 V10 Q0,0 10,0 Z", colors[0]);
+            Draw(30, o, colors[1]);
+            Draw(65, o, colors[2]);
+            Draw(100, "M0,0 H11 V25 H17 V15 H28 V34 H0 Z", colors[3]);
+            Draw(133, bang, colors[4]);
+            Draw(151, bang, colors[5]);
+        }
+        else
+        {
+            // 細い1も他の数字と同じ送り幅の中央に置きます。
+            Draw(index == 1 ? 5.5 : 0, PopnDigits[index], Brushes.White);
         }
 
-        drawing.Freeze();
-        return drawing;
+        void Draw(double x, string path, Brush fill)
+        {
+            var shape = Geometry.Parse(path);
+            dc.PushTransform(new TranslateTransform(x, 0));
+            dc.DrawGeometry(null, border, shape);
+            dc.DrawGeometry(fill, null, shape);
+            dc.Pop();
+        }
     }
 
     private static FormattedText FormatGlyph(string text, Typeface typeface, double pixelsPerDip)
         => new(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, typeface, 40, Brushes.White, pixelsPerDip);
 
     /// <summary>数字を物理画素に揃えた先頭から、素材の画素数ずつ送って並べます。桁が増えても各桁の間隔は一定です。</summary>
-    private void DrawDigits(GlyphSet glyphs, int palette, ReadOnlySpan<char> number, Point start)
+    private void DrawDigits(GlyphSet glyphs, int palette, ReadOnlySpan<char> number, Point start, float opacity = 1)
     {
         Point position = PlaybackViewerBitmap.AlignToPixel(target, start, dpi);
         double advance = glyphs.DigitPixels.Width / dpi.DpiScaleX;
         foreach (char digit in number)
         {
-            glyphs.Digits[palette, digit - '0']?.DrawAligned(position, dpi);
+            glyphs.Digits[palette, digit - '0']?.DrawAligned(position, dpi, opacity);
             position.X += advance;
         }
     }

@@ -321,6 +321,7 @@ internal sealed record PlaybackViewerSkin
         NoteSkin = PlaybackChartViewerNoteSkin.Pop,
         JudgmentLineThickness = 8,
         FlashJudgmentLine = true,
+        JudgmentSkin = PlaybackChartViewerJudgmentSkin.Default,
         ShowHitGlow = false,
     };
 
@@ -406,13 +407,17 @@ internal sealed record PlaybackViewerSkin
     /// <summary>演奏表示のキービームを表示します。</summary>
     public bool ShowKeyBeam { get; init; } = true;
 
+    /// <summary>9KEYSでキービームが有効なとき、LN・CN・HCNにも表示します。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ShowLongKeyBeam { get; init; }
+
     /// <summary>キービームが判定線から伸びる長さのDIPです。</summary>
     public double KeyBeamLength { get; init; } = 255;
 
     /// <summary>演奏表示の判定文字とコンボを表示します。</summary>
     public bool ShowJudgmentText { get; init; } = true;
 
-    /// <summary>PMS以外で使う判定文字と数字の外観です。</summary>
+    /// <summary>判定文字と数字の外観です。9KEYSは専用のDefaultだけを使います。</summary>
     public PlaybackChartViewerJudgmentSkin JudgmentSkin { get; init; } = PlaybackChartViewerJudgmentSkin.Tricolor;
 
     /// <summary>判定文字とコンボ全体の中心を正の値で上へ動かすDIPです。</summary>
@@ -448,7 +453,7 @@ internal sealed record PlaybackViewerSkin
             NoteSkin = Enum.IsDefined(NoteSkin) && (popn || UsesBeatColors) ? NoteSkin : defaults.NoteSkin,
             HitExplosionSkin = Enum.IsDefined(HitExplosionSkin) ? HitExplosionSkin : defaults.HitExplosionSkin,
             HeldLongExplosionSkin = Enum.IsDefined(HeldLongExplosionSkin) ? HeldLongExplosionSkin : defaults.HeldLongExplosionSkin,
-            JudgmentSkin = Enum.IsDefined(JudgmentSkin) ? JudgmentSkin : defaults.JudgmentSkin,
+            JudgmentSkin = !popn && Enum.IsDefined(JudgmentSkin) ? JudgmentSkin : defaults.JudgmentSkin,
             BlackKeyWidth = InRange(BlackKeyWidth, 1, 64, defaults.BlackKeyWidth),
             KeyWidth = InRange(KeyWidth, 1, 64, defaults.KeyWidth),
             ScratchWidth = InRange(ScratchWidth, 1, 64, defaults.ScratchWidth),
