@@ -163,7 +163,7 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
             int coverRow = PhysicalRow(frame.Projection.CoverEnd);
             for (int i = 0; i < fieldCount; i++)
             {
-                var (outer, inner) = Field(i);
+                ((int Left, int Right) outer, (int Left, int Right) inner) = Field(i);
                 if (coverRow > 0 && inner.Right > inner.Left)
                 {
                     if (!layout.IsPopn && settings.Skin.CoverSkin == PlaybackChartViewerCoverSkin.Default)
@@ -206,7 +206,7 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
                 {
                     for (int i = 0; i < fieldCount; i++)
                     {
-                        var inner = Field(i).Inner;
+                        (int Left, int Right) inner = Field(i).Inner;
                         if (inner.Right > inner.Left)
                         {
                             skin.DrawGlow(inner.Left / dpi.DpiScaleX, (inner.Right - inner.Left) / dpi.DpiScaleX, judge, phase);
@@ -366,11 +366,11 @@ internal sealed partial class PlaybackChartRenderer : IDisposable
         ((int Left, int Right) Outer, (int Left, int Right) Inner) Field(int index)
         {
             if (pmsField is { } pms) { return (pms, pms); }
-            var span = layout.HasSeparatedFields ? layout.PlayFields[index] : new PlaybackChartViewerLaneSpan(0, layout.Width);
+            PlaybackChartViewerLaneSpan span = layout.HasSeparatedFields ? layout.PlayFields[index] : new PlaybackChartViewerLaneSpan(0, layout.Width);
             double start = left + span.X * xScale;
             double end = start + span.Width * xScale;
             double edge = settings.Skin.LaneLineThickness * xScale;
-            var outer = Columns(start, span.Width * xScale);
+            (int Left, int Right) outer = Columns(start, span.Width * xScale);
             int first = Math.Min(outer.Right, Columns(start, edge).Right);
             int last = Math.Max(outer.Left, Columns(end - edge, edge).Left);
             return (outer, (first, last));

@@ -24,7 +24,7 @@ internal sealed partial class PlaybackChartRenderer
         int rows = Math.Max(1, (int)Math.Floor(judge * dpi.DpiScaleY));
         if (coverSize == (columns, rows)) { return; }
 
-        var next = CreateTexture(target, new Rect(0, 0, 290, 484), columns, rows, DrawCover);
+        PlaybackViewerBitmap next = CreateTexture(target, new Rect(0, 0, 290, 484), columns, rows, DrawCover);
         cover?.Dispose();
         cover = next;
         coverSize = (columns, rows);
