@@ -174,8 +174,7 @@ function Get-PortableForbiddenPaths {
         "update_work",
         "imported_metadata",
         "chart-info-metadata.db",
-        "third_party/ffmpeg",
-        "ffmpeg-9.1-source.zip"
+        "third_party/ffmpeg"
     )
 }
 

@@ -61,6 +61,9 @@ internal sealed partial class PlaybackViewerPresenter
         private static readonly D3D.FeatureLevel[] featureLevels =
             [D3D.FeatureLevel.Level_11_0, D3D.FeatureLevel.Level_10_1, D3D.FeatureLevel.Level_10_0];
 
+        /// <summary>提示の観測から描画資源を保持せずにデバイスとスワップチェーンの作り直しを識別します。</summary>
+        internal object Identity { get; } = new();
+
         private readonly WaitHandle[] waitSignals = [changed, latency];
         private readonly PlaybackViewerRefreshTiming refreshTiming = new();
         private PlaybackViewerRefreshOutput? refreshOutput;

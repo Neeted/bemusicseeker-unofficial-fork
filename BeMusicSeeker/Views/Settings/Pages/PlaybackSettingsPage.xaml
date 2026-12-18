@@ -26,6 +26,18 @@
               <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_bms_timing_lr2, Mode=OneWay}" />
             </ComboBox>
           </settings:SettingsField>
+          <settings:SettingsField x:Name="InternalViewerDrawStyleField" Margin="26,8,0,0"
+                                  Visibility="{Binding IsChecked, ElementName=radioButtonInternalPlayer, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                  Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_draw_style, Mode=OneWay}"
+                                  Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_draw_style_description, Mode=OneWay}">
+            <ComboBox x:Name="InternalViewerDrawStyleComboBox" IsReadOnly="True" SelectedIndex="{Binding InternalViewerDrawStyleIndex, Mode=TwoWay}"
+                      AutomationProperties.Name="{Binding Header, ElementName=InternalViewerDrawStyleField}"
+                      AutomationProperties.HelpText="{Binding Description, ElementName=InternalViewerDrawStyleField}">
+              <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_standard, Mode=OneWay}" />
+              <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_draw_style_open_lr2, Mode=OneWay}" />
+              <ComboBoxItem Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playback_viewer_draw_style_bmz, Mode=OneWay}" />
+            </ComboBox>
+          </settings:SettingsField>
           <StackPanel Margin="26,8,0,0" Visibility="{Binding IsChecked, ElementName=radioButtonInternalPlayer, Converter={StaticResource BooleanToVisibilityConverter}}">
             <CheckBox x:Name="AutoTogglePlayerPanelCheckBox" IsChecked="{Binding AutoTogglePlayerPanel, Mode=TwoWay}"
                       AutomationProperties.HelpText="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_playback_auto_toggle_panel_description, Mode=OneWay}"

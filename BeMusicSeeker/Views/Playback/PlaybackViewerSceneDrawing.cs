@@ -53,6 +53,11 @@ internal sealed class PlaybackViewerSceneDrawing : IDisposable
         background.SetSource(scene.Background.Image);
         background.Draw(scene.Background.Bounds, (float)scene.BackgroundOpacity);
 
+        if (previous?.Data is not null && scene.Data is not { IsSupported: true })
+        {
+            chart.Prepare(null, scene.Settings, null, scene.GreatLabel, scene.CoolLabel, scene.Dpi, default);
+        }
+
         Rect bounds = scene.ChartBounds;
         if (bounds.Width > 0 && bounds.Height > 0)
         {

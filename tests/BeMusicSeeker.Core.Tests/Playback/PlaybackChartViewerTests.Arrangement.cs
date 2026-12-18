@@ -215,15 +215,18 @@ public sealed partial class PlaybackChartViewerTests
 
     /// <summary>
     /// 方式ごとの表示内容・読取り専用・再抽選の有効状態を確認します。
-    /// 鍵列がない側（再生前・SP再生中の右）は、RANDOM系は空表示、R-RANDOMとSPLITは操作できず空、再抽選は無効です（D2・U5）。
+    /// 鍵列がない側（再生前・SP再生中の右）は、起動中に保持した配置を渡すとそれを表示・操作の対象にし、
+    /// RANDOM系は配置を表示して再抽選でき、R-RANDOMとSPLITは保持した配置を選択状態にして操作できます。
+    /// 鍵列のある側は、保持した配置より再生の鍵列を優先します（D2・U5）。
     /// </summary>
+    /// <remarks>再生前を空欄・操作不可にする旧仕様へ戻る誤り、保持した配置より再生の鍵列を後にする誤りを検出します。</remarks>
     [TestMethod]
     public void ArrangementDisplayStateFollowsTheArrangementAndTheAvailableKeys()
     {
         PlaybackChartViewerSettings For(PlaybackChartViewerArrangement arrangement) =>
             PlaybackChartViewerSettings.Default with { Left = new() { Arrangement = arrangement, Keys7 = "7654321" }, Right = new() { Arrangement = arrangement, Keys7 = "7654321" } };
-        PlaybackChartViewerArrangementDisplay Show(PlaybackChartViewerSettings settings, PlaybackLaneMode? mode, bool isRight) =>
-            PlaybackChartViewerArrangementDisplay.Create(mode is { } m ? new PlaybackChartViewerPlacement(m, settings) : null, settings, isRight);
+        PlaybackChartViewerArrangementDisplay Show(PlaybackChartViewerSettings settings, PlaybackLaneMode? mode, bool isRight, int[]? remembered = null) =>
+            PlaybackChartViewerArrangementDisplay.Create(mode is { } m ? new PlaybackChartViewerPlacement(m, settings) : null, settings, isRight, remembered);
 
         PlaybackChartViewerSettings normal = For(PlaybackChartViewerArrangement.Normal);
         CollectionAssert.AreEqual(new[] { 1, 2, 3, 4, 5, 6, 7 }, Show(normal, null, true).Keys.ToArray());
@@ -242,31 +245,46 @@ public sealed partial class PlaybackChartViewerTests
                 PlaybackChartViewerArrangementDisplay display = Show(numeric, mode, isRight);
                 Assert.AreEqual(PlaybackChartViewerArrangementContent.Numeric, display.Content);
                 Assert.AreEqual("7654321", display.Sequence);
+                // 並べ替え欄は保存済みの数列の元鍵番号を並べ、beatの7鍵は色付きで描く。数列欄は通常の文字。
+                CollectionAssert.AreEqual(new[] { 7, 6, 5, 4, 3, 2, 1 }, display.Keys.ToArray());
+                Assert.IsTrue(display.HasKeyColors);
                 Assert.IsFalse(display.CanReroll);
                 Assert.IsFalse(display.IsColored);
             }
         }
 
+        int[] remembered = [3, 1, 4, 7, 5, 2, 6];
+        int[] split1P = PlaybackChartViewerPlacement.ComposeSplit(PlaybackChartViewerArrangement.Split1P, [6, 2, 4], [5, 1, 7, 3]);
         foreach (PlaybackChartViewerArrangement arrangement in new[] { PlaybackChartViewerArrangement.Random, PlaybackChartViewerArrangement.Random2356 })
         {
             PlaybackChartViewerSettings random = For(arrangement);
-            Assert.AreEqual(PlaybackChartViewerArrangementContent.ReadOnly, Show(random, PlaybackLaneMode.Beat7, false).Content);
-            Assert.HasCount(7, Show(random, PlaybackLaneMode.Beat7, false).Keys);
-            Assert.IsTrue(Show(random, PlaybackLaneMode.Beat7, false).CanReroll);
-            Assert.IsEmpty(Show(random, PlaybackLaneMode.Beat7, true).Keys);
-            Assert.IsFalse(Show(random, PlaybackLaneMode.Beat7, true).CanReroll);
-            Assert.IsEmpty(Show(random, null, false).Keys);
-            Assert.IsFalse(Show(random, null, false).CanReroll);
+            // 鍵列のある側は保持値ではなく、その再生の鍵列を表示する。
+            var placement = new PlaybackChartViewerPlacement(PlaybackLaneMode.Beat7, random);
+            var playing = PlaybackChartViewerArrangementDisplay.Create(placement, random, false, remembered);
+            Assert.AreEqual(PlaybackChartViewerArrangementContent.ReadOnly, playing.Content);
+            CollectionAssert.AreEqual(placement.SourceKeys(false).ToArray(), playing.Keys.ToArray());
+            Assert.IsTrue(playing.CanReroll);
+            int[] rememberedForRule = arrangement == PlaybackChartViewerArrangement.Random ? remembered
+                : PlaybackChartViewerPlacement.ComposeSplit(PlaybackChartViewerArrangement.Random2356, [2, 4, 6], [1, 3, 5, 7]);
+            foreach ((PlaybackLaneMode? mode, bool isRight) in new (PlaybackLaneMode?, bool)[] { (PlaybackLaneMode.Beat7, true), (null, false) })
+            {
+                PlaybackChartViewerArrangementDisplay missing = Show(random, mode, isRight, rememberedForRule);
+                CollectionAssert.AreEqual(rememberedForRule, missing.Keys.ToArray(), arrangement.ToString());
+                CollectionAssert.AreEqual(rememberedForRule, missing.Current.ToArray());
+                Assert.IsTrue(missing.CanReroll, arrangement.ToString());
+            }
         }
 
         PlaybackChartViewerSettings rotational = For(PlaybackChartViewerArrangement.RotationalRandom);
         PlaybackChartViewerArrangementDisplay active = Show(rotational, PlaybackLaneMode.Beat7, false);
         Assert.AreEqual(PlaybackChartViewerArrangementContent.Rotation, active.Content);
         Assert.IsTrue(active.CanReroll && active.CanSelect);
-        PlaybackChartViewerArrangementDisplay missing = Show(rotational, PlaybackLaneMode.Beat7, true);
-        Assert.IsFalse(missing.CanReroll || missing.CanSelect);
-        Assert.AreEqual(-1, missing.RotationIndex);
-        Assert.AreEqual(7, missing.KeyCount);
+        int[] rotation = PlaybackChartViewerPlacement.RotationChoices(7)[4];
+        PlaybackChartViewerArrangementDisplay missingRotation = Show(rotational, PlaybackLaneMode.Beat7, true, rotation);
+        Assert.IsTrue(missingRotation.CanReroll && missingRotation.CanSelect);
+        Assert.AreEqual(4, missingRotation.RotationIndex);
+        Assert.AreEqual(7, missingRotation.KeyCount);
+        Assert.AreEqual(4, Show(rotational, null, false, rotation).RotationIndex);
 
         foreach (PlaybackChartViewerArrangement arrangement in new[] { PlaybackChartViewerArrangement.Split1P, PlaybackChartViewerArrangement.Split2P })
         {
@@ -275,16 +293,87 @@ public sealed partial class PlaybackChartViewerTests
             Assert.AreEqual(PlaybackChartViewerArrangementContent.Split, splitActive.Content);
             Assert.IsTrue(splitActive.CanReroll && splitActive.CanSelect);
             Assert.IsTrue(splitActive.FirstSplitIndex >= 0 && splitActive.SecondSplitIndex >= 0);
-            PlaybackChartViewerArrangementDisplay splitMissing = Show(split, PlaybackLaneMode.Beat7, true);
-            Assert.IsFalse(splitMissing.CanReroll || splitMissing.CanSelect);
-            Assert.AreEqual(PlaybackChartViewerArrangementContent.Split, Show(split, null, false).Content);
-            Assert.IsFalse(Show(split, null, false).CanSelect);
+            int[] keys = arrangement == PlaybackChartViewerArrangement.Split1P ? split1P
+                : PlaybackChartViewerPlacement.ComposeSplit(PlaybackChartViewerArrangement.Split2P, [6, 2, 4], [5, 1, 7, 3]);
+            foreach ((PlaybackLaneMode? mode, bool isRight) in new (PlaybackLaneMode?, bool)[] { (PlaybackLaneMode.Beat7, true), (null, false) })
+            {
+                PlaybackChartViewerArrangementDisplay splitMissing = Show(split, mode, isRight, keys);
+                Assert.AreEqual(PlaybackChartViewerArrangementContent.Split, splitMissing.Content);
+                Assert.IsTrue(splitMissing.CanReroll && splitMissing.CanSelect);
+                IReadOnlyList<int[]> black = PlaybackChartViewerPlacement.SplitBlackChoices;
+                IReadOnlyList<int[]> white = PlaybackChartViewerPlacement.SplitWhiteChoices;
+                IReadOnlyList<int[]> first = splitMissing.FirstSplitIsBlack ? black : white;
+                IReadOnlyList<int[]> second = splitMissing.FirstSplitIsBlack ? white : black;
+                CollectionAssert.AreEqual(splitMissing.FirstSplitIsBlack ? new[] { 6, 2, 4 } : new[] { 5, 1, 7, 3 }, first[splitMissing.FirstSplitIndex]);
+                CollectionAssert.AreEqual(splitMissing.FirstSplitIsBlack ? new[] { 5, 1, 7, 3 } : new[] { 6, 2, 4 }, second[splitMissing.SecondSplitIndex]);
+            }
             // 7鍵以外では正規の配置を読取り専用で表示し、選択欄は使わない。
             PlaybackChartViewerArrangementDisplay five = Show(split, PlaybackLaneMode.Beat5, false);
             Assert.AreEqual(PlaybackChartViewerArrangementContent.ReadOnly, five.Content);
             CollectionAssert.AreEqual(new[] { 1, 2, 3, 4, 5 }, five.Keys.ToArray());
             Assert.IsFalse(five.CanReroll || five.CanSelect);
         }
+    }
+
+    /// <summary>
+    /// RANDOM系の配置は、画面の左右と鍵数の組ごとに独立して保持され、同じ組は同じ配置を返します。
+    /// その側を捨てると、その側の全鍵数だけが抽選前に戻り、反対側は保たれます。
+    /// 正規・MIRROR・数値指定と抽選できない鍵数のSPLITは、設定から決まる配置を返して保持しません。
+    /// 保持値を渡した配置の生成・再抽選・選択欄の選択は、その保持値を使い、更新します（A1・A4）。
+    /// </summary>
+    /// <remarks>
+    /// 24鍵のRANDOMは24!通りあるため、再生ごとに抽選し直す誤りや、捨てた後に古い配置を返す誤りを偶然の一致なしに検出します。
+    /// </remarks>
+    [TestMethod]
+    public void ArrangementMemoryKeepsEachSideAndKeyCountUntilThatSideIsForgotten()
+    {
+        var random = new PlaybackChartViewerSideSettings { Arrangement = PlaybackChartViewerArrangement.Random };
+        var memory = new PlaybackChartViewerArrangementMemory();
+        int[] left7 = memory.Resolve(false, 7, random);
+        int[] left24 = memory.Resolve(false, 24, random);
+        int[] right24 = memory.Resolve(true, 24, random);
+        Assert.AreSame(left7, memory.Resolve(false, 7, random));
+        Assert.AreSame(left24, memory.Resolve(false, 24, random));
+        Assert.AreSame(right24, memory.Resolve(true, 24, random));
+        CollectionAssert.AreNotEqual(left24, right24);
+        CollectionAssert.AreEquivalent(Enumerable.Range(1, 24).ToArray(), left24);
+
+        memory.Forget(false);
+        Assert.IsNull(memory.Peek(false, 7));
+        Assert.IsNull(memory.Peek(false, 24));
+        Assert.AreSame(right24, memory.Peek(true, 24));
+        CollectionAssert.AreNotEqual(left24, memory.Resolve(false, 24, random));
+
+        foreach ((PlaybackChartViewerSideSettings side, int count, int[] expected) in new (PlaybackChartViewerSideSettings, int, int[])[]
+        {
+            (new() { Arrangement = PlaybackChartViewerArrangement.Normal }, 7, [1, 2, 3, 4, 5, 6, 7]),
+            (new() { Arrangement = PlaybackChartViewerArrangement.Mirror }, 5, [5, 4, 3, 2, 1]),
+            (new() { Arrangement = PlaybackChartViewerArrangement.Numeric, Keys7 = "2345671" }, 7, [2, 3, 4, 5, 6, 7, 1]),
+            (new() { Arrangement = PlaybackChartViewerArrangement.Split1P }, 5, [1, 2, 3, 4, 5]),
+        })
+        {
+            var fresh = new PlaybackChartViewerArrangementMemory();
+            CollectionAssert.AreEqual(expected, fresh.Resolve(true, count, side), side.Arrangement.ToString());
+            Assert.IsNull(fresh.Peek(true, count), side.Arrangement.ToString());
+        }
+
+        // 配置の生成は保持値を使い、再抽選と選択欄は保持値を更新する。
+        PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with
+        {
+            Left = random,
+            Right = new() { Arrangement = PlaybackChartViewerArrangement.RotationalRandom },
+        };
+        var shared = new PlaybackChartViewerArrangementMemory();
+        var first = new PlaybackChartViewerPlacement(PlaybackLaneMode.Keyboard48, settings, shared);
+        var second = new PlaybackChartViewerPlacement(PlaybackLaneMode.Keyboard48, settings, shared);
+        CollectionAssert.AreEqual(first.SourceKeys(false).ToArray(), second.SourceKeys(false).ToArray());
+        CollectionAssert.AreEqual(first.SourceKeys(true).ToArray(), second.SourceKeys(true).ToArray());
+        PlaybackChartViewerPlacement rerolled = first.Reroll(false, random, shared);
+        CollectionAssert.AreEqual(rerolled.SourceKeys(false).ToArray(), shared.Peek(false, 24));
+        int[] choice = PlaybackChartViewerPlacement.RotationChoices(24).First(keys => !keys.AsSpan().SequenceEqual(first.SourceKeys(true)));
+        first.WithSelectedKeys(true, settings.Right, choice, shared);
+        CollectionAssert.AreEqual(choice, shared.Peek(true, 24));
+        CollectionAssert.AreEqual(choice, new PlaybackChartViewerPlacement(PlaybackLaneMode.Keyboard48, settings, shared).SourceKeys(true).ToArray());
     }
 
     /// <summary>

@@ -1063,7 +1063,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
             player.PropertyChanged += BmsPlayerPropertyChanged;
 
             long replacementGeneration;
-            bool keepDensityBand;
+            bool keepViewerSession;
             lock (sessionGate)
             {
                 if (expectedGeneration.HasValue && !IsCurrentPlaybackGeneration(expectedGeneration.Value))
@@ -1077,8 +1077,8 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
                     throw new InvalidOperationException(
                         "Playback player changed while a settings replacement was being prepared.");
                 }
-                keepDensityBand = expectedGeneration.HasValue && IsViewerContinuationPending && player is InternalBMSAutoPlayerSoundOnly;
-                replacementGeneration = AdvancePlaybackGeneration(keepDensityBand);
+                keepViewerSession = expectedGeneration.HasValue && HasAcceptedViewerSession && player is InternalBMSAutoPlayerSoundOnly;
+                replacementGeneration = AdvancePlaybackGeneration(keepViewerSession);
             }
 
             try
@@ -1093,9 +1093,9 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
                         adoptedRequest)
                     .ConfigureAwait(false);
             }
-            catch when (keepDensityBand)
+            catch when (keepViewerSession)
             {
-                ReleaseDensityBand(replacementGeneration);
+                ReleaseViewerSession(replacementGeneration);
                 throw;
             }
         }
@@ -1362,7 +1362,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
                     && internalPlayer.ReadViewerPlayer() is { } readyPlayer)
                 {
                     var playback = new PlaybackViewerPlayback(readyPlayer, observation.Generation, viewerPreferences.Chart,
-                        temporaryBgaResources);
+                        temporaryBgaResources, viewerArrangements);
                     // アダプターからの曲長通知の配送順に依存せず、採用した世代の曲長でシークを開きます。
                     CurrentlyPlayingDuration = playback.Duration;
                     PublishViewerPlayback(playback);
@@ -1570,7 +1570,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
     }
 
     private long AdvancePlaybackGenerationForExit(PlaybackStartObservation observation) =>
-        AdvancePlaybackGeneration(keepDensityBand: HasAcceptedViewerSession
+        AdvancePlaybackGeneration(keepViewerSession: HasAcceptedViewerSession
             && observation.OnExit == OnNaturalPlaybackExit
             && (nextPlayerRequest is null or { Kind: PlaybackPlayerKind.Internal })
             && (!SinglePlayMode || RepeatPlayMode));
@@ -2380,7 +2380,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
             {
                 return null;
             }
-            AdvancePlaybackGeneration(keepDensityBand: bmsPlayer is InternalBMSAutoPlayerSoundOnly);
+            AdvancePlaybackGeneration(keepViewerSession: bmsPlayer is InternalBMSAutoPlayerSoundOnly);
             ClearCurrentPlaybackStatus();
             // 同じ内蔵プレイヤーでも、旧曲の解放や新曲の準備を待つ前に絶対シークを無効にします。
             if (bmsPlayer is InternalBMSAutoPlayerSoundOnly) { CurrentlyPlayingDuration = TimeSpan.MinValue; }
@@ -3154,7 +3154,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         }
         catch when (wasViewerContinuationPending)
         {
-            ReleaseDensityBand(generation);
+            ReleaseViewerSession(generation);
             throw;
         }
     }

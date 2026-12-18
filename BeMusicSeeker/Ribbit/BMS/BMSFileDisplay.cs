@@ -13,10 +13,12 @@ public partial class BMSFile
     private bool displayHasSecondPlayer;
     private bool displayHasSevenKeys;
     private PlaybackNoteKind displayLongNoteKind = PlaybackNoteKind.Long;
-    private readonly Dictionary<int, List<ChartScroll>> displayScrolls = [];
+    private readonly Dictionary<int, List<ChartMultiplier>> displayScrolls = [];
+    private readonly Dictionary<int, List<ChartMultiplier>> displaySpeeds = [];
+    private readonly List<PlaybackDisplayPoint> bmzScrollPositions = [];
     private PlaybackBgaEvent[] displayBgaUpper = [];
 
-    private readonly record struct ChartScroll(Fraction Position, double Value, TimeSpan Time = default);
+    private readonly record struct ChartMultiplier(Fraction Position, double Value, TimeSpan Time = default);
     private readonly record struct ChartBga(int Measure, Fraction Position, int Id);
 
     private static void AddUpperBgaReferences(List<ChartBga> references, int measure, string data)
@@ -64,26 +66,32 @@ public partial class BMSFile
         }
     }
 
-    private static int? GetDisplayScrollId(string id) =>
+    private static int? GetDisplayId(string id) =>
         id is not "00" && id.Length == 2 && char.IsAsciiLetterOrDigit(id[0]) && char.IsAsciiLetterOrDigit(id[1])
             ? BMSBase64.ToInt(id) : null;
 
-    private static void AddDisplayScrollReferences(List<(int Measure, Fraction Position, int Id)> references,
+    private static void AddDisplayReferences(List<(int Measure, Fraction Position, int Id)> references,
         int measure, string data)
     {
         int count = data.Length / 2;
         for (int i = 0; i < count; i++)
         {
-            if (GetDisplayScrollId(data.Substring(i * 2, 2)) is int id)
+            if (GetDisplayId(data.Substring(i * 2, 2)) is int id)
             {
                 references.Add((measure, new Fraction(i, count), id));
             }
         }
     }
 
-    private void PrepareDisplayScrolls(List<(int Id, double Value)> definitions,
-        List<(int Measure, Fraction Position, int Id)> references, bool preserveCase)
+    private void PrepareDisplayMultipliers(List<(int Id, double Value)> definitions,
+        List<(int Measure, Fraction Position, int Id)> references, bool preserveCase, bool speed)
     {
+        if (references.Count == 0 || definitions.Count == 0)
+        {
+            return;
+        }
+
+        Dictionary<int, List<ChartMultiplier>> target = speed ? displaySpeeds : displayScrolls;
         int Map(int id) => preserveCase ? id : BMSBase64.MapToBase36Subset[id];
         var values = new Dictionary<int, double>();
         foreach ((int id, double value) in definitions)
@@ -93,15 +101,25 @@ public partial class BMSFile
 
         foreach ((int measure, Fraction position, int id) in references.OrderBy(reference => reference.Position))
         {
-            // SCだけの後続小節は音声の終端へ追加せず、既存の小節内にある制御を保持します。
-            if (measure <= Measures.LastIndex && values.TryGetValue(Map(id), out double value))
+            // SCは既存の小節だけを使い、SPでは末尾の補間先も残します。どちらも小節を作りません。
+            if ((!speed && measure > Measures.LastIndex) || !values.TryGetValue(Map(id), out double value))
             {
-                if (!displayScrolls.TryGetValue(measure, out List<ChartScroll>? scrolls))
-                {
-                    displayScrolls.Add(measure, scrolls = []);
-                }
+                continue;
+            }
 
-                scrolls.Add(new ChartScroll(position, value));
+            if (!target.TryGetValue(measure, out List<ChartMultiplier>? points))
+            {
+                target.Add(measure, points = []);
+            }
+
+            // 同位置のSPは最後の有効な指定が勝ちます。別の位置では同じ倍率も補間先です。
+            if (speed && points.Count > 0 && points[^1].Position == position)
+            {
+                points[^1] = new ChartMultiplier(position, value);
+            }
+            else
+            {
+                points.Add(new ChartMultiplier(position, value));
             }
         }
     }
@@ -161,6 +179,7 @@ public partial class BMSFile
         var notes = new List<PlaybackDisplayNote>();
         var measures = new List<PlaybackMeasureLine>();
         var controls = new List<PlaybackDisplayControl>();
+        var speeds = new List<PlaybackDisplaySpeed>();
         var bpmChanges = new List<(Fraction Position, double Bpm)>();
         int?[] longHeads = new int?[17];
         Fraction measureBeat = Fraction.Zero;
@@ -173,7 +192,8 @@ public partial class BMSFile
             measures.Add(new PlaybackMeasureLine(measure.Index, Point(Fraction.Zero, measure.Time)));
             double measureBpm = currentBpm;
             bpmChanges.Clear();
-            List<ChartScroll>? scrolls = Lr2Clock == null ? displayScrolls.GetValueOrDefault(measure.Index) : null;
+            List<ChartMultiplier>? scrolls = Lr2Clock == null ? displayScrolls.GetValueOrDefault(measure.Index) : null;
+            AddSpeeds(measure.Index, measureBeat, measureLength);
             int scrollIndex = 0;
             for (int controlIndex = 0; controlIndex < measure.Control.Count; controlIndex++)
             {
@@ -211,7 +231,7 @@ public partial class BMSFile
                 AddScroll(scrolls[scrollIndex++]);
             }
 
-            void AddScroll(ChartScroll scroll)
+            void AddScroll(ChartMultiplier scroll)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 controls.Add(new PlaybackDisplayControl(Point(scroll.Position, scroll.Time), PlaybackDisplayControlKind.Scroll, scroll.Value));
@@ -307,10 +327,33 @@ public partial class BMSFile
             measureBeat += measureLength;
         }
 
+        if (displaySpeeds.Count > 0)
+        {
+            foreach (int index in displaySpeeds.Keys.Where(index => index > Measures.LastIndex).Order())
+            {
+                AddSpeeds(index, measureBeat + 4 * (index - Measures.LastIndex - 1), 4);
+            }
+        }
+
+        void AddSpeeds(int index, Fraction start, Fraction length)
+        {
+            if (displaySpeeds.TryGetValue(index, out List<ChartMultiplier>? points))
+            {
+                foreach (ChartMultiplier point in points)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    speeds.Add(new PlaybackDisplaySpeed(new PlaybackDisplayPoint((start + length * point.Position).ToDouble(), point.Time), point.Value));
+                }
+            }
+        }
+
         return new PlaybackDisplayData(mode, initialBpm, mainBpm.SelectMainBpmInJavaHashMapOrder(initialBpm),
             notes.AsReadOnly(), measures.AsReadOnly(), controls.AsReadOnly())
         {
             Lr2Clock = Lr2Clock,
+            IsBms = true,
+            Speeds = speeds.AsReadOnly(),
+            BmzScrollPositions = bmzScrollPositions.AsReadOnly(),
         };
     }
 }

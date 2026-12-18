@@ -41,7 +41,7 @@ public sealed class MainWindowPlaybackCaptionTests
             WindowChromeFrameBounds.CalculateInnerScreenBounds(new Point(-1500, -251), new Point(-500, -201), new Thickness(1), new DpiScale(1.5, 1.25)));
     }
 
-    /// <summary>実DXGI子ウィンドウが譜面を提示する間の透明なキャプション、入力と配置、再生設定ポップアップとの共存を確認します。閉じる操作はUIの応答を保ったまま描画の終了を待ち、両方のHWNDを回収します。</summary>
+    /// <summary>実DXGI子ウィンドウが譜面を提示する間の透明なキャプション、入力と配置、再生設定ポップアップや別窓との共存、画面内の重畳時の退避を確認します。閉じる操作はUIの応答を保ったまま描画の終了を待ち、両方のHWNDを回収します。</summary>
     /// <remarks>実ボタンのUIAとownerのWM_NCHITTESTを使い、OSカーソル・フォーカス・DWMの最終合成には依存しません。</remarks>
     [TestMethod]
     public void LargePlayback_ProjectsCaptionAndRetainsOwnerInputAndLayout()
@@ -125,7 +125,7 @@ public sealed class MainWindowPlaybackCaptionTests
                 {
                     SeekDisplay = PlaybackViewerSeekDisplay.Standard,
                     ShowBga = true,
-                    Chart = viewModel.PlaybackPanel.ViewerPreferences.Chart with { ViewHeight = chartHeight }
+                    Skins = new() { Keys5 = new() { ViewHeight = chartHeight } }
                 });
 
                 Assert.AreEqual(0, GetProjectedWindows(ownerHandle).Count);
@@ -201,10 +201,12 @@ public sealed class MainWindowPlaybackCaptionTests
                 owner.ShowOverlayDialog(language);
                 Assert.AreEqual(Visibility.Visible, panel.OverlayVisibility);
                 AssertRemoved(projection);
+                Assert.IsFalse(IsWindowVisible(viewer));
                 owner.HideOverlayDialog(language);
                 projection = AssertProjection(ownerHandle, presenter, original, frame);
+                viewer = AwaitProjectedChart(owner, panel, projection);
 
-                // 実設定コマンドでモーダルに入り、表示中の退避を検査してから閉じます。
+                // 独立した設定窓の背後では、操作不能なまま譜面と投影を維持します。
                 Exception? modalFailure = null;
                 bool observedModal = false;
                 owner.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
@@ -214,17 +216,25 @@ public sealed class MainWindowPlaybackCaptionTests
                         Assert.IsNotNull(activeSettings);
                         Assert.IsTrue(activeSettings.IsVisible);
                         Assert.AreSame(owner, activeSettings.Owner);
-                        Assert.AreEqual(Visibility.Visible, panel.OverlayVisibility);
-                        AssertRemoved(projection);
+                        Assert.IsFalse(IsWindowEnabled(ownerHandle));
+                        Assert.AreEqual(Visibility.Visible, panel.ModalWindowVisibility);
+                        Assert.AreNotEqual(Visibility.Visible, panel.OverlayVisibility);
+                        Assert.IsTrue(IsWindowVisible(viewer), "設定の背後でも譜面を退避しません。");
+                        Assert.AreEqual(viewer, AwaitProjectedChart(owner, panel, projection));
+                        Assert.AreEqual(projection, AssertProjection(ownerHandle, presenter, original, frame));
+                        Assert.IsTrue(IsAbove(new WindowInteropHelper(activeSettings).Handle, projection));
+                        Assert.IsTrue(IsAbove(projection, ownerHandle));
                         observedModal = true;
                     }
                     catch (Exception exception) { modalFailure = exception; }
                     finally { activeSettings?.CloseFromPresentation(); }
                 }));
                 viewModel.SettingDialog.OpenCommand.Execute();
-                if (modalFailure != null) { throw new AssertFailedException("設定表示中のキャプションを確認できませんでした。", modalFailure); }
+                if (modalFailure != null) { throw new AssertFailedException($"設定表示中の譜面・投影の確認に失敗しました。{modalFailure.Message}", modalFailure); }
                 Assert.IsTrue(observedModal);
-                projection = AssertProjection(ownerHandle, presenter, original, frame);
+                Assert.IsTrue(IsWindowEnabled(ownerHandle));
+                Assert.AreEqual(Visibility.Collapsed, panel.ModalWindowVisibility);
+                Assert.AreEqual(projection, AssertProjection(ownerHandle, presenter, original, frame));
 
                 owner.Hide();
                 AssertRemoved(projection);
@@ -498,6 +508,17 @@ public sealed class MainWindowPlaybackCaptionTests
         return viewer;
     }
 
+    // 間に無関係な窓が入っても、相対的な前後関係だけを検査します。
+    private static bool IsAbove(nint upper, nint lower)
+    {
+        HashSet<nint> visited = [];
+        for (nint current = GetWindow(lower, PreviousWindow); current != 0 && visited.Add(current); current = GetWindow(current, PreviousWindow))
+        {
+            if (current == upper) { return true; }
+        }
+        return false;
+    }
+
     private static List<nint> GetProjectedWindows(nint owner)
     {
         List<nint> owned = [];
@@ -530,6 +551,10 @@ public sealed class MainWindowPlaybackCaptionTests
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsWindowVisible(nint window);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowEnabled(nint window);
 
     [DllImport("user32.dll", EntryPoint = "SendMessageW")]
     private static extern nint SendMessage(nint window, uint message, nint wParam, nint lParam);

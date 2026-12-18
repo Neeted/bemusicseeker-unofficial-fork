@@ -144,7 +144,7 @@ public sealed class PlaybackViewerVideoLayerTests
         {
             // 正規化を通さずに10億DIPの厚さを渡し、どの描画先の最大寸法も超えるアトラスで準備を失敗させる。
             // 実メモリ不足やデバイスごとの上限値の違いには依存しない。
-            PlaybackChartViewerSettings settings = scene.Settings with { NoteThickness = 1e9 };
+            PlaybackChartViewerSettings settings = scene.Settings with { Skin = scene.Settings.Skin with { NoteThickness = 1e9 } };
             var healthy = new PlaybackBgaFrame(SolidPixel(0, 0, 255), TimeSpan.Zero, 0);
             var errors = new List<Exception>();
             scene = scene with

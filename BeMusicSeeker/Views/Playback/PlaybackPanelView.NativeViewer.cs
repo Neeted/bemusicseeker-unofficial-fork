@@ -69,11 +69,13 @@ public partial class PlaybackPanelView
         RequestNativeViewerScene();
     }
 
-    private bool CanShowNativeViewer => nativeViewerClose is null && CanRenderViewer
+    private bool CanKeepNativeViewer => nativeViewerClose is null && CanRenderViewer
         && gridInternalPlayerHost is { IsVisible: true }
         && OverlayVisibility != Visibility.Visible
-        && viewerPlayback is { } playback
-        && ReferenceEquals(playback, subscribedPlaybackPanel?.ViewerPlayback);
+        && subscribedPlaybackPanel is { HasAcceptedViewerSession: true };
+
+    private bool CanShowNativeViewer => CanKeepNativeViewer
+        && ReferenceEquals(viewerPlayback, subscribedPlaybackPanel?.ViewerPlayback);
 
     private void InitializeNativeViewer()
     {
@@ -116,11 +118,6 @@ public partial class PlaybackPanelView
         viewerNotice = default;
     }
 
-    private static void ViewerOverlayVisibilityChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
-    {
-        if (sender is PlaybackPanelView { IsLoaded: true } view) { view.UpdateNativeViewerVisibility(); }
-    }
-
     private void ViewerHostVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e) => UpdateNativeViewerVisibility();
 
     private void ViewerBgaVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -143,7 +140,7 @@ public partial class PlaybackPanelView
 
     private void UpdateNativeViewerVisibility()
     {
-        if (CanShowNativeViewer)
+        if (CanKeepNativeViewer)
         {
             RequestNativeViewerScene();
         }
@@ -166,17 +163,23 @@ public partial class PlaybackPanelView
         nativeViewerUpdate?.Abort();
         nativeViewerUpdate = null;
         nativeViewerNeedsLayout = false;
+        ClearNativePlayback();
+        if (nativeViewerScene is not null)
+        {
+            nativeViewerScene = null;
+            viewerHwndHost.SetScene(null);
+        }
+    }
+
+    // 曲替えでは子面を隠さず、同じスワップチェーンで準備中の黒枠へ移る。
+    private void ClearNativePlayback()
+    {
         nativeSeekUpdate?.Abort();
         nativeSeekUpdate = null;
         nativeSeekOverlay = null;
         seekAdornerLayer = null;
         ObserveSeekTime(null);
         capturedSeekState = null;
-        if (nativeViewerScene is not null)
-        {
-            nativeViewerScene = null;
-            viewerHwndHost.SetScene(null);
-        }
         nativeChartFailed = null;
         ClearViewerBga();
     }
@@ -201,7 +204,8 @@ public partial class PlaybackPanelView
 
     private void UpdateNativeViewerScene()
     {
-        if (viewerPlayback is not { } playback || subscribedPlaybackPanel is not { } panel) { return; }
+        PlaybackViewerPlayback? playback = viewerPlayback;
+        if (subscribedPlaybackPanel is not { } panel) { return; }
         TextBlock noticeElement = viewerFailureNotice.IsVisible ? viewerFailureNotice : viewerUnsupportedNotice;
         double backgroundOpacity = 1 - viewerOuterBackground.Opacity;
         ImageSource? backgroundSource = backgroundOpacity > 0 ? gridBMSPlayerImage.Source : null;
@@ -224,7 +228,7 @@ public partial class PlaybackPanelView
             var viewport = new Rect(size);
             Rect chartBounds = ViewerBounds(viewerChartFrame);
             Rect bgaBounds = viewerBgaSurface.IsVisible ? ViewerBounds(viewerBgaSurface) : Rect.Empty;
-            if (bgaBounds.Width > 0 && bgaBounds.Height > 0 && viewerResult?.Bga is { HasEvents: true } timeline)
+            if (playback is not null && bgaBounds.Width > 0 && bgaBounds.Height > 0 && viewerResult?.Bga is { HasEvents: true } timeline)
             {
                 if (viewerBgaDisplay is null)
                 {
@@ -241,7 +245,8 @@ public partial class PlaybackPanelView
                 ? viewerBackground.Get(gridBMSPlayerImage, source, ViewerBounds(gridBMSPlayerImage), viewport, dpi,
                     GetPlayerImageBlurEffect().Radius, coverViewport: true)
                 : default;
-            PlaybackViewerLayer info = viewerInfoText.IsVisible
+            // 自然終了後の次候補照合中は、WPFの曲長と再生情報がまだ前曲を指すことがあります。
+            PlaybackViewerLayer info = playback is not null && viewerInfoText.IsVisible
                 ? viewerInfo.Get(viewerInfoText, viewerInfoText.Text, ViewerBounds(viewerInfoText), viewport, dpi)
                 : default;
             PlaybackViewerLayer notice = noticeElement.IsVisible
@@ -249,9 +254,12 @@ public partial class PlaybackPanelView
                     Rect.Intersect(chartBounds, viewport), dpi)
                 : default;
 
-            nativeChartFailed ??= CreateNativeChartFailureHandler(playback);
-            nativeSeekOverlay ??= new PlaybackViewerSeekOverlay();
-            UpdateNativeSeekOverlay(nativeSeekOverlay);
+            if (playback is not null)
+            {
+                nativeChartFailed ??= CreateNativeChartFailureHandler(playback);
+                nativeSeekOverlay ??= new PlaybackViewerSeekOverlay();
+                UpdateNativeSeekOverlay(nativeSeekOverlay);
+            }
             PlaybackChartViewerData? data = chartViewerRenderFailed ? null : chartViewerSurface.Data;
             var next = new PlaybackViewerScene(size, dpi, chartBounds, bgaBounds, background, backgroundOpacity, info,
                 notice, playback, data, chartViewerSurface.Settings, data is not null ? chartViewerSurface.Placement : null,

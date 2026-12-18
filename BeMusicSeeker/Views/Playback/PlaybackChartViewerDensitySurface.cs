@@ -14,6 +14,7 @@ public sealed class PlaybackChartViewerDensitySurface : FrameworkElement
     private TimeSpan duration;
     private DrawingGroup? bars;
     private bool showSpeedLines = true;
+    private PlaybackChartViewerDrawStyle drawStyle;
     private Size barsSize;
     private readonly DrawingVisual progress = new();
     private readonly TranslateTransform progressOffset = new();
@@ -58,6 +59,19 @@ public sealed class PlaybackChartViewerDensitySurface : FrameworkElement
                 bars = null;
                 InvalidateVisual();
             }
+        }
+    }
+
+    /// <summary>秒別の打点は保ったまま、重ねる実効速度線に使う描画方式を更新します。</summary>
+    internal PlaybackChartViewerDrawStyle DrawStyle
+    {
+        get => drawStyle;
+        set
+        {
+            if (drawStyle == value) { return; }
+            drawStyle = value;
+            bars = null;
+            InvalidateVisual();
         }
     }
 
@@ -204,7 +218,7 @@ public sealed class PlaybackChartViewerDensitySurface : FrameworkElement
 
             if (ShowSpeedLines)
             {
-                DrawSpeedLines(dc, density.SpeedTimeline, widthInPixels, dpiScale);
+                DrawSpeedLines(dc, density.SpeedTimelineFor(DrawStyle), widthInPixels, dpiScale);
             }
         }
 

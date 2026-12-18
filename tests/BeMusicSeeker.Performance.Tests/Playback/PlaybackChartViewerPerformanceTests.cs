@@ -54,16 +54,19 @@ public sealed class PlaybackChartViewerPerformanceTests
             PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with
             {
                 Mode = mode,
-                NoteThickness = 4,
-                JudgmentPercent = 75,
                 TimePixelsPerSecond = 80,
                 BeatPixelsPerBeat = 32,
                 // 既存の可視幾何抽出と同じ条件で測定します。
-                HighlightHeldLong = false,
-                ShowHitExplosion = false,
-                ShowKeyBeam = false,
-                ShowJudgmentText = skin,
-                ShowHitGlow = skin,
+                Skin = PlaybackViewerSkin.Default with
+                {
+                    NoteThickness = 4,
+                    LiftDip = 64,
+                    HighlightHeldLong = false,
+                    ShowHitExplosion = false,
+                    ShowKeyBeam = false,
+                    ShowJudgmentText = skin,
+                    ShowHitGlow = skin,
+                },
             };
             var placement = new PlaybackChartViewerPlacement(PlaybackLaneMode.Beat7, settings);
             var layout = new PlaybackChartViewerLanes(placement, settings);
@@ -126,10 +129,8 @@ public sealed class PlaybackChartViewerPerformanceTests
         PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with
         {
             Mode = PlaybackChartViewerMode.Game,
-            JudgmentPercent = 75,
-            NoteThickness = 4,
             GameTravelMilliseconds = 500,
-            ShowScroll = false,
+            Skin = PlaybackViewerSkin.Default with { LiftDip = 64, NoteThickness = 4, ShowScroll = false },
         };
         var frame = new PlaybackChartViewerFrame();
         double[] times = new double[128];
@@ -172,11 +173,14 @@ public sealed class PlaybackChartViewerPerformanceTests
     {
         PlaybackChartViewerSettings settings = PlaybackChartViewerSettings.Default with
         {
-            ShowJudgmentText = true,
-            ShowHitGlow = true,
-            HighlightHeldLong = false,
-            ShowHitExplosion = false,
-            ShowKeyBeam = false,
+            Skin = PlaybackViewerSkin.Default with
+            {
+                ShowJudgmentText = true,
+                ShowHitGlow = true,
+                HighlightHeldLong = false,
+                ShowHitExplosion = false,
+                ShowKeyBeam = false,
+            },
         };
         var placement = new PlaybackChartViewerPlacement(PlaybackLaneMode.Beat14, settings);
         var layout = new PlaybackChartViewerLanes(placement, settings);
@@ -249,7 +253,7 @@ public sealed class PlaybackChartViewerPerformanceTests
         {
             Mode = PlaybackChartViewerMode.Beat,
             BeatPixelsPerBeat = 64,
-            JudgmentPercent = 75,
+            Skin = PlaybackViewerSkin.Default with { LiftDip = 64 },
         };
         var frame = new PlaybackChartViewerFrame();
         long before = GC.GetAllocatedBytesForCurrentThread();

@@ -6,12 +6,11 @@
 
 ## 用語
 
-[共通用語集](../glossary.md)のカタログ、所持譜面、所持項目の識別、索引、逆引き、スナップショット、差分、キャッシュの失効、確定事実、公開を使います。
+[共通用語集](../glossary.md)のカタログ、所持譜面、共通現在値、所持項目の識別、索引、逆引き、スナップショット、差分、キャッシュの失効、確定事実、公開を使います。
 
 | 用語 | 意味 |
 | --- | --- |
 | 完全一致パス | 各保存・索引の境界が持つ正規化済みのパスのキー。大文字小文字の比較規則を、別の曖昧な同一性へ広げない。 |
-| 共通現在値 | 所持譜面の現在の値（`ChartFile`）。保存形式によらず、参照・表示・操作に使う。 |
 | カタログ版 | 所持譜面の現在値の実際の変更で進む版（`CatalogRevision`）。 |
 | 確定結果 | 一回の確定で作る変更不能な結果記録（`CatalogCommitReceipt`）。 |
 | 所属数 | 同じハッシュやディレクトリに対応する所持項目の数。候補の有無だけとは区別する。 |
@@ -32,7 +31,7 @@
 | プレイリストのヘッダー・項目 | 操作と保存・出力の正本。所持の判定には項目の選択キーを使う。 |
 | `ir_data` | プレイヤーIDと譜面MD5ごとのLR2IR順位キャッシュ。 |
 
-`ChartFile` はこれらのDB行ではなく、用途別の共通の読取りモデルです。所持項目と保存行の関係は[BMS・BMSONの共通モデル](../library/chart-model.md)を参照します。
+参照・表示・操作に使う `ChartFile` はDB行とは別の共通の読取りモデルです。所持項目と保存行の関係は[BMS・BMSONの共通モデル](../library/chart-model.md)を参照します。
 
 ### 共通現在値の格納・識別・順序
 
@@ -81,40 +80,30 @@
 
 #### カタログ版
 
-カタログ版は、所持譜面の現在値の実際の変更で進めます。対象は、所属・識別・順序と、健全性・文字コード・警告・検査の由来です。
+カタログ版は、所属・識別・順序を含む共通現在値の変更で一つの確定バッチにつき一回だけ進みます。健全性・文字コード・警告・検査の由来の変更も対象です。
 
-- 一回の確定のバッチで一回だけ進みます。
-- 対象なし、または同じ識別の同値の再評価では進みません。
-- 識別を再発行する全再読込みは、識別の実際の変更として進みます。明示的に識別を継承する同値の入力とは区別します。
-- スコアなど独立した正本の版は、別に維持します。
+- 対象なし、または同じ識別で同値を再評価した場合は進みません。
+- 全再読込みで識別を再発行すれば、値が同じでも版を進めます。明示的な識別の継承とは区別します。
+- スコアなど独立した正本の版は別に管理します。
 
 ### 共通変更と派生索引
 
 #### 確定の順序
 
-`CatalogOwnedCollectionOwner` は、既存の書込み主体の中で、共通現在値、必要な候補・ハッシュの索引、カタログ版、確定結果を同時に確定します。確定結果は次を持ちます。
+`CatalogOwnedCollectionOwner` は共通現在値とカタログ版を同じ短い排他の中で捕捉・適用し、必要な候補・ハッシュの索引と確定結果も同時に確定します。確定結果は `BaseRevision`、`Revision`、対象の変更前後の値、値と独立に順序が変わった識別（`OrderChangedTokens`）、全置換かどうか、確定時の構造共有のスナップショットを持ちます。
 
-- `BaseRevision`、`Revision`、対象の変更前後の値。
-- 値とは独立した、順序が変わった識別（`OrderChangedTokens`）。
-- 全置換かどうかの区別。
-- 確定時の、構造共有のスナップショット。
+| 段階 | 通常の変更での処理 |
+| --- | --- |
+| DB確定前 | 旧いパス・ハッシュを変更不能な確定事実として捕捉する。DB失敗や確定前の取消で現在値を変えない。 |
+| DB確定後 | 共通現在値に一回適用し、順序の変更も値の変更と区別して同じ確定に含める。構築済みの索引へ同じ旧新の事実を渡す。 |
+| 排他の中での公開準備 | 未公開の新しい版Rを明示して索引の適用・依存の更新・確定結果の構築と登録を行い、公開処理への登録後に版Rを公開する。 |
+| 排他の解放後 | 登録した同じ確定結果を配送する。 |
 
-通常の変更は次の順に反映します。
+差分・全置換とも、正常時はどのスレッドが版Rを観測しても、その確定結果は登録済みです。登録時にまだ旧版が見えていても構いません。確定後は書込み主体・確定結果・スナップショットの版がRで一致します。通常一覧は観測した版の確定結果を配送で得られる前提で候補を採用します。
 
-1. 旧いパス・旧いハッシュを、変更不能な確定事実として捕捉する。
-2. DB確定の後に限って、共通現在値へ一回適用する。順序の変更も同じ確定に含め、値の変更に偽装しない。
-3. 構築済みの索引へ、同じ旧新の事実を渡す。
-4. 同じ短い集合の排他の中で、確定結果を既存の公開処理へ登録する。
-5. 登録した後に、カタログ版を公開する。
-6. 排他権を解放してから、登録した同じ確定結果を配送する。
+現在値の変更後に確定区間内の処理が例外で終わった場合は、確定結果を登録せず版Rだけを公開します。元の例外を呼出元へ伝え、呼出元での確定後の必須反映の失敗の扱いは変えません。通常一覧で版Rを観測した候補は、配送でRを得られないため[その候補の失敗として閉じます](../ui/table-view.md#候補の範囲不足の閉じ方)。[ハッシュ索引の結果](#ハッシュと導入済みディレクトリ)とは別の規則です。参照の管理主体は[プレイリストの保存と更新](../playlist/storage-and-export.md)に従います。
 
-カタログ版の公開は、確定結果の登録より後です。任意のスレッドがカタログ版Rを観測できるとき、Rの確定結果は公開処理へ登録済みです。差分の確定と全置換の両方に適用します。通常一覧の候補は、観測した版の確定結果を配送で得られる前提で採用を判断するため、Rの公開が登録より先行すると、その間の採用が範囲不足の失敗になります。確定区間の内部の処理（索引の適用、依存の更新、確定結果の構築、登録）は、まだ公開していない新しい版Rを明示して使い、確定後は書込み主体のカタログ版、確定結果、確定時のスナップショットの版が同じRになります。確定区間の内部で旧い版が見えている間に、先に確定結果が登録されることは許容します。
-
-確定区間の内部の処理が例外で終わった場合は、現在値は変更済みなので版Rを公開し、確定結果は未登録のままにします。元の例外を維持して従来どおり呼出し元へ伝え、呼出し元の確定後の必須反映の失敗の扱いは変えません。このとき版Rを観測した通常一覧の候補は、配送でRを得られず、その候補の失敗として閉じます（[候補の範囲不足の閉じ方](../ui/table-view.md#候補の範囲不足の閉じ方)）。ハッシュ索引の結果の記述（[ハッシュと導入済みディレクトリ](#ハッシュと導入済みディレクトリ)）とは対象が異なります。参照の管理主体の同等の規則は[プレイリストの保存と更新](../playlist/storage-and-export.md)に従います。
-
-共通現在値と集合の版は、同じ既存の排他の中で捕捉・適用します。DBの失敗や確定前の取消で、現在値を先に変更しません。操作の成功集合と必須の後処理は、`LibraryMutationOwner` がまとめます（[変更セッション](../library/mutations.md#操作単位の変更セッション)）。
-
-譜面情報の書込みも、DB確定、同じ識別への必要な基本値の更新、ハッシュに依存する索引、詳細のセッション索引、解放後の通知の順に行います。詳細は[譜面情報](../library/chart-info.md#保存する列と公開順序)を参照します。
+成功集合と必須の後処理は `LibraryMutationOwner` がまとめます（[変更セッション](../library/mutations.md#操作単位の変更セッション)）。[譜面情報の書込み](../library/chart-info.md#保存する列と公開順序)はDB確定、同じ識別への必要な基本値の更新、ハッシュ依存の索引、詳細のセッション索引、解放後の通知の順です。
 
 TXTの実際の差分は、同じ確定の中で、共通現在値とカタログ版だけを更新します。識別、格納順、候補の内容の版は保持し、同値は変更に含めません。成功したTXTの配置の親ディレクトリの直下だけを既存の索引から捕捉し、全所持譜面の再解析はしません。
 
@@ -134,7 +123,7 @@ TXTの実際の差分は、同じ確定の中で、共通現在値とカタロ�
 | 導入先の一時状態 | 導入先の変更と、元の所持主体・パッケージ項目の消失を反映する。実ファイルの存在や子孫数の根拠にはしない。 |
 | 親フォルダの候補 | 現行のキャッシュを無効化する。捕捉済みのパスを再利用し、出力先の正規化は一回の構築につき一度だけ行う。 |
 | プレイリストの所持ハッシュ・参照解決 | 構築済みの索引へ、識別・パス・ダイジェスト・候補順の実際の変更だけを局所的に反映する（[プレイリストの所持・解決の索引](#プレイリストの所持解決の索引)）。 |
-| 未所持行の本体候補 | 題名・作者の比較キーと親フォルダ別の所属数を持つ不変の索引を、構築済みなら確定区間の中で対象の差分だけ更新する。全置換で破棄し、未構築の索引を変更のためだけには構築しない。スナップショットと確定結果へ含めない（[未所持行の本体候補](../playlist/base-candidates.md#索引)）。 |
+| 未所持行の本体候補 | 題名・作者の比較キーと親フォルダ別の所属数を持つ不変の索引。構築済みなら確定区間内で対象の差分だけを反映し、全置換で破棄する。スナップショット・確定結果には含めない（[未所持行の本体候補](../playlist/base-candidates.md#索引)）。 |
 | プレイリスト参照の表示更新 | 選択キーに一致する所持参照だけを、その都度取り出す。全参照の一覧を複製してから絞り込まない。 |
 | リソース健全性 | 対象の差分を優先し、入力が不足するときは無効化・延期・必要な全件処理を選ぶ（[リソース健全性](#リソース健全性)）。 |
 | 重複の行・グループ | 共通現在値の捕捉済みの列と、ハッシュ別の変更不能な派生索引を共有する。構築済みの索引は変更したハッシュの要素だけを更新し、グループの結果を無効化する。局所的な現在値の更新のために全件を走査・複製しない。 |
@@ -144,15 +133,13 @@ TXTの実際の差分は、同じ確定の中で、共通現在値とカタロ�
 
 #### 通常一覧への通知
 
-通常の通知は `NormalLibraryRefreshNotificationVersion` を入口とし、必要な更新の契機と変更範囲を渡します。
+`NormalLibraryRefreshNotificationVersion` を入口に更新の契機と範囲を渡します。
 
-- 通常一覧の所属・現在値は、確定結果が持つ確定時のカタログのスナップショットを入力とします。過去の追加・削除の通知を再生して所属を再現する独立した集合は持ちません。
-- 差分は、実体化済みの行や、依存する順序の局所的な更新に使います。次の明示的な表示要求も、現在のカタログから構築できます。
-- 重複警告の直接の更新も、確定済みの確定結果を既存の待ち行列へ登録し、全排他の解放後に同じ通知の入口を起動します。
-- 確定後の処理や通知先の失敗で、確定結果を削除しません。未公開の補助通知だけを破棄してよいのは、確定済みの確定結果を含まない通知に限ります。
-- 通知の不達の常時監視や、自動の再試行はしません。
+- 所属・現在値は確定結果のスナップショットから取り、過去の通知を再生する別の集合は持ちません。差分は実体化済みの行や依存する順序の局所更新に使い、次の明示要求でも現在のカタログから構築できます。
+- 重複警告の直接更新も、確定結果を既存の待ち行列へ登録し、全排他の解放後に同じ入口へ通知します。
+- 確定後の処理や通知先の失敗で確定結果を削除しません。破棄できるのは確定結果を含まない未公開の補助通知だけです。不達の常時監視や自動再試行はしません。
 
-`NormalLibraryRowCache` は、所持項目の識別をキーに表示行を再利用します。所属の根拠にはしません。明示的な全置換だけを初期化の境界とし、局所的な変更で、全ソースの初期化、全カタログの走査、全件の投影・リソース解析をしません。更新の契機は次のとおりです。
+`NormalLibraryRowCache` は所持項目の識別で行を再利用し、所属の根拠にはしません。初期化は明示的な全置換に限り、局所変更で全ソースの初期化・全カタログの走査・全件の投影やリソース解析は行いません。
 
 | 種類 | 契機 |
 | --- | --- |
@@ -183,7 +170,7 @@ TXTの実際の差分は、同じ確定の中で、共通現在値とカタロ�
 
 #### 変更事実から索引・表示への反映
 
-実線はラベルに示す変更情報の受渡し、破線は公開前の順序条件です。操作の変更事実はDB確定後に `CatalogOwnedCollectionOwner` へ適用し、同じ境界で共通現在値・版・旧新の差分を確定します。構築済みの索引と専門の依存の更新はその旧新の差分に従い、保存行や所持集合の変更通知から再推測しません。索引への反映と無効化の枝は、変更に応じて必要な側だけを扱い、両方が対象になる場合もあります。通知への破線の合流は、その変更で対象になった内部の反映・無効化の完了を表し、全枝を毎回実行するという意味ではありません。
+実線は変更情報の受渡し、破線は公開前の順序条件です。索引と専門の依存には同じ旧新の差分を使い、保存行や所持集合の変更通知から再推測しません。反映・無効化は必要な枝だけを通り、両方が必要なら両方の完了後に通知します。
 
 ```mermaid
 flowchart TB
@@ -205,13 +192,13 @@ flowchart TB
 | 索引 | 保持するもの |
 | --- | --- |
 | `PrimaryHashLookupState` | MD5の件数だけ。既所持の判定や安全な削除のために、全ディレクトリの索引や詳細な譜面を作らない。 |
-| `InstalledChartLookupIndexState` | MD5・SHA-256からディレクトリへの所属数、ディレクトリ内の異なるMD5の数、既知のディレクトリ、MD5ごとの件数と所持譜面のパス。同じハッシュを持つ最後の所持項目が消えるまで、候補を保持する。MD5ごとの件数とパスは一つの値にまとめて一つの対応表で持ち、譜面ごとの変更不能な対応表の更新回数を増やさない。パスはスナップショットと共有し、[所持の実ファイルの裏付け](../library/duplicate-files.md#最後のコピーの保護)を、再ハッシュや走査なしで確かめるために引く。 |
+| `InstalledChartLookupIndexState` | MD5・SHA-256別のディレクトリへの所属数、ディレクトリ内の異なるMD5の数、既知のディレクトリ、MD5ごとの件数と所持譜面のパス。同じハッシュの最後の所持項目が消えるまで候補を保つ。 |
 
-更新は、所属が変わったハッシュだけを、大文字小文字を区別しない候補順で行います。
+導入済みディレクトリの索引では、MD5ごとの件数とパスを一つの値として一つの対応表に保持し、譜面ごとの更新回数を増やしません。パスはスナップショットと共有し、再ハッシュや走査なしに[所持の実ファイルの裏付け](../library/duplicate-files.md#最後のコピーの保護)を調べます。
 
-- スナップショットと、除外付きの検索結果は、変更不能なルートを共有し、後続の変更で変わりません。
-- 作成時に全体の対応表を複製したり、全候補を整列し直したりしません。
-- `DirectoryReferenceCount` は更新済みの所属数を返します。初回の構築と、呼出側が全既知のディレクトリを明示的に列挙する処理は、全件を扱います。
+- 所属が変わったハッシュだけを、大文字小文字を区別しない候補順で更新します。`DirectoryReferenceCount` は更新済みの所属数を返します。
+- スナップショットと除外付き検索結果は変更不能なルートを共有し、後続の変更で変わりません。作成時に全体の複製・再整列はしません。
+- 初回構築と呼出側が全既知ディレクトリを明示的に列挙する処理は全件を扱います。
 
 通常の削除と統合は、種類・完全一致パス・変更前のMD5・SHA-256を同じ確定事実として、カタログと索引へ渡します。パスの整理（`PathCleanup`）を理由に、既知の旧いハッシュを捨てません。DBだけの整理と所持主体の除去を区別し、もともと所持譜面のない統合は、検索索引を取得する前に終了します。
 
@@ -224,13 +211,11 @@ flowchart TB
 | 所持ハッシュ索引 | MD5・SHA-256それぞれの所持項目の数を持ち、最後の項目が消えた場合にだけ所属を除く。両方のハッシュ集合が同じなら内容の `Version` を維持し、所持数の集計を再利用する。共通の集合の版は、ハッシュの所属の内容の版とは別に管理する。 |
 | 参照解決索引 | 種類と完全一致パスで全候補を保持する。代表は現在のパスを大文字小文字を区別せずに比べた最小値で、同値なら所持集合で先のもの。代表を削除すると次の候補を選び、最後の候補がなくなると未解決にする。項目にMD5がある場合はMD5だけで解決し、未解決でもSHA-256へ切り替えない。 |
 
-読取りは次の規則に従います。
-
-- `CapturePlaylistCatalogReadSnapshot` は、候補の解決と、必要な識別の現在値・カタログ版を、同じ読取り区間で捕捉します。退役した識別を、同じパスの別の項目へ救済しません。
-- 確定結果のスナップショットは、その時点で構築済みの既存の候補のルートも、O(1)で共有します。
-- `TryCapturePlaylistReadSnapshot` は、そのルートと同じスナップショットの識別の現在値だけを読み、後続の候補・現在値を混ぜません。
-- 内容だけの更新では、候補のルートの内容の版を維持します。
-- 明示的な全置換で破棄した索引は、次の全構築で取得します。
+| 読取り | 捕捉する範囲 |
+| --- | --- |
+| `CapturePlaylistCatalogReadSnapshot` | 候補の解決・必要な識別の現在値・カタログ版を同じ読取り区間で捕捉する。退役した識別を同じパスの別項目に読み替えない。 |
+| 確定結果のスナップショット | その時点で構築済みの候補のルートをO(1)で共有する。内容だけの更新なら候補の版を保ち、明示的な全置換で破棄した索引は次の全構築で得る。 |
+| `TryCapturePlaylistReadSnapshot` | 同じスナップショットの候補ルートと識別の現在値だけを読み、後続の候補・現在値を混ぜない。 |
 
 構築済みの索引は、導入・移転・削除・ハッシュの変更と、基準順序が変わる対象の候補だけを更新します。
 
@@ -254,14 +239,15 @@ flowchart TB
 
 #### キー
 
-索引のキーは、拡張子を除いた譜面相対のパスです。
+索引は音声・画像・動画を分け、譜面相対パスの末尾のファイルから拡張子だけを除いたキーを使います。親ディレクトリの各要素と元の参照 `RawPath` は変更しません。
 
-- `foo.wav` は `foo`、`sound/foo.wav` は `sound/foo` とし、ファイル名だけでは一致させません。
-- 音声・画像・動画を分けます。
-- 祖先から見えるリソースを含む集合と、最も近い譜面ディレクトリが所有する集合（`SelfOwned`）を分けます。
-- 親ディレクトリの各要素は物理配置の識別として保持し、資源の拡張子と同じ字面でも置換・除去しません。`audio.ogg/tone.wav` と `audio.wav/tone.ogg` は、それぞれ `audio.ogg/tone`、`audio.wav/tone` の別のキーです。
-- 拡張子の同一視は、同じ親の末尾のファイルだけに使います。`audio.ogg/tone.wav` と `audio.ogg/tone.ogg` は同じキーです。
-- 元の参照 `RawPath` は変更しません。
+| 入力 | キー | 判定 |
+| --- | --- | --- |
+| `foo.wav`、`sound/foo.wav` | `foo`、`sound/foo` | ファイル名が同じでも配置が違う。 |
+| `audio.ogg/tone.wav`、`audio.wav/tone.ogg` | `audio.ogg/tone`、`audio.wav/tone` | 拡張子に見える親の名前も区別する。 |
+| `audio.ogg/tone.wav`、`audio.ogg/tone.ogg` | ともに `audio.ogg/tone` | 同じ親の同種のファイルの拡張子だけが異なる。 |
+
+祖先から見える集合と、最も近い譜面ディレクトリが所有する集合（`SelfOwned`）は分けます。
 
 ドライブ直下の譜面の親は、絶対ルート `C:\` のまま、ネイティブの分割・所有者の探索・包含・公開結果から、管理側のキャッシュ、健全性、逆引きへ渡します。
 
@@ -284,7 +270,7 @@ flowchart TB
     Snare -.->|相対キー snare| OwnB["Bから見える・BのSelfOwned"]
 ```
 
-自身の所有者は、最も近い譜面ディレクトリです。`A/sound` はリソースだけなので、導入候補にはなりません。候補の抑制にこの区別を使う条件は[導入先推定](../library/install-estimation.md#祖先候補の抑制)に従います。
+`A/sound` はリソースだけなので、導入候補にはなりません。候補の抑制にこの区別を使う条件は[導入先推定](../library/install-estimation.md#祖先候補の抑制)に従います。
 
 #### 構造と更新の方式
 
@@ -294,11 +280,11 @@ flowchart TB
 | --- | --- |
 | ディレクトリの項目 | 変更不能な `Entry`、パスから順序番号への対応表と、存在する番号だけの順序付きの対応表を共有する。全ディレクトリの複製・再採番をしない。 |
 | 項目の位置 | 一つの未公開の命令の中では、最後に削除した位置を再利用する。空き位置は次の命令へ持ち越さず、既存の候補順を守る。欠番を列挙しない。 |
-| 逆引き | 所有権を移した変更不能な初期の対応表と、キーごとの最新値だけを持つ共有可能な差分の対応表の二層で解決する。前の世代を連鎖して探索しない。 |
+| 逆引き | 所有権を移した変更不能な初期の対応表と、キーごとの最新値を持つ共有可能な差分の二層で解決する。旧世代を連鎖して探索しない。 |
 | 更新・公開 | 変更キーへの木の経路と、必要な候補配列だけを置き換える。複製直後の初回の更新や公開時にも、全件の変換・固定化をしない。 |
 | 入力の所有権 | 所有権の移転が明示されたネイティブの構築結果を除き、入力の配列を複製する。公開後に呼出側が変更せず、内部の配列も外へ公開しない。 |
 
-初期の対応表の置換前のデータは索引の寿命の間残り、差分は同じキーの最新値だけを保持します。明示的な走査・全置換で初期の対応表を入れ替えます。自動の圧縮、世代の台帳、操作後の必須の更新の延期は追加しません。
+初期の対応表には置換前のデータも索引の寿命中は残り、明示的な走査・全置換で入れ替わります。自動圧縮、世代の台帳、操作後の必須更新の延期は追加しません。
 
 移動・名前変更は、対象の項目のハッシュに対応する計算済みの候補だけを調べ、位置を保ってパスを置換します。
 
@@ -338,22 +324,20 @@ flowchart TB
 
 #### 健康度
 
-WAV・BGA・MOVIEの健康度は、使用ファイルのキーの存在数÷要求数です。
+WAV・BGA・MOVIEの健康度は、使用ファイルのキーの存在数を要求数で割った値です。平方根によるペナルティは加えず、一件でも不足すれば整数表示を100%にしません。
 
-- 平方根によるペナルティは加えません。不足が一件でもあれば、整数の表示を100%にしません。
-- 要求が0件なら対象外としてnullを返し、画面は `-` を表示します。
-- 新しく計算した0件は、既存の `maintenance` の列へ0/0として保存します。旧い保存値の定義0・存在nullも、検査済みとして扱います。
-- 健康度がnullであることだけで、検査済みかどうかを判断しません。
+| 条件 | 要求数・判定・保存 |
+| --- | --- |
+| 名前付きで照合できない参照 | 同じカテゴリの未充足として個別に要求数へ加え、照合できた参照の存在数と合成する。カテゴリ全体を未判定（null/null）にしない。 |
+| 対象外・未定義のID | 要求数に含めない。 |
+| 要求0件 | 対象外としてnullを返し、画面は `-`。新規計算は `maintenance` に0/0で保存し、既存の定義0・存在nullも検査済みとする。 |
+| 未取得・読取り失敗・必要な配置の欠落 | 未判定。健康度がnullというだけでは検査済みかどうかを決めない。 |
 
-名前付きの照合できない参照は、同じカテゴリの個別の未充足として要求数へ含め、照合できる参照の存在数と合成します。
-
-- 同一性は、カテゴリ、別々の譜面相対の配置、前後の空白の除去・区切りの統一・`OrdinalIgnoreCase` だけを施した原文で決めます。拡張子は除きません。
-- 対象外と未定義のIDは、要求へ加えません。
-- 未取得・読取り失敗・必要な配置の欠落は、未判定として区別します。名前付きの照合できない参照を理由に、カテゴリ全体を未判定（null/null）へ落としません。
+名前付きで照合できない参照は、カテゴリ、譜面相対の配置、原文で識別します。原文には前後の空白の除去・区切りの統一・`OrdinalIgnoreCase` だけを適用し、拡張子は除きません。
 
 #### 補助画像
 
-任意の画像は通常のBGAの分母へ入れず、stagefile・backbmp・bannerの用途別に計算します。両形式とも、用途ごとに先頭の空でない採用された補助画像を一件分類し、その分類から定義と存在を決めます。存在が false になる場合（不正なパス・親参照などで照合できない場合を含む）は、補助画像の不足を通知します。
+BMS・BMSONとも、stagefile・backbmp・bannerは通常のBGAの分母に入れず、用途ごとに最初の空でない採用画像一件を分類します。存在が false の場合に補助画像の不足を通知します。
 
 | 補助画像の状態 | 定義（`*Defined`） | 存在（`*Existing`） |
 | --- | --- | --- |
@@ -366,18 +350,14 @@ WAV・BGA・MOVIEの健康度は、使用ファイルのキーの存在数÷要�
 
 #### 保存値と再計算
 
-照合できない参照による未解決の結果は、DBの読込み後も、起動時の再解析の対象にしません。
+有効なメンテナンス情報はDBから反映した `DbHydrated` か、計算済みの `Calculated` です。未計算の仮値を健全性の索引の正本にしません。
 
-- 同じ保存形の古い部分的なデータとは区別できないため、自動では補完せず、手動の再スキャンで更新します。
-- 補助検査の未取得や、不完全な件数を持つ既存の補完対象は、補完対象のまま維持します。
-- 明示された未判定の投影を、旧来の100%で補いません。
-- 既存のDBの件数は、手動の再スキャンまで旧い基準を含んでよいものとします。スキーマの変更・移行・読込み時の失効や、基準の変更を理由とする起動時の再計算は追加しません。
-
-有効なメンテナンス情報は、DBから反映した `DbHydrated` か、計算済みの `Calculated` です。
-
-- 未計算の仮の値を、健全性の索引の正本にしません。
-- 通常の起動では保存済みの情報を読み、欠落・古い対象だけを後続の保守へ回します。
-- 未取得の表示用のメンテナンス情報は件数が未確定のまま扱い、健全性の計算やファイルの取得を開始しません。
+| 状態 | 再計算・表示 |
+| --- | --- |
+| 通常起動 | 保存値を読み、欠落・古い対象だけを後続の保守へ回す。補助検査が未取得、件数が不完全など既存の補完対象は維持する。 |
+| 照合不能な参照による未解決 | 同じ保存形の古い部分データと区別できないため、読込み後に自動補完・起動時の再解析を行わず、手動の再スキャンで更新する。 |
+| 旧基準の件数 | 手動の再スキャンまで許容する。基準の変更だけでスキーマ変更・移行・読込み時の失効・起動時の再計算を行わない。 |
+| 未取得・明示的な未判定 | 未取得の件数は未確定のまま表示し、計算・ファイル取得を開始しない。未判定の投影を100%で補わない。 |
 
 #### 健全性の索引
 
@@ -425,21 +405,11 @@ WAV・BGA・MOVIEの健康度は、使用ファイルのキーの存在数÷要�
 | `RepairAppOwnedSchema()` | 既存のハッシュの行を保ってアプリ用のスキーマを修復する。 |
 | `EnsureLibraryStartupSchema()` | 起動に必要な既存の表・索引・版を、一つのトランザクションで準備する（下記）。 |
 
-いずれも、全譜面を読んで `chart_digest_map` を埋める処理ではありません。
+どの準備でも全譜面を読んで `chart_digest_map` を埋める処理は行いません。配布用メタデータの `chart_info_schema_version` とDB内の `app_schema` は別の契約です。
 
-`EnsureLibraryStartupSchema()` は、DDLごとの確定を繰り返しません。
+`EnsureLibraryStartupSchema()` はDDLごとに確定せず、失敗時は今回の構造・版の変更を巻き戻し、既存データと元の失敗を保ちます。原因を除けば次の明示実行で準備でき、成功後の再実行でも既存行を保ちます。スキーマ定義・版と他のスキーマ操作の確定境界は変えません。
 
-- 途中で失敗した場合は、今回の構造・版の変更を巻き戻し、既存のデータと元の失敗を保持します。
-- 阻害する条件を除いた後の次の明示的な実行で準備でき、成功後に繰り返しても既存の行を保持します。
-- スキーマの定義や版、他のスキーマ操作の確定境界は変更しません。
-
-初回の連携で存在しないアプリの表を追加する場合は、修復の警告を出しません。次は警告の対象です。
-
-- 既存の `playlist_entry` へのSHA-256の列・索引の追加。
-- 一意索引の作り直し。
-- 既存のアプリのデータの版の記録・現行化。
-
-メタデータ配布用の `chart_info_schema_version` と、DB内の `app_schema` は別の契約です。
+初回連携でアプリの表を新設しても修復の警告は出しません。既存の `playlist_entry` へのSHA-256列・索引の追加、一意索引の再作成、既存のアプリデータの版の記録・現行化では警告します。
 
 #### アプリのデータの削除
 
@@ -453,7 +423,7 @@ WAV・BGA・MOVIEの健康度は、使用ファイルのキーの存在数÷要�
 
 #### SQLiteの互換範囲
 
-LR2本体は SQLite 3.6.7 で `song.db` と `score.db` を開き、開くときにスキーマ全体を解析します。解析できない定義が一つでもあると、LR2はそのDBを使えません。そのため、アプリが作成・変更するSQLiteファイルのスキーマ定義は、SQLite 3.6.7 が解析できる範囲に限ります。
+LR2は `song.db` と `score.db` を開く際にスキーマ全体を解析します。一つでも読めない定義があればDBを使えないため、アプリが作成・変更するSQLiteファイルのスキーマはLR2が使う SQLite 3.6.7 で解析できる範囲に限ります。
 
 | 対象 | 範囲 |
 | --- | --- |
@@ -468,16 +438,16 @@ LR2本体は SQLite 3.6.7 で `song.db` と `score.db` を開き、開くとき�
 - トリガー・ビューの中の UPSERT（`ON CONFLICT ... DO`）、CTE（`WITH`）、ウィンドウ関数、`RETURNING`、行値、複数行の `VALUES`。
 - 3.6.7 より後に追加された関数（`char()`、`unicode()`、`instr()`、`printf()`、`iif()`、JSON関数など）と、`BINARY`・`NOCASE`・`RTRIM` 以外の照合順序。
 
-正規化した値で照合する必要がある場合は、索引を列と `COLLATE` だけで定義し、正規化は問い合わせ側で行います。プレイリスト項目の候補索引 `playlist_entry_idx_candidate` は、スキーマの準備で既存の定義文と比べ、異なれば同名の索引を作り直します。以前の開発版が作った式の索引も、この処理で置き換えます。行は書き換えず、定義が一致すれば作り直しません。
+正規化は問い合わせ側で行います。スキーマの準備時に `playlist_entry_idx_candidate` の既存定義と比較し、式索引など定義が異なる場合だけ同名で作り直します。プレイリスト項目の行は書き換えません。
 
-アプリ自身が実行する問い合わせ（一時表を含む）も、同じ範囲を原則とします。範囲を超える場合は、次の表に箇所と理由を記録します。どの例外も、ファイルのスキーマに定義を残しません。
+アプリの問い合わせ（一時表を含む）も同じ範囲を原則とします。超える場合は次表に箇所と理由を記録し、ファイルのスキーマに定義を残しません。
 
 | 箇所 | 超える構文・関数と追加版 | 理由 |
 | --- | --- | --- |
 | [`BmsLibraryDbGateway`](../../../BeMusicSeeker/Models/BmsLibraryInternal/BmsLibraryDbGateway.cs)、[`Lr2FolderExistingRowLookup`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2FolderExistingRowLookup.cs)、[`Lr2SongDbSyncService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2SongDbSyncService.cs)、[`Lr2SongDbWriter`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2SongDbWriter.cs) の一時表への投入 | 複数行の `VALUES`（3.7.11） | 大量のパス・ハッシュ・生成列を一時表へ集める処理で、文の数と完了時間を抑えるため。一時表は接続の終了で消えます。 |
-| [`Lr2SongDbWriter.BulkInsertGeneratedSongs`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2SongDbWriter.cs) の `song` への挿入 | 複数行の `VALUES`（3.7.11） | 新しい譜面の生成行を、一時表を経由せずに `song` へ直接 `INSERT OR REPLACE` する処理で、文の数と完了時間を抑えるため。挿入されるのは行だけで、スキーマは変わりません。 |
-| [`Lr2SongDbSyncService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2SongDbSyncService.cs) の互換性の保守列とハッシュの変更判定、[`Lr2SongDbWriter`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2SongDbWriter.cs) の譜面情報の投影列・生成列・パス・`chart_digest_map` の変更判定 | 右辺が `NULL` 以外の `IS` / `IS NOT`（3.6.19） | 旧値・新値のどちらかが `NULL` になり得る列で、値が変わった行だけを更新するため。`=`・`<>` では `NULL` を含む差分を検出できず、`NULL` を同値として扱う比較が必要です。読み書きする行の値だけに使い、スキーマには残りません。 |
-| sqlite-net の `SaveTransactionPoint`・`RollbackTo` を使う書込み（[`BmsLibraryDbGateway`](../../../BeMusicSeeker/Models/BmsLibraryInternal/BmsLibraryDbGateway.cs)、[`PlaylistPersistenceRepository`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistPersistenceRepository.cs) など） | `SAVEPOINT`・`ROLLBACK TO`・`RELEASE`（3.6.8） | 複数の表への変更を一つの確定単位にまとめ、失敗時に途中の変更だけを巻き戻すため。トランザクションの制御だけで、スキーマには残りません。 |
+| [`Lr2SongDbWriter.BulkInsertGeneratedSongs`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2SongDbWriter.cs) の `song` への挿入 | 複数行の `VALUES`（3.7.11） | 新しい譜面の生成行を、一時表を経由せずに `song` へ直接 `INSERT OR REPLACE` する処理で、文の数と完了時間を抑えるため。 |
+| [`Lr2SongDbSyncService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2SongDbSyncService.cs) の互換性の保守列とハッシュの変更判定、[`Lr2SongDbWriter`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2SongDbWriter.cs) の譜面情報の投影列・生成列・パス・`chart_digest_map` の変更判定 | 右辺が `NULL` 以外の `IS` / `IS NOT`（3.6.19） | `=`・`<>` では検出できない `NULL` を含む差分を判定し、両方とも `NULL` なら同値として、値の変わった行だけを更新するため。 |
+| sqlite-net の `SaveTransactionPoint`・`RollbackTo` を使う書込み（[`BmsLibraryDbGateway`](../../../BeMusicSeeker/Models/BmsLibraryInternal/BmsLibraryDbGateway.cs)、[`PlaylistPersistenceRepository`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistPersistenceRepository.cs) など） | `SAVEPOINT`・`ROLLBACK TO`・`RELEASE`（3.6.8） | 複数の表への変更を一つの確定単位にまとめ、失敗時に途中の変更だけを巻き戻すため。 |
 | [`SQLiteConnectionEx.TryApplyReadOptimizedPragmas`](../../../BeMusicSeeker/Models/LR2/SQLiteConnectionEx.cs) | 負の値でKiB単位を指定する `PRAGMA cache_size`（3.7.10）、`PRAGMA mmap_size`（3.7.17） | 読取り接続のページキャッシュとメモリマップを広げ、大量の読込みの完了時間を抑えるため。接続ごとの性能設定で、適用に失敗しても結果を記録して無視し、処理を続けます。ファイルにもスキーマにも残りません。 |
 | [`LR2SongDBExtended.Dump`](../../../BeMusicSeeker/Models/LR2/LR2SongDBExtended.cs) | `instr()`（3.7.15）、`char()`（3.7.16） | プレイリストのSQLバックアップで、`quote()` が切り詰める埋込みNULと、区切りに使う垂直TABを含む文字列を判別して復元可能に保つ必要があり、3.6.7 の関数だけでは埋込みNULを判別できないため。読取りだけの問い合わせです。 |
 
@@ -485,7 +455,7 @@ LR2本体は SQLite 3.6.7 で `song.db` と `score.db` を開き、開くとき�
 
 ### パス整理とハッシュの所有関係
 
-大量の削除と局所的なパスの整理（`PathCleanup`）は、対象のパス・ハッシュを一時表に集め、`song`、`bmson_song`、`maintenance`、`chart_digest_map` を同じトランザクションで集合として更新します。
+大量の削除と局所的なパスの整理（`PathCleanup`）は、対象のパス・ハッシュを一時表に集め、`song`、`bmson_song`、`maintenance`、`chart_digest_map` を同じトランザクションで集合として更新します。 背景行数に連動する処理の調べ方は[対象パス削除のDB処理量](../../acceptance/path-cleanup-db-work.md)に示します。
 
 - 移転して残る保存主体の移動先は、完全一致で保護します。対応する `song` がなくても、対象の保守行は削除します。
 - BMSの削除前のハッシュは、対象パスの一時表から主キーを引いて求め、ハッシュの索引全体を走査しません。
@@ -499,7 +469,7 @@ LR2本体は SQLite 3.6.7 で `song.db` と `score.db` を開き、開くとき�
 
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
-| カタログ版の公開と確定結果の登録の順序、全置換と差分の版の一致 | [`CatalogOwnedCollectionOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/CatalogOwnedCollectionOwner.Commit.cs) | [`CatalogMaintenanceCurrentValueTests.CommittedRevision_IsRegisteredBeforeAnyThreadCanObserveIt`](../../../tests/BeMusicSeeker.Core.Tests/Catalog/CatalogMaintenanceCurrentValueTests.cs) が、確定区間の内部の索引の更新で別スレッドを止め、観測できる版が登録済みであること、確定後に三つの版が一致して確定結果がちょうど一つであること、全置換で `ResetsPriorNotifications` の印が立つことを確認する。[`MainWindowCatalogProjectionTests.FullReplacementDuringRegularRequest_ConvergesWithoutUnhandledDispatcherException`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowCatalogProjectionTests.cs) が、通常一覧の要求の途中の全置換から、未処理のDispatcher例外なく確定後のカタログへ収束して終了できることを確認する。確定区間の内部の失敗は静的に確認する。 |
+| 確定結果の登録後のカタログ版の公開、全置換・差分での版の一致 | [`CatalogOwnedCollectionOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/CatalogOwnedCollectionOwner.Commit.cs) | [`CatalogMaintenanceCurrentValueTests.CommittedRevision_IsRegisteredBeforeAnyThreadCanObserveIt`](../../../tests/BeMusicSeeker.Core.Tests/Catalog/CatalogMaintenanceCurrentValueTests.cs) が、確定区間の内部の索引の更新で別スレッドを止め、観測できる版が登録済みであること、確定後に三つの版が一致して確定結果がちょうど一つであること、全置換で `ResetsPriorNotifications` の印が立つことを確認する。[`MainWindowCatalogProjectionTests.FullReplacementDuringRegularRequest_ConvergesWithoutUnhandledDispatcherException`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowCatalogProjectionTests.cs) が、通常一覧の要求の途中の全置換から、未処理のDispatcher例外なく確定後のカタログへ収束して終了できることを確認する。確定区間の内部の失敗は静的に確認する。 |
 | 共通現在値の確定版、同値、確定順、旧いスナップショット、局所の仕事量 | [`CatalogOwnedCollectionOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/CatalogOwnedCollectionOwner.Commit.cs) | [`CatalogMaintenanceCurrentValueTests`](../../../tests/BeMusicSeeker.Core.Tests/Catalog/CatalogMaintenanceCurrentValueTests.cs) が、共通の書込み主体と実際の待ち行列で、旧新の値、退役、対象外の件数を変えた条件での仕事量を確認する。実DBの保守・文字コードは [`BmsLibraryMaintenanceServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/BmsLibraryMaintenanceServiceTests.cs) / [`BmsLibraryMaintenanceServiceTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Maintenance/BmsLibraryMaintenanceServiceTests.cs) が担う。 |
 | 初回のBMSONの順序の確定と、構築済みの候補の整合 | [`CatalogOwnedCollectionOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/CatalogOwnedCollectionOwner.Commit.cs)、[`OwnedChartCollectionState`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/OwnedChartCollectionState.cs) | [`CatalogMaintenanceCurrentValueTests.FirstUpsert_CommitsExistingBmsonOrderAndWarmCandidatesTogether`](../../../tests/BeMusicSeeker.Core.Tests/Catalog/CatalogMaintenanceCurrentValueTests.cs) が、対象外の件数を変えた条件で、順序の差分、同じ確定の候補、旧いスナップショットの不変、次の通常の追加・更新の局所性を確認する。同じクラスの整列済み・単一のBMSONのケースが、既存の候補の除去・追加がないことを確認する。位置が変わらないキーと、後続の大文字小文字を区別した移転、位置が変わらない捕捉パスの再捕捉は、保持済みの索引と、新しく構築した全候補順で照合する。表示順と選択への接続は [`RegularChartNormalLibraryRefreshTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/ChartList/RegularChartNormalLibraryRefreshTests.cs) / [`RegularChartNormalLibraryRefreshTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/ChartList/RegularChartNormalLibraryRefreshTests.cs) が担う。 |
 | 保存行の順序、移転、一定の差分の仕事量 | [`CatalogOwnedCollectionOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/CatalogOwnedCollectionOwner.cs)、[`CatalogStorageIndexedSequence`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/CatalogStorageIndexedSequence.cs)、[`CatalogMutationOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/CatalogMutationOwner.cs) | [`CatalogMutationOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Catalog/CatalogMutationOwnerTests.cs) |
@@ -510,19 +480,19 @@ LR2本体は SQLite 3.6.7 で `song.db` と `score.db` を開き、開くとき�
 | 所持ハッシュとプレイリストの代表の差分・通知の順 | [`CatalogOwnedCollectionOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/CatalogOwnedCollectionOwner.cs)、[`PlaylistLibraryResolveIndexSnapshot`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistLibraryResolveIndexSnapshot.cs) | [`PlaylistSummaryOwnedHashTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistSummaryOwnedHashTests.cs)、[`PlaylistSummaryMutationAndWarmTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistSummaryMutationAndWarmTests.cs)、[`PlaylistSummaryResolveIndexTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistSummaryResolveIndexTests.cs)、[`OwnedChartCollectionInlineDigestTests`](../../../tests/BeMusicSeeker.Windows.Tests/Catalog/OwnedChartCollectionInlineDigestTests.cs) の `BuildInlineChartInfo_DispatchesDigestMutationToOwnedAdjacentIndexes`、`BuildInlineChartInfo_WarmDigestDeltaStaysLocalAcrossTwoOperations`、`BuildInlineChartInfo_ShaOnlyChangeUpdatesShaLookupAndResourceHealthWithoutPrimaryLookupRebuild`、[`BmsLibraryDuplicateServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/BmsLibraryDuplicateServiceTests.cs) / [`BmsLibraryDuplicateServiceTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Maintenance/BmsLibraryDuplicateServiceTests.cs) の `MergeChartDirectory_TwoWarmOperationsKeepIndexesCurrentWithoutFullRebuild` が、二回の局所的な差分、旧いスナップショット、通知時点のMD5・SHA-256の解決とSHA-256だけの更新、対象外の項目がある条件で全件の列挙が0件であること、MD5索引の更新が対象の件数に限られることを確認する。 |
 | 確定後の候補の変更、構築しない索引、重複警告の配送 | [`CatalogOwnedCollectionOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/CatalogOwnedCollectionOwner.cs) | `CatalogMaintenanceCurrentValueTests.ReceiptSnapshot_ResolvesCapturedCandidateAfterLaterCommit` と `CurrentCommit_DoesNotBuildColdIndexesAndTracksOnlyAnalysisInputs` が、確定後の候補の変更と後続の現在値の混在の防止、未構築・全置換時の非構築を確認する。`BmsLibraryDuplicateServiceTests.SearchDuplicateChartGroups_PublishesCommittedWarningsAfterLocksRelease` が重複警告の配送と通知先の失敗を、`CatalogMaintenanceCurrentValueTests.CommitQueue_KeptAfterApplyFailureAndLegacyNotificationClear` が確定後の例外と補助通知の削除を確認する。 |
 | 参照索引と親フォルダの候補 | [`BmsLibraryParentFolderCacheService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/BmsLibraryParentFolderCacheService.cs) | [`BmsLibraryParentFolderCacheServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Catalog/BmsLibraryParentFolderCacheServiceTests.cs) / [`BmsLibraryParentFolderCacheServiceTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Catalog/BmsLibraryParentFolderCacheServiceTests.cs)、[`PlaylistViewPipelineTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistViewPipelineTests.cs) / [`PlaylistViewPipelineTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistViewPipelineTests.cs)、[`PlaylistWorkspaceDetailRefreshTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspaceDetailRefreshTests.cs) |
-| 資源の親の名前の保持、末尾のファイルの同一視、三種別、自己所有と祖先の所有 | [`EverythingBridge`](../../../native/EverythingBridge/EverythingBridge.cpp)、`ChartDirectoryScanBuilder` | [`EverythingBridgeQueryTests`](../../../native/EverythingBridge/tests/EverythingBridgeQueryTests.cpp) が、公開する結果の構造で、親の名前の条件表、各面、逆引き、仕事量を担当する。`ChartDirectoryScanBuilderTests.BuildFromAbsolutePaths_PreservesDirectoryNamesAndLeafAliasesWithNearestOwnership` が管理側の代表を、`BmsLibraryMaintenanceServiceTests.BuildResourceHealthSnapshot_DistinguishesAliasLikeDirectoriesWithoutFileFallback` が取得済みの参照の正負、元の記述、代替のファイル確認が0件であることを確認する。[`EverythingNativePathIdentityTests`](../../../tests/BeMusicSeeker.Compatibility.Tests/Scanning/EverythingNativePathIdentityTests.cs) が、実際のポインターの復号から、各面、逆引き、健康度、通常の推定までを、明示した検証データで接続する。実行条件は[ネイティブ取得の追加検証](../../../native/EverythingBridge/README.md#native取得の追加検証)を参照する。 |
+| リソースキーの親の名前の保持、末尾の拡張子の同一視、三種別、自己所有と祖先の所有 | [`EverythingBridge`](../../../native/EverythingBridge/EverythingBridge.cpp)、`ChartDirectoryScanBuilder` | [`EverythingBridgeQueryTests`](../../../native/EverythingBridge/tests/EverythingBridgeQueryTests.cpp) が、公開する結果の構造で、親の名前の条件表、各面、逆引き、仕事量を担当する。`ChartDirectoryScanBuilderTests.BuildFromAbsolutePaths_PreservesDirectoryNamesAndLeafAliasesWithNearestOwnership` が管理側の代表を、`BmsLibraryMaintenanceServiceTests.BuildResourceHealthSnapshot_DistinguishesAliasLikeDirectoriesWithoutFileFallback` が取得済みの参照の正負、元の記述、代替のファイル確認が0件であることを確認する。[`EverythingNativePathIdentityTests`](../../../tests/BeMusicSeeker.Compatibility.Tests/Scanning/EverythingNativePathIdentityTests.cs) が、実際のポインターの復号から、各面、逆引き、健康度、通常の推定までを、明示した検証データで接続する。実行条件は[ネイティブ取得の追加検証](../../../native/EverythingBridge/README.md#native取得の追加検証)を参照する。 |
 | 絶対のドライブルート、通常・UNCの正規形、ルートの自己所有と祖先の所有 | `EverythingBridge`、`EverythingNative`、`DirectoryResourceLookupCache`、`BmsLibraryMaintenanceService` | ネイティブの公開結果（ルート・入力元・グループ化した代表）、`ChartDirectoryScanBuilderTests.BuildFromAbsolutePaths_PreservesDriveRootAndDescendantOwnership`、`DirectoryResourceLookupCacheTests.CreateFromNativeCanonicalArrays_PreservesAbsoluteDriveRootInEverySurface`、`RootFileEnumerationTests.SourceRootLookup_PreservesDriveRootAndExistingCanonicalKeys`、`BmsLibraryMaintenanceServiceTests.BuildResourceHealthSnapshot_PreservesRootIdentityWithoutFileFallback` が境界を分担する。`EverythingNativePathIdentityTests` のルートの代表は、ルート以外の作業場所から、実際の結果の符号化・復号、逆引き、健康度、推定へ接続する。 |
 | リソースの構造共有、候補順、変更なしの書込みの抑制 | [`DirectoryResourceLookupCache`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Resources/DirectoryResourceLookupCache.cs)、[`ResourceReverseLookupMap`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Resources/ResourceReverseLookupMap.cs)、[`DirectoryResourceEntryStore`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Resources/DirectoryResourceEntryStore.cs) | [`DirectoryResourceLookupCacheTests`](../../../tests/BeMusicSeeker.Core.Tests/Resources/DirectoryResourceLookupCacheTests.cs)、[`ResourceReverseLookupMapTests`](../../../tests/BeMusicSeeker.Core.Tests/Resources/ResourceReverseLookupMapTests.cs) |
 | 成功した変更だけの一括公開、失敗時の旧い索引の保持 | [`LibraryResourceIndexOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Resources/LibraryResourceIndexOwner.cs)、[`LibraryMutationOwner`](../../../BeMusicSeeker/Models/Library/BMSLibrary.LibraryMutationOwner.cs) | [`LibraryResourceIndexOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Resources/LibraryResourceIndexOwnerTests.cs)、[`BmsLibraryPackageInstallServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Install/BmsLibraryPackageInstallServiceTests.cs) / [`BmsLibraryPackageInstallServiceTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Install/BmsLibraryPackageInstallServiceTests.cs)、[`OwnedChartCollectionLibraryMutationTests`](../../../tests/BeMusicSeeker.Windows.Tests/Catalog/OwnedChartCollectionLibraryMutationTests.cs) |
 | 健全性の差分、警告の順、未計算の情報と書込みの同期 | [`ResourceHealthIndexSnapshot`](../../../BeMusicSeeker/Models/BmsLibraryInternal/ResourceHealth/ResourceHealthWarningProjection.cs)、[`ResourceHealthIndexOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/ResourceHealth/ResourceHealthIndexOwner.cs) | [`BmsLibraryMaintenanceServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/BmsLibraryMaintenanceServiceTests.cs) / [`BmsLibraryMaintenanceServiceTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Maintenance/BmsLibraryMaintenanceServiceTests.cs)、[`ResourceHealthIndexOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/ResourceHealth/ResourceHealthIndexOwnerTests.cs)、[`ResourceHealthFullOwnedTargetFreshnessTests`](../../../tests/BeMusicSeeker.Core.Tests/ResourceHealth/ResourceHealthFullOwnedTargetFreshnessTests.cs) |
-| 使用ファイルの件数、単純な充足率、要求0件、未解決、旧い保存値、補助画像の組合せ | [`ResourceHealthMaintenanceSnapshot`](../../../BeMusicSeeker/Models/BmsLibraryInternal/ResourceHealth/ResourceHealthMaintenanceSnapshot.cs)、[`BmsLibraryMaintenanceService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Maintenance/BmsLibraryMaintenanceService.cs) | [`BmsLibraryMaintenanceServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/BmsLibraryMaintenanceServiceTests.cs) / [`BmsLibraryMaintenanceServiceTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Maintenance/BmsLibraryMaintenanceServiceTests.cs) が、件数、キャッシュの共有、未解決の分離、保存、未判定の投影を確認する。既存の列からの検査完了の導出と、不完全な組合せの区別も、保守のテストで確認する。旧い保存値と未解決の結果をDBから復元した後の、通常の補完の省略と強制的な再評価は [`BmsLibraryInitializationLoadTests`](../../../tests/BeMusicSeeker.Core.Tests/Startup/BmsLibraryInitializationLoadTests.cs) が確認する。追加の移行や印がないことは静的に確認する。 |
+| 使用ファイルの件数、単純な充足率、要求0件・未解決・未判定、旧い保存値、補助画像の組合せ | [`ResourceHealthMaintenanceSnapshot`](../../../BeMusicSeeker/Models/BmsLibraryInternal/ResourceHealth/ResourceHealthMaintenanceSnapshot.cs)、[`BmsLibraryMaintenanceService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Maintenance/BmsLibraryMaintenanceService.cs) | [`BmsLibraryMaintenanceServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/BmsLibraryMaintenanceServiceTests.cs) / [`BmsLibraryMaintenanceServiceTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Maintenance/BmsLibraryMaintenanceServiceTests.cs) が、件数、キャッシュの共有、未解決の分離、保存、未判定の投影を確認する。既存の列からの検査完了の導出と、不完全な組合せの区別も、保守のテストで確認する。旧い保存値と未解決の結果をDBから復元した後の、通常の補完の省略と強制的な再評価は [`BmsLibraryInitializationLoadTests`](../../../tests/BeMusicSeeker.Core.Tests/Startup/BmsLibraryInitializationLoadTests.cs) が確認する。追加の移行や印がないことは静的に確認する。 |
 | 三分類、個別の照合できない参照の数、照合できる集合の存在のキャッシュ | `ChartResourceSnapshot`、`BmsLibraryMaintenanceService`、`ChartResourceExistence` | `BmsLibraryMaintenanceServiceTests` が、同じキーの1/1・1/2・1/3、拡張子のない裸のファイルの陰性、用途・ハッシュの衝突、既知の0/0、必要な配置が未取得の場合を確認する。 |
 | 起動のスキーマの準備の一括確定、途中の失敗、既存の行の保持、明示的な再実行 | [`BmsLibraryDbGateway.EnsureLibraryStartupSchema`](../../../BeMusicSeeker/Models/BmsLibraryInternal/BmsLibraryDbGateway.cs) | [`AppSchemaPreflightServiceTests`](../../../tests/BeMusicSeeker.Core.Tests/Startup/AppSchemaPreflightServiceTests.cs) が、新しい読取り専用の接続から、成功後の表・索引・版、後段のSQLの障害による構造・列・版の巻戻しと元の行の保持、障害を除いた後の明示的な再実行を確認する。 |
 | SQLiteの互換範囲の検査器 | [`Sqlite367SchemaCompatibility`](../../../tests/BeMusicSeeker.TestSupport/Components/Sqlite367SchemaCompatibility.cs) | [`Sqlite367SchemaCompatibilityTests`](../../../tests/BeMusicSeeker.Core.Tests/Verification/Sqlite367SchemaCompatibilityTests.cs) が、禁止事項ごとの定義文（以前の開発版が作った式の候補索引を含む）を報告の分類・関数名で拒否し、文字列・識別子・注釈の中の語、許可した関数・照合順序、sqlite-net が生成する定義を受理することを確認する。実DBでは、定義文だけでなく `PRAGMA` から式索引・部分索引・生成列・`WITHOUT ROWID`・`STRICT` を報告することを確認する。 |
 | `song.db` のスキーマ準備後の互換範囲 | [`StandaloneLibraryDatabase`](../../../BeMusicSeeker/Models/BmsLibraryInternal/StandaloneLibraryDatabase.cs)、[`BmsLibraryDbGateway`](../../../BeMusicSeeker/Models/BmsLibraryInternal/BmsLibraryDbGateway.cs) | [`AppSchemaPreflightServiceTests.PrepareSchema_LeavesOnlySqlite367CompatibleDefinitions`](../../../tests/BeMusicSeeker.Core.Tests/Startup/AppSchemaPreflightServiceTests.cs) が、standalone の作成、LR2連携の `EnsureAppOwnedSchema()`・`RepairAppOwnedSchema()` と続く `EnsureLibraryStartupSchema()` の後、読取り専用の接続で全定義が互換範囲に収まることを確認する。式の候補索引からの置換は [`PlaylistEntryCommitTests.EnsureSchema_ReplacesDevelopmentExpressionCandidateIndexWithoutRewritingRows`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistEntryCommitTests.cs) が担う。 |
 | `score.db` のプレイ履歴の導入後の互換範囲 | [`Lr2PlayHistorySchemaService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/PlayHistory/Lr2PlayHistorySchemaService.cs) | [`Lr2PlayHistorySchemaServiceTests.InstallOrRepair_LeavesOnlySqlite367CompatibleDefinitions`](../../../tests/BeMusicSeeker.Core.Tests/PlayHistory/Lr2PlayHistorySchemaServiceTests.cs) が、導入後に読取り専用で開いた `score.db` の全定義が互換範囲に収まることを確認する。 |
 | 導入の差分の通知前の反映と、統合後の遅延構築 | [`LibraryMutationOwner`](../../../BeMusicSeeker/Models/Library/BMSLibrary.LibraryMutationOwner.Common.cs)、[`RegularChartListOwner`](../../../BeMusicSeeker/ViewModels/ChartList/RegularChartListOwner.cs) | [`BmsLibraryPackageInstallServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Install/BmsLibraryPackageInstallServiceTests.cs) / [`BmsLibraryPackageInstallServiceTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Install/BmsLibraryPackageInstallServiceTests.cs) の `UsesPreflightDestinationAndWarmDelta` を含む自動・推定先・強制の導入のテストが、現在性、局所的な差分、旧いスナップショットを確認する。[`BmsLibraryDuplicateServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/BmsLibraryDuplicateServiceTests.cs) / [`BmsLibraryDuplicateServiceTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Maintenance/BmsLibraryDuplicateServiceTests.cs) の `MergeChartDirectory_RechecksResourcesWithinAcceptedOperation` が、BMS・BMSONの実際の統合後の未構築の状態、初回の表示での構築、同じ世代での再利用を確認する。 |
-| 局所的なパスの整理、旧いハッシュの捕捉、残る所有者の保護 | [`BmsLibraryDbGateway`](../../../BeMusicSeeker/Models/BmsLibraryInternal/BmsLibraryDbGateway.cs) | [`CatalogMutationOwnerTests.ApplyCatalogMutation_PathCleanupUsesBoundedExactSetAndPreservesDigestOwnership`](../../../tests/BeMusicSeeker.Core.Tests/Catalog/CatalogMutationOwnerTests.cs) が、実際の接続の実行統計（`PROFILE`）で全件走査の手順（`FULLSCAN_STEP`）と仮想マシンの手順（`VM_STEP`）を観測し、補助的に問い合わせの計画も確認する。 |
+| 局所的なパスの整理の処理量、旧いハッシュの捕捉、残る所有者の保護 | [`BmsLibraryDbGateway`](../../../BeMusicSeeker/Models/BmsLibraryInternal/BmsLibraryDbGateway.cs) | [`CatalogMutationOwnerTests.ApplyCatalogMutation_PathCleanupUsesBoundedExactSetAndPreservesDigestOwnership`](../../../tests/BeMusicSeeker.Core.Tests/Catalog/CatalogMutationOwnerTests.cs) が、実際の接続の実行統計（`PROFILE`）で全件走査の手順（`FULLSCAN_STEP`）と仮想マシンの手順（`VM_STEP`）を観測し、補助的に問い合わせの計画も確認する。 |
 
 ## 関連資料
 

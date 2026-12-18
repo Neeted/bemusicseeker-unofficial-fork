@@ -117,6 +117,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }));
     }
 
+    /// <summary>所有モーダル窓の表示中に埋め込み外部プレイヤーを退避するための依存関係プロパティです。</summary>
     public static readonly DependencyProperty PlaybackOverlayVisibilityProperty = DependencyProperty.Register(
         nameof(PlaybackOverlayVisibility),
         typeof(Visibility),
@@ -227,6 +228,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
 
     private PerformanceInteraction lastPlaylistSummaryFirstVisibleInteraction;
 
+    /// <summary>独立したモーダル窓の表示状態です。画面内の重ね合わせとは異なり、背後の内蔵譜面は隠しません。</summary>
     public Visibility PlaybackOverlayVisibility
     {
         get => (Visibility)GetValue(PlaybackOverlayVisibilityProperty);

@@ -21,6 +21,15 @@ internal enum PlaybackChartViewerMode
     Beat,
 }
 
+/// <summary>標準時計のBMSで、音や判定時刻を変えずに演奏軸と密度帯へ適用する描画方式です。</summary>
+[JsonConverter(typeof(PlaybackViewerEnumConverter<PlaybackChartViewerDrawStyle>))]
+internal enum PlaybackChartViewerDrawStyle
+{
+    Standard,
+    OpenLr2,
+    Bmz,
+}
+
 /// <summary>演奏の通過時間を換算するためのBPM基準です。</summary>
 [JsonConverter(typeof(PlaybackViewerEnumConverter<PlaybackChartViewerReferenceBpm>))]
 internal enum PlaybackChartViewerReferenceBpm
@@ -63,7 +72,16 @@ internal enum PlaybackChartViewerPlayside
     P2,
 }
 
-/// <summary>beat・keyboardのノーツ頭の外観です。</summary>
+/// <summary>演奏時のカバーの外観です。PMSは既定の黒だけを使います。</summary>
+[JsonConverter(typeof(PlaybackViewerEnumConverter<PlaybackChartViewerCoverSkin>))]
+internal enum PlaybackChartViewerCoverSkin
+{
+    Default,
+    Gray,
+    Black,
+}
+
+/// <summary>各枠で選択するノーツ頭の外観です。beat系の4種は全枠、専用の5種は9KEYSだけで使えます。</summary>
 [JsonConverter(typeof(PlaybackViewerEnumConverter<PlaybackChartViewerNoteSkin>))]
 internal enum PlaybackChartViewerNoteSkin
 {
@@ -71,18 +89,11 @@ internal enum PlaybackChartViewerNoteSkin
     Default,
     Pastel,
     Light,
-}
-
-/// <summary>PMSのノーツ頭に使う、専用またはbeat系の外観です。</summary>
-[JsonConverter(typeof(PlaybackViewerEnumConverter<PlaybackChartViewerPmsNoteSkin>))]
-internal enum PlaybackChartViewerPmsNoteSkin
-{
-    Default,
-    Simple,
-    BeatDefault,
-    BeatSimple,
-    BeatPastel,
-    BeatLight,
+    Pop,
+    PopStatic,
+    PmsBeat,
+    PmsBeatPulse,
+    PmsSimple,
 }
 
 /// <summary>演奏表示で配送された判定点に描く通常ボムです。</summary>
@@ -238,75 +249,14 @@ internal sealed record PlaybackChartViewerSideSettings
     internal static string FormatSequence(int[] keys) => Format(keys, keys.Length);
 }
 
-/// <summary>音声の時計と独立した、全曲共通の表示設定です。</summary>
-internal sealed record PlaybackChartViewerSettings
+/// <summary>鍵数や外観に依存しない表示方式・速度と演奏設定です。鍵配置の確定にはこの部分だけを使います。</summary>
+internal record PlaybackChartViewerOptions
 {
-    /// <summary>保存値のない項目と既定値への復元に用いる設定です。</summary>
-    internal static PlaybackChartViewerSettings Default { get; } = new();
-
     /// <summary>現在の表示方式です。</summary>
     public PlaybackChartViewerMode Mode { get; init; }
 
-    /// <summary>白鍵とPMSの奇数列の内容幅です。</summary>
-    public double KeyWidth { get; init; } = 22;
-
-    /// <summary>黒鍵とPMSの偶数列の内容幅です。</summary>
-    public double BlackKeyWidth { get; init; } = 17;
-
-    /// <summary>皿またはホイールの内容幅です。</summary>
-    public double ScratchWidth { get; init; } = 41;
-
-    /// <summary>レーンの内容幅を基準とするノーツ幅の百分率です。</summary>
-    public double NoteWidthPercent { get; init; } = 100;
-
-    /// <summary>ノーツ頭の基準厚さです。PMSのDefaultでは帯一段の厚さを表します。</summary>
-    public double NoteThickness { get; init; } = 6;
-
-    /// <summary>beat・keyboardの全軸に適用するノーツ頭の外観です。</summary>
-    public PlaybackChartViewerNoteSkin NoteSkin { get; init; } = PlaybackChartViewerNoteSkin.Default;
-
-    /// <summary>PMSの全軸に適用するノーツ頭の外観です。</summary>
-    public PlaybackChartViewerPmsNoteSkin PmsNoteSkin { get; init; }
-
-    /// <summary>PMS専用の外観ならnullを、beat系の外観ならその選択を返します。</summary>
-    internal PlaybackChartViewerNoteSkin? GetBeatNoteSkin(bool isPms) => !isPms ? NoteSkin : PmsNoteSkin switch
-    {
-        PlaybackChartViewerPmsNoteSkin.BeatDefault => PlaybackChartViewerNoteSkin.Default,
-        PlaybackChartViewerPmsNoteSkin.BeatSimple => PlaybackChartViewerNoteSkin.Simple,
-        PlaybackChartViewerPmsNoteSkin.BeatPastel => PlaybackChartViewerNoteSkin.Pastel,
-        PlaybackChartViewerPmsNoteSkin.BeatLight => PlaybackChartViewerNoteSkin.Light,
-        _ => null,
-    };
-
-    /// <summary>PMSの頭を判定位置の上下に三段の帯で描く設定です。</summary>
-    internal bool ShowsPmsNoteBands(bool isPms) => isPms && PmsNoteSkin == PlaybackChartViewerPmsNoteSkin.Default;
-
-    /// <summary>レーン背景色の各成分に掛ける百分率です。</summary>
-    public double LaneBackgroundIntensity { get; init; } = 100;
-
-    /// <summary>レーンを区切る通常の縦線の色強度です。48鍵の中央の白線を除きます。</summary>
-    public double LaneLineIntensity { get; init; } = 100;
-
-    /// <summary>レーンを区切る縦線の幅です。</summary>
-    public double LaneLineThickness { get; init; } = 2;
-
-    /// <summary>beat DPの両面境界の間に確保する黒い余白のDIPです。</summary>
-    public double BeatDoubleGap { get; init; } = 42;
-
-    /// <summary>小節線と拍グリッドを引く基準幅です。</summary>
-    public double MeasureLineThickness { get; init; } = 1;
-
-    /// <summary>イベント位置を示す短線の厚さです。</summary>
-    public double EventLineThickness { get; init; } = 1;
-
-    /// <summary>判定線の厚さです。</summary>
-    public double JudgmentLineThickness { get; init; } = 4;
-
-    /// <summary>希望する譜面表示の高さです。</summary>
-    public double ViewHeight { get; init; } = 321;
-
-    /// <summary>表示高の上端から判定線までの百分率です。</summary>
-    public double JudgmentPercent { get; init; } = 100;
+    /// <summary>すべてのプレイモードに共通の描画方式です。非対応の譜面でも選択は保持します。</summary>
+    public PlaybackChartViewerDrawStyle DrawStyle { get; init; }
 
     /// <summary>選択した基準BPM・等速で表示上端から判定線まで通過する時間です。</summary>
     public double GameTravelMilliseconds { get; init; } = 500;
@@ -332,6 +282,125 @@ internal sealed record PlaybackChartViewerSettings
     /// <summary>DP画面右側の鍵配置です。</summary>
     public PlaybackChartViewerSideSettings Right { get; init; } = new();
 
+    /// <summary>共通設定の範囲外の項目だけを既定値へ戻します。</summary>
+    internal PlaybackChartViewerOptions Normalize() => this with
+    {
+        DrawStyle = Enum.IsDefined(DrawStyle) ? DrawStyle : PlaybackChartViewerDrawStyle.Standard,
+        Mode = Enum.IsDefined(Mode) ? Mode : PlaybackChartViewerMode.Game,
+        ReferenceBpm = Enum.IsDefined(ReferenceBpm) ? ReferenceBpm : PlaybackChartViewerReferenceBpm.Main,
+        Playside = Enum.IsDefined(Playside) ? Playside : PlaybackChartViewerPlayside.P1,
+        Left = Left?.Normalize() ?? new(),
+        Right = Right?.Normalize() ?? new(),
+        GameTravelMilliseconds = GameTravelMilliseconds is >= 1 and <= 5000 ? GameTravelMilliseconds : 500,
+        TimePixelsPerSecond = TimePixelsPerSecond is >= 1 and <= 2160 ? TimePixelsPerSecond : 256,
+        BeatPixelsPerBeat = BeatPixelsPerBeat is >= 1 and <= 2160 ? BeatPixelsPerBeat : 64,
+    };
+}
+
+/// <summary>描画する一曲について、共通設定と実配置で決まる一枠を組み合わせた値です。保存には使いません。</summary>
+internal sealed record PlaybackChartViewerSettings : PlaybackChartViewerOptions
+{
+    /// <summary>初回の仮表示用の共通設定と7KEYSの外観です。</summary>
+    internal static PlaybackChartViewerSettings Default { get; } = new(new(), PlaybackViewerSkin.Default);
+
+    /// <summary>採用済みの設定から、その曲に使う外観だけを描画側に渡します。</summary>
+    internal PlaybackChartViewerSettings(PlaybackChartViewerOptions options, PlaybackViewerSkin skin) : base(options)
+    {
+        Skin = skin;
+    }
+
+    /// <summary>現在の譜面に適用する外観です。</summary>
+    internal PlaybackViewerSkin Skin { get; init; }
+}
+
+/// <summary>プレイモードごとに独立して保存・復元するレーンの寸法、外観、演出と注記です。</summary>
+internal sealed record PlaybackViewerSkin
+{
+    /// <summary>beatとkeyboardの既定値です。</summary>
+    internal static PlaybackViewerSkin Default { get; } = new();
+
+    /// <summary>9列と5列のPMSに共通の既定値です。</summary>
+    internal static PlaybackViewerSkin PopnDefault { get; } = new()
+    {
+        KeyWidth = 36,
+        BlackKeyWidth = 30,
+        LaneLineThickness = 1,
+        LaneLineIntensity = 0,
+        NoteThickness = 10,
+        NoteSkin = PlaybackChartViewerNoteSkin.Pop,
+        JudgmentLineThickness = 8,
+        FlashJudgmentLine = true,
+        JudgmentSkin = PlaybackChartViewerJudgmentSkin.Default,
+        ShowHitGlow = false,
+    };
+
+    /// <summary>白鍵とPMSの奇数列の内容幅です。</summary>
+    public double KeyWidth { get; init; } = 22;
+
+    /// <summary>黒鍵とPMSの偶数列の内容幅です。</summary>
+    public double BlackKeyWidth { get; init; } = 17;
+
+    /// <summary>皿またはホイールの内容幅です。</summary>
+    public double ScratchWidth { get; init; } = 41;
+
+    /// <summary>レーンの内容幅を基準とするノーツ幅の百分率です。</summary>
+    public double NoteWidthPercent { get; init; } = 100;
+
+    /// <summary>ノーツ頭の基準厚さです。POPだけはこの2倍を頭の高さにします。</summary>
+    public double NoteThickness { get; init; } = 6;
+
+    /// <summary>全軸に適用するノーツ頭の外観です。</summary>
+    public PlaybackChartViewerNoteSkin NoteSkin { get; init; } = PlaybackChartViewerNoteSkin.Default;
+
+    /// <summary>プレイ面を覆うカバーの種類です。未設定では各モードの既定の外観を使います。</summary>
+    public PlaybackChartViewerCoverSkin CoverSkin { get; init; }
+
+    /// <summary>配置先に白鍵・黒鍵の色を使う外観です。</summary>
+    internal bool UsesBeatColors => NoteSkin is PlaybackChartViewerNoteSkin.Simple or PlaybackChartViewerNoteSkin.Default
+        or PlaybackChartViewerNoteSkin.Pastel or PlaybackChartViewerNoteSkin.Light;
+
+    /// <summary>拍の位相に合わせて頭を拡大する外観です。</summary>
+    internal bool Pulses => NoteSkin is PlaybackChartViewerNoteSkin.Pop or PlaybackChartViewerNoteSkin.PmsBeatPulse;
+
+    /// <summary>投影した打点を中心に描くPMS専用の頭です。</summary>
+    internal bool CenteredHeads => Pulses || NoteSkin is PlaybackChartViewerNoteSkin.PopStatic or PlaybackChartViewerNoteSkin.PmsBeat;
+
+    /// <summary>レーン背景色の各成分に掛ける百分率です。</summary>
+    public double LaneBackgroundIntensity { get; init; } = 100;
+
+    /// <summary>レーンを区切る通常の縦線の色強度です。48鍵の中央の白線を除きます。</summary>
+    public double LaneLineIntensity { get; init; } = 100;
+
+    /// <summary>レーンを区切る縦線の幅です。</summary>
+    public double LaneLineThickness { get; init; } = 2;
+
+    /// <summary>beat DPの両面境界の間に確保する黒い余白のDIPです。</summary>
+    public double BeatDoubleGap { get; init; } = 42;
+
+    /// <summary>小節線と拍グリッドを引く基準幅です。</summary>
+    public double MeasureLineThickness { get; init; } = 1;
+
+    /// <summary>イベント位置を示す短線の厚さです。</summary>
+    public double EventLineThickness { get; init; } = 1;
+
+    /// <summary>判定線の厚さです。</summary>
+    public double JudgmentLineThickness { get; init; } = 3;
+
+    /// <summary>希望する譜面表示の高さです。</summary>
+    public double ViewHeight { get; init; } = 321;
+
+    /// <summary>表示下端から判定線下端（PMS以外の演奏時は白枠下端）までの希望距離です。実効値は描画高とDPIから決めます。</summary>
+    public double LiftDip { get; init; }
+
+    /// <summary>BMSの演奏軸で上端から判定線までのうち覆う割合です。0.1%単位で、1000は全閉です。</summary>
+    public int CoverPermille { get; init; }
+
+    /// <summary>小節線の白の不透明度です。拍の補助線や番号は含みません。</summary>
+    public double MeasureLineOpacity { get; init; } = 50;
+
+    /// <summary>PMSの演奏軸で赤い判定線の発光を周期的に変化させます。</summary>
+    public bool FlashJudgmentLine { get; init; }
+
     /// <summary>演奏表示で保持中のLNを強調します。</summary>
     public bool HighlightHeldLong { get; init; } = true;
 
@@ -350,13 +419,17 @@ internal sealed record PlaybackChartViewerSettings
     /// <summary>演奏表示のキービームを表示します。</summary>
     public bool ShowKeyBeam { get; init; } = true;
 
+    /// <summary>9KEYSでキービームが有効なとき、LN・CN・HCNにも表示します。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ShowLongKeyBeam { get; init; }
+
     /// <summary>キービームが判定線から伸びる長さのDIPです。</summary>
     public double KeyBeamLength { get; init; } = 255;
 
     /// <summary>演奏表示の判定文字とコンボを表示します。</summary>
     public bool ShowJudgmentText { get; init; } = true;
 
-    /// <summary>PMS以外で使う判定文字と数字の外観です。</summary>
+    /// <summary>判定文字と数字の外観です。9KEYSは専用のDefaultだけを使います。</summary>
     public PlaybackChartViewerJudgmentSkin JudgmentSkin { get; init; } = PlaybackChartViewerJudgmentSkin.Tricolor;
 
     /// <summary>判定文字とコンボ全体の中心を正の値で上へ動かすDIPです。</summary>
@@ -384,40 +457,38 @@ internal sealed record PlaybackChartViewerSettings
     public bool ShowInvisible { get; init; }
 
     /// <summary>保存値のうち列挙値・数値の範囲が無効な項目を既定値へ戻します。</summary>
-    internal PlaybackChartViewerSettings Normalize() => this with
+    internal PlaybackViewerSkin Normalize(bool popn)
     {
-        Mode = Enum.IsDefined(Mode) ? Mode : Default.Mode,
-        ReferenceBpm = Enum.IsDefined(ReferenceBpm) ? ReferenceBpm : Default.ReferenceBpm,
-        Playside = Enum.IsDefined(Playside) ? Playside : Default.Playside,
-        NoteSkin = Enum.IsDefined(NoteSkin) ? NoteSkin : Default.NoteSkin,
-        PmsNoteSkin = Enum.IsDefined(PmsNoteSkin) ? PmsNoteSkin : Default.PmsNoteSkin,
-        HitExplosionSkin = Enum.IsDefined(HitExplosionSkin) ? HitExplosionSkin : Default.HitExplosionSkin,
-        HeldLongExplosionSkin = Enum.IsDefined(HeldLongExplosionSkin) ? HeldLongExplosionSkin : Default.HeldLongExplosionSkin,
-        JudgmentSkin = Enum.IsDefined(JudgmentSkin) ? JudgmentSkin : Default.JudgmentSkin,
-        Left = Left?.Normalize() ?? Default.Left,
-        Right = Right?.Normalize() ?? Default.Right,
-        BlackKeyWidth = InRange(BlackKeyWidth, 1, 64, Default.BlackKeyWidth),
-        KeyWidth = InRange(KeyWidth, 1, 64, Default.KeyWidth),
-        ScratchWidth = InRange(ScratchWidth, 1, 64, Default.ScratchWidth),
-        NoteWidthPercent = InRange(NoteWidthPercent, 10, 100, Default.NoteWidthPercent),
-        NoteThickness = InRange(NoteThickness, 1, 32, Default.NoteThickness),
-        LaneBackgroundIntensity = InRange(LaneBackgroundIntensity, 0, 100, Default.LaneBackgroundIntensity),
-        LaneLineIntensity = InRange(LaneLineIntensity, 0, 100, Default.LaneLineIntensity),
-        LaneLineThickness = InRange(LaneLineThickness, 0, 16, Default.LaneLineThickness),
-        BeatDoubleGap = InRange(BeatDoubleGap, 0, 256, Default.BeatDoubleGap),
-        BombDiameter = InRange(BombDiameter, 1, 512, Default.BombDiameter),
-        KeyBeamLength = InRange(KeyBeamLength, 1, 1080, Default.KeyBeamLength),
-        JudgmentOffsetY = InRange(JudgmentOffsetY, -1080, 1080, Default.JudgmentOffsetY),
-        JudgmentScalePercent = InRange(JudgmentScalePercent, 25, 400, Default.JudgmentScalePercent),
-        MeasureLineThickness = InRange(MeasureLineThickness, 0, 16, Default.MeasureLineThickness),
-        EventLineThickness = InRange(EventLineThickness, 0, 16, Default.EventLineThickness),
-        JudgmentLineThickness = InRange(JudgmentLineThickness, 0, 16, Default.JudgmentLineThickness),
-        ViewHeight = InRange(ViewHeight, 80, 1080, Default.ViewHeight),
-        JudgmentPercent = InRange(JudgmentPercent, 1, 100, Default.JudgmentPercent),
-        GameTravelMilliseconds = InRange(GameTravelMilliseconds, 1, 5000, Default.GameTravelMilliseconds),
-        TimePixelsPerSecond = InRange(TimePixelsPerSecond, 1, 2160, Default.TimePixelsPerSecond),
-        BeatPixelsPerBeat = InRange(BeatPixelsPerBeat, 1, 2160, Default.BeatPixelsPerBeat),
-    };
+        PlaybackViewerSkin defaults = popn ? PopnDefault : Default;
+        return this with
+        {
+            CoverSkin = !popn && Enum.IsDefined(CoverSkin) ? CoverSkin : defaults.CoverSkin,
+            NoteSkin = Enum.IsDefined(NoteSkin) && (popn || UsesBeatColors) ? NoteSkin : defaults.NoteSkin,
+            HitExplosionSkin = Enum.IsDefined(HitExplosionSkin) ? HitExplosionSkin : defaults.HitExplosionSkin,
+            HeldLongExplosionSkin = Enum.IsDefined(HeldLongExplosionSkin) ? HeldLongExplosionSkin : defaults.HeldLongExplosionSkin,
+            JudgmentSkin = !popn && Enum.IsDefined(JudgmentSkin) ? JudgmentSkin : defaults.JudgmentSkin,
+            BlackKeyWidth = InRange(BlackKeyWidth, 1, 64, defaults.BlackKeyWidth),
+            KeyWidth = InRange(KeyWidth, 1, 64, defaults.KeyWidth),
+            ScratchWidth = InRange(ScratchWidth, 1, 64, defaults.ScratchWidth),
+            NoteWidthPercent = InRange(NoteWidthPercent, 10, 100, defaults.NoteWidthPercent),
+            NoteThickness = InRange(NoteThickness, 1, 32, defaults.NoteThickness),
+            LaneBackgroundIntensity = InRange(LaneBackgroundIntensity, 0, 100, defaults.LaneBackgroundIntensity),
+            LaneLineIntensity = InRange(LaneLineIntensity, 0, 100, defaults.LaneLineIntensity),
+            LaneLineThickness = InRange(LaneLineThickness, 0, 16, defaults.LaneLineThickness),
+            BeatDoubleGap = InRange(BeatDoubleGap, 0, 256, defaults.BeatDoubleGap),
+            BombDiameter = InRange(BombDiameter, 1, 512, defaults.BombDiameter),
+            KeyBeamLength = InRange(KeyBeamLength, 1, 1080, defaults.KeyBeamLength),
+            JudgmentOffsetY = InRange(JudgmentOffsetY, -1080, 1080, defaults.JudgmentOffsetY),
+            JudgmentScalePercent = InRange(JudgmentScalePercent, 25, 400, defaults.JudgmentScalePercent),
+            MeasureLineThickness = InRange(MeasureLineThickness, 0, 16, defaults.MeasureLineThickness),
+            EventLineThickness = InRange(EventLineThickness, 0, 16, defaults.EventLineThickness),
+            JudgmentLineThickness = InRange(JudgmentLineThickness, 0, 16, defaults.JudgmentLineThickness),
+            ViewHeight = InRange(ViewHeight, 80, 1080, defaults.ViewHeight),
+            CoverPermille = CoverPermille is >= 0 and <= 1000 ? CoverPermille : defaults.CoverPermille,
+            LiftDip = InRange(LiftDip, 0, 1080, defaults.LiftDip),
+            MeasureLineOpacity = InRange(MeasureLineOpacity, 0, 100, defaults.MeasureLineOpacity),
+        };
+    }
 
     private static double InRange(double value, double min, double max, double defaultValue)
         => value >= min && value <= max ? value : defaultValue;

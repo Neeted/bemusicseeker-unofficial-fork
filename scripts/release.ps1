@@ -5,8 +5,10 @@
 .DESCRIPTION
     全モードで -DistributionCatalog に prepare-candidate が生成した目録の絶対パスを指定し、
     その目録が記録するアプリZIPを使います。目録の版・標準のZIP名・サイズ・SHA-256・配置は、
-    ZIP実体と正本の版に照らして確認します。FFmpeg 対応ソースは目録の生成元コミットから
-    別の ZIP にまとめ、すべての Release に添付します。
+    ZIP実体と正本の版に照らして確認します。FFmpeg の対応ソースは別の資産にせず、同じタグの
+    GitHub が自動で付けるソースアーカイブで提供するため、目録の生成元コミットのツリーに
+    必要なファイルが揃っていることと、上流原本の SHA-256 が既知の値と一致することを、
+    生成物・タグ・Release の操作より前に確認します。
 
     全モードで、目録に記録された生成元のコミットと現在の HEAD のツリーが、リリース生成物と
     tests/ 配下を除いて一致することも、生成物・タグ・Release の操作より前に確認します。
@@ -42,7 +44,6 @@ $publicRepoName = "bemusicseeker-unofficial-fork"
 $publicBranch = "main"
 $developmentBranch = "dev"
 $publicSiteUrl = "https://neeted.github.io/bemusicseeker-unofficial-fork"
-$ffmpegSourceZipName = "ffmpeg-9.1-source.zip"
 $releaseTemp = $null
 
 Push-Location $root
@@ -209,7 +210,6 @@ function Get-ReleaseContext {
         Tag = $tag
         NotesPath = $notesPath
         AppAssets = $appAssets
-        ReleaseAssets = @()
         SourceCommit = $sourceCommit
     }
 }
@@ -245,10 +245,10 @@ function Assert-SourceMatchesCatalog {
     }
 }
 
-function New-FFmpegSourceArchive {
+function Assert-FFmpegCorrespondingSource {
     param(
         [Parameter(Mandatory)][string]$SourceCommit,
-        [Parameter(Mandatory)][string]$OutputPath
+        [Parameter(Mandatory)][string]$WorkDirectory
     )
 
     $original = "third_party/ffmpeg/ffmpeg-9.1.tar.xz"
@@ -264,37 +264,47 @@ function New-FFmpegSourceArchive {
         "native/VideoBridge/README.md"
         "LICENSE"
     )
-    # ZIP の時刻を SourceCommit の UTC に揃え、圧縮済み原本を再圧縮しません。
-    $previousTimeZone = $env:TZ
-    try {
-        $env:TZ = "UTC"
-        Invoke-GitChecked (@("archive", "--format=zip", "-0", "--output=$OutputPath", $SourceCommit, "--") + $paths)
-    }
-    finally {
-        $env:TZ = $previousTimeZone
-    }
+    # GitHub が付けるソースアーカイブにこれらが含まれることを、生成元コミットのツリーで確認します。
+    # 検査用の ZIP は Release 資産にせず、確認後に削除します。
+    $checkPath = Join-Path $WorkDirectory "corresponding-source-check.zip"
+    Invoke-GitChecked (@("archive", "--format=zip", "-0", "--output=$checkPath", $SourceCommit, "--") + $paths)
 
-    $archive = [IO.Compression.ZipFile]::OpenRead($OutputPath)
+    $archive = [IO.Compression.ZipFile]::OpenRead($checkPath)
     try {
         $fileNames = @($archive.Entries | Where-Object { $_.Name -ne "" } | ForEach-Object { $_.FullName })
-        if ($fileNames.Count -ne $paths.Count -or @(Compare-Object $paths $fileNames -CaseSensitive).Count -ne 0) {
-            throw "FFmpeg 対応ソース ZIP に必要なファイルが揃っていません: $OutputPath"
+        $missing = @($paths | Where-Object { $fileNames -cnotcontains $_ })
+        if ($missing.Count -gt 0) {
+            throw "FFmpeg の対応ソースに必要なファイルが $SourceCommit のツリーにありません: $($missing -join ', ')"
         }
 
-        # FFmpeg のリリース署名で照合した原本を、公開する ZIP の中の実体に照らして確認します。
-        $originalStream = $archive.GetEntry($original).Open()
+        # FFmpeg のリリース署名で照合した原本と、コミットが保持する blob の生バイトが一致することを確認します。
+        # git archive は属性による変換を受けうるため、変換されない cat-file の出力を使い、文字列化しません。
+        $startInfo = [Diagnostics.ProcessStartInfo]::new("git")
+        foreach ($argument in @("cat-file", "blob", "${SourceCommit}:$original")) {
+            $startInfo.ArgumentList.Add($argument)
+        }
+        # Push-Location は PowerShell の場所だけを変えるため、プロセスの作業ディレクトリを明示します。
+        $startInfo.WorkingDirectory = $root
+        $startInfo.RedirectStandardOutput = $true
+        $startInfo.UseShellExecute = $false
+        $process = [Diagnostics.Process]::Start($startInfo)
         try {
-            $originalHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($originalStream))
-            if ($originalHash -cne "1A4D394AE63D190A526CD052EB4415C156B5C5E2DF37EFAB41A7DE0B8FDE2433") {
-                throw "FFmpeg 対応ソースの SHA-256 が一致しません: $original"
+            $originalHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($process.StandardOutput.BaseStream))
+            $process.WaitForExit()
+            if ($process.ExitCode -ne 0) {
+                throw "git cat-file blob に失敗しました: ${SourceCommit}:$original"
             }
         }
         finally {
-            $originalStream.Dispose()
+            $process.Dispose()
+        }
+        if ($originalHash -cne "1A4D394AE63D190A526CD052EB4415C156B5C5E2DF37EFAB41A7DE0B8FDE2433") {
+            throw "FFmpeg 対応ソースの SHA-256 が一致しません: $original"
         }
     }
     finally {
         $archive.Dispose()
+        Remove-Item -LiteralPath $checkPath -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -595,14 +605,12 @@ function Assert-RemoteBranchMatchesLocalHead {
 function Get-ReleaseInfo {
     param([Parameter(Mandatory)][string]$Tag)
 
-    $json = Invoke-GhOutput @("release", "view", $Tag, "--json", "isDraft,isPrerelease,assets,body")
-    # 日時だけの手書き本文も、GitHubが返したJSON文字列のまま再同期に渡します。
+    $json = Invoke-GhOutput @("release", "view", $Tag, "--json", "isDraft,isPrerelease,assets")
     $release = [System.Text.Json.JsonSerializer]::Deserialize($json, [System.Text.Json.JsonElement])
     return @{
         isDraft = $release.GetProperty("isDraft").GetBoolean()
         isPrerelease = $release.GetProperty("isPrerelease").GetBoolean()
         assets = @($release.GetProperty("assets").GetRawText() | ConvertFrom-Json)
-        body = $release.GetProperty("body").GetString()
     }
 }
 
@@ -633,7 +641,7 @@ function Assert-ReleaseAssetsMatchLocal {
     )
 
     $remoteAssets = @($Release.assets | Sort-Object name)
-    $expectedAssets = @($Context.ReleaseAssets | Sort-Object Name)
+    $expectedAssets = @($Context.AppAssets | Sort-Object Name)
     if ($remoteAssets.Count -ne $expectedAssets.Count) {
         throw "GitHub Release asset 数が local zip と一致しません: remote=$($remoteAssets.Count) expected=$($expectedAssets.Count)"
     }
@@ -643,46 +651,6 @@ function Assert-ReleaseAssetsMatchLocal {
         if (-not (Test-ReleaseAssetMatchesLocal $remote $expected)) {
             throw "GitHub Release asset の名前・サイズ・SHA-256 が local zip と一致しません: remote=$($remote.name) expected=$($expected.Name)"
         }
-    }
-}
-
-function Get-ReleaseSourceParagraph {
-    param([Parameter(Mandatory)][string]$Tag)
-
-    $url = "https://github.com/$publicRepoOwner/$publicRepoName/releases/download/$([Uri]::EscapeDataString($Tag))/$ffmpegSourceZipName"
-    return "[FFmpeg 9.1 対応ソース (LGPL-2.1-or-later)]($url)"
-}
-
-function Test-ReleaseSourceParagraph {
-    param(
-        [AllowEmptyString()][string]$Body,
-        [Parameter(Mandatory)][string]$Paragraph
-    )
-
-    # 案内だけで終わる本文と、空行で手書き本文を区切った場合を受け入れます。
-    return $Body -cmatch "\A$([regex]::Escape($Paragraph))(?:\r?\n(?:\r?\n|\z)|\z)"
-}
-
-function Get-ReleaseBodyWithSourceParagraph {
-    param(
-        [AllowEmptyString()][string]$Body,
-        [Parameter(Mandatory)][string]$Paragraph
-    )
-
-    if (Test-ReleaseSourceParagraph $Body $Paragraph) { return $Body }
-    if ($Body.Length -eq 0) { return $Paragraph }
-    return "$Paragraph`n`n$Body"
-}
-
-function Assert-ReleaseSourceParagraph {
-    param(
-        [Parameter(Mandatory)][string]$Tag,
-        [Parameter(Mandatory)]$Release
-    )
-
-    $paragraph = Get-ReleaseSourceParagraph $Tag
-    if (-not (Test-ReleaseSourceParagraph ([string]$Release.body) $paragraph)) {
-        throw "GitHub Release $Tag の本文先頭に対応ソースの案内段落が必要です: $paragraph"
     }
 }
 
@@ -775,7 +743,6 @@ function Sync-DraftRelease {
         [switch]$Prerelease
     )
 
-    $paragraph = Get-ReleaseSourceParagraph $Tag
     $notesPath = Join-Path $releaseTemp.FullName "release-notes.md"
 
     if (Test-ReleaseExists $Tag) {
@@ -784,17 +751,15 @@ function Sync-DraftRelease {
             throw "GitHub Release $Tag は既に公開済みです。"
         }
         Assert-ReleaseKind $Tag $existing $Prerelease.IsPresent
-        $body = [string]$existing.body
-        $updatedBody = Get-ReleaseBodyWithSourceParagraph $body $paragraph
 
-        $expectedNames = @($Context.ReleaseAssets | ForEach-Object { $_.Name })
+        $expectedNames = @($Context.AppAssets | ForEach-Object { $_.Name })
         foreach ($remoteAsset in $existing.assets) {
             if ($expectedNames -cnotcontains [string]$remoteAsset.name) {
                 Write-Host "  余剰 release asset を削除: $($remoteAsset.name)"
                 Invoke-GhChecked @("release", "delete-asset", $Tag, [string]$remoteAsset.name, "--yes")
             }
         }
-        $missingPaths = @(foreach ($asset in $Context.ReleaseAssets) {
+        $missingPaths = @(foreach ($asset in $Context.AppAssets) {
             $match = $existing.assets | Where-Object { Test-ReleaseAssetMatchesLocal $_ $asset }
             if (-not $match) { $asset.FullName }
         })
@@ -802,16 +767,12 @@ function Sync-DraftRelease {
             Invoke-GhChecked (@("release", "upload", $Tag) + $missingPaths + @("--clobber"))
         }
 
-        # GitHub 上で編集した下書きの本文と題名を保持し、先頭の案内が必要な場合だけ本文を更新します。
-        if ($updatedBody -cne $body) {
-            [IO.File]::WriteAllText($notesPath, $updatedBody)
-            Invoke-GhChecked @("release", "edit", $Tag, "--notes-file", $notesPath)
-        }
+        # GitHub 上で編集した下書きの本文と題名は変更しません。
     }
     else {
         $body = [string](Get-Content -LiteralPath $Context.NotesPath -Raw -Encoding UTF8)
-        [IO.File]::WriteAllText($notesPath, (Get-ReleaseBodyWithSourceParagraph $body $paragraph))
-        $assetPaths = @($Context.ReleaseAssets | ForEach-Object { $_.FullName })
+        [IO.File]::WriteAllText($notesPath, $body)
+        $assetPaths = @($Context.AppAssets | ForEach-Object { $_.FullName })
         $options = @("--title", $Tag, "--notes-file", $notesPath, "--verify-tag", "--draft")
         if ($Prerelease) {
             $options += @("--target", $developmentBranch, "--prerelease")
@@ -825,7 +786,6 @@ function Sync-DraftRelease {
         throw "GitHub Release $Tag は下書きではありません。"
     }
     Assert-ReleaseAssetsMatchLocal $Context $release
-    Assert-ReleaseSourceParagraph $Tag $release
 }
 
 function Invoke-CreateDraft {
@@ -898,7 +858,6 @@ function Invoke-PublishDraft {
     $info = Get-ReleaseInfo $Context.Tag
     Assert-ReleaseKind $Context.Tag $info $false
     Assert-ReleaseAssetsMatchLocal $Context $info
-    Assert-ReleaseSourceParagraph $Context.Tag $info
 
     if ($info.isDraft) {
         Write-Host "  draft Release を publish します..."
@@ -913,7 +872,6 @@ function Invoke-PublishDraft {
         throw "GitHub Release $($Context.Tag) の公開を確認できませんでした。"
     }
     Assert-ReleaseAssetsMatchLocal $Context $published
-    Assert-ReleaseSourceParagraph $Context.Tag $published
 
     Write-Host "  release commit を main へ通常 push します..."
     Invoke-GitChecked @("push", "origin", "HEAD:refs/heads/$publicBranch")
@@ -926,13 +884,11 @@ Assert-ExactlyOneMode
 $context = Get-ReleaseContext
 Assert-SourceMatchesCatalog $context.SourceCommit
 $releaseTemp = [IO.Directory]::CreateTempSubdirectory("bms-release-")
-$ffmpegSourcePath = Join-Path $releaseTemp.FullName $ffmpegSourceZipName
-New-FFmpegSourceArchive $context.SourceCommit $ffmpegSourcePath
-$context.ReleaseAssets = $context.AppAssets + (Get-LocalReleaseAsset $ffmpegSourcePath)
+Assert-FFmpegCorrespondingSource $context.SourceCommit $releaseTemp.FullName
 Assert-GhAuthenticated
 Write-Host "  対象バージョン: $($context.Tag)"
 Write-Host "  リリースノート: $($context.NotesPath)"
-foreach ($asset in $context.ReleaseAssets) {
+foreach ($asset in $context.AppAssets) {
     Write-Host "  asset: $($asset.FullName)"
 }
 

@@ -155,7 +155,7 @@ internal sealed class SettingsPlaybackSettingsStore : IPlaybackSettingsStore
         try
         {
             PlaybackViewerPreferences saved = JsonSerializer.Deserialize<PlaybackViewerPreferences>(json);
-            return saved is null
+            return saved?.Skins is null
                 ? PlaybackViewerPreferences.Default
                 : saved.Normalize();
         }

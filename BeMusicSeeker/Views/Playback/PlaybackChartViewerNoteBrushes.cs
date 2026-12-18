@@ -2,6 +2,7 @@
 using System;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using BeMusicSeeker.Models;
 
 namespace BeMusicSeeker.Views;
@@ -40,16 +41,102 @@ internal static class PlaybackChartViewerNoteBrushes
         };
     }
 
-    /// <summary>PMS専用Defaultの、レーン色・白・レーン色を等幅で切り替えるブラシです。</summary>
-    internal static Brush CreatePms(int rgb)
+    private static readonly Brush Pearl = CreateBar(0x858e9a, 0xe2e7ec, 0xf4f6fa);
+    private static readonly Brush Sky = CreateBar(0x1684d2, 0x68cdfb, 0xb1efff);
+
+    /// <summary>PMS-beatの下段はパール、上段は空色の反射を持つバーです。</summary>
+    internal static Brush PmsBeat(int color) => color == 0xe2e7ec ? Pearl : Sky;
+
+    private static Brush CreateBar(int low, int tint, int rim)
     {
-        Color color = FromRgb(rgb);
-        var brush = new LinearGradientBrush(
-            [new(color, 0), new(color, 1d / 3), new(Colors.White, 1d / 3),
-             new(Colors.White, 2d / 3), new(color, 2d / 3), new(color, 1)],
-            new Point(0, 0), new Point(0, 1));
-        brush.Freeze();
-        return brush;
+        var drawing = new DrawingGroup();
+        using (DrawingContext dc = drawing.Open())
+        {
+            dc.DrawRoundedRectangle(Gradient([0, .095, .27, .42, .71, .91, 1], [low, tint, rim, tint, low, low, tint],
+                Colors.White, 0, false), null, new Rect(0, 0, 1, 1), .03, .1);
+            var light = new SolidColorBrush(Color.FromArgb(128, 255, 255, 255));
+            dc.DrawRectangle(light, null, new Rect(.03, .02, .94, .09));
+            dc.DrawRectangle(light, null, new Rect(.23, .13, .025, .7));
+            dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(110, 5, 19, 43)), null, new Rect(.03, .86, .94, .11));
+        }
+        return Frozen(drawing);
+    }
+
+    /// <summary>真円を水平に切り、四隅を描画高の1/4の半径で丸めたPOPの表情を、透過・乗算済みBGRAの画素にします。</summary>
+    /// <remarks>帯と球面を同じ法線・切断面の陰影で暗くします。輪郭線・光沢・背景への影は付けません。</remarks>
+    internal static BitmapSource Pop(int width, int height, int rgb, bool closed)
+    {
+        const int samples = 4;
+        const int count = samples * samples;
+        double radius = width * 0.5;
+        double cut = Math.Min(height * 0.5, radius * 0.88);
+        // 水平辺に接し、元の円に内接する円弧を、元の円との接点から水平辺まで使う。
+        double cornerRadius = cut * 0.5;
+        double centerY = cut - cornerRadius;
+        double centerDistance = radius - cornerRadius;
+        double centerX = Math.Sqrt(centerDistance * centerDistance - centerY * centerY);
+        double tangentY = radius * centerY / centerDistance;
+        Color pigment = FromRgb(rgb);
+        Color stripe = FromRgb(0xe9ebef);
+        Color ink = FromRgb(0x152131);
+        byte[] pixels = new byte[width * height * 4];
+        for (int row = 0; row < height; row++)
+        {
+            for (int col = 0; col < width; col++)
+            {
+                double red = 0, green = 0, blue = 0;
+                int inside = 0;
+                for (int sy = 0; sy < samples; sy++)
+                {
+                    double y = row + (sy + 0.5) / samples - height * 0.5;
+                    if (Math.Abs(y) > cut) { continue; }
+                    for (int sx = 0; sx < samples; sx++)
+                    {
+                        double x = col + (sx + 0.5) / samples - radius;
+                        double distance = (x * x + y * y) / (radius * radius);
+                        if (distance > 1) { continue; }
+                        if (Math.Abs(y) > tangentY && Math.Abs(x) > centerX)
+                        {
+                            double dx = Math.Abs(x) - centerX;
+                            double dy = Math.Abs(y) - centerY;
+                            if (dx * dx + dy * dy > cornerRadius * cornerRadius) { continue; }
+                        }
+                        double normal = Math.Sqrt(1 - distance);
+                        double shade = (0.59 + 0.41 * Math.Pow(normal, 0.65))
+                            * (1 - 0.19 * Smooth((Math.Abs(y) / cut - 0.47) / 0.53))
+                            * (1 - 0.086 * Smooth(0.5 + y / (2 * cut)));
+                        Color color = Math.Abs(y) < cut * 0.275 ? stripe : pigment;
+                        if (cut >= 3 && width >= 9 && InEye((Math.Abs(x) - width * 0.185) / cut, y / cut))
+                        {
+                            color = ink;
+                            shade = 1;
+                        }
+                        red += color.R * shade;
+                        green += color.G * shade;
+                        blue += color.B * shade;
+                        inside++;
+                    }
+                }
+                int offset = (row * width + col) * 4;
+                pixels[offset] = (byte)Math.Round(blue / count);
+                pixels[offset + 1] = (byte)Math.Round(green / count);
+                pixels[offset + 2] = (byte)Math.Round(red / count);
+                pixels[offset + 3] = (byte)Math.Round(255d * inside / count);
+            }
+        }
+        var image = BitmapSource.Create(width, height, 96, 96, PixelFormats.Pbgra32, null, pixels, width * 4);
+        image.Freeze();
+        return image;
+
+        bool InEye(double x, double y) => closed
+            ? Math.Abs(x) < 0.19 && Math.Abs(y + 0.45 + 3.5 * x * x) < 0.061
+            : x * x / (0.112 * 0.112) + (y + 0.57) * (y + 0.57) / (0.185 * 0.185) < 1;
+
+        static double Smooth(double value)
+        {
+            double t = Math.Clamp(value, 0, 1);
+            return t * t * (3 - 2 * t);
+        }
     }
 
     private static BeatBrushes PrepareBeat(int[] metal, int tint, int[] pastel, int[] light)

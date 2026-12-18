@@ -53,6 +53,32 @@ public partial class BMSFile
         return read;
     }
 
+    // 小節頭のSCROLLも直前の小節内へ移り得るので、丸め後の拍を譜面の先頭から順に時計へ渡します。
+    private IEnumerable<Fraction> EnumerateBmzScrollBeats()
+    {
+        if (displayScrolls.Count == 0)
+        {
+            yield break;
+        }
+
+        Fraction start = Fraction.Zero;
+        foreach (Chart measure in Measures)
+        {
+            Fraction length = 4 * measure.Length.FiniteValue.GetValueOrDefault();
+            if (displayScrolls.TryGetValue(measure.Index, out List<ChartMultiplier>? scrolls))
+            {
+                // 列挙中に標準時計が同じリストのTimeを確定します。位置と件数は変わりません。
+                for (int i = 0; i < scrolls.Count; i++)
+                {
+                    Fraction beat = start + length * scrolls[i].Position;
+                    // double化してからfloorすると整数tickちょうどの指定を1つ前へずらし得ます。
+                    yield return new Fraction(beat.Numerator * 960 / beat.Denominator, 960);
+                }
+            }
+            start += length;
+        }
+    }
+
     /// <summary>各小節の制御とノーツの絶対時刻を設定し、同じ時計から追加レイヤーの発火を返します。</summary>
     /// <remarks>
     /// 区間係数 <c>2,400,000,000 × L / b</c> は、0でない位置の進行に初めて必要になった時点で取得し、同じ有効BPMの区間で再利用します。
@@ -69,6 +95,9 @@ public partial class BMSFile
         void AddBga(ChartBga note, TimeSpan time) =>
             bgaEvents.Add(new PlaybackBgaEvent(time, BmpArray[IndexMapper[note.Id]]));
 
+        using IEnumerator<Fraction> bmz = EnumerateBmzScrollBeats().GetEnumerator();
+        bool hasBmz = bmz.MoveNext();
+        Fraction measureBeat = Fraction.Zero;
         BmsNumber currentBpm = Bpm.GetValueOrDefault();
         MinBpm = MaxBpm = currentBpm;
         for (int measureIndex = 0; measureIndex <= Measures.LastIndex; measureIndex++)
@@ -164,19 +193,44 @@ public partial class BMSFile
 
                 return Operate("add", accumulated, Operate("multiply", distance, ratio, report), report);
             }
-            displayScrolls.TryGetValue(measureIndex, out List<ChartScroll>? scrolls);
+            displayScrolls.TryGetValue(measureIndex, out List<ChartMultiplier>? scrolls);
+            displaySpeeds.TryGetValue(measureIndex, out List<ChartMultiplier>? speeds);
             int scrollIndex = 0;
+            int speedIndex = 0;
+
+            // 他の表示点と同じく小節内では分数を保ち、制御前の時刻を読み出すときに一度だけ切り捨てます。
+            TimeSpan DisplayTime(Fraction position, Fraction controlPosition)
+            {
+                Fraction time = position == controlPosition ? groupTime : TimeAt(position, report: false);
+                return TimeSpan.FromTicks(checked(measure.Time.Ticks + time.ToInt64()));
+            }
+            Fraction length = hasBmz ? 4 * measure.Length.FiniteValue.GetValueOrDefault() : Fraction.Zero;
+            Fraction endBeat = measureBeat + length;
+            Fraction? BmzPosition() => hasBmz && bmz.Current < endBeat ? (bmz.Current - measureBeat) / length : null;
+            Fraction? bmzPosition = BmzPosition();
+
+            void Stamp(List<ChartMultiplier>? points, ref int index, Fraction position)
+            {
+                // どちらの倍率も制御前の時刻だけを観測し、区間・STOPの累積や解析診断を変えません。
+                while (points != null && index < points.Count && points[index].Position <= position)
+                {
+                    ChartMultiplier point = points[index];
+                    points[index++] = point with { Time = DisplayTime(point.Position, position) };
+                }
+            }
+
             foreach (Chart.Note control in measure.Control)
             {
                 if (firstControl || control.Position != groupPosition)
                 {
                     groupTime = TimeAt(control.Position);
-                    // 制御前の時刻を観測します。SCは区間・STOPの累積や解析診断を変えません。
-                    while (scrolls != null && scrollIndex < scrolls.Count && scrolls[scrollIndex].Position <= control.Position)
+                    Stamp(scrolls, ref scrollIndex, control.Position);
+                    Stamp(speeds, ref speedIndex, control.Position);
+                    while (bmzPosition is Fraction position && position <= control.Position)
                     {
-                        ChartScroll scroll = scrolls[scrollIndex];
-                        Fraction time = scroll.Position == control.Position ? groupTime : TimeAt(scroll.Position, report: false);
-                        scrolls[scrollIndex++] = scroll with { Time = TimeSpan.FromTicks(checked(measure.Time.Ticks + time.ToInt64())) };
+                        bmzScrollPositions.Add(new PlaybackDisplayPoint(bmz.Current.ToDouble(), DisplayTime(position, control.Position)));
+                        hasBmz = bmz.MoveNext();
+                        bmzPosition = BmzPosition();
                     }
                     while (bgaIndex < bgaReferences.Length && bgaReferences[bgaIndex].Measure == measureIndex
                         && bgaReferences[bgaIndex].Position <= control.Position)
@@ -260,34 +314,61 @@ public partial class BMSFile
                 }
                 Observe("control", accumulated);
             }
+            measureBeat = endBeat;
             Observe("measure-complete", accumulated);
 
-            if (measureIndex == Measures.LastIndex && bgaIndex < bgaReferences.Length)
+            if (measureIndex == Measures.LastIndex && (bgaIndex < bgaReferences.Length || displaySpeeds.Count > 0))
             {
-                // 追加レイヤーだけの後続小節は既存の終端を起点にし、小節を作らず通常の長さで時刻化します。
+                // 末尾の追加レイヤーと補間先だけの小節は、曲を延長せず最後の小節線から通常の長さで時刻化します。
                 long lastBarLine = measure.BarLine[0].AbsoluteTime.Ticks;
                 Fraction? tailCoefficient = null;
-                while (bgaIndex < bgaReferences.Length)
+                TimeSpan? TailTime(int index, Fraction position)
                 {
-                    ChartBga note = bgaReferences[bgaIndex++];
-                    int fullMeasures = note.Measure - measureIndex - 1;
+                    int fullMeasures = index - measureIndex - 1;
                     try
                     {
                         long ticks = lastBarLine;
-                        if (fullMeasures != 0 || note.Position != Fraction.Zero)
+                        if (fullMeasures != 0 || position != Fraction.Zero)
                         {
                             Fraction ratio = tailCoefficient ??= Ratio(ticksPerMeasureAtBpmOne, 1L, report: false);
                             if (fullMeasures != 0)
                             {
                                 ticks = checked(ticks + fullMeasures * ratio.ToInt64());
                             }
-                            ticks = checked(ticks + (note.Position * ratio).ToInt64());
+                            ticks = checked(ticks + (position * ratio).ToInt64());
                         }
-                        AddBga(note, TimeSpan.FromTicks(ticks));
+                        return TimeSpan.FromTicks(ticks);
                     }
                     catch (ArithmeticException)
                     {
                         // 後続の表示だけでは到達できない時刻を除き、既存の曲終端を保持します。
+                        return null;
+                    }
+                }
+                while (bgaIndex < bgaReferences.Length)
+                {
+                    ChartBga note = bgaReferences[bgaIndex++];
+                    if (TailTime(note.Measure, note.Position) is TimeSpan time)
+                    {
+                        AddBga(note, time);
+                    }
+                }
+                foreach ((int index, List<ChartMultiplier> points) in displaySpeeds)
+                {
+                    if (index <= measureIndex)
+                    {
+                        continue;
+                    }
+                    for (int i = points.Count - 1; i >= 0; i--)
+                    {
+                        if (TailTime(index, points[i].Position) is TimeSpan time)
+                        {
+                            points[i] = points[i] with { Time = time };
+                        }
+                        else
+                        {
+                            points.RemoveAt(i);
+                        }
                     }
                 }
             }

@@ -2,8 +2,10 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Numerics;
 using System.Threading;
 using Ribbit.BMS;
+using Ribbit.Math;
 
 namespace BeMusicSeeker.Models;
 
@@ -15,8 +17,9 @@ namespace BeMusicSeeker.Models;
 /// <remarks>該当する正有限値がなければ NaN です。</remarks>
 internal readonly record struct PlaybackChartViewerSpeeds(double StartBpm, double MainBpm, double MinimumBpm, double MaximumBpm);
 
-/// <summary>進行に作用する速度が変わる時刻です。速度はBPMと同じ単位で、停止中は0です。</summary>
-internal readonly record struct PlaybackChartViewerSpeedChange(TimeSpan Start, double Speed);
+/// <summary>区間始点の実効速度（停止中は0）です。線形変化区間は次の境界直前の速度と、列ごとの積に使う元のBPM・SCROLLを持ちます。</summary>
+internal readonly record struct PlaybackChartViewerSpeedChange(TimeSpan Start, double Speed,
+    double? EndSpeed = null, double Bpm = 0, double Scroll = 1);
 
 /// <summary>速度線の種別です。値の昇順に描き、同じ物理画素では後の種別を表示します。</summary>
 internal enum PlaybackChartViewerSpeedLineKind
@@ -43,24 +46,46 @@ internal readonly record struct PlaybackChartViewerSpeedLineRun(int Column, int 
 /// <summary>現在の時計が実際に使用する区間から、譜面の元BPMと密度グラフの速度を求めます。</summary>
 internal sealed class PlaybackChartViewerSpeedTimeline
 {
-    /// <summary>速度の変化を曲内時刻順に保持し、元BPMを演奏表示へ提供します。</summary>
-    internal PlaybackChartViewerSpeedTimeline(PlaybackDisplayData source, TimeSpan duration, CancellationToken cancellationToken)
+    private readonly IReadOnlyList<PlaybackDisplaySpeed> factors;
+    private readonly TimeSpan timelineEnd;
+
+    /// <summary>元BPMの選定とは独立に、採用したSPで各速度区間を分割します。BMZでは正のアンカーだけを使います。</summary>
+    internal PlaybackChartViewerSpeedTimeline(PlaybackDisplayData source, TimeSpan duration, CancellationToken cancellationToken,
+        bool positiveOnly = false)
     {
+        timelineEnd = duration;
+        factors = source.SupportsDrawStyle ? source.Speeds : [];
+        List<PlaybackDisplaySpeed>? positive = positiveOnly ? [] : null;
+        foreach (PlaybackDisplaySpeed factor in factors)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (factor.Value > 0)
+            {
+                positive?.Add(factor);
+            }
+            else
+            {
+                HasNonPositiveSpeed = true;
+            }
+        }
+        if (positive != null)
+        {
+            factors = positive;
+        }
+
         var changes = new List<PlaybackChartViewerSpeedChange>();
         double start = NormalizeBpm(source.InitialBpm);
         double minimum = start;
         double maximum = start;
-        IEnumerable<(TimeSpan Time, double Bpm, double Speed)> intervals = source.Lr2Clock is { } clock
+        IEnumerable<(TimeSpan Time, double Bpm, double Scroll)> intervals = source.Lr2Clock is { } clock
             ? EnumerateLr2Intervals(clock)
             : EnumerateStandardIntervals(source, cancellationToken);
-        foreach ((TimeSpan time, double bpm, double speed) in intervals)
+        int next = 0;
+        using IEnumerator<(TimeSpan Time, double Bpm, double Scroll)> iterator = intervals.GetEnumerator();
+        bool more = iterator.MoveNext();
+        while (more && iterator.Current.Time < duration)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (time >= duration)
-            {
-                break;
-            }
-
+            (TimeSpan time, double bpm, double scroll) = iterator.Current;
             double original = NormalizeBpm(bpm);
             if (!double.IsNaN(original))
             {
@@ -68,14 +93,129 @@ internal sealed class PlaybackChartViewerSpeedTimeline
                 maximum = double.IsNaN(maximum) ? original : Math.Max(maximum, original);
             }
 
-            if (changes.Count == 0 || !changes[^1].Speed.Equals(speed))
+            // BPM×SCROLLだけでは、ともに無限大でもSPEEDを掛けると異なる有限値になり得ます。
+            // 元の二つの値が一致するときだけ区間を延ばし、実効速度の比較はSPEED適用後に行います。
+            do
             {
-                changes.Add(new PlaybackChartViewerSpeedChange(time, speed));
+                cancellationToken.ThrowIfCancellationRequested();
+                more = iterator.MoveNext();
             }
+            while (more && iterator.Current.Time < duration && iterator.Current.Bpm == bpm && iterator.Current.Scroll == scroll);
+
+            TimeSpan limit = more && iterator.Current.Time < duration ? iterator.Current.Time : duration;
+            AppendChanges(changes, time, limit, bpm, scroll, ref next, cancellationToken);
         }
 
         Speeds = new PlaybackChartViewerSpeeds(start, NormalizeBpm(source.MainBpm), minimum, maximum);
         Changes = changes.AsReadOnly();
+    }
+
+    /// <summary>BMZ用の別の補間列が必要になる0・負のSPが含まれます。</summary>
+    internal bool HasNonPositiveSpeed { get; }
+
+    /// <summary>STOP中も進む曲内時刻で補間した倍率です。同時刻の直前は先頭、到達時は末尾の拍を採ります。</summary>
+    internal double FactorAt(TimeSpan position, out bool interpolating)
+        => FactorBefore(NextFactor(position), position, out interpolating);
+
+    private int NextFactor(TimeSpan position)
+    {
+        int left = 0;
+        int right = factors.Count;
+        while (left < right)
+        {
+            int mid = left + (right - left) / 2;
+            if (factors[mid].Position.Time <= position)
+            {
+                left = mid + 1;
+            }
+            else
+            {
+                right = mid;
+            }
+        }
+        return left;
+    }
+
+    private PlaybackDisplaySpeed PreviousFactor(int next) => next == 0 ? new PlaybackDisplaySpeed(default, 1) : factors[next - 1];
+
+    private double FactorBefore(int next, TimeSpan position, out bool interpolating)
+    {
+        PlaybackDisplaySpeed previous = PreviousFactor(next);
+        interpolating = next < factors.Count && factors[next].Value != previous.Value;
+        if (!interpolating || position <= previous.Position.Time)
+        {
+            return previous.Value;
+        }
+
+        PlaybackDisplaySpeed target = factors[next];
+        return Interpolate(previous.Value, target.Value, (position - previous.Position.Time).Ticks,
+            (target.Position.Time - previous.Position.Time).Ticks);
+    }
+
+    private static double Interpolate(double start, double end, decimal elapsed, decimal span)
+    {
+        if (elapsed <= 0)
+        {
+            return start;
+        }
+        if (elapsed >= span)
+        {
+            return end;
+        }
+
+        // 二つの重みを時刻から別々に求め、端に近い方の時刻差を引き算の丸めで失わないようにします。
+        decimal remaining = span - elapsed;
+        double fromStart = (double)elapsed / (double)span;
+        double fromEnd = (double)remaining / (double)span;
+        if (start >= 0 && end >= 0 || start <= 0 && end <= 0)
+        {
+            return Math.Abs(start) <= Math.Abs(end) ? start + (end - start) * fromStart : end + (start - end) * fromEnd;
+        }
+
+        // 異符号の巨大な支点は差を先に求めず、相殺に近い場合だけ元の二進数と未丸めの重みで再計算します。
+        double before = start * fromEnd;
+        double after = end * fromStart;
+        double sum = before + after;
+        // この幅は厳密計算を選ぶ条件だけで、値を0と見なす許容誤差ではありません。
+        if (Math.Abs(sum) > Math.ScaleB(Math.Max(Math.Abs(before), Math.Abs(after)), -48))
+        {
+            return sum;
+        }
+
+        Fraction exact = BinaryFraction(start) * remaining + BinaryFraction(end) * elapsed;
+        return (exact / (Fraction)span).ToDouble();
+    }
+
+    private static Fraction BinaryFraction(double value)
+    {
+        int exponent = Math.ILogB(value) - 52;
+        long mantissa = (long)Math.ScaleB(value, -exponent);
+        return exponent < 0 ? new Fraction(mantissa, BigInteger.One << -exponent)
+            : new Fraction((BigInteger)mantissa << exponent, BigInteger.One);
+    }
+
+    private void AppendChanges(List<PlaybackChartViewerSpeedChange> changes, TimeSpan start, TimeSpan limit,
+        double bpm, double scroll, ref int next, CancellationToken cancellationToken)
+    {
+        while (start < limit)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            while (next < factors.Count && factors[next].Position.Time <= start)
+            {
+                next++;
+            }
+
+            TimeSpan end = next < factors.Count && factors[next].Position.Time < limit ? factors[next].Position.Time : limit;
+            double speed = MultiplyDisplaySpeed(bpm, scroll, FactorBefore(next, start, out bool changing));
+            double last = changing ? MultiplyDisplaySpeed(bpm, scroll, FactorBefore(next, end, out _)) : speed;
+            bool ramp = !last.Equals(speed);
+            if (changes.Count == 0 || changes[^1].EndSpeed.HasValue || !changes[^1].Speed.Equals(speed) || ramp)
+            {
+                changes.Add(ramp ? new PlaybackChartViewerSpeedChange(start, speed, last, bpm, scroll)
+                    : new PlaybackChartViewerSpeedChange(start, speed));
+            }
+            start = end;
+        }
     }
 
     /// <summary>演奏の基準表示に用いる正有限の元BPMです。</summary>
@@ -97,7 +237,8 @@ internal sealed class PlaybackChartViewerSpeedTimeline
     /// </remarks>
     internal IReadOnlyList<PlaybackChartViewerSpeedLineRun> BuildLines(TimeSpan duration, double widthInPixels, int usableRows)
     {
-        if (Changes.Count < 2 || Changes[1].Start >= duration || !(widthInPixels > 0) || usableRows < 0)
+        if (Changes.Count == 0 || duration <= TimeSpan.Zero || !(widthInPixels > 0) || usableRows < 0
+            || (!Changes[0].EndSpeed.HasValue && (Changes.Count < 2 || Changes[1].Start >= duration)))
         {
             return [];
         }
@@ -107,7 +248,16 @@ internal sealed class PlaybackChartViewerSpeedTimeline
         double maximum = 0;
         while (count < Changes.Count && Changes[count].Start < duration)
         {
-            double speed = Changes[count++].Speed;
+            PlaybackChartViewerSpeedChange change = Changes[count++];
+            Include(change.Speed);
+            if (change.EndSpeed is double last)
+            {
+                Include(last);
+            }
+        }
+
+        void Include(double speed)
+        {
             if (double.IsFinite(speed) && speed > 0)
             {
                 minimum = Math.Min(minimum, speed);
@@ -124,23 +274,16 @@ internal sealed class PlaybackChartViewerSpeedTimeline
         var lines = new List<PlaybackChartViewerSpeedLineRun>();
         for (int i = 0; i < count; i++)
         {
-            double speed = Changes[i].Speed;
-            if (double.IsNaN(speed) || (speed > 0 && (!double.IsFinite(speed) || double.IsNaN(main))))
+            PlaybackChartViewerSpeedChange change = Changes[i];
+            double speed = change.Speed;
+            // 元BPMが有限なら、区間端の積が表現範囲外でも支点から内部の符号を求められます。
+            double? rampEnd = double.IsFinite(change.Bpm) ? change.EndSpeed : null;
+            if (double.IsNaN(speed) || (!rampEnd.HasValue && speed > 0 && (!double.IsFinite(speed) || double.IsNaN(main))))
             {
                 continue;
             }
 
-            PlaybackChartViewerSpeedLineKind kind = speed switch
-            {
-                <= 0 => PlaybackChartViewerSpeedLineKind.Stopped,
-                _ when speed == main => PlaybackChartViewerSpeedLineKind.Main,
-                _ when speed == minimum => PlaybackChartViewerSpeedLineKind.Minimum,
-                _ when speed == maximum => PlaybackChartViewerSpeedLineKind.Maximum,
-                _ => PlaybackChartViewerSpeedLineKind.Other,
-            };
-            int row = speed <= 0 ? usableRows
-                : (int)Math.Round(usableRows * (3 - Math.Clamp(Math.Log2(speed) - mainLog, -3, 3)) / 6, MidpointRounding.AwayFromZero);
-            long startTicks = Math.Max(0, Changes[i].Start.Ticks);
+            long startTicks = Math.Max(0, change.Start.Ticks);
             long endTicks = i + 1 < count ? Changes[i + 1].Start.Ticks : duration.Ticks;
             if (endTicks <= startTicks)
             {
@@ -151,10 +294,76 @@ internal sealed class PlaybackChartViewerSpeedTimeline
             // 終端が列境界に一致する場合は次の列へ進めず、始点の列は区間が短くても必ず含めます。
             int first = (int)Math.Min(columns - 1, decimal.Floor(startTicks * width / durationTicks));
             int end = (int)Math.Clamp(decimal.Ceiling(endTicks * width / durationTicks), first + 1, columns);
+            if (rampEnd is not double last)
+            {
+                Add(Row(speed), Kind(speed), first, end);
+                continue;
+            }
+
+            // 各物理列の両端から通る行を塗ります。SCROLL等で分けた後の実効値を再補間すると、境界のゼロ点がずれます。
+            // 時刻を列幅倍して整数列の境界を保ち、演奏軸と同じ元のSP支点から倍率を求めます。
+            int next = NextFactor(change.Start);
+            PlaybackDisplaySpeed previous = PreviousFactor(next);
+            PlaybackDisplaySpeed target = factors[next];
+            decimal anchor = previous.Position.Time.Ticks * width;
+            decimal span = (target.Position.Time - previous.Position.Time).Ticks * width;
+            decimal segmentEnd = (i + 1 < Changes.Count ? Changes[i + 1].Start.Ticks : timelineEnd.Ticks) * width;
+            decimal visibleEnd = Math.Min(segmentEnd, endTicks * width);
+            double from = speed;
+            for (int column = first; column < end; column++)
+            {
+                decimal edge = Math.Min(visibleEnd, (column + 1) * durationTicks);
+                double to = edge == segmentEnd ? last
+                    : MultiplyDisplaySpeed(change.Bpm, change.Scroll, Interpolate(previous.Value, target.Value, edge - anchor, span));
+                double low = Math.Min(from, to);
+                double high = Math.Max(from, to);
+                // 列の右端は次の列の始点です。ちょうど右端で0になる間だけは、手前の列を停止色にしません。
+                if (from <= 0 || to < 0)
+                {
+                    Add(usableRows, PlaybackChartViewerSpeedLineKind.Stopped, column, column + 1);
+                }
+                if (high > 0 && !double.IsNaN(main))
+                {
+                    int bottom = Row(low);
+                    for (int row = Row(high); row <= bottom; row++)
+                    {
+                        Add(row, PlaybackChartViewerSpeedLineKind.Other, column, column + 1);
+                    }
+                    if (from == main || low < main && main < high)
+                    {
+                        Add(Row(main), PlaybackChartViewerSpeedLineKind.Main, column, column + 1);
+                    }
+                    if (double.IsFinite(minimum) && (from == minimum || low < minimum && minimum < high))
+                    {
+                        Add(Row(minimum), Kind(minimum), column, column + 1);
+                    }
+                    if (from == maximum)
+                    {
+                        Add(Row(maximum), Kind(maximum), column, column + 1);
+                    }
+                }
+                from = to;
+            }
+        }
+
+        int Row(double speed) => speed <= 0 ? usableRows
+            : (int)Math.Round(usableRows * (3 - Math.Clamp(Math.Log2(speed) - mainLog, -3, 3)) / 6, MidpointRounding.AwayFromZero);
+
+        PlaybackChartViewerSpeedLineKind Kind(double speed) => speed switch
+        {
+            <= 0 => PlaybackChartViewerSpeedLineKind.Stopped,
+            _ when speed == main => PlaybackChartViewerSpeedLineKind.Main,
+            _ when speed == minimum => PlaybackChartViewerSpeedLineKind.Minimum,
+            _ when speed == maximum => PlaybackChartViewerSpeedLineKind.Maximum,
+            _ => PlaybackChartViewerSpeedLineKind.Other,
+        };
+
+        void Add(int row, PlaybackChartViewerSpeedLineKind kind, int first, int end)
+        {
             if (open.TryGetValue((row, kind), out (int Column, int End) line) && line.End >= first)
             {
                 open[(row, kind)] = (line.Column, Math.Max(line.End, end));
-                continue;
+                return;
             }
 
             if (line.End > 0)
@@ -177,15 +386,15 @@ internal sealed class PlaybackChartViewerSpeedTimeline
     private static double NormalizeBpm(double bpm)
         => double.IsFinite(bpm) && bpm != 0 ? Math.Abs(bpm) : double.NaN;
 
-    private static IEnumerable<(TimeSpan Time, double Bpm, double Speed)> EnumerateLr2Intervals(Lr2PlaybackClock clock)
+    private static IEnumerable<(TimeSpan Time, double Bpm, double Scroll)> EnumerateLr2Intervals(Lr2PlaybackClock clock)
     {
         foreach ((TimeSpan start, double bpm) in clock.EnumerateSpeeds())
         {
-            yield return (start, bpm, bpm);
+            yield return (start, bpm, 1);
         }
     }
 
-    private static IEnumerable<(TimeSpan Time, double Bpm, double Speed)> EnumerateStandardIntervals(PlaybackDisplayData source, CancellationToken cancellationToken)
+    private static IEnumerable<(TimeSpan Time, double Bpm, double Scroll)> EnumerateStandardIntervals(PlaybackDisplayData source, CancellationToken cancellationToken)
     {
         TimeSpan current = TimeSpan.Zero;
         double bpm = source.InitialBpm;
@@ -197,7 +406,7 @@ internal sealed class PlaybackChartViewerSpeedTimeline
             TimeSpan next = control.Position.Time;
             if (next > current)
             {
-                foreach ((TimeSpan Time, double Bpm, double Speed) interval in SplitStop(current, next, stopSeconds, bpm, scroll))
+                foreach ((TimeSpan Time, double Bpm, double Scroll) interval in SplitStop(current, next, stopSeconds, bpm, scroll))
                 {
                     yield return interval;
                 }
@@ -220,13 +429,13 @@ internal sealed class PlaybackChartViewerSpeedTimeline
             }
         }
 
-        foreach ((TimeSpan Time, double Bpm, double Speed) interval in SplitStop(current, TimeSpan.MaxValue, stopSeconds, bpm, scroll))
+        foreach ((TimeSpan Time, double Bpm, double Scroll) interval in SplitStop(current, TimeSpan.MaxValue, stopSeconds, bpm, scroll))
         {
             yield return interval;
         }
     }
 
-    private static IEnumerable<(TimeSpan Time, double Bpm, double Speed)> SplitStop(
+    private static IEnumerable<(TimeSpan Time, double Bpm, double Scroll)> SplitStop(
         TimeSpan start, TimeSpan end, double stopSeconds, double bpm, double scroll)
     {
         if (stopSeconds >= (end - start).TotalSeconds)
@@ -245,29 +454,49 @@ internal sealed class PlaybackChartViewerSpeedTimeline
             }
         }
 
-        yield return (start, bpm, MultiplyDisplaySpeed(bpm, scroll));
+        yield return (start, bpm, scroll);
     }
 
-    private static double MultiplyDisplaySpeed(double bpm, double scroll)
+    private static double MultiplyDisplaySpeed(double bpm, double scroll, double factor)
     {
-        if (scroll == 1 || bpm == 0 || scroll == 0 || !double.IsFinite(bpm) || !double.IsFinite(scroll))
+        if (scroll == 1)
         {
-            return bpm * scroll;
+            scroll = factor;
+            factor = 1;
+        }
+        if (scroll == 1 || !double.IsFinite(bpm) || !double.IsFinite(scroll) || !double.IsFinite(factor))
+        {
+            return bpm * scroll * factor;
         }
 
-        // 入力を識別できる最短の十進表記へ戻し、正確な積を一度だけdoubleへ丸めます。
-        // 区間の比較と主・最小・最大の判定に同じ値を使い、近いが異なる速度も残します。
+        bool negative = double.IsNegative(bpm) ^ double.IsNegative(scroll) ^ double.IsNegative(factor);
+        if (bpm == 0 || scroll == 0 || factor == 0)
+        {
+            return negative ? -0d : 0d;
+        }
+
+        // 入力を識別できる最短の十進表記へ戻し、三つの積を一度だけdoubleへ丸めます。
+        // 中間積での桁あふれ・桁落ちを避け、区間の比較と主・最小・最大の判定に同じ値を使います。
         (ulong bpmCoefficient, int bpmExponent) = GetDecimalParts(Math.Abs(bpm));
         (ulong scrollCoefficient, int scrollExponent) = GetDecimalParts(Math.Abs(scroll));
+        (ulong factorCoefficient, int factorExponent) = factor == 1 ? (1UL, 0) : GetDecimalParts(Math.Abs(factor));
         UInt128 product = (UInt128)bpmCoefficient * scrollCoefficient;
 
-        // 17桁同士の積と、指数をバッファに収めます。
-        Span<char> text = stackalloc char[40];
-        product.TryFormat(text, out int length, provider: CultureInfo.InvariantCulture);
+        // 17桁三つと指数を収めます。二つの積と通常の三つの積は従来どおり固定長だけで処理できます。
+        Span<char> text = stackalloc char[60];
+        int length;
+        if (factorCoefficient == 1 || product <= UInt128.MaxValue / factorCoefficient)
+        {
+            (product * factorCoefficient).TryFormat(text, out length, provider: CultureInfo.InvariantCulture);
+        }
+        else
+        {
+            ((BigInteger)product * factorCoefficient).TryFormat(text, out length, provider: CultureInfo.InvariantCulture);
+        }
         text[length++] = 'E';
-        (bpmExponent + scrollExponent).TryFormat(text[length..], out int exponentLength, provider: CultureInfo.InvariantCulture);
+        (bpmExponent + scrollExponent + factorExponent).TryFormat(text[length..], out int exponentLength, provider: CultureInfo.InvariantCulture);
         double speed = double.Parse(text[..(length + exponentLength)], NumberStyles.Float, CultureInfo.InvariantCulture);
-        return double.IsNegative(bpm) == double.IsNegative(scroll) ? speed : -speed;
+        return negative ? -speed : speed;
     }
 
     private static (ulong Coefficient, int Exponent) GetDecimalParts(double value)

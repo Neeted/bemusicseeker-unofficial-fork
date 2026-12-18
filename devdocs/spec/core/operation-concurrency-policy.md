@@ -2,12 +2,9 @@
 
 ## 目的と適用範囲
 
-アプリ内の操作を、共有する変更対象から分類し、受付の開始、拒否、受理済みの継続と実際の終端を定めます。公開コマンド、セル編集、設定ボタン、自動処理にも適用します。
+公開コマンド、セル編集、設定ボタン、自動処理を含むアプリ内の操作を、共有する変更対象で分類します。各機能の仕様では受付の開始・拒否、受理済みの継続と終端について本書を参照します。
 
-各機能の仕様は、受付の分類・競合の結果・継続の寿命を本書へのリンクで示し、同じ規則を重ねて定義しません。次は対象外で、各機能の仕様が定めます。
-
-- 外部のLR2・beatoraja・利用者によるファイルの変更。この受付では排他しない。
-- 保存の互換性、外部変更への防御、部分成功、計算の並列度。
+外部のLR2・beatoraja・利用者によるファイル変更はこの受付では排他しません。外部変更への防御、保存互換性、部分成功、計算の並列度は各機能の仕様に従います。
 
 競合対策を新しく決める手順は[ワークフローと並行性](workflow-concurrency.md#競合対策を決める手順)に従います。
 
@@ -53,16 +50,19 @@
 
 #### 明示要求の競合の案内
 
-利用者が明示した要求（メニュー、ボタン、キー操作、セル編集、設定の操作、試聴の開始）が、LまたはPの競合で競合拒否・見送りになった場合は、副作用なしで `Warn_LibraryOperationBusy` を警告として一回だけ案内します。各機能の仕様は、この規則を参照し、同じ案内を重ねて定めません。
+メニュー、ボタン、キー操作、セル編集、設定の操作、試聴の開始などの明示要求をL・Pの競合で拒否・見送りにした場合は、要求を受け付ける管理主体が副作用なしで `Warn_LibraryOperationBusy` を一回だけ表示します。タイトルバーなどで警告を閉じても案内済みです。
 
-- 案内は、要求を受け付ける管理主体が出します。受付拒否は処理の失敗として返さず、呼出し側が結果で表示を分ける入口では、成功・利用者の取消・処理の失敗と区別した受付拒否として返します。画面はこれを汎用の失敗（`Msg_error_unexpected`）として扱いません。警告をタイトルバーなどで閉じた場合も、表示できた案内として扱います。汎用の失敗は、実際の処理の失敗だけに使います。
-- 管理出力との交差によるPの拒否も、Lの拒否と同じ案内です。Pは対象が確定した時点で判定するため、確認の後に拒否する場合があります。
-- 確認ダイアログを先に出す入口は、確認の前に受付の可否を検査し、使用中なら確認を出さずに案内します。この検査は予約ではなく、確認の間も他の操作が受付を取得できます。確認の後の実際の取得で競合した場合も、同じ案内を一回出します。
-- 自分の管理主体が実行中のために拒否する場合も、同じ案内です。譜面URLセルのクリックでは、実取得の受付中の拒否と、進捗の対象となる取得の実行中のブラウザー起動の拒否に適用します。警告を表示中の重複は案内しません。[URL取得の受付](../playlist/downloads.md#受付とuriの境界)。
-- 譜面ビューア登録の二重受付は[専用の案内](#音声と独立した読取り)を使います。
-- 背景処理、受理済みの継続、試聴の自然終了による次曲、終了の要求中・受付の閉鎖・ライブラリの未接続による不成立は案内しません。
-- メニューやボタンを、Lの使用中に無効にしません。背景処理がLを非同期に取得するため、表示の時点の判定では押下時の競合をなくせず、Lが不要な項目まで使えなくなるためです。物理変更の活動中のメニューの抑止と、起動中の操作の抑止は、受付の前の入力の抑止として別に扱います。
-- 何がLを保持しているかは案内しません。保持者の識別を受付に持たせる必要があり、この案内の範囲外です。
+| 条件 | 案内と処理 |
+| --- | --- |
+| 確認ダイアログが受付より先 | 確認前に可否を検査し、使用中なら確認を出さずに警告する。検査は予約ではない。確認中に別の操作が先着して取得時に競合した場合も同じ警告を一回出す。 |
+| 管理出力との交差でPを拒否 | Lと同じ警告。対象確定時の判定なので確認後に拒否することもある。 |
+| 自分の管理主体が実行中 | 同じ警告。譜面URLセルでは、実取得の受付中の拒否と進捗対象の取得中のブラウザー起動拒否に適用し、警告表示中は重ねない（[URL取得の受付](../playlist/downloads.md#受付とuriの境界)）。 |
+| 譜面ビューア登録の二重受付 | [専用の案内](#音声と独立した読取り)を使う。 |
+| 背景処理、受理済みの継続、試聴の自然終了による次曲、終了要求中・受付閉鎖・ライブラリ未接続による不成立 | 警告しない。 |
+
+呼出側で表示を分ける場合は受付拒否を成功・利用者取消・処理失敗と区別して返します。汎用エラー（`Msg_error_unexpected`）は実際の処理失敗に限り、受付拒否には使いません。何がLを保持しているかは案内の対象外です。
+
+背景処理もLを非同期に取得するため、表示時の判定では押下時の競合は防げません。Lが不要な項目まで制限しないよう、Lの使用中というだけではメニューやボタンを無効にしません。物理変更中のメニューや起動中の操作の抑止は受付前の入力制御です。
 
 #### 設定画面の未確定の候補
 
@@ -86,14 +86,7 @@
 
 #### 保持する範囲
 
-受理した機能の管理主体は、次の終端まで同じ権限を保持します。
-
-- 入力の取得、計算、一括保存。
-- 必要な出力と参照の公開。
-- 開始したすべてのTaskの実際の終端。
-- 取消・失敗時の後片付け。
-
-通知の受理、`Running` の表示、スケジューラーの空き、世代の変化から、完了を推測しません。短いロックとDB接続は、awaitの前に解放します。論理的な受付を保持することは、これらを長く保持することではありません。
+管理主体は入力の取得、計算、一括保存、必要な出力・参照の公開に同じ権限を使い、開始した全Taskと取消・失敗時の後片付けが実際に終わるまで保持します。通知の受理、`Running` 表示、スケジューラーの空き、世代の変化から完了を推測しません。短いロックとDB接続は論理的な受付と分け、`await` の前に解放します。
 
 #### 受理済みの継続
 
@@ -118,17 +111,50 @@
 
 ### ライブラリ・保留・保守
 
-| 操作と入口 | 分類と開始・終端 | 継続・結果・機能仕様 |
+| 操作と入口 | 受付と終端 | 継続・結果・機能仕様 |
 | --- | --- | --- |
-| 導入、ドロップ、URL取得後の導入、保留の登録・削除・手動推定・目録<br>導入・ドロップ: [`PackageInstallWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Install/PackageInstallWorkflowOwner.cs)、URLの引渡し: [`PlaylistUrlAcquisition`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.PlaylistUrlAcquisition.cs)、保留の登録・削除・手動推定: [`PendingPackageWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Install/PendingPackageWorkflowOwner.cs)、目録: [`PackageCatalogWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Install/PackageCatalogWorkflowOwner.cs) | L。副作用を伴う入力の確保の前から、推定、後段の導入、必要な同期、必須の公開、入力の回収の実際の終端まで。実行中に追加された入力は、未受理の競合拒否。目録の消去・削除は、確認の前からLを保持する。 | 新規の取り込みの直接推定と、設定が有効な場合の後段の導入は、同じLを借用する。起動時に復元した保留は、手動推定だけを行う。目録の解除に伴う管理入力の回収は、同じLの中で、再生の停止と開始済みの読込みの合流を待ってから行う（[保留目録の解除](../library/mutations.md#保留目録の解除と管理入力の回収)）。[ドロップ導入](../library/drop-install.md)、[導入先推定](../library/install-estimation.md)。確認: [対応表](#実装とテストの対応)の「導入→直接推定・後段導入・取消/例外・全Taskの合流」。 |
-| 重複結果の新規解析<br>[`RegularChartListOwner`](../../../BeMusicSeeker/ViewModels/ChartList/RegularChartListOwner.cs) | L。画面の選択を受理する前に待たずに取得し、解析・警告の確定・必要な通知の完了まで保持する。競合拒否は未開始であり、有効な表示と検索を保ち、予約しない。統合候補一覧のノードの選択も同じ受付で、一覧の構築・採用はその画面受付が現在の場合だけ行い、新しい種別の受付や予約を作らない。 | 完成した結果の表示と、進行中の解析の参照は、新規のL取得の対象外。受理済みの変更の仕上げは、同じ生存中の権限で内部継続し、更新抑制の解除より前に開始して、親のLの解放前に完了する。行の構築・描画の終端を、解析のLの終端と結び付けない。[重複ファイル](../library/duplicate-files.md#初回解析中の画面移動)。確認: [対応表](#実装とテストの対応)の「重複解析の新規のL受付、参照、内部の継続」。 |
-| 分裂配置の探索<br>[`SplitPlacementSearchWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Maintenance/SplitPlacementSearchWorkflowOwner.cs) | L。利用者によるツリーの選択（ルート・グループ・フォルダ・統合候補一覧のノード）と、選択済みのルートのクリック・Enterキーの時点で、有効な結果（`HasCurrentSplitPlacementGroups`）がなければ待たずに取得し、探索（UIスレッドの外）の終端まで保持する。進捗画面が先に閉じても解放せず、解放してから一覧へ遷移する。競合拒否は未開始であり、Busy案内を一件出して遷移せず、表示中の一覧を変えず、予約しない。受付が閉じている場合は案内も遷移もしない。受付を保持したままUIの完了を同期的に待たない。統合候補一覧のノードの選択は、専用の表を出す文脈（`DuplicateViewContext.ForCandidateList()`）で同じ入口に入る。統合候補一覧の探索条件の行の「再探索」（`ResearchAsync`）も同じ手順でLを取り、入力中の探索条件に対する有効な結果があればLを取らず何も変えない。 | 有効な結果の表示は、新規のL取得の対象外（受付が使用中・閉鎖済みでも、受付・進捗・探索なしで遷移する）。取消は案内せず、失敗は一回だけ報告し、どちらも解放後に遷移する。取消を要求してもモデルが結果を格納して戻れば成功として扱う。結果の失効では自動で探索し直さない。選択中の子が消えて起きるルートの自動の選び直しは利用者の選択ではなく、Lを取得せず、Busy案内も出さない。「再探索」の取消・失敗では、適用中の探索条件・結果・入力中の値を変えず、遷移しない（成功では適用して統合候補一覧の文脈で解放後に一回遷移する）。機能仕様: [ツリーと一覧](../library/split-placement.md#ツリーと一覧)、[探索条件の調整と再探索](../library/split-placement.md#探索条件の調整と再探索)。確認: [対応表](#実装とテストの対応)の「分裂配置の探索のL受付」。 |
+| 導入・ドロップ: [`PackageInstallWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Install/PackageInstallWorkflowOwner.cs)<br>URL取得後の引渡し: [`PlaylistUrlAcquisition`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.PlaylistUrlAcquisition.cs) | L。副作用のある入力確保の前から推定・後段の導入・必要な同期・必須公開・入力回収の終端まで。実行中に追加された入力は未受理の競合拒否。 | 取込み時の直接推定と設定が有効な場合の後段導入は同じLを借用する。[ドロップ導入](../library/drop-install.md)、[導入先推定](../library/install-estimation.md)。確認: [対応表](#実装とテストの対応)の「導入→直接推定・後段導入・取消/例外・全Taskの合流」。 |
+| 保留の登録・削除・手動推定: [`PendingPackageWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Install/PendingPackageWorkflowOwner.cs)<br>目録: [`PackageCatalogWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Install/PackageCatalogWorkflowOwner.cs) | L。取得・解放と実行中の追加入力の拒否は導入と同じ。目録の消去・削除は確認の前から保持する。 | 起動時に復元した保留は手動推定のみ。[保留目録の解除](../library/mutations.md#保留目録の解除と管理入力の回収)による管理入力の回収は同じLで再生停止・開始済みの読込みの合流を待ってから行う。 |
+| [保留譜面の操作バー](../ui/table-view.md#保留譜面の操作バー)の推定・手動導入・クリア | 一覧メニューと同じ保留操作のLと終端。変更活動中のクリックはUIで抑止する。 | 競合拒否後の予約・自動実行はせず、解放後の次のクリックを新しい要求とする。 |
+| 重複結果の新規解析<br>[`RegularChartListOwner`](../../../BeMusicSeeker/ViewModels/ChartList/RegularChartListOwner.cs) | L。選択の受理前に待たずに取得し、解析・警告の確定と必要な通知の完了まで。競合時は有効な表示と検索を保ち予約しない。統合候補一覧のノードも同じ受付を使い、画面受付が現行の場合だけ一覧を構築・採用する。 | 完成結果の表示・進行中の解析の参照でLを新規取得しない。受理済みの変更の仕上げは同じ権限で更新抑制の解除前に開始し、親のL解放前に終える。行の構築・描画の終端とは独立。[重複ファイル](../library/duplicate-files.md#初回解析中の画面移動)。確認: [対応表](#実装とテストの対応)の「重複解析の新規のL受付、参照、内部の継続」。 |
 | 譜面の削除、配置・フォルダの改名、難度、重複の除去・統合<br>譜面変更: [`SelectedChartMutationWorkflowOwner`](../../../BeMusicSeeker/ViewModels/ChartOperations/SelectedChartMutationWorkflowOwner.cs)、フォルダ改名: [`RegularChartListOwner`](../../../BeMusicSeeker/ViewModels/ChartList/RegularChartListOwner.cs)、重複の除去・統合: [`DuplicateMaintenanceWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Maintenance/DuplicateMaintenanceWorkflowOwner.cs) | L。実際の対象の解決から、物理変更、一つの変更セッションでのDB・索引の反映、必要な公開、後片付けまで。管理出力と交差する場合だけL＋P。削除・移動・無効な拡張子への変更・フォルダの一括自動リネーム・重複の統合とハッシュ整理は、確認の前の対象の固定からLを保持する。 | 統合の確定後の必須保守へ、同じ生存中のLを渡す。明示した統合・ハッシュ整理では、成功後の自動選択のためのグループの準備も、現在の画面によらず親のLの中で完了する。先行して確定した事実と元の失敗を保持する。[ライブラリ変更](../library/mutations.md)、[ファイルとDBの整合性](../library/file-db-consistency.md)。確認: [対応表](#実装とテストの対応)の「実際のLの入口、通知・後片付け、予約なし」。 |
-| 統合候補一覧の安全性確認<br>[`DuplicateMergeVerificationWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Maintenance/DuplicateMergeVerificationWorkflowOwner.cs) | L。ツールバー・右クリックの確認を非待機で取得し、検査の開始から結果の書込みまで保持して、書込みの後・結果の案内の前に解放する。競合拒否は未開始で、Busy案内を一件出し、検査・進捗・状態を変えず、予約しない。対象0件は取得しない。読み取りだけで、ファイル・DB・カタログを変更せず、再生の停止やPの取得はしない。受付を保持したままUIスレッドの完了を同期的に待たない。 | 取消は、処理中のグループを終えて止まり、着手しなかったグループの結果とSELECTを変えない。結果は確認中に状態表から消えたグループを除いて一括で書き込み、案内は一件。入出力以外の予期しない例外は、完了済みの結果を書き込み、解放した後に伝える。分裂配置の統合候補一覧の確認も、重複とは別のインスタンスの同じ手順で、同じ受付に従う（対象と巻き込みの基準は分裂配置の一覧の全グループ）。機能仕様: [統合候補一覧の安全性確認](../library/duplicate-files.md#安全性確認)、[統合候補一覧と一括整理](../library/split-placement.md#統合候補一覧と一括整理)。 |
-| 統合候補一覧からの一括整理<br>[`DuplicateMaintenanceWorkflowOwner.OrganizeSelectedGroupsAsync`](../../../BeMusicSeeker/ViewModels/Maintenance/DuplicateMaintenanceWorkflowOwner.BatchOrganize.cs) | L。ツールバーの操作を待たずに取得し、確認の表示中から、モデルの終端・重複結果の準備・更新抑制の解除まで保持して、結果の案内の前に解放する。競合拒否は未開始で、Busy案内を一件出し、確認・再生停止・進捗・モデルの呼出しをせず、状態を変えず、予約しない。受付が閉じている場合は案内せず未開始にする。対象0件は取得しない。管理出力の保護（P）はモデルが全フォルダの和集合で一回取り、取れなければ操作全体を未適用で返す。確認の表示中はモデルを呼ばず、ライブラリの書込みロックとDBトランザクションを持たない。受付を保持したままUIの完了を同期的に待たない。 | 確認は常に一回で、キャンセル・閉じる・表示失敗は未開始とし受付を解放する。承認後は、取消できる進捗画面の内側で、再生の停止・更新抑制・モデルの呼出し（UIの文脈の外）の順に進み、物理処理の後の反映段階（確定と必須保守）では取消できない。取消は処理中のグループを終えて止まる。結果は、受付の解放後に一回だけ案内し、確定・反映・保守の失敗は単体の統合と同じ報告を先に一回出す。分裂配置の統合候補一覧からの整理（`OrganizeSelectedSplitPlacementGroupsAsync`）は同じ手順で、次の点だけが異なる。対象に未確認のグループがあれば、Lの取得より前に案内を一件出して終え、受付の取得・Busy案内・確認・再生停止・モデルの呼出し・探索をしない。モデルの呼出しが結果を返した後（取消で止まった場合と操作全体を未適用で返した場合を含み、例外で終わった場合を除く）に、適用中の探索条件に対する有効な分裂配置の結果（`HasCurrentSplitPlacementGroups`）がなければ、同じLと更新抑制の内側で、取消の対象にせず探索し直す。探索の失敗は重複結果の準備の失敗と同じ経路で報告し、重複結果は明示的に準備しない。機能仕様: [統合候補一覧からの一括整理](../library/duplicate-files.md#統合候補一覧からの一括整理)、[分裂配置の統合候補一覧と一括整理](../library/split-placement.md#統合候補一覧と一括整理)。 |
-| 重複音源の探索・確認・整理<br>探索: [`AudioDuplicateSearchWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Maintenance/AudioDuplicateSearchWorkflowOwner.cs)、確認: [`AudioDuplicateVerificationWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Maintenance/AudioDuplicateVerificationWorkflowOwner.cs)、整理: [`AudioDuplicateOrganizeWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Maintenance/AudioDuplicateOrganizeWorkflowOwner.cs) | L。探索は、利用者によるツリーの選択と、選択済みのルートのクリック・Enterキーの時点で、有効な結果（`HasCurrentAudioDuplicateFolders`）がなければ待たずに取得し、探索（UIスレッドの外）の終端まで保持して、解放してから一覧へ遷移する。確認は、検査の開始から結果の書込みまで保持し、結果の案内の前に解放する。整理は、確認ダイアログの表示中からモデルの終端まで保持し、結果の案内の前に解放する。管理出力の保護（P）はモデルが全フォルダの和集合で一回取り、取れなければ操作全体を未適用で返す。どれも競合拒否は未開始で、Busy案内を一件出し、状態を変えず、予約しない。受付が閉じている場合は案内せず未開始にする。対象0件は取得しない。受付を保持したままUIの完了を同期的に待たない。 | 有効な結果の表示は、新規のL取得の対象外。探索の取消は案内せず、失敗は一回だけ報告する。確認は読み取りだけで、再生の停止やPの取得をしない。整理は、対象に未確認のフォルダがあれば、Lの取得より前に案内を一件出して終える。承認後は、取消できる進捗画面の内側で、再生の停止・モデルの呼出し（UIの文脈の外）の順に進む。整理は変更セッションを開かず、カタログ・DB・索引を変えない。機能仕様: [重複音源の確認と整理](../library/audio-duplicates.md)。確認: [対応表](#実装とテストの対応)の「重複音源の探索・確認・整理のL受付」。 |
-| 再検査、警告の無視、解析失敗の登録の除去、ゼロノート・譜面情報の保守<br>警告の無視: [`SelectedChartResourceHealthWorkflowOwner`](../../../BeMusicSeeker/ViewModels/ChartOperations/SelectedChartResourceHealthWorkflowOwner.cs)、解析失敗: [`ChartInfoParseFailureRemovalWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Maintenance/ChartInfoParseFailureRemovalWorkflowOwner.cs)、ゼロノート: [`ZeroNoteMaintenanceWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Maintenance/ZeroNoteMaintenanceWorkflowOwner.cs)、再スキャン（選択譜面・全譜面）と選択譜面の文字コード操作（指定・修正済みマーク・文字コード再判定）: [`ChartMaintenanceWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Maintenance/ChartMaintenanceWorkflowOwner.cs) | L。操作の確定後に取得し、実際のモデルの更新と必要な公開まで。選択譜面の再スキャンと文字コード操作（どちらも確認なし）、全譜面の再スキャン（確認の後）は、同じ所有者がLをworker起動前に非待機で受理し、入力の再検査・保存・必須参照通知・取消の回収・Lの解放まで保持する。選択譜面の再スキャンと文字コード操作の呼出し元の結果は、Lの解放後に読込み失敗の案内を表示し終えてから返す。再スキャンと文字コード操作は同時に実行せず、どれかの実行中、または他の操作がLを保持中の要求は、副作用の前に拒否して使用中の警告を一度だけ表示し、予約しない。取消・終了要求後・ライブラリの差替え・未接続は案内せず、失敗として扱わない。 | 利用者の新しい要求を、待機の予約にしない。[譜面情報](../library/chart-info.md)、[ライブラリ変更](../library/mutations.md)。確認: [対応表](#実装とテストの対応)の「実際のLの入口、通知・後片付け、予約なし」。 |
-| 初期化・差分の必須入力の更新、譜面情報の読込み・補完解析・所持譜面の保守<br>初期化: [`BmsLibraryInitializationService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Startup/BmsLibraryInitializationService.cs)、差分: [`FileDiffReloadWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Startup/FileDiffReloadWorkflowOwner.cs)、必須保守: [`BMSLibrary.InstallableMaintenance`](../../../BeMusicSeeker/Models/Library/BMSLibrary.InstallableMaintenance.cs) | Lの受理済みの継続。入力の変更と、実際のTaskおよび後片付けの終端まで。 | すでに受理した必須の更新は、先行する操作の終端を非同期に待てる。競合拒否で捨てない。任意の通信や、表示の先行読込みとは区別する。[起動](../runtime/startup.md)。確認: [対応表](#実装とテストの対応)の「設定・再構築・ScoreOnly・終了の実際の終端」。 |
+| 警告の無視: [`SelectedChartResourceHealthWorkflowOwner`](../../../BeMusicSeeker/ViewModels/ChartOperations/SelectedChartResourceHealthWorkflowOwner.cs)<br>解析失敗の登録の除去: [`ChartInfoParseFailureRemovalWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Maintenance/ChartInfoParseFailureRemovalWorkflowOwner.cs)<br>ゼロノートの保守: [`ZeroNoteMaintenanceWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Maintenance/ZeroNoteMaintenanceWorkflowOwner.cs)<br>譜面情報の保守 | L。操作の確定後から実際のモデル更新と必要な公開まで。 | 新しい要求を予約しない。[譜面情報](../library/chart-info.md)、[ライブラリ変更](../library/mutations.md)。確認: [対応表](#実装とテストの対応)の「実際のLの入口、通知・後片付け、予約なし」。 |
+| 再検査（選択譜面・全譜面の再スキャン）、選択譜面の文字コード操作（指定・修正済みマーク・再判定）<br>[`ChartMaintenanceWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Maintenance/ChartMaintenanceWorkflowOwner.cs) | L。全譜面のみ確認し、同じ管理主体が処理の起動前に待たずに取得する。入力再検査・保存・必須参照通知・取消の回収まで保持し、選択譜面では解放後に読込み失敗の案内を終えてから結果を返す。 | 再スキャンと文字コード操作は同時実行せず、いずれかの実行中や他の操作がLを保持中の要求は、副作用の前に拒否し、一回だけ警告して予約しない。取消・終了要求後・ライブラリの差替え・未接続は案内せず、失敗とも扱わない。確認: [対応表](#実装とテストの対応)の「実際のLの入口、通知・後片付け、予約なし」。 |
+| 初期化・差分の必須入力の更新、譜面情報の読込み・補完解析・所持譜面の保守<br>初期化: [`BmsLibraryInitializationService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Startup/BmsLibraryInitializationService.cs)、差分: [`FileDiffReloadWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Startup/FileDiffReloadWorkflowOwner.cs)、必須保守: [`BMSLibrary.InstallableMaintenance`](../../../BeMusicSeeker/Models/Library/BMSLibrary.InstallableMaintenance.cs) | Lの受理済みの継続。入力変更と実際のTask・後片付けの終端まで。 | 必須更新は先行操作の終端を非同期に待てる。競合拒否で捨てず、任意の通信・表示の先行読込みと区別する。[起動](../runtime/startup.md)。確認: [対応表](#実装とテストの対応)の「設定・再構築・ScoreOnly・終了の実際の終端」。 |
+
+**分裂配置の探索**（[`SplitPlacementSearchWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Maintenance/SplitPlacementSearchWorkflowOwner.cs)）
+
+利用者の選択と「再探索」は、有効な結果（`HasCurrentSplitPlacementGroups`）がない場合だけLを待たずに取得し、UIスレッド外の探索の終端まで保持します。進捗画面が先に閉じても解放せず、保持中にUIの完了を同期的に待ちません。L取得時の競合は警告一件、受付閉鎖時は案内なしで、どちらも未開始のまま予約・一覧変更・遷移をしません。
+
+| 入口 | 有効な結果がある場合 | 探索した場合 |
+| --- | --- | --- |
+| ツリーのルート・グループ・フォルダ・統合候補一覧の選択、選択済みルートのクリック・Enter | Lが使用中・閉鎖済みでも受付・進捗・探索なしで一覧に遷移する。 | 成功・取消・失敗ともLの解放後に遷移する。統合候補一覧も同じ入口で専用の表（`DuplicateViewContext.ForCandidateList()`）を使う。 |
+| 統合候補一覧の探索条件の「再探索」（`ResearchAsync`） | 入力中の条件に対する有効な結果があればLを取らず何も変えない。 | 成功時は適用し、L解放後に統合候補一覧へ一回遷移する。取消・失敗では適用中の条件・結果・入力値を保ち、遷移しない。 |
+
+取消は案内せず、失敗は一回だけ報告します。取消要求後もモデルが結果を格納して戻れば成功です。失効だけで再探索せず、選択中の子の消失によるルートの自動再選択でもLを取らず使用中の案内を出しません。[ツリーと一覧](../library/split-placement.md#ツリーと一覧)、[探索条件の調整と再探索](../library/split-placement.md#探索条件の調整と再探索)。確認: [対応表](#実装とテストの対応)の「分裂配置の探索のL受付」。
+
+**統合候補一覧と重複音源の操作**
+
+以下はLを待たずに取得し、保持中にUIの完了を同期的に待ちません。対象0件ではLを取得しません。Lの競合時は警告一件、閉鎖時は案内なしで、未開始のまま状態を変えず予約しません。確認・整理の結果はLの解放後に案内します。
+
+| 統合候補一覧の操作 | Lの範囲と処理 | 取消・失敗・結果 |
+| --- | --- | --- |
+| ツールバー・右クリックの[統合候補一覧の安全性確認](../library/duplicate-files.md#安全性確認)<br>[`DuplicateMergeVerificationWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Maintenance/DuplicateMergeVerificationWorkflowOwner.cs) | 検査開始から結果の一括書込みまで。読取り専用で、ファイル・DB・カタログの変更、再生停止、P取得はない。競合時に検査・進捗を開始しない。 | 取消は処理中のグループを終えて止まり、未着手の結果とSELECTを保つ。確認中に状態表から消えたグループを除いて結果を書き込み、一件だけ案内する。入出力以外の予期しない例外は完了分の書込み・解放後に伝える。 |
+| [統合候補一覧からの一括整理](../library/duplicate-files.md#統合候補一覧からの一括整理)（ツールバー）<br>[`DuplicateMaintenanceWorkflowOwner.OrganizeSelectedGroupsAsync`](../../../BeMusicSeeker/ViewModels/Maintenance/DuplicateMaintenanceWorkflowOwner.BatchOrganize.cs) | 確認の表示中からモデルの終端・重複結果の準備・更新抑制の解除まで。競合時は確認・再生停止・進捗・モデル呼出しなし。確認は一回だけ。表示中はモデルを呼ばず、ライブラリの書込みロック・DBトランザクションを持たない。 | キャンセル・閉じる・表示失敗は未開始で解放。承認後は取消可能な進捗画面内で再生停止、更新抑制、UIの文脈外でのモデル呼出しの順。取消時は処理中のグループを終えて止まる。物理処理後の確定・必須保守は取消不可。結果案内は一回。確定・反映・保守の失敗は単体統合と同じ報告を先に一回出す。 |
+
+[分裂配置の統合候補一覧](../library/split-placement.md#統合候補一覧と一括整理)も同じ受付・手順を使い、次の点だけが異なります。
+
+- 安全性確認は重複とは別のインスタンスで、分裂配置の全グループを対象と巻き込みの基準にします。
+- 一括整理（`OrganizeSelectedSplitPlacementGroupsAsync`）の対象に未確認のグループがあれば、L取得前に一件だけ案内して終えます。受付取得・使用中の案内・確認・再生停止・モデル呼出し・探索はしません。
+- モデルが結果を返し、適用中の条件で有効な分裂配置の結果がないときは、同じLと更新抑制の中で取消不可の再探索を行います。取消で停止した場合と操作全体を未適用で返した場合は含み、例外終了は除きます。重複結果は明示的に準備せず、探索失敗は重複結果の準備失敗と同じ経路で報告します。
+
+| 重複音源の操作 | Lの範囲と処理 | 継続・結果 |
+| --- | --- | --- |
+| 探索: [`AudioDuplicateSearchWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Maintenance/AudioDuplicateSearchWorkflowOwner.cs) | ツリーの選択、選択済みルートのクリック・Enterの時点で有効な結果（`HasCurrentAudioDuplicateFolders`）がない場合に取得し、UIスレッド外の探索の終端まで保持する。 | 解放後に一覧へ遷移する。有効な結果の表示は新規取得不要。取消は案内せず失敗は一回だけ報告する。 |
+| 確認: [`AudioDuplicateVerificationWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Maintenance/AudioDuplicateVerificationWorkflowOwner.cs) | 検査開始から結果の書込みまで。 | 読取り専用。再生停止・P取得なし。 |
+| 整理: [`AudioDuplicateOrganizeWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Maintenance/AudioDuplicateOrganizeWorkflowOwner.cs) | 未確認のフォルダが対象にあれば取得前に一件だけ案内して終了。それ以外は確認表示中からモデルの終端まで保持する。 | 承認後は取消可能な進捗画面内で再生を止め、UIの文脈外でモデルを呼ぶ。変更セッションは開かず、カタログ・DB・索引を変えない。 |
+
+統合候補一覧からの一括整理と重複音源の整理では、管理出力の保護（P）をモデルが全フォルダの和集合で一回取得します。取得できなければ操作全体を未適用で返します。[重複音源の確認と整理](../library/audio-duplicates.md)。確認: [対応表](#実装とテストの対応)の「重複音源の探索・確認・整理のL受付」。
 
 #### 推定の取消と失敗
 
@@ -160,26 +186,22 @@ Pが競合拒否となり交差する対象は、部分結果の未処理（自�
 
 #### プロパティと一括編集の準備
 
-既存・新規のプロパティと一括編集の準備も、Pを待たずに取得します。
+| 段階 | Pの取得・解放と検証 |
+| --- | --- |
+| 既存・新規のプロパティと一括編集の準備 | Pを待たずに取得。旧い選択を同じIDで解決し、初期値・セッション・画面用ViewModelを作る間は `await` をまたいで保持する。空・解決不能は全体を拒否し、重複する現行対象はまとめる。 |
+| 準備の成功・失効・例外 | `ShowWindowAsync` の前に解放する。表示中は別のP操作を許すため保存時に現行性を検証する。一覧セルの保存では取得済みのPを借用し、再取得しない。 |
+| 一括の六操作 | Pの取得・借用後、差分抽出・属性変更・通信より前に、全対象の保存先と正本の参照が開始時と同じか検証する。失効、同じIDの別参照、別の保存先が一件でもあれば、無変更の対象でも全体を拒否してDB・管理出力・入力を保つ。 |
 
-- 旧い選択の同じIDの解決から、初期値・セッション・画面用ViewModelの生成まで保持し、awaitの間も解放しません。
-- 対象が空、または解決できない場合は全体を拒否します。重複する現在の対象はまとめます。
-- 準備の成功・失効・例外で解放し、`ShowWindowAsync` より前に終端します。
-- 画面の表示中は別のP操作を許可するため、保存時に現行性を検証します。一覧セルの保存は取得済みのPを借用し、同じPの空きを再要求しません。
-
-一括の六操作は、Pの取得・借用の後、差分の抽出・属性の変更・通信の前に、開始時のプレイリストの保存先と同じ正本の参照を、全対象で検証します。
-
-- 全件または一部が失効している場合、同じIDの別の参照、別の保存先は、全体を拒否します。失効した無変更の対象だけを除くこともしません。
-- 拒否では、DB・管理出力・入力を保持します。
-- 取得失敗・空の属性・出力の競合など、外部属性の初期化での既存の対象別の除外は維持します。
-- 起動時の外部同期の予約とスケジューラーは、この受付で変更しません。
+外部属性の初期化での取得失敗・空の属性・出力競合などによる対象別の除外と、起動時の外部同期の予約・スケジューラーは維持します。
 
 | 操作と入口 | 分類と開始・終端 | 継続・結果・機能仕様 |
 | --- | --- | --- |
-| 新規作成・既存プロパティの保存、詳細セル、フラグ、順序、項目の追加・削除、表の削除<br>プロパティ保存: [`PlaylistPropertySaveService`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistPropertySaveService.cs)、詳細セル: [`DetailEditing`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.DetailEditing.cs)、フラグ: [`PlaylistSummaryBulkEdit`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.PlaylistSummaryBulkEdit.cs)、保存の並べ順: [`PlaylistSummaryBmtSortCoordinator`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistSummaryBmtSortCoordinator.cs)、項目変更: [`Mutations`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.Mutations.cs)、表の削除: [`PlaylistRemovalWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistRemovalWorkflowOwner.cs) | P。対象の解決の前から、正本DB、一括のLR2・BMT出力、必要な参照・表示の公開と後片付けまで。 | 新規のドラフトは保存まで正本の外。既存のドラフトは、元の保存先・対象と、編集開始時の保存対象の値を受付時に一度確認し、退役または値が変更されていれば拒否する。同名やURLへの読替え、後からの予約、再適用はしない。[保存と出力](../playlist/storage-and-export.md)、[プロパティ](../ui/playlist-properties.md)。確認: [対応表](#実装とテストの対応)の「Pの通信前の取得、有限のバッチ、ドラフト、保存後の出力・公開の失敗」。 |
-| 共通の選択からの外部表・内蔵表・URI/JSONの登録、beatoraja Table URLの取込み、外部の再同期<br>登録: [`ExternalPlaylistImport`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.ExternalPlaylistImport.cs)、beatoraja: [`BeatorajaTableUrlImport`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.BeatorajaTableUrlImport.cs)、外部同期: [`ExternalPlaylistSync`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.ExternalPlaylistSync.cs) | P。入力の検証の後、登録済みURLの最終照合・通信・解析の前から、複数対象の一括登録、必要な出力・公開まで。 | 取込みが競合拒否の場合は、選択を保持して拒否し、次の明示的な要求だけを受ける。任意の起動時の同期は、新規に待たずにPを取得し、競合したら見送る。親の必須の同期は、生存中のPを借用する。先入れ先出しの追加と、取得後の再捕捉はしない。有限の一要求の中での、成功・同じURL・同名・失敗の集約は維持する。[取込み](../playlist/import.md)、[URL取込み](../playlist/table-url-import.md)、[保存と出力](../playlist/storage-and-export.md)。確認: [対応表](#実装とテストの対応)の「Pの通信前の取得、有限のバッチ、ドラフト、保存後の出力・公開の失敗」。 |
-| 表一覧の再読込み、必須の項目読込み・出力の修復<br>再読込み: [`PlaylistTablesReloadWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistTablesReloadWorkflowOwner.cs)、初期化・項目読込みの継続: [`BMSPlaylist.InitializeAsync`](../../../BeMusicSeeker/Models/Playlist/BMSPlaylist.cs) | P。親の初期化・再読込みの直接のTaskとして、必要な更新・出力・公開まで。 | 同期的な通知から別の予約へ流さない。任意のGC・表示キャッシュ・オンラインの準備を、親の完了条件へ加えない。[起動](../runtime/startup.md)、[保存と出力](../playlist/storage-and-export.md)。確認: [対応表](#実装とテストの対応)の「Pの通信前の取得、有限のバッチ、ドラフト、保存後の出力・公開の失敗」。 |
-| LR2管理表の部分反映、BMTの生成・削除・Table URLの反映<br>LR2の部分反映: [`BMSPlaylist`](../../../BeMusicSeeker/Models/Playlist/BMSPlaylist.cs)、BMTの実出力: [`PlaylistBmtOutputOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistBmtOutputOwner.cs)、変更元の必須出力の待機: [`PlaylistWorkspaceViewModel`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.cs) | P。変更元と同じ権限で、実際の出力と失敗通知まで。 | 同期的な `BMSPlaylist` の中核は有限の変更事実を返し、機能の管理主体が実際の出力をawaitする。部分集合の出力で、全量の古い出力の片付けをしない。[LR2カスタムフォルダ](../playlist/lr2-custom-folders.md)、[BMT出力](../playlist/bmt-export.md)。確認: [対応表](#実装とテストの対応)の「Pの通信前の取得、有限のバッチ、ドラフト、保存後の出力・公開の失敗」。 |
+| 新規作成・既存プロパティの保存、詳細セル、フラグ、順序、項目の追加・削除、表の削除<br>プロパティ保存: [`PlaylistPropertySaveService`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistPropertySaveService.cs)、詳細セル: [`DetailEditing`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.DetailEditing.cs)、フラグ: [`PlaylistSummaryBulkEdit`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.PlaylistSummaryBulkEdit.cs)、保存の並べ順: [`PlaylistSummaryBmtSortCoordinator`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistSummaryBmtSortCoordinator.cs)、項目変更: [`Mutations`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.Mutations.cs)、表の削除: [`PlaylistRemovalWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistRemovalWorkflowOwner.cs) | P。対象の解決の前から、正本DB、一括のLR2・BMT出力、必要な参照・表示の公開と後片付けまで。 | 新規のドラフトは保存まで正本の外。既存のドラフトは、元の保存先・対象と、編集開始時の保存対象の値を受付時に一度確認し、退役または値が変更されていれば拒否する。同名やURLへの読替え、後からの予約、再適用はしない。[保存と出力](../playlist/storage-and-export.md)、[プロパティ](../ui/playlist-properties.md)。 |
+| 共通の選択からの外部表・内蔵表・URI/JSONの登録、beatoraja Table URLの取込み、外部の再同期<br>登録: [`ExternalPlaylistImport`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.ExternalPlaylistImport.cs)、beatoraja: [`BeatorajaTableUrlImport`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.BeatorajaTableUrlImport.cs)、外部同期: [`ExternalPlaylistSync`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.ExternalPlaylistSync.cs) | P。入力の検証の後、登録済みURLの最終照合・通信・解析の前から、複数対象の一括登録、必要な出力・公開まで。 | 取込みが競合拒否の場合は、選択を保持して拒否し、次の明示的な要求だけを受ける。任意の起動時の同期は、新規に待たずにPを取得し、競合したら見送る。親の必須の同期は、生存中のPを借用する。先入れ先出しの追加と、取得後の再捕捉はしない。有限の一要求の中での、成功・同じURL・同名・失敗の集約は維持する。[取込み](../playlist/import.md)、[URL取込み](../playlist/table-url-import.md)、[保存と出力](../playlist/storage-and-export.md)。 |
+| 表一覧の再読込み、必須の項目読込み・出力の修復<br>再読込み: [`PlaylistTablesReloadWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistTablesReloadWorkflowOwner.cs)、初期化・項目読込みの継続: [`BMSPlaylist.InitializeAsync`](../../../BeMusicSeeker/Models/Playlist/BMSPlaylist.cs) | P。親の初期化・再読込みの直接のTaskとして、必要な更新・出力・公開まで。 | 同期的な通知から別の予約へ流さない。任意のGC・表示キャッシュ・オンラインの準備を、親の完了条件へ加えない。[起動](../runtime/startup.md)、[保存と出力](../playlist/storage-and-export.md)。 |
+| LR2管理表の部分反映、BMTの生成・削除・Table URLの反映<br>LR2の部分反映: [`BMSPlaylist`](../../../BeMusicSeeker/Models/Playlist/BMSPlaylist.cs)、BMTの実出力: [`PlaylistBmtOutputOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Playlist/PlaylistBmtOutputOwner.cs)、変更元の必須出力の待機: [`PlaylistWorkspaceViewModel`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.cs) | P。変更元と同じ権限で、実際の出力と失敗通知まで。 | 同期的な `BMSPlaylist` の中核は有限の変更事実を返し、機能の管理主体が実際の出力をawaitする。部分集合の出力で、全量の古い出力の片付けをしない。[LR2カスタムフォルダ](../playlist/lr2-custom-folders.md)、[BMT出力](../playlist/bmt-export.md)。 |
+
+以上の確認は[対応表](#実装とテストの対応)の「Pの通信前の取得、有限のバッチ、ドラフト、保存後の出力・公開の失敗」に示します。
 
 #### 再同期の前の編集
 
@@ -198,18 +220,17 @@ DB確定後の出力・公開の失敗は、確定したDBを保持する部分�
 
 #### 設定画面の操作の受付
 
-設定から明示する非同期の実操作は、設定のViewModelが同時に一件だけ受け付けます。
+設定から明示する非同期の実操作は、設定のViewModelが同時に一件だけ受け付けます。競合時はファイル選択・確認の前に拒否し、画面の無効表示と実際の入口を揃えます。受理後は設定の受付を取り直さず、必要なL・Pの受付と最終検査に進みます。無関係な同期項目の保存、ページ移動、自動の音声列挙・能力照会はこの単一受付に含めません。
 
-- ファイルの選択や確認の前に拒否し、無効の表示と実際の入口を揃えます。
-- この設定内の受付は、LとPの権限を代用しません。受理済みの処理の本体は、設定の受付を取り直さず、既存のLとPの受付と最終検査へ進みます。
-- 無関係な同期項目の保存とページの移動、自動の音声列挙・能力照会は、この単一操作に統合しません。
+設定画面を閉じても、受理済みの入力・Task・操作制限は設定の担当が保持します。通常の閉鎖後も手動同期前の自動閉鎖後も、ShellはそのTaskに直接合流します。
 
-設定のWindowの閉鎖と、実際のTaskの終端は区別します。
+| 操作 | 設定画面の閉鎖と再表示 |
+| --- | --- |
+| 通常の実操作・明示した音声テスト | 実行中もClose・Escと再表示を許し、未確定の候補だけを破棄する。 |
+| 再起動・復元・撤去 | 必須の終端まで通常の閉鎖を保留する。 |
+| 初回の利用開始 | 読取り専用の準備と確認を終えて初期化を始めると決めた時点（最初の書込み前）で閉じる。必須の終端まで画面なしで続行し、再表示を受け付けない。 |
 
-- 通常の使用中は、実操作・明示した音声テストの最中も、Close・Escと再表示を許可し、未確定の候補だけを破棄します。
-- 受理済みの入力と、同じTask・操作制限は、設定の担当がWindowを越えて保持します。
-- 再起動・復元・撤去は、既存の必須の終端まで通常の閉鎖を保留します。初回の利用開始は、初期化を始めると決まった時点（読取り専用の準備と確認が終わり、最初の書込みの前）で設定画面を閉じ、以後は受理済みの操作が必須の終端まで画面なしで続き、その間は設定画面の再表示を受け付けません。
-- 通常の閉鎖や、手動同期の前に行う自動の閉鎖の後も、Shellは設定の担当の同じTaskに直接合流して待ちます。
+[設定の補助操作](../runtime/settings.md#補助操作の対象受付閉鎖)は確定した環境を使います。候補破棄の承認は受付ではありません。手動LR2同期・履歴スキーマの変更はL＋P、Table URLの取込みはPを取得し、最終検査を通った後にだけ関係する候補を戻します。競合時は候補と画面を保ち、予約・自動再実行をしません。
 
 | 操作と入口 | 分類と開始・終端 | 継続・結果・機能仕様 |
 | --- | --- | --- |
@@ -218,8 +239,9 @@ DB確定後の出力・公開の失敗は、確定したDBを保持する部分�
 | BMTの局所確定、同値の全表の再更新 | 準備・保存の前から、全表の投影、URLの切替、今回の旧い出力先の整理までP。通常項目には昇格させない。 | 最新の入力の再保存と強制投影を許容し、過去の成功した段階は保持しない。既存の担当を使い、管理外のデータとDBの元のハッシュを保つ。 |
 | beatorajaのルート・プレイヤー・派生パスの有効な選択 | 必要なスコア・BMTの更新の準備・保存の前から、L＋P。既存の担当で、スコアだけの更新、旧新のBMTとURLの反映を、同じ操作として待つ。 | 保存済みのBMT方針を使い、未確定の候補を混ぜない。同じ操作の旧新の入力は終端まで保持し、次の変更は最新の入力から処理する。BMTが失敗しても、採用済みのルートに必要なスコアの処理を回収する。再起動しない。通常起動の準備から必須UIの終端までは受け付けない。[beatorajaの局所反映](../runtime/settings.md#beatorajaの局所反映)。 |
 | 出力先の明示選択、追加・削除・改名 | 保存の前から、設定・検索ルート・表ヘッダーDBの保存、公開・生成・今回の旧い出力先の整理の終端まで、L＋P。 | 捕捉した今回の入力を終端まで使い、次の明示操作は最新の入力を再保存・再生成する。旧い出力先の整理の失敗だけで、次の設定変更を制限しない。通常型が使う追加先の名前と配置定義が一致しない場合は、該当する表の出力を止め、通常の出力先へ読み替えない。ROOT型は追加先の名前を使わず、ROOT出力を続ける。 |
-| モード・LR2パスの反映、再起動と初回の明示的な開始 | 稼働中は、先着の受付と必要なL＋Pを通して、モードとLR2の組だけを保存する。個別のDB・XMLは詳細欄でまとめて確定する。初回は、確定済みの必須設定で一回だけ初期化する。 | モード選択の保存は、未設定・不正な最新の確定LR2パスを許す。ルートの選択・詳細パスの組の確定と、利用開始の必須検証は維持する。確認の取消は保存済みの値へ戻す。再起動の受理後は、既存のClose・合流の後に後継を起動する。通常起動の準備から必須UIの終端までは、重複した開始と環境の反映を拒否する。初回は、初期化を始める時点で設定画面を閉じる。受理済みの操作は、通常起動の必須手続きと同じく、必須の実Taskと後片付けの終端まで親のL＋Pを保持し、解放後も必須UI・ホストの公開と初回の完了まで、操作の抑止と設定操作の単一受付を保つ。閉鎖の後に成功以外（終了の要求を除く）で終わった場合は、通常起動と同じ案内を一回出し、受付が解放された後に設定画面を開き直して再試行できる。 |
-| 起動と全再初期化の必須手続き<br>[`StartupLibraryInitializationWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Startup/StartupLibraryInitializationWorkflowOwner.cs) | 事前の判断の後から、必須出力・起動時に必要なLR2全体同期・開始したすべてのTaskと後片付けの実際の終端まで、親のL＋P。初回の環境設定から始める場合は、同じ管理主体の権限を借用する。 | 必須の実Taskと後片付けの終端、実際の親の解放、受付外の必須UI・ホストのTask、初回・成功の公開と解禁、の順を、通常起動・初回設定からの起動・Allで統一する。任意の登録は解禁後に閉鎖して開始し、外部同期は通信前に通常の新規のPを取得する。読取り・解析の並列性と、正本の変更の順序を区別する。[起動](../runtime/startup.md)。 |
+| 稼働中のモード・LR2パスの反映と再起動 | 先着の受付と必要なL＋Pを通し、モードとLR2の組だけを保存する。個別のDB・XMLは詳細欄でまとめて確定する。 | モードの保存は最新の確定LR2パスが未設定・不正でも許す。ルート選択・詳細パスの組の確定、利用開始の必須検証は維持する。確認取消では保存値に戻す。再起動の受理後はCloseと合流の後に後継を起動する。 |
+| 初回の明示的な開始 | 確定済みの必須設定で一回だけ初期化する。下記の親のL＋P解放後も必須UI・ホストの公開と初回完了まで操作抑止・設定操作の単一受付を保つ。 | 閉鎖後に成功以外（終了要求を除く）で終われば通常起動と同じ案内を一回出す。受付の解放後に設定画面を開き直して再試行できる。 |
+| 起動と全再初期化の必須手続き<br>[`StartupLibraryInitializationWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Startup/StartupLibraryInitializationWorkflowOwner.cs) | 事前判断後から、必須出力・必要な起動時LR2全体同期・開始した全Task・後片付けの終端まで親のL＋P。初回の環境設定から始める場合は同じ管理主体の権限を借用する。 | 通常起動・初回設定からの起動・Allとも、親の解放、受付外の必須UI・ホストのTask、初回・成功の公開と解禁の順。通常起動の準備から必須UIの終端までは重複した開始と環境の反映を拒否する。任意の登録は解禁後に閉鎖して開始し、外部同期は通信前に新規のPを取得する。読取り・解析の並列性と正本の変更順序は別。[起動](../runtime/startup.md)。 |
 | Allの再初期化、全体の復元、履歴スキーマの変更<br>再初期化: [`MainWindowViewModel.InitializeAsync`](../../../BeMusicSeeker/ViewModels/MainWindow/MainWindowViewModel.cs)、復元: [`PlaylistRestore`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.PlaylistRestore.cs)、スキーマ: [`SettingsDialogViewModel`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.cs) | L＋P。変更の開始前から、新しい保存先の必須の初期化・公開、必要な出力・後片付けまで。 | 短いDB・スキーマの保護は別に維持する。終了が必要な操作は、自己の排他を待つ構成にしない。[起動](../runtime/startup.md)、[保存と出力](../playlist/storage-and-export.md)、[終了](../runtime/shutdown.md)。確認: [対応表](#実装とテストの対応)の「設定・再構築・ScoreOnly・終了の実際の終端」。 |
 | 全体のLR2同期（起動時・設定画面の強制再同期）<br>[`Lr2SongDbSyncWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Lr2/Lr2SongDbSyncWorkflowOwner.cs) から [`Lr2SongDbSyncRequestCoordinator.QueueAsync`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2SongDbSyncRequestCoordinator.cs) | L＋P。起動時は親の生存中のLとPを借用する。強制再同期は、設定入力の捕捉・`Running` の公開・準備の前に、ワークフローの管理主体がLとPを待たずに取得して同期へ渡す。競合したら未実行のまま見送って[案内](#明示要求の競合の案内)する。設定画面は閉じず、候補も戻さない。 | 開始後は同じ権限で、実際の作業と保存・後片付けを直接待つ。内側でスケジューラーの枠や第二の受付を待たない。[LR2楽曲DB](../integration/lr2-song-db.md)。確認は[対応表](#実装とテストの対応)の「共通の規則、生存中・失効・別の管理主体、通常のLとP、交差・両取得」を参照。 |
 | 管理データの撤去 | 確認までL＋P。通常のShellの終了要求を受理して、要求元のLとP・設定操作のTaskを解放する。 | Close・モード・更新と同じUI Dispatcher上の先着判定。全実処理の終端の後に、撤去と成否の通知を行い、失敗時も終了する。自己の受付を待つ循環は作らない。[終了](../runtime/shutdown.md)、[設定](../runtime/settings.md)。 |
@@ -227,12 +249,12 @@ DB確定後の出力・公開の失敗は、確定したDBを保持する部分�
 
 #### LR2の閏年バグの修復の確認
 
-通常起動、設定の明示的な初回開始、公開されている `Initialize` / `Reinitialize` は、設定の検証と未設定の案内の後、LR2の閏年（2/29）バグの修復候補を確認してから、L＋Pを待たずに取得します。候補の条件・確認・結果の内容は[LR2閏年日時修復の判断と終端通知](../runtime/startup.md#lr2閏年日時修復の判断と終端通知)に従い、ここでは受付との関係を定めます。
+通常起動、設定の明示的な初回開始、公開されている `Initialize` / `Reinitialize` での[LR2の閏年（2/29）バグの修復](../runtime/startup.md#lr2閏年日時修復の判断と終端通知)は、次の受付順に従います。
 
-- 受付の前の候補の読取りと確認は、受付の外で行います。設定の適用での確認は保存の前に行います。
-- すでに競合拒否となる状態なら、候補の確認・保存・修復を始めません。確認中も共有する予約を持ちません。取得時の先着の競合は副作用の前に拒否し、次の明示的な要求で候補を新しく捕捉します。
-- 受理の後は、承認した対象を再検証してから修復します。
-- 実際の修復、通常の初期化、開始済みのTaskの後片付けは、同じL＋Pの中で行います。終端の警告・失敗の通知は、両方の受付、書込みの保護、DBトランザクションを解放してから行います。
+1. 設定検証・未設定の案内後、既に競合する場合は候補の確認・保存・修復を始めません。
+2. L＋Pの取得前に修復候補を読み、予約せずに確認します。設定適用時も保存前に確認します。
+3. L＋Pを待たずに取得します。他の操作が先着したら副作用の前に拒否し、次の明示要求で候補を捕捉し直します。
+4. 承認対象の再検証、修復、通常の初期化、開始済みTaskの後片付けを同じL＋Pで行います。終端の警告・失敗は両受付、書込みの保護、DBトランザクションの解放後に通知します。
 
 #### ディレクトリ前処理の警告
 
@@ -256,11 +278,9 @@ DB確定後の出力・公開の失敗は、確定したDBを保持する部分�
 | 選択行・表のBMS自動収集<br>[収集の受付](../../../BeMusicSeeker/ViewModels/Install/PackageInstallWorkflowOwner.PlaylistCollection.cs) | 確認前にLの空きを調べる。承諾後、L、LR2連携時は続けてPを待たずに取得する。Pに物理パスは不要。現在の所持の再判定、通信、検査、各段階の局所反映・必要な公開、管理入力の回収まで同じ受付を保持する。 | 先着操作と競合した要求は未開始のまま警告を一回表示し、予約せず終了する。閉鎖・終了・未接続では案内せず終了する。受理後は最初の通信前に一回だけ再生を停止する。利用者取消は新規探索・通信と先行適用を止め、実作業の合流後に同じ受付で取得済み入力を最終適用する。最終検査・適用は終了要求で中断できる。終了・操作失敗が先なら最終受付を開始せず、開始済みの作業と管理入力の回収を待って確定事実を保持する。操作の案内・結果は受付解放後に配送する。[自動収集](../playlist/downloads.md#選択したbmsの自動収集)。 |
 | JSON出力、SQLバックアップ<br>JSON: [`PlaylistExport`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.PlaylistExport.cs)、バックアップ: [`PlaylistBackup`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.PlaylistBackup.cs) | 整合した読取り。JSONは出力値だけを加工し、Data_urlを書き換えない。 | [保存と出力](../playlist/storage-and-export.md)。確認: [対応表](#実装とテストの対応)の「URLの一時領域・JSON・音声ネイティブの実寿命」。 |
 | 閲覧・検索・表示の並べ替え・選択、設定の閲覧・編集・取消、項目の表示用の読込み、URLの補完、先行読込み、GC<br>表示・選択: [`RegularChartListOwner`](../../../BeMusicSeeker/ViewModels/ChartList/RegularChartListOwner.cs)、設定の編集: [`SettingsDialogViewModel`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.cs)、派生表示: [`PlaylistWorkspaceViewModel`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.cs) | 確定済みの入力と派生キャッシュを使う、独立した処理。 | 独立した表示世代・対象の識別・ネイティブと読取りの寿命は維持する。正本の更新が必要なら、対応する領域へ分類し直す。[データと索引](data-and-indexes.md)、[画面](../ui/README.md)。確認: 各機能の既存テストが、独立した表示キャッシュの失効・再接続・現行性を維持する。 |
-| プレイリスト詳細の未所持行の本体候補の構築・表示・フォルダを開く操作<br>[`CatalogOwnedCollectionOwner.BaseCandidates`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/CatalogOwnedCollectionOwner.BaseCandidates.cs)、[`PlaylistWorkspaceViewModel`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.cs) | 所持譜面の現在値から作る読取り専用の目印で、LもPも受付・排他・Busyを持たず、他の操作と競合する要求を作らない。利用者の目的上必要な保証は、索引の構築完了と所持譜面の変更の後に、`BASE` 列の表示・並べ替え・絞込みが、画面へ配送した索引へ収束することだけである。行ごとの時機、カタログ版との一致、メニューやツールチップを開いた後の変化への追従は保証しない。一覧の順序は元行の比較値に依存するため、判定は元行が持ち、索引の変化は元行の差替えとして既存の局所更新で届ける。そのために持つ状態は、画面へ配送した索引への参照と、元集合が照らした索引への参照だけで、確定結果のスナップショットへの共有、版の番号や履歴、再試行は持たない。フォルダを開く操作はその時点の実ファイルを相手にする。 | 索引の書込みは既存の集合排他の下で直列にし、読取りは排他を取らない。構築は起動後の索引準備の仕事の中で行い、取消されたら未構築のまま終わる。配送した索引の更新と元集合の照合は、詳細の構築状態・表示状態の既存の排他の中で、ライブラリ変更の適用と同じUIスレッドの配送として行う。判断の手順は[競合対策を決める手順](workflow-concurrency.md#競合対策を決める手順)に従い、機能固有の契約は[未所持行の本体候補](../playlist/base-candidates.md)に従う。 |
-| 譜面プロパティの明示的な表示<br>[`ChartPropertiesViewModel`](../../../BeMusicSeeker/ViewModels/ChartOperations/ChartPropertiesViewModel.cs)、[`ChartResourceDiagnosticsService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Resources/ChartResourceDiagnosticsService.cs) | 独立した読取りの表示。LとPを取得しない。 | 捕捉した単一のファイルと、その後の存在確認を表示する。進行中の変更や外部の更新との原子的な整合は求めず、取得・解析の失敗は画面内で扱う。毎回新しい独立した窓を開き、複数の表示と、読取り中のメイン操作を許可する。表示済みの結果は、選択やファイルの変更に追従しない。メインの終了の受付で全窓を閉じて新規の受付を止め、個別にCloseした窓も含む実際の読取りのTaskを、最終の終了の前に合流して待つ。閉鎖後に結果を反映しないことと、通常の失敗の回収を維持する。[譜面プロパティ](../ui/chart-properties.md)。確認: `ChartPropertiesViewModelTests` / `ChartResourceDiagnosticsTests`。実際のメニュー・管理・MainWindowの終了の接続は同機能の対応表、LとPを取得しないことは静的に確認する。 |
+| プレイリスト詳細の未所持行の本体候補の構築・表示・フォルダを開く操作<br>[`CatalogOwnedCollectionOwner.BaseCandidates`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/CatalogOwnedCollectionOwner.BaseCandidates.cs)、[`PlaylistWorkspaceViewModel`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.cs) | 所持譜面の現在値から作る読取り専用の目印で、L・Pの受付や排他、Busyはない。索引の構築完了・所持譜面の変更後に `BASE` の表示・並べ替え・絞込みが画面に配送した索引へ収束すればよい。各行の時機、カタログ版との一致、開いたメニューやツールチップの追従は保証しない。フォルダを開く時は実ファイルを使う。 | 起動後の索引準備で構築し、取消時は未構築。書込みだけを集合排他で直列化する。詳細の構築・表示の排他内で、ライブラリ変更と同じUI配送で索引の更新と元集合の照合を行う。並びに使う判定は元行が持ち、行の差替えで局所更新する。保持するのは画面に配送した索引と元集合が照合した索引への参照だけ。確定結果のスナップショットへの共有、版番号・履歴・再試行はない。[競合対策を決める手順](workflow-concurrency.md#競合対策を決める手順)、[未所持行の本体候補](../playlist/base-candidates.md)。 |
+| 譜面プロパティの明示的な表示<br>[`ChartPropertiesViewModel`](../../../BeMusicSeeker/ViewModels/ChartOperations/ChartPropertiesViewModel.cs)、[`ChartResourceDiagnosticsService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Resources/ChartResourceDiagnosticsService.cs) | L・P不要の独立した読取り。毎回別の窓を開き、複数表示と読取り中のメイン操作を許す。捕捉した単一ファイルとその後の存在確認を示し、進行中の変更・外部更新との原子的な整合や、表示後の選択・ファイル変更への追従は求めない。取得・解析の失敗は画面内で扱う。 | メインの終了受付で全窓を閉じて新規受付を止め、個別に閉じた窓も含む読取りTaskの終端を最終終了前に待つ。通常の失敗を回収し、閉鎖後は反映しない。[譜面プロパティ](../ui/chart-properties.md)。確認: `ChartPropertiesViewModelTests` / `ChartResourceDiagnosticsTests`。メニュー・管理・MainWindowの終了は同機能の対応表、L・Pを取得しないことは静的に確認する。 |
 | 外部リンク・Explorer・外部プレイヤー、順位キャッシュ、音声一覧の取得・能力照会・デバイステスト<br>外部起動: [`MainWindowViewModel`](../../../BeMusicSeeker/ViewModels/MainWindow/MainWindowViewModel.cs)、音声の照会・テスト: [`SettingsDialogViewModel`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.cs) | 外部の起動と候補の取得を、LとPの変更に含めない。独立した音声セッションの既存の所有と終了待ちを維持する。 | 設定の一覧の列挙はLとPを取得せず、列挙のTaskの実際の終端まで、能力照会と明示的なテストを開始しない。他の設定の編集・保存・取消・通常の閉鎖は継続でき、表示が失効した後も、音声の管理主体の完了のTaskを既存の終了経路で待つ。通信や外部プロセスとの全競合を、確認済みとは扱わない。[音声](../runtime/audio.md)、[外部連携](../integration/README.md)。確認: 各機能の既存テストが、独立した表示キャッシュの失効・再接続・現行性を維持する。 |
-
-保留譜面の操作バーにある推定・手動導入・クリアは、一覧メニューと同じ既存の保留操作群へ接続します。クリック時に、現在の変更活動をUIの抑止で拒否し、各管理主体のLの受付と実際の終端を維持します。競合拒否の後の予約や自動実行は追加せず、解放後の次の明示的なクリックを新しい要求として扱います。対象と表示条件は[保留譜面の操作バー](../ui/table-view.md#保留譜面の操作バー)に従います。
 
 ### 新機能・変更時の手順
 
@@ -269,16 +289,6 @@ DB確定後の出力・公開の失敗は、確定したDBを保持する部分�
 3. 開始・終端・競合拒否・継続の期待は本書で確定し、機能仕様には固有の処理だけを書きます。
 4. 保証は、既存の小さい受付の検証、各入口への実際の接続、代表的な横断効果で分担します。操作の全組合せや行数に対応するテストは増やしません。
 5. 同じ変更で、本書、機能仕様からの参照、実装・検証の対応を更新します。調査履歴や、重複した競合の台帳は残しません。
-
-設定の補助操作は[補助操作の対象・受付・閉鎖](../runtime/settings.md#補助操作の対象受付閉鎖)に従い、確定した環境を使います。候補の破棄の確認の承認を、実際の受付とは扱いません。関係する候補を戻すのは、次の受付と最終検査の後です。
-
-| 操作 | 候補を戻す時点 |
-| --- | --- |
-| 手動のLR2同期 | 実際のLとPの取得と最終検査の後。 |
-| 履歴スキーマの変更 | 既存のLとPの取得と最終検査の後。 |
-| Table URLの取込み | 実際のPの取得と最終検査の後。 |
-
-競合時は候補と画面を保ち、予約や自動の再実行をしません。設定のWindowの閉鎖と実際のTaskの終端を区別し、受理済みの操作は既存の管理主体が終端まで追跡します。
 
 ## 実装とテストの対応
 

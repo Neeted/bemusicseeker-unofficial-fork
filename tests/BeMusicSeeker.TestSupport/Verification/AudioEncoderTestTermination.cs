@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Text;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Processes;
@@ -20,6 +22,9 @@ internal enum AudioEncoderCleanupObservation
 /// <summary>未解放の音声ownerを次caseへ渡さず、診断と媒体を残して専有test processを非成功終了します。</summary>
 internal static class AudioEncoderTestTermination
 {
+    /// <summary>診断を保存した未解放owner専用の終了値です。通常の失敗や親による強制回収とは区別します。</summary>
+    internal const int UnreleasedOwnerExitCode = 0xD5;
+
     /// <summary>実未解放観測だけを非正常終了へ接続します。通常失敗は呼出元の回収と再送出へ戻します。</summary>
     internal static void Complete(AudioEncoderCleanupObservation observation, TestWorkspace workspace,
         ProcessDeadline deadline, Exception? primaryFailure, string lastObservation)
@@ -53,8 +58,29 @@ internal static class AudioEncoderTestTermination
         }
         try { File.WriteAllText(workspace.GetPath("audio-owner-unreleased.txt"), Describe()); }
         catch (Exception diagnosticFailure) { AddDiagnosticFailure(diagnosticFailure); }
-        try { Console.Error.WriteLine(Describe()); }
+        try
+        {
+            // テストランナーによる Console.Error の捕捉を通すと、結果を発行しない終了時に診断が失われる。
+            using Stream stderr = Console.OpenStandardError();
+            stderr.Write(Encoding.UTF8.GetBytes(Describe() + Environment.NewLine));
+            stderr.Flush();
+        }
         catch (Exception diagnosticFailure) { AddDiagnosticFailure(diagnosticFailure); }
+
+        // 未解放資源のある専有テストプロセスで、CLRの終了通知やDLLの終了処理を走らせない。
+        // 自プロセスの正常な強制終了は戻らず、Windowsのクラッシュ報告も起こさない。
+        bool returnedSuccess = TerminateProcess(GetCurrentProcess(), UnreleasedOwnerExitCode);
+        Exception terminationFailure = returnedSuccess
+            ? new InvalidOperationException("自プロセスの終了が成功を返しましたが、実行が続いています。")
+            : new Win32Exception(Marshal.GetLastWin32Error(), "専有テストプロセスを終了できません。");
+        AddDiagnosticFailure(terminationFailure);
         Environment.FailFast(Describe(), failure);
     }
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool TerminateProcess(IntPtr process, uint exitCode);
 }

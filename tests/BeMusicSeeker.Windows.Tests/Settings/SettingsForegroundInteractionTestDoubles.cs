@@ -84,4 +84,13 @@ internal sealed class TestSettingsDialogPlaybackRuntimePort : ISettingsDialogPla
     {
         return Task.CompletedTask;
     }
+
+    /// <summary>確定済みとして返す描画方式です。<see cref="CommitViewerDrawStyle"/> で更新します。</summary>
+    public PlaybackChartViewerDrawStyle ViewerDrawStyle { get; private set; }
+
+    public void CommitViewerDrawStyle(PlaybackChartViewerDrawStyle value)
+    {
+        ViewerDrawStyle = value;
+        sequence?.Add("drawStyle");
+    }
 }

@@ -28,8 +28,11 @@ internal sealed record PlaybackChartViewerArrangementDisplay
     /// <summary>表示する鍵数です。鍵列がない側は左側の鍵数、左にもなければ7です。</summary>
     internal int KeyCount { get; init; }
 
-    /// <summary>その側に、現在の再生の鍵列があるかです。</summary>
+    /// <summary>その側に、操作の対象になる配置があるかです。再生の鍵列がなくても、起動中に保持した配置があれば真です。</summary>
     internal bool HasKeys { get; init; }
+
+    /// <summary>操作の対象になる、左から順の元鍵番号です。再生の鍵列、なければ起動中に保持した配置です。</summary>
+    internal IReadOnlyList<int> Current { get; init; } = [];
 
     /// <summary>表示する方式です。</summary>
     internal PlaybackChartViewerArrangement Arrangement { get; init; }
@@ -40,7 +43,10 @@ internal sealed record PlaybackChartViewerArrangementDisplay
     /// <summary>beatの5鍵・7鍵の読取り表示を、鍵番号ごとの色付きで描くかです。数値指定・PMS・24鍵は通常の文字です。</summary>
     internal bool IsColored { get; init; }
 
-    /// <summary>読取り専用で表示する左から順の元鍵番号です。空なら空表示です。</summary>
+    /// <summary>数値指定の並べ替え欄を、beatの5鍵・7鍵と同じく鍵番号ごとの色付きで描くかです。</summary>
+    internal bool HasKeyColors { get; init; }
+
+    /// <summary>読取り専用で表示する左から順の元鍵番号です。数値指定では並べ替え欄に表示する保存済みの並びです。空なら空表示です。</summary>
     internal IReadOnlyList<int> Keys { get; init; } = [];
 
     /// <summary>数値指定の編集欄に表示する、保存済みの数列です。</summary>
@@ -74,12 +80,20 @@ internal sealed record PlaybackChartViewerArrangementDisplay
     internal bool CanSelect => HasKeys && Content is PlaybackChartViewerArrangementContent.Rotation or PlaybackChartViewerArrangementContent.Split;
 
     /// <summary>現在の設定と再生中の実配置から、片側の表示状態を決めます。</summary>
+    /// <param name="placement">現在の再生の配置です。再生前はnullです。</param>
+    /// <param name="settings">保存済みの表示設定です。</param>
+    /// <param name="isRight">画面右側かです。</param>
+    /// <param name="remembered">その側に再生の鍵列がないとき、代わりに表示・操作する起動中の配置です。</param>
     internal static PlaybackChartViewerArrangementDisplay Create(
-        PlaybackChartViewerPlacement? placement, PlaybackChartViewerSettings settings, bool isRight)
+        PlaybackChartViewerPlacement? placement, PlaybackChartViewerOptions settings, bool isRight, IReadOnlyList<int>? remembered = null)
     {
         PlaybackChartViewerSideSettings side = isRight ? settings.Right : settings.Left;
         int count = PlaybackChartViewerPlacement.DisplayKeyCount(placement, isRight);
         int[] actual = placement is null ? [] : placement.SourceKeys(isRight).ToArray();
+        if (actual.Length == 0 && remembered is { } fallback && fallback.Count == count)
+        {
+            actual = [.. fallback];
+        }
         bool hasKeys = actual.Length > 0;
         bool isPms = placement is not null && PlaybackChartViewerPlacement.IsPms(placement.Mode);
         bool colored = !isPms && count is 5 or 7;
@@ -88,8 +102,10 @@ internal sealed record PlaybackChartViewerArrangementDisplay
         {
             KeyCount = count,
             HasKeys = hasKeys,
+            Current = actual,
             Arrangement = arrangement,
             IsColored = colored,
+            HasKeyColors = colored,
         };
 
         switch (arrangement)
@@ -99,7 +115,13 @@ internal sealed record PlaybackChartViewerArrangementDisplay
             case PlaybackChartViewerArrangement.Mirror:
                 return display with { Keys = Enumerable.Range(1, count).Reverse().ToArray() };
             case PlaybackChartViewerArrangement.Numeric:
-                return display with { Content = PlaybackChartViewerArrangementContent.Numeric, IsColored = false, Sequence = side.Sequence(count) };
+                return display with
+                {
+                    Content = PlaybackChartViewerArrangementContent.Numeric,
+                    IsColored = false,
+                    Sequence = side.Sequence(count),
+                    Keys = side.SourceKeys(count),
+                };
             case PlaybackChartViewerArrangement.RotationalRandom:
                 {
                     IReadOnlyList<int[]> choices = PlaybackChartViewerPlacement.RotationChoices(count);

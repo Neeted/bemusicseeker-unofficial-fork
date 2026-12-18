@@ -146,7 +146,8 @@
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="30" />
+            <!-- 矢印の幅と ComboBoxChrome.ArrowMargin だけを確保する。省スペース用Styleが余白を詰める。 -->
+            <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
           <ToggleButton x:Name="DropDownToggle"
                         Grid.ColumnSpan="2"
@@ -159,13 +160,17 @@
                 </Border>
               </ControlTemplate>
             </ToggleButton.Template>
-            <Path Width="8"
-                  Height="5"
-                  HorizontalAlignment="Right"
-                  Margin="0,0,11,0"
-                  Fill="{DynamicResource App.TextBrush}"
-                  Data="M 0 0 L 4 4 L 8 0 Z" />
           </ToggleButton>
+          <!-- 開閉の入力は全幅のトグルが受けるため、矢印はヒットテストに参加させない。 -->
+          <Path x:Name="DropDownArrow"
+                Grid.Column="1"
+                Width="8"
+                Height="5"
+                Margin="{TemplateBinding v:ComboBoxChrome.ArrowMargin}"
+                VerticalAlignment="Center"
+                IsHitTestVisible="False"
+                Fill="{DynamicResource App.TextBrush}"
+                Data="M 0 0 L 4 4 L 8 0 Z" />
           <ContentPresenter x:Name="SelectionContent"
                             Margin="{TemplateBinding Padding}"
                             VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
@@ -188,19 +193,20 @@
               BorderThickness="2"
               IsHitTestVisible="False"
               Visibility="Collapsed" />
+      <!-- 一覧の外枠は、選択欄のあるモニターの作業幅を超えない範囲で候補の自然幅まで広げる。 -->
       <Popup x:Name="PART_Popup"
+             v:ComboBoxChrome.ConstrainDropDownWidth="True"
              AllowsTransparency="True"
              Focusable="False"
              IsOpen="{TemplateBinding IsDropDownOpen}"
              Placement="Bottom"
-             PopupAnimation="Fade"
-             Width="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}">
-        <Border Width="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}"
-                MaxHeight="{TemplateBinding MaxDropDownHeight}"
+             PopupAnimation="Fade">
+        <Border MaxHeight="{TemplateBinding MaxDropDownHeight}"
                 Background="{DynamicResource App.PopupBackgroundBrush}"
                 BorderBrush="{DynamicResource App.BorderBrush}"
                 BorderThickness="1">
           <ScrollViewer Style="{DynamicResource App.Canonical.ScrollViewerStyle}"
+                        HorizontalScrollBarVisibility="Disabled"
                         CanContentScroll="True">
             <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained" />
           </ScrollViewer>
@@ -482,68 +488,73 @@
     </ControlTemplate.Triggers>
   </ControlTemplate>
 
-  <!-- 透明な16 DIPの入力領域は固定し、hover/dragでは内部の描画だけを広げる。 -->
+  <!-- 描画幅は共通のまま、右寄せの入力領域だけをスキン欄で狭める。 -->
   <ControlTemplate x:Key="App.Canonical.VerticalScrollBarTemplate" TargetType="{x:Type ScrollBar}">
-    <Grid x:Name="ScrollBarRoot" Background="Transparent" SnapsToDevicePixels="True" ClipToBounds="True">
+    <Grid x:Name="ScrollBarRoot" SnapsToDevicePixels="True" ClipToBounds="True">
       <!-- 背景は長手方向の帯で、外端を固定して内側へ広げる。Paddingは外枠補正として背景とつまみへ一回だけ渡す。 -->
       <Border x:Name="TrackChrome" Width="7" HorizontalAlignment="Right"
               Margin="{TemplateBinding Padding}"
               Background="{DynamicResource ScrollBar.TrackBackgroundBrush}" Opacity="0" IsHitTestVisible="False" />
-      <!-- 最短28 DIPのTrackを極小時だけ縮め、WPF標準Trackの最小サム計算とドラッグを保つ。 -->
-      <Viewbox x:Name="TrackHost" Stretch="Fill" StretchDirection="DownOnly">
-        <Track x:Name="PART_Track" Width="16" MinHeight="28"
-               Height="{Binding ActualHeight, RelativeSource={RelativeSource TemplatedParent}}" Orientation="Vertical" IsDirectionReversed="True" ClipToBounds="True">
-          <Track.Resources>
-            <s:Double x:Key="{x:Static SystemParameters.VerticalScrollBarButtonHeightKey}">56</s:Double>
-          </Track.Resources>
-          <Track.DecreaseRepeatButton>
-            <RepeatButton x:Name="PageUpButton" Tag="{x:Static Brushes.Transparent}"
-                          Command="{x:Static ScrollBar.PageUpCommand}"
-                          Style="{DynamicResource App.Canonical.TrackRepeatButtonStyle}" />
-          </Track.DecreaseRepeatButton>
-          <Track.Thumb>
-            <Thumb>
-              <Thumb.Template>
-                <ControlTemplate TargetType="{x:Type Thumb}">
-                  <Grid Background="Transparent" ClipToBounds="True">
-                    <!-- 外枠補正を背景と同じ基準で適用し、背景内の両側2 DIPはつまみの外側Marginで確保する。 -->
-                    <Grid Margin="{Binding Padding, RelativeSource={RelativeSource AncestorType={x:Type ScrollBar}}}">
-                      <Border x:Name="ThumbChrome" Width="3" HorizontalAlignment="Right"
-                              Margin="0,0,2,0"
-                              Background="{DynamicResource ScrollBar.ThumbBackgroundBrush}" />
+      <Border HorizontalAlignment="Right" Background="Transparent">
+        <!-- 最短28 DIPのTrackを極小時だけ縮め、WPF標準Trackの最小サム計算とドラッグを保つ。 -->
+        <Viewbox x:Name="TrackHost" Stretch="Fill" StretchDirection="DownOnly">
+          <Track x:Name="PART_Track" Width="16" MinHeight="28"
+                 Height="{Binding ActualHeight, RelativeSource={RelativeSource TemplatedParent}}" Orientation="Vertical" IsDirectionReversed="True" ClipToBounds="True">
+            <Track.Resources>
+              <s:Double x:Key="{x:Static SystemParameters.VerticalScrollBarButtonHeightKey}">56</s:Double>
+            </Track.Resources>
+            <Track.DecreaseRepeatButton>
+              <RepeatButton x:Name="PageUpButton" Tag="{x:Static Brushes.Transparent}"
+                            Command="{x:Static ScrollBar.PageUpCommand}"
+                            Style="{DynamicResource App.Canonical.TrackRepeatButtonStyle}" />
+            </Track.DecreaseRepeatButton>
+            <Track.Thumb>
+              <Thumb>
+                <Thumb.Template>
+                  <ControlTemplate TargetType="{x:Type Thumb}">
+                    <Grid Background="Transparent" ClipToBounds="True">
+                      <!-- 外枠補正を背景と同じ基準で適用し、背景内の両側2 DIPはつまみの外側Marginで確保する。 -->
+                      <Grid Margin="{Binding Padding, RelativeSource={RelativeSource AncestorType={x:Type ScrollBar}}}">
+                        <Border x:Name="ThumbChrome" Width="3" HorizontalAlignment="Right"
+                                Margin="0,0,2,0"
+                                Background="{DynamicResource ScrollBar.ThumbBackgroundBrush}" />
+                      </Grid>
                     </Grid>
-                  </Grid>
-                  <ControlTemplate.Triggers>
-                    <!-- 背景の拡大条件と同じhover/Track内captureで拡大し、drag色を最後に適用して優先する。 -->
-                    <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType={x:Type ScrollBar}}}" Value="True">
-                      <Setter TargetName="ThumbChrome" Property="Width" Value="8" />
-                      <Setter TargetName="ThumbChrome" Property="Background" Value="{DynamicResource ScrollBar.ThumbHoverBackgroundBrush}" />
-                    </DataTrigger>
-                    <DataTrigger Binding="{Binding IsMouseCaptureWithin, RelativeSource={RelativeSource AncestorType={x:Type Track}}}" Value="True">
-                      <Setter TargetName="ThumbChrome" Property="Width" Value="8" />
-                      <Setter TargetName="ThumbChrome" Property="Background" Value="{DynamicResource ScrollBar.ThumbHoverBackgroundBrush}" />
-                    </DataTrigger>
-                    <Trigger Property="IsDragging" Value="True">
-                      <Setter TargetName="ThumbChrome" Property="Width" Value="8" />
-                      <Setter TargetName="ThumbChrome" Property="Background" Value="{DynamicResource ScrollBar.ThumbDraggingBackgroundBrush}" />
-                    </Trigger>
-                    <Trigger Property="IsEnabled" Value="False">
-                      <Setter TargetName="ThumbChrome" Property="Background" Value="{DynamicResource ScrollBar.TrackBackgroundBrush}" />
-                    </Trigger>
-                  </ControlTemplate.Triggers>
-                </ControlTemplate>
-              </Thumb.Template>
-            </Thumb>
-          </Track.Thumb>
-          <Track.IncreaseRepeatButton>
-            <RepeatButton x:Name="PageDownButton" Tag="{x:Static Brushes.Transparent}"
-                          Command="{x:Static ScrollBar.PageDownCommand}"
-                          Style="{DynamicResource App.Canonical.TrackRepeatButtonStyle}" />
-          </Track.IncreaseRepeatButton>
-        </Track>
-      </Viewbox>
+                    <ControlTemplate.Triggers>
+                      <!-- 背景の拡大条件と同じhover/Track内captureで拡大し、drag色を最後に適用して優先する。 -->
+                      <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType={x:Type ScrollBar}}}" Value="True">
+                        <Setter TargetName="ThumbChrome" Property="Width" Value="8" />
+                        <Setter TargetName="ThumbChrome" Property="Background" Value="{DynamicResource ScrollBar.ThumbHoverBackgroundBrush}" />
+                      </DataTrigger>
+                      <DataTrigger Binding="{Binding IsMouseCaptureWithin, RelativeSource={RelativeSource AncestorType={x:Type Track}}}" Value="True">
+                        <Setter TargetName="ThumbChrome" Property="Width" Value="8" />
+                        <Setter TargetName="ThumbChrome" Property="Background" Value="{DynamicResource ScrollBar.ThumbHoverBackgroundBrush}" />
+                      </DataTrigger>
+                      <Trigger Property="IsDragging" Value="True">
+                        <Setter TargetName="ThumbChrome" Property="Width" Value="8" />
+                        <Setter TargetName="ThumbChrome" Property="Background" Value="{DynamicResource ScrollBar.ThumbDraggingBackgroundBrush}" />
+                      </Trigger>
+                      <Trigger Property="IsEnabled" Value="False">
+                        <Setter TargetName="ThumbChrome" Property="Background" Value="{DynamicResource ScrollBar.TrackBackgroundBrush}" />
+                      </Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate>
+                </Thumb.Template>
+              </Thumb>
+            </Track.Thumb>
+            <Track.IncreaseRepeatButton>
+              <RepeatButton x:Name="PageDownButton" Tag="{x:Static Brushes.Transparent}"
+                            Command="{x:Static ScrollBar.PageDownCommand}"
+                            Style="{DynamicResource App.Canonical.TrackRepeatButtonStyle}" />
+            </Track.IncreaseRepeatButton>
+          </Track>
+        </Viewbox>
+      </Border>
     </Grid>
     <ControlTemplate.Triggers>
+      <Trigger Property="v:ScrollBarChrome.HasNarrowVerticalInput" Value="True">
+        <Setter TargetName="PART_Track" Property="Width" Value="10" />
+      </Trigger>
       <Trigger Property="IsMouseOver" Value="True">
         <Setter TargetName="TrackChrome" Property="Width" Value="12" />
         <Setter TargetName="TrackChrome" Property="Opacity" Value="0.35" />
@@ -674,6 +685,7 @@
                               CanContentScroll="{TemplateBinding CanContentScroll}" />
       <v:OverlayScrollBar x:Name="PART_VerticalScrollBar" HorizontalAlignment="Right"
                  Orientation="Vertical" Panel.ZIndex="1"
+                 v:ScrollBarChrome.HasNarrowVerticalInput="{TemplateBinding v:ScrollBarChrome.HasNarrowVerticalInput}"
                  Style="{DynamicResource App.Canonical.ScrollBarStyle}"
                  Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}"
                  ViewportSize="{TemplateBinding ViewportHeight}" Minimum="0"
@@ -1236,6 +1248,8 @@
   <Style x:Key="App.Canonical.CompactComboBoxStyle" TargetType="{x:Type ComboBox}" BasedOn="{StaticResource App.Canonical.ComboBoxStyle}">
     <Setter Property="MinHeight" Value="24" />
     <Setter Property="Padding" Value="6,2" />
+    <!-- 文字と矢印の間を Padding の右側だけにし、矢印の右も枠と文字の間と同じ幅にする。 -->
+    <Setter Property="v:ComboBoxChrome.ArrowMargin" Value="0,0,6,0" />
   </Style>
 
   <Style x:Key="App.Canonical.ComboBoxItemStyle" TargetType="{x:Type ComboBoxItem}" BasedOn="{x:Null}">

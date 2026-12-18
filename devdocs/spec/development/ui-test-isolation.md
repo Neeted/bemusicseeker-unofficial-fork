@@ -30,7 +30,9 @@ WPFは `BeMusicSeeker.TestSupport.Wpf` の `TestUiDispatcherHost` にある一�
 
 ##### 待機・消化APIの呼出し中の例外
 
-待機・消化API（`AwaitTaskOnDispatcher`・`AwaitPresentationOnDispatcher`・`ProcessQueuedPresentation`・`ProcessQueuedBackground`）の呼出し中に記録された例外があれば、そのAPIは通知を待ち続けず、元の例外で失敗し、記録を消費します（ただし、`ProcessQueuedPresentation` の配置の確定自体が例外を投げた場合を除きます。[表示入力と待機](#表示入力と待機)）。2件目以降は最初の例外の `Data` へ添付します。この失敗で記録は報告済み（消費済み）となり、ケースの終了時に再報告しません。呼出し中に起きたものは、ホスト以外の入れ子フレームで起きたものも対象です。入れ子の待機が先に記録を消費して外側の待機のフレームだけが止まった場合、外側は対象のTaskが未完了なら待機を続けます。
+`AwaitTaskOnDispatcher`・`AwaitPresentationOnDispatcher`・`ProcessQueuedPresentation`・`ProcessQueuedBackground` は、呼出し中に記録された最初の例外で待機を打ち切り、元の例外で失敗します。2件目以降は最初の例外の `Data` に添付します。消費した記録はケース終了時に再報告しません。`ProcessQueuedPresentation` の配置確定自体が例外を投げた場合は[表示入力と待機](#表示入力と待機)の扱いが優先します。
+
+ホスト以外の入れ子フレームで起きた例外も対象です。内側の待機が先に記録を消費して外側の待機フレームだけが止まった場合は、対象のTaskが未完了なら外側の待機を続けます。
 
 ##### `AssertNoUnhandledExceptions`
 
@@ -42,7 +44,9 @@ WPFは `BeMusicSeeker.TestSupport.Wpf` の `TestUiDispatcherHost` にある一�
 
 ##### 記録の対象
 
-記録の対象は `Dispatcher.UnhandledException` に達した例外です。`BeginInvoke`・`SynchronizationContext.Post`、`Delegate` を受け取る旧形式の `Dispatcher.Invoke(DispatcherPriority, Delegate)` の呼出し先、Win32メッセージから配送される入力・ウィンドウイベントのハンドラーなどが該当します。旧形式の `Invoke` の呼出し先の例外は、`Handled=true` のため呼出し側へ返りません。その `Invoke` を囲む待機・消化APIの呼出し中なら、そのAPIが元の例外で失敗します。それ以外は `AssertNoUnhandledExceptions`・`TakeUnhandledExceptions` か、ケースの終了時に表れます。後から呼んだ待機・消化APIは、呼出し開始時の位置以降の記録だけを使うため、失敗しません。
+`Dispatcher.UnhandledException` に達した例外を記録します。`BeginInvoke`・`SynchronizationContext.Post`、旧形式の `Dispatcher.Invoke(DispatcherPriority, Delegate)` の呼出し先、Win32メッセージを介した入力・ウィンドウイベントのハンドラーなどが対象です。
+
+旧形式の `Invoke` の例外は `Handled=true` のため呼出し側へ返りません。呼出しを囲む待機・消化APIがあればそのAPIが元の例外で失敗し、なければ `AssertNoUnhandledExceptions`・`TakeUnhandledExceptions` またはケース終了時に表れます。後から呼んだ待機・消化APIは開始時点以降の記録だけを見るため、この例外では失敗しません。
 
 ##### 呼出し側へ返る例外
 
@@ -146,7 +150,14 @@ Completionの完了後に外部のcallbackから開始した操作は対象外�
 
 #### Background優先度までの予約の消化
 
-注入や表明の前にBackground優先度までの予約を消化する必要がある場合は、`ProcessQueuedBackground` を使います。呼出し前に積まれたBackground以上の予約と、消化中に積まれたBackgroundより高い優先度の予約を、戻る前に実行済みにします。UIスレッド上とテストスレッドの両方から呼べます。ContextIdle・ApplicationIdle・SystemIdleは境界にしません。まだ積まれていないworkerの後続予約や、消化中に積まれたBackgroundの予約は保証せず、それぞれの実通知・Taskで待ちます。その場で空の処理だけを持つ `InvokeAsync` をBackgroundに積んで待つ形は、この補助へ置き換えます。予約した処理がフラグなどの作用を持ち、その実行自体を後で表明する形は、消化ではなくその予約の実行を観測するので置き換えません。
+注入や表明の前にBackground優先度までの予約を消化するときは、UIスレッド・テストスレッドのどちらでも `ProcessQueuedBackground` を使います。ContextIdle・ApplicationIdle・SystemIdleは境界にしません。
+
+| 予約の時点 | 戻るまでに実行を保証する優先度 |
+| --- | --- |
+| 呼出し前 | Background以上 |
+| 消化中 | Backgroundより高いものだけ |
+
+消化中のBackgroundの予約や、workerがまだ積んでいない後続予約は、実際の通知・Taskで待ちます。空の `InvokeAsync` をBackgroundに積んで待つだけの処理はこの補助に置き換えます。フラグ変更など予約自体の作用を表明するときは置き換えません。
 
 #### 終端の後に予約される表示
 

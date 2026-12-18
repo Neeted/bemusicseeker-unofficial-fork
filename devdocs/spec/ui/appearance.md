@@ -129,9 +129,14 @@ XAMLは原則として `DynamicResource` を使います。コードで描画す
 
 ### 通常版と省スペース版
 
-`CompactButtonStyle`、`CompactComboBoxStyle`、`CompactTextBoxStyle`、`CompactSliderStyle` は、それぞれの `App.Canonical` の通常スタイルから、寸法だけを変更します。描画テンプレート、意味色、ホバー・押下・無効状態、表示中のテーマ変更を共有します。文字サイズは縮めず、最小寸法と余白で省スペースにします。ComboBoxの候補項目は、通常の共通項目スタイルを維持します。`CompactTextBoxStyle` は最小高24 DIP・余白6,2で、同じ文字条件で `CompactComboBoxStyle` と同じ高さになり、通常版のテンプレート・文字サイズ・意味色・入力状態の枠（`FocusVisualStyle` なし）を共有します。設定ウィンドウの入力欄は通常版の寸法を維持します。
+省スペース版（`CompactButtonStyle`、`CompactComboBoxStyle`、`CompactTextBoxStyle`、`CompactSliderStyle`）は、通常版（`App.Canonical`）の寸法と余白だけを変えます。文字サイズ、テンプレート、意味色、ホバー・押下・無効の表示、テーマへの追随は共通です。ComboBoxの候補は通常版のままです。ほかの用途のButton・ComboBoxの暗黙スタイルは変えません。
 
-再生メニューの文字ボタン、ランプビューアの「最新」、プレイログの表示対象選択、保留譜面の操作バーと統合候補一覧のツールバーのボタンは、省スペース版を明示して採用します。二つのツールバーのボタンは、共通の省スペース版のスタイルを継承し、余白・Margin・有効条件だけを足して、配色・テンプレート・無効時の不透明度を画面内で上書きしません（文字サイズも縮めません）。統合候補一覧のツールバーのチェックボックスは共通のチェックボックスのスタイル（`App.Canonical.CheckBoxStyle`）を使い、チェックのアイコンとラベルの間隔は設定ウィンドウのチェックボックスと同じです。選択欄自身が枠と背景を所有し、外側に装飾用のBorderを重ねません。再生帯のアイコン操作とランプの「割合／曲数」は、それぞれの役割のスタイルを保ちます。ランプの切替は、RadioButtonによる相互排他、選択時の強調色、左右間の境界線を保ち、隣接する「最新」と同じ最小高24 DIP・Padding 8,2を使います。別の用途が残る旧Button／ComboBoxの暗黙スタイルは維持し、全画面を一括では変更しません。
+| 部品・画面 | 寸法と表示 |
+| --- | --- |
+| 入力・選択欄 | 省スペース版のTextBoxは最小高24 DIP・余白6,2。同じ文字条件なら省スペース版のComboBoxと同じ高さ。省スペース版のComboBoxは、枠の内側と文字の間、文字と開閉矢印（幅8 DIP）の間、矢印と枠の内側の間をいずれも6 DIPにする。通常版のComboBoxは右端30 DIPの欄の中央に矢印を置く。枠は通常版と同じ入力状態の枠だけで、設定画面の入力欄は通常寸法を使う。 |
+| プレイログの表示対象 | 選択欄は省スペース版。枠と背景は選択欄にだけ付ける。 |
+| 再生メニュー、ランプビューア | 文字ボタンと「最新」は省スペース版。再生帯のアイコンと「割合／曲数」は専用の表示を保つ。「割合／曲数」は択一で、選択の強調色と左右の境界線を示す。最小高24 DIP・余白8,2は「最新」と共通。 |
+| 保留譜面の操作バー、統合候補一覧のツールバー | ボタンは省スペース版。内外の余白と有効条件だけを変え、無効時の不透明度も共通とする。統合候補のチェックボックスは `App.Canonical.CheckBoxStyle` を使い、アイコンとラベルの間隔を設定画面と揃える。 |
 
 設定と再生のすべてのSliderは、通常版・省スペース版とも、同じ軌道とつまみを使います。
 
@@ -147,7 +152,10 @@ XAMLは原則として `DynamicResource` を使います。コードで描画す
 
 すべてのSliderは、縦横とも[フォーカスの表示](#フォーカスの表示)の共通のフォーカス枠を使い、テンプレートにはフォーカスを条件とする専用の描画を持たせません。フォーカス、Tab移動、方向キー、Home／End、PageUp／PageDown、個別の刻み・値のBinding・反転・目盛を維持します。
 
-共通のSliderスタイルを使うすべてのSliderは、キーボードフォーカスを持つ間だけ、ホイール1イベントにつき1段階だけ値を動かします。上回転は↑キー、下回転は↓キーと同じ結果で、`SmallChange`・目盛への吸着・縦横・反転も方向キーと同じです。回転量の大きさによらず1段階とし、端で値が動かない場合も処理済みにします。フォーカスがないSliderと無効なSliderは値を変えず、ホイールを親のスクロールへ渡します。シークバーはこの動作の対象外で、ホイールで位置もシーク要求も変えません。
+共通スタイルのSliderは、キーボードフォーカスがあるときだけホイールで値を変えます。
+
+- 上回転は↑キー、下回転は↓キーと同じ結果です。`SmallChange`、目盛への吸着、縦横・反転の設定に従い、回転量にかかわらず1イベントで1段階だけ動かします。値が端にあっても親へは渡しません。
+- 無効またはフォーカスがないときは値を変えず、親へスクロールを渡します。シークバーではホイールで位置を変えず、シークも要求しません。
 
 ### 日付部品の表示
 
@@ -172,7 +180,7 @@ WPFの日付部品は言語の変更で表示を整形し直さず、文字列�
 
 縦横のスクロールバーは、`App.Canonical.VerticalScrollBarTemplate` / `HorizontalScrollBarTemplate` と `ScrollBarStyle` が、方向、軌道、つまみ、無効状態を所有します。`SimpleScrollBar` は互換名として共通テンプレートを参照します。端の矢印ボタンは表示せず、`PART_Track` のページ送りボタン、標準のLine・Pageコマンド、アクセシビリティを保ちます。ScrollViewerの部品名、内容のスクロール、位置・可視範囲・最大値も維持します。
 
-バーは内容領域に重ね、表示と非表示の切替で、内容の測定幅・高さを変えません。透明な入力領域は、縦は16 DIP幅、横は16 DIP高に固定します。既存用のバーは次のとおりです。
+バーは内容領域に重ね、表示と非表示の切替で、内容の測定幅・高さを変えません。透明な入力領域は縦16 DIP幅、横16 DIP高です。例外は[プレイヤー設定](playback-panel.md#再生設定と方式別の操作)のスキン欄で、縦バーは右端10 DIPだけで入力を受けます。ホバー・ドラッグ時も背景とつまみは他のバーと同じ幅で描き、入力領域の外に重なる背景は下の項目の操作を妨げません。既存用のバーは次のとおりです。
 
 | 状態 | 背景 | つまみ |
 | --- | --- | --- |
@@ -181,7 +189,7 @@ WPFの日付部品は言語の変更で表示を整形し直さず、文字列�
 
 ドラッグやページ送りのキャプチャ中は、ポインターが領域の外へ出ても、背景12 DIPとつまみ8 DIPを一組で維持し、解除後は実際のホバーに従います。背景とつまみは、同じWPFの状態から拡大の条件を得ます。通常・ホバー・ドラッグの色には既存の `ScrollBar.Thumb*BackgroundBrush` を使い、ホバーよりドラッグを優先します。内部の描画だけを変え、部品の寸法や表の再計算へ波及させません。
 
-つまみの長さは28 DIP以上を基本とし、それより短い軌道では、軌道内に縮めます。両軸を表示するときの交点は縦バーへ割り当て、横バーを右16 DIPだけ短くして、入力が重ならないようにします。不透明な角は置きません。スクロールが不要なときの非表示は従来の可視性の判定を使い、完全な自動非表示のタイマーや保存設定は持ちません。メイン画面と表は、配置の丸めと画素への整列を有効にします。
+つまみの長さは28 DIP以上を基本とし、それより短い軌道では、軌道内に縮めます。両軸を表示するときの交点は縦バーへ割り当て、横バーを右16 DIPだけ短くします。スキン欄は縦だけを表示するため、この交点はありません。不透明な角は置きません。スクロールが不要なときの非表示は従来の可視性の判定を使い、完全な自動非表示のタイマーや保存設定は持ちません。メイン画面と表は、配置の丸めと画素への整列を有効にします。
 
 #### 一覧用のスクロールバー
 
@@ -198,34 +206,35 @@ WPFの日付部品は言語の変更で表示を整形し直さず、文字列�
 - 所属枠は、ウィンドウ本文ではクライアント領域または本文ペイン、入力欄と一覧では自身の可視枠、候補・メニュー・初期言語カードではその枠です。OSの影や不可視のサイズ変更領域は含めません。
 - 内余白の2 DIPは、共通テンプレートが定義します。
 - `ScrollBar.Padding` は、所属枠の外枠の補正（0または1 DIP）だけを表し、背景とつまみの描画へ一回ずつ適用します。縦は右、横は下だけに適用し、背景だけ、またはつまみだけには重ねません。
-- 外側の位置を固定したまま内側へ太くし、長手方向には余白を足しません。透明なThumb・Track・ページボタンと、16 DIPの入力領域は縮めません。
+- 外側の位置を固定したまま内側へ太くし、長手方向には余白を足しません。透明なThumb・Track・ページボタンの入力領域は、ホバーやドラッグの前後で変えません。
 
 #### スクロール内容の測定
 
-標準のScrollViewerの内容は全面を使い、スクロールバーは内容に重ねます。バーの表示の切替で内容の測定条件が変わらないため、WPFの仮想化パネルが前提とする再測定が省かれることがあります。そこで共通テンプレートの縦横のバー（`OverlayScrollBar`）は、表示の切替時に、論理スクロールの内容だけを再測定させます。
+標準のScrollViewerは内容を全面に表示し、縦横のバーを重ねます。バーの表示が切り替わったときだけ、論理スクロール（`CanContentScroll=true`）の内容を再測定し、仮想化を保ちます。
 
-- 対象は、バーの `Visibility` が変わり、かつ `CanContentScroll=true` の場合だけです。
-- 再測定するのは、WPFと同じ選び方で決まる既存のスクロール内容の一つと、そこから内容の表示部までの経路だけです。未実体化・対象なし・条件に合わない場合・物理スクロールでは何もしません。
-- 別の候補への代替、項目の走査、追加の状態、予約、明示的な測定は行いません。ホバー・ドラッグ・値の変更では再測定しません。
+- 対象はWPFが選ぶ既存のスクロール内容一つと表示部までの経路だけです。未実体化・対象なし・物理スクロールでは何もせず、ホバー・ドラッグ・値の変更でも再測定しません。
+- 代替候補の探索、項目の走査、追加の状態保持・予約、明示的な測定は行いません。候補の選び方と手順は `OverlayScrollBar` のXMLドキュメントに従います。
 
-候補の選び方と再測定の手順は `OverlayScrollBar` のXMLドキュメントを正本とします。
-
-`SimpleScrollViewer` も同じ共通テンプレートを実体化時に解決し、辞書の読込順を保ちます。内容の余白は、`ScrollViewer.Padding` からpresenterへ一回だけ渡します。ItemsPresenterと既存のスクロール所有者の接続、論理・物理スクロールの選択、仮想化を維持します。TextBoxの入力余白は、`TextBox.Padding` をWPFが内部の `PART_ContentHost` へ転送する経路に集約し、外側のBorderやホストのMarginには重ねません。表の末尾をバーの手前へ出す範囲の計算は、[一覧仕様](table-view.md#スクロール領域)に従います。
+`SimpleScrollViewer` も共通テンプレートを実体化時に解決します。辞書の読込順、ItemsPresenterとスクロール所有者の接続、論理・物理の選択と仮想化を保ちます。ScrollViewerの余白は内容に、TextBoxの入力余白は内部の入力欄に一度だけ適用します。表の末尾をバーの手前へ出す範囲は[一覧仕様](table-view.md#スクロール領域)に従います。
 
 #### フォーカスの表示
 
-キーボード操作の位置を示すフォーカス枠と、文字入力の対象を示す入力状態の枠を分けます。マウスによる重ね合わせ・押下・選択の表示は、どちらとも独立して従来どおり示します。
+キーボード操作の位置を示すフォーカス枠と、文字入力の対象を示す入力状態の枠を分けます。マウスの重ね合わせ・押下・選択の表示は独立です。
 
-フォーカス枠は、キーボード操作でフォーカスが移ったときだけ表示します。
+フォーカス枠の表示条件はWPFの `FocusVisualStyle` に従い、アプリで入力機器を独自に追跡しません。
 
-- Tab・方向キーなどでフォーカスが移ったとき、およびキーボード操作を起点にプログラムがフォーカスを移したときに表示します。マウスのクリックでフォーカスが移ったときは表示しません。
-- 表示と消去の時機は、WPFの `FocusVisualStyle` の判定に従い、アプリで入力機器を独自に追跡しません。そのため、フォーカスが移らないクリック（フォーカスを受け取らない部分のクリックなど）では、表示中の枠は残ります。OSの設定でキーボードの手がかりを常に表示する場合（`SystemParameters.KeyboardCues`）は、マウス操作でも表示します。
-- 枠は共通の `App.FocusVisualStyle` で、部品の内側に直角の二重線として描きます。外側の2 DIPは `App.InputFocusBorderBrush`、その内側の1 DIPは強調色と3:1以上の明暗差を持つ `App.AccentFocusRingBrush` です。通常の背景では外側の線が、強調色で塗った部品（強調ボタン、選択中の日付や切替）では内側の線が見えるため、背景ごとに枠のスタイルを分けません。外側に描かないのは、スクロール領域やペインの端で切り取られるためです。
-- 対象は、フォーカスを受け取るボタン、トグル、チェックボックス、ラジオボタン、非編集型のComboBox、一覧・ナビゲーションの項目、Expanderの見出し、Slider、再生パネルの操作などです。各スタイルは `FocusVisualStyle` を上の共通スタイルへ明示的に設定し、`{x:Null}` やWPF既定の点線を使いません。テンプレートとスタイルには、`IsKeyboardFocused` / `IsKeyboardFocusWithin` / `IsFocused` を条件に枠や色を変えるトリガーを持たせません。一覧・ナビゲーションの外枠は、内部のフォーカスで強調しません。
-- ツリーの項目は、展開中は子孫の項目を含む大きさになるため、`FocusVisualStyle` を使わず、見出しの行に同じ見た目の枠を描きます。[`TreeViewItemFocusCue`](../../../BeMusicSeeker/Views/TreeViewItemFocusCue.cs) が、項目自身がフォーカスを得た時点でWPFと同じ条件（最後の入力機器がキーボード、またはキーボードの手がかりを常に表示する設定）を読んで表示を決め、フォーカスを失うと消します。Altキーや移動先のないTabによる再表示は行いません。選択背景と文字の表示は変えません。選択項目のないツリーへTabで移ると、ツリー本体がフォーカスを受けるため、ツリー本体は共通の `App.FocusVisualStyle` を使います。項目がフォーカスを持つ間は、見出し行の枠だけが出ます。
-- 文書内のリンク（`Hyperlink`）は、文章の行に沿って枠を描く必要があるため、WPF既定の文章用のフォーカス表示を使います。表示の時機は他の部品と同じく、キーボード操作でフォーカスが移ったときだけです。
-- 表（`CustomTableView`）は、現在セルと選択でフォーカスの位置を示し、フォーカス枠を描きません。メニュー項目とComboBoxの候補は、強調表示で位置を示し、フォーカス枠を使いません。
-- 分割線はTab移動の対象外にし、ドラッグによるサイズ変更を保ちます。
+- Tab・方向キーなどの操作でフォーカスが移ると、プログラムを介する移動も含めて表示します。クリックで移ると表示せず、移らないクリックでは表示中の枠が残ります。
+- OSでキーボードの手がかりを常に表示する設定（`SystemParameters.KeyboardCues`）なら、マウス操作でも表示します。
+
+共通の枠（`App.FocusVisualStyle`）は部品の内側に描く直角の二重線です。外側2 DIPは `App.InputFocusBorderBrush`、内側1 DIPは強調色と3:1以上の明暗差がある `App.AccentFocusRingBrush` です。通常色でも強調色でも枠が見え、ペインの端で切れないようにします。
+
+| 対象 | 枠の表示 |
+| --- | --- |
+| ボタン、トグル、チェックボックス、ラジオボタン、非編集型ComboBox、一覧・ナビゲーションの項目、Expanderの見出し、Slider、再生パネルの操作など | フォーカスを受け取る部品に共通の枠を使う。既定の点線や別の枠・色変更を重ねず、一覧・ナビゲーションの外枠は強調しない。 |
+| ツリー | 選択がなくTabで本体へ移ったときは本体に共通の枠。項目へ移ったときは[見出し行だけ](../../../BeMusicSeeker/Views/TreeViewItemFocusCue.cs)に同じ外観の枠を出し、選択背景と文字は変えない。項目自身のフォーカス取得時にキーボード操作または常時表示なら表示し、失うと消す。Altや移動先のないTabでは再表示しない。 |
+| 文中のリンク（`Hyperlink`） | ほかの部品と同じ時機に、行に沿ったWPF既定の文章用の枠を使う。 |
+| 表（`CustomTableView`）、メニュー項目、ComboBoxの候補 | 表は現在セルと選択、ほかは強調表示で位置を示し、枠を使わない。 |
+| 分割線 | Tab移動の対象外とし、ドラッグによるサイズ変更は保つ。 |
 
 入力状態の枠は、操作の方法によらず表示します。
 
@@ -268,7 +277,7 @@ WPFの日付部品は言語の変更で表示を整形し直さず、文字列�
 
 既存ボタンの表示をメイン画面の所有ウィンドウへ投影し、外枠の上辺と右辺の1 DIPを画面の物理ピクセルに丸めて表示範囲から除きます。投影は初回表示時にメイン画面の直上に置き、既に手前にあるウィンドウの背後に留めます。所有ウィンドウは入力を透過し、アクティブ化や最前面表示を行いません。ボタンの操作、UIオートメーション、ホバーは元のボタンで受け付けます。通常サイズでは上端と右端の5 DIPでリサイズを優先し、それ以外のボタン領域は透明な余白も含めてボタン操作に使います。ボタンの外では既存のウィンドウ移動・サイズ変更を使います。
 
-投影はメイン画面の移動、サイズ変更、最大化時の8 DIPの余白と復元、双方のDPI変更に追随します。大型表示から離れたとき、メイン画面が非表示・最小化・閉鎖されたとき、設定画面や初回言語選択が重なるときは、投影ウィンドウを破棄し、元のWPF表示に戻します。
+投影はメイン画面の移動、サイズ変更、最大化時の8 DIPの余白と復元、双方のDPI変更に追随します。大型表示から離れたとき、メイン画面が非表示・最小化・閉鎖されたとき、画面内に初回言語選択が重なるときは、投影ウィンドウを破棄し、元のWPF表示に戻します。設定画面などの独立したモーダル窓を開く場合は、投影をその窓の背後に保ちます。モーダル窓が親の操作を無効にしている間、投影からも操作できません。
 
 #### 一覧用スクロールバーの外枠補正
 
@@ -362,7 +371,7 @@ WPFの仮想化は、項目の入れ物を再利用するとき選択状態を�
 
 状態表示は、空または空白の文字列を畳み、構造を持つ内容と呼出元の非表示指定を保ちます。内容が戻れば表示を回復します。メッセージの全文をアクセシビリティ名、意味を `ItemStatus`、更新を控えめな通知として公開し、装飾アイコンを重複して読み上げません。音声機器の利用不可の理由やテスト結果などの長文だけは、専用の複数行スタイルで、幅に合わせて折り返します。
 
-ComboBoxは、非編集型では、選択内容・中央・矢印の全体で開けます。編集型は、前面の入力欄、カーソル、キー、アクセシビリティ、標準のポップアップを維持します。どちらも、開いた時点の実測幅を候補の外側の幅に使い、閉じて幅を変更した後も追随します。内容幅、固定値、初回の値、最小幅だけでは代用しません。
+ComboBoxは、非編集型では、選択内容・中央・矢印の全体で開けます。編集型は、前面の入力欄、カーソル、キー、アクセシビリティ、標準のポップアップを維持します。どちらも、開いた時点の実測幅を候補の外側の幅の下限に使い、閉じて幅を変更した後も追随します。候補がそれより広い場合は、横スクロールバーを出さないよう候補の幅まで広げ、選択欄のある画面の作業領域を上限とします。選択欄自体が作業領域より広い場合も、この上限を優先します。
 
 下部の操作と各セクションの操作は次のとおりです。保存の単位は[設定の局所候補](../runtime/settings.md#局所候補)に従います。
 
@@ -377,7 +386,7 @@ ComboBoxは、非編集型では、選択内容・中央・矢印の全体で開
 
 ### 標準ウィンドウの題名部
 
-独自の外枠を所有するメイン画面以外のアプリのウィンドウは、XAMLでもコード生成でも `ThemedWindow` を使います。標準のWPFの題名部を保ち、ハンドルの作成後に、現在のテーマと、題名・文字・境界の色をDWMへ要求します。表示中の変更に追随し、終了時に購読を解除します。`ThemedMessageBox` を含め、同じ適用経路で、`DWMWA_WINDOW_CORNER_PREFERENCE`（33）へ `DWMWCP_DONOTROUND`（1）を要求し、外枠を直角にします。値と意味は、[MicrosoftのDWM資料](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-rounded-corners)に従います。メイン画面には、この経路を追加しません。
+独自の外枠を持つメイン画面を除き、アプリのウィンドウ（`ThemedMessageBox` を含む）は `ThemedWindow` で標準のWPFの題名部を使います。作成方法を問わず、ハンドル作成後にDWMへ現在のテーマ、題名・文字・境界の色、[直角の外枠](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-rounded-corners)（`DWMWCP_DONOTROUND`）を要求します。表示中はテーマ変更に追随し、閉じた後は追随しません。
 
 OSや属性が非対応の場合、APIが存在しない場合、HRESULTが失敗した場合は、標準のWindows表示を使います。一方、リソース読込みや接続処理の予期しない例外は隠しません。
 
@@ -435,7 +444,7 @@ OS標準の選択画面、利用者定義のテーマ、個別色の編集、OS�
 | 日付部品の表示言語・テーマと値の保持 | [`DatePickerPresentation`](../../../BeMusicSeeker/Views/DatePickerPresentation.cs)、[`ResourceService`](../../../BeMusicSeeker/ViewModels/ResourceService.cs)、共通DatePicker／Calendarスタイル | `PlaylistLampViewerWindowPresentationTests.Viewer_datePresentationTracksApplicationCultureWithoutChangingTheQuery` は未選択／選択済みの同じ実PART・開いたPopup、サービス生成順、OS側との文化圏不一致、同梱言語と非Gregorianの追加言語・明暗テーマで表示更新、標準の再解析経路を通した日付通知・取得・表示モードの不変を確認する。翻訳のキー集合は `LocalizationResourceParityTests` が担う。 |
 | キーボード操作だけのフォーカス枠、内側の直角の二重線とテーマ追随、フォーカス条件の描画の不在、入力欄の入力状態の枠 | [`CanonicalControls.xaml`](../../../BeMusicSeeker/Themes/CanonicalControls.xaml) の `App.FocusVisualStyle` と各共通スタイル、`Simple Styles.xaml`、各画面の局所スタイル | `SettingsControlPresentationTests.CanonicalFocusVisuals_DrawSquareInsetRingForKeyboardTargetsAndKeepInputBorders` は共通スタイルの実部品で、実効の枠のスタイルを実体化した画素（内側・直角・二色・明→暗→明の追随）、フォーカス条件のトリガーの不在、入力欄（通常・省スペースのTextBoxを含む）の `FocusVisualStyle=null` と入力状態のトリガーを確認する。Sliderは同じクラスの `CanonicalControls_CompactVariantsSharePresentationAndPreserveSliderInput`、環境カードは `SettingsWindowPresentationTests`、上部のタブは `MainWindowContextMenuResourceTests.CanonicalTopTabs_UseSingleSelectionAndStandardAutomation` が同じ検査を分担する。マウスとキーボードによる表示の時機はWPFの判定に従い、テストから最後の入力機器を作れないため、実機推奨へ分担する。各画面の局所スタイルの網羅は変更時の静的確認で分担する。 |
 | ツリー項目の見出し行だけのフォーカス枠と選択表示の保持 | [`TreeViewItemFocusCue`](../../../BeMusicSeeker/Views/TreeViewItemFocusCue.cs)、`MainWindow.xaml` のツリー項目テンプレート | `MainWindowTreePresentationWpfTests.TreeItemFocusCue_DrawsRingOnHeaderRowOnlyAndKeepsSelection` は実MainWindowの展開中の項目で、添付プロパティの真偽による見出し行だけの画素の差と、子の行・選択背景・文字の不変を確認する。フォーカスを得た時点の評価、項目自身だけの判定、喪失時の解除は静的確認と実機推奨へ分担する。 |
-| 通常／省スペースの共通描画、Sliderの縦横・反転・目盛・キー相当入力・フォーカス中のホイールとテーマ追従 | [`CanonicalControls.xaml`](../../../BeMusicSeeker/Themes/CanonicalControls.xaml)、[`SliderWheelBehavior`](../../../BeMusicSeeker/Views/SliderWheelBehavior.cs) | `SettingsControlPresentationTests.CanonicalControls_CompactVariantsSharePresentationAndPreserveSliderInput` は実部品の共通テンプレート・相対寸法・意味色・一回の命令と標準Sliderコマンドを確認する。同じテストで、`App.Canonical.CompactTextBoxStyle` が通常のTextBoxとテンプレート・文字サイズ・意味色・`FocusVisualStyle=null` を共有して明暗テーマに追随し、通常版より低く、同じ文字条件の省スペースComboBoxと同じ高さ（1物理画素以内）であることを確認する。ホイールは、`SliderWheel_FocusedStepEqualsArrowKeyForEverySharedStyle` が通常・省スペース・設定の暗黙スタイルの縦横・反転・目盛吸着の各Sliderで、フォーカス中の上（下）回転1回が回転量によらず別Sliderへの↑（↓）キーと同じ値になること、`SliderWheel_ConsumesAtEdgeAndLeavesDisabledOrUnfocusedAlone` がフォーカス中は端でも処理済みにし、無効・フォーカスなしでは値を変えないこと、`SliderWheel_WithoutFocusPassesWheelToParentScroll` がフォーカスなしの実ホイールイベントを処理済みにせず親のScrollViewerをスクロールさせることを確認する。マウス押下によるSliderへのフォーカス移動と実ホイールは[Desktopの実入力](../../../tests/BeMusicSeeker.Desktop.E2E.Tests/Playlist/VirtualPlaylistRowDesktopTests.cs)の再生設定の音量で確認し、シークバーの除外は[再生パネル](playback-panel.md)の対応表に従う。保留譜面の操作バーと統合候補一覧のツールバーが共通スタイルを継承し、画面内の旧スタイルを残さないことは、`MainWindowPackageMaintenanceWpfTests` の `PendingInstallBar_UpdatesLocalizedNamesAndThemeBrushes` と `CandidateList_PresentationFollowsDisplayLanguageRoundTrip` が、スタイルの継承元・テンプレートの一致・配色とテンプレートの上書きがないことで確認する（高さ・余白・除外欄の位置は固定しない）。`SettingsComboBox_HitTestingPreservesWholeSurfaceAndEditableTextRoutes` は通常／省スペースの全表面、編集入力と候補幅を確認する。OSの実Tab・画像上の視認性・異なるDPIは実機推奨へ分担する。 |
+| 通常／省スペースの共通描画、Sliderの縦横・反転・目盛・キー相当入力・フォーカス中のホイールとテーマ追従 | [`CanonicalControls.xaml`](../../../BeMusicSeeker/Themes/CanonicalControls.xaml)、[`SliderWheelBehavior`](../../../BeMusicSeeker/Views/SliderWheelBehavior.cs)、[`ComboBoxChrome`](../../../BeMusicSeeker/Views/ComboBoxChrome.cs)（省スペース版ComboBoxの矢印の余白） | `SettingsControlPresentationTests.CanonicalControls_CompactVariantsSharePresentationAndPreserveSliderInput` は実部品の共通テンプレート（ComboBoxを含む）・相対寸法・意味色・一回の命令と標準Sliderコマンドを確認する。同じテストで、`App.Canonical.CompactTextBoxStyle` が通常のTextBoxとテンプレート・文字サイズ・意味色・`FocusVisualStyle=null` を共有して明暗テーマに追随し、通常版より低く、同じ文字条件の省スペースComboBoxと同じ高さ（1物理画素以内）であることを確認する。ホイールは、`SliderWheel_FocusedStepEqualsArrowKeyForEverySharedStyle` が通常・省スペース・設定の暗黙スタイルの縦横・反転・目盛吸着の各Sliderで、フォーカス中の上（下）回転1回が回転量によらず別Sliderへの↑（↓）キーと同じ値になること、`SliderWheel_ConsumesAtEdgeAndLeavesDisabledOrUnfocusedAlone` がフォーカス中は端でも処理済みにし、無効・フォーカスなしでは値を変えないこと、`SliderWheel_WithoutFocusPassesWheelToParentScroll` がフォーカスなしの実ホイールイベントを処理済みにせず親のScrollViewerをスクロールさせることを確認する。マウス押下によるSliderへのフォーカス移動と実ホイールは[Desktopの実入力](../../../tests/BeMusicSeeker.Desktop.E2E.Tests/Playlist/VirtualPlaylistRowDesktopTests.cs)の再生設定の音量で確認し、シークバーの除外は[再生パネル](playback-panel.md)の対応表に従う。保留譜面の操作バーと統合候補一覧のツールバーが共通スタイルを継承し、画面内の旧スタイルを残さないことは、`MainWindowPackageMaintenanceWpfTests` の `PendingInstallBar_UpdatesLocalizedNamesAndThemeBrushes` と `CandidateList_PresentationFollowsDisplayLanguageRoundTrip` が、スタイルの継承元・テンプレートの一致・配色とテンプレートの上書きがないことで確認する（高さ・余白・除外欄の位置は固定しない）。`SettingsComboBox_HitTestingPreservesWholeSurfaceAndEditableTextRoutes` は通常／省スペースの全表面と矢印の中心の入力先、編集入力、幅の変更前後の矢印の幅と枠・内容との間隔を確認する。`CanonicalComboBox_DropDownWidthUsesControlWidthAsMinimumAndWidensWithinWorkArea` は通常／省スペース・非編集／編集型で、開いた一覧の外側の幅が選択欄の実測幅を下限に広い候補の幅まで広がって横スクロールを出さないこと、選択欄が作業領域より広くても一覧はその幅内に収まること、閉じて幅を変えた後の追随を確認する。多モニター・画面端での見え方は実機推奨とする。OSの実Tab・画像上の視認性・異なるDPIは実機推奨へ分担する。 |
 | 設定の表示部品、検証状態、アクセシビリティ、候補幅、項目保存と即時反映 | [`SettingsWindow`](../../../BeMusicSeeker/Views/Settings/SettingsWindow.cs)、[`SettingsField`](../../../BeMusicSeeker/Views/Settings/SettingsPresentationControls.cs)、[`SettingsPathPicker`](../../../BeMusicSeeker/Views/Settings/SettingsPresentationControls.cs)、[`SettingsSection`](../../../BeMusicSeeker/Views/Settings/SettingsPresentationControls.cs) | [`SettingsWindowPresentationTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsWindowPresentationTests.cs) の `SettingsPages_RequiredValidationBindingsUseSharedWarningAndErrorPresentation`、`SettingsValidationPresentation_ExposesWarningAndErrorWithoutRelyingOnColorAlone`、および既存の表示・アクセシビリティ検査、[`SettingsWindowCompiledBehaviorTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsWindowCompiledBehaviorTests.cs)、[`SettingsControlPresentationTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsControlPresentationTests.cs)、[`SettingsDialogBehaviorTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsDialogBehaviorTests.cs) |
 | 環境カードの二列・同高・名称一回・全表面入力・言語／テーマ追従と選択不可 | `GeneralSettingsPage.xaml`、設定辞書の `SettingsEnvironmentRadioStyle` | `SettingsWindowPresentationTests.SettingsWindow_EnvironmentCardsFitAndKeepWholeSurfaceInputAcrossLanguages` は通常／初期設定と全6言語・最小幅で実測し、同じカードへの明暗テーマ反映、ライブラリ操作中の無効化・復帰、選択の有無だけで決まる枠色（選択中は `App.AccentBrush`、それ以外は `App.BorderBrush`）と共通のフォーカス枠を確認する。明示した選択状態とClickから確認・取消への接続は `SettingDialogEditCompletionTests.OperationModeRadio_*`、標準キーの接続は型・イベント・テンプレートの静的確認、実Space・Tab入力と異なるDPIの見え方は実機推奨へ分担する。 |
 | 見出し抑止と入力名・説明・検証・占有領域の保持 | `SettingsField.IsHeaderVisible`、各設定ページ | `SettingsWindowPresentationTests.SettingsField_HiddenHeaderPreservesMeaningDescriptionAndValidationWithoutEmptySpace` はField／ListEditorの実テンプレートを測定する。既存の `SettingsField_*` は可視／非表示の両方で、明示名・別Binding・所有の引取り・取り外しを確認する。実ページの採用と入力名は `SettingsPages_HeadingsAppearOnceAndEditorsKeepLocalizedAutomationNames`、検証配送と全ページ最小幅は既存ケースが担う。 |
@@ -444,7 +453,7 @@ OS標準の選択画面、利用者定義のテーマ、個別色の編集、OS�
 | 表とツリーへの配色・表示、共通アイコンの描画 | [`CustomTablePalette`](../../../BeMusicSeeker/Views/CustomTable/CustomTablePalette.cs)、[`AppFontIcon`](../../../BeMusicSeeker/Views/AppFontIcon.cs)、[`MainWindow`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs) | [`MainWindowChartPresentationWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowChartPresentationWpfTests.cs)、[`MainWindowTreePresentationWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowTreePresentationWpfTests.cs) |
 | 左ツリーのデータ項目の選択表示の維持、仮想化の再利用からの除外 | [`MainWindow`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs) の `treeSelectionCleanUpVirtualizedItem`、[`MainWindow.xaml`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.xaml) のデータ項目を生成する各段の `CleanUpVirtualizedItem` 接続 | [`MainWindowTreePresentationWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowTreePresentationWpfTests.cs) の `DataTreeSelectionDisplayStaysOnSelectedItemAcrossVirtualizedScroll` は、ツリー外にフォーカスがある状態でライブラリのフォルダ、インストールの新規・保留、アーカイブの年と日を選び、近傍の入れ物が解放される位置までスクロールして戻しても、選択表示が選択項目だけに残り、祖先が展開されたまま、左の選択と要求が変わらないことを確認する。[`MainWindowPlaylistWorkspaceWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPlaylistWorkspaceWpfTests.cs) の `PlaylistTreeSelectionDisplayStaysOnSelectedItemAcrossVirtualizedScroll` は、実MainWindowで表と多数のフォルダを持つ表のフォルダについて同じことを確認する。重複検索のグループとフォルダは[重複ファイル](../library/duplicate-files.md)の対応表のテストが分担する。 |
 | 実キャプションからの状態変更と終了 | [`MainWindow.xaml`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.xaml)、[`MainWindow`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs) | [`MainWindowViewHostTests.MainWindowPlayerDrainKeepsDispatcherResponsiveAndDefersTerminalClose`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowViewHostTests.cs) は同じ実Windowで最大化・復元・最小化をAutomation Invokeから実状態へ照合し、通常・更新準備済みのCloseを同じキャプションから受付、player排出、UI保存、実Closedまで確認する。`MainWindowPlaybackWpfTests.PlaybackControls_BindPanelStateAndCapabilitiesThroughPlaybackOwner` は通常の透明な背景と影なしを実templateで確認する。hoverだけの背景接続と押下・focusだけでは点灯しないことは静的確認する。OSポインターによるhit-testとサイズ変更はこの自動検証の対象に含めない。 |
-| 大型再生中のキャプションの投影・入力・寿命 | [`PlaybackCaptionOverlay`](../../../BeMusicSeeker/Views/MainWindow/PlaybackCaptionOverlay.cs)、[`MainWindow.xaml`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.xaml) | [`MainWindowPlaybackCaptionTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPlaybackCaptionTests.cs) は実MainWindowの内蔵再生で、投影のグリフと透過画素、物理矩形と所有関係、譜面・操作帯・一覧の配置、実DXGI子ウィンドウによる譜面の提示と投影範囲の重なり、同じ座標に対する子の入力透過と親の `WM_NCHITTEST`、実ボタンの操作、移動・サイズ変更・重なり・モード変更・閉鎖時のHWNDを確認する。提示中のフレームを保持したまま閉じると、UIが応答できる状態で描画スレッドの回収を待ち、描画スレッドが失敗で終わっても終了を完了することを確認する。初回表示では別ウィンドウと投影のZ順を確認し、150%および負座標を含む固定座標で外枠を除いた物理矩形を照合する。再生設定ポップアップは実ボタンで開き、投影との前後関係と設定操作、閉鎖後の投影と入力の維持を確認する。実ポインターのホバーとドラッグ、フォーカス、異なるDPIのモニター間の追随、デスクトップの最終合成は静的確認と実機確認へ分担する。 |
+| 大型再生中のキャプションの投影・入力・寿命 | [`PlaybackCaptionOverlay`](../../../BeMusicSeeker/Views/MainWindow/PlaybackCaptionOverlay.cs)、[`MainWindow.xaml`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.xaml) | [`MainWindowPlaybackCaptionTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPlaybackCaptionTests.cs) は実MainWindowの内蔵再生で、投影のグリフと透過画素、物理矩形と所有関係、譜面・操作帯・一覧の配置、実DXGI子ウィンドウによる譜面の提示と投影範囲の重なり、同じ座標に対する子の入力透過と親の `WM_NCHITTEST`、実ボタンの操作、移動・サイズ変更・重なり・モード変更・閉鎖時のHWNDを確認する。提示中のフレームを保持したまま閉じると、UIが応答できる状態で描画スレッドの回収を待ち、描画スレッドが失敗で終わっても終了を完了することを確認する。初回表示では別ウィンドウと投影のZ順を確認し、150%および負座標を含む固定座標で外枠を除いた物理矩形を照合する。設定画面の表示中は親の無効化、設定画面・投影・親の前後関係と譜面の提示、閉鎖後は親の操作復帰を確認する。初回言語選択では子面の退避と投影の破棄、解除後の再提示を確認する。再生設定ポップアップは実ボタンで開き、投影との前後関係と設定操作、閉鎖後の投影と入力の維持を確認する。実ポインターのホバーとドラッグ、フォーカス、異なるDPIのモニター間の追随、デスクトップの最終合成は静的確認と実機確認へ分担する。 |
 
 ## 関連資料
 

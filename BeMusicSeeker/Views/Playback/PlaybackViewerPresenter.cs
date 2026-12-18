@@ -19,7 +19,8 @@ namespace BeMusicSeeker.Views;
 /// <param name="PresentCompleted">DXGIへの提示成功直後の実QPC。</param>
 /// <param name="ClockQpc">提示側が選んだ実QPC。時計を注入した場合も、注入時刻に対応づけず提示側の値を収録します。</param>
 /// <param name="Predicted">安定している統計から次のリフレッシュを見積もった回なら真。</param>
-internal readonly record struct PlaybackViewerFrameTiming(long DrawStarted, long PresentCompleted, long ClockQpc, bool Predicted);
+/// <param name="DeviceIdentity">同じデバイスとスワップチェーンで提示した期間を識別します。</param>
+internal readonly record struct PlaybackViewerFrameTiming(long DrawStarted, long PresentCompleted, long ClockQpc, bool Predicted, object DeviceIdentity);
 
 /// <summary>
 /// 大型内蔵再生面の最新の表示要求を、専用スレッドで既存の子ウィンドウへ提示します。
@@ -290,7 +291,7 @@ internal sealed partial class PlaybackViewerPresenter
 
                 if (IsCurrent(current))
                 {
-                    presented(scene, clock, new PlaybackViewerFrameTiming(drawStarted, presentCompleted, clockQpc, predicted));
+                    presented(scene, clock, new PlaybackViewerFrameTiming(drawStarted, presentCompleted, clockQpc, predicted, resources.Identity));
                 }
             }
         }

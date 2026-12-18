@@ -62,6 +62,9 @@ internal enum PlaybackDisplayControlKind
 /// <summary>拍位置でのBPM、秒単位の停止時間、またはSCROLL倍率です。</summary>
 internal readonly record struct PlaybackDisplayControl(PlaybackDisplayPoint Position, PlaybackDisplayControlKind Kind, double Value);
 
+/// <summary>時刻間で補間する明示SPEED点です。BPM・STOP・SCROLLの制御や注記とは独立です。</summary>
+internal readonly record struct PlaybackDisplaySpeed(PlaybackDisplayPoint Position, double Value);
+
 /// <summary>同じ譜面と時計から得た表示用データです。小節線と制御は拍順で、同じ位置では順序を維持します。</summary>
 internal sealed record PlaybackDisplayData(
     PlaybackLaneMode Mode,
@@ -71,6 +74,18 @@ internal sealed record PlaybackDisplayData(
     IReadOnlyList<PlaybackMeasureLine> Measures,
     IReadOnlyList<PlaybackDisplayControl> Controls)
 {
+    /// <summary>BMS系の譜面から作成したデータです。標準時計だけではbmsonと区別できません。</summary>
+    internal bool IsBms { get; init; }
+
+    /// <summary>対応レーンを持ち、BMS標準時計の演奏と速度線を切り替えられる譜面です。</summary>
+    internal bool SupportsDrawStyle => IsBms && Lr2Clock == null && Mode != PlaybackLaneMode.Unsupported;
+
+    /// <summary>明示SPEED点を拍順に保持します。末尾の打点より後にある補間先も曲長を変えません。</summary>
+    internal IReadOnlyList<PlaybackDisplaySpeed> Speeds { get; init; } = [];
+
+    /// <summary>各SCROLLを元の分数から1/960拍単位に切り下げ、その位置で標準時計を読んだ点です。合成入力では省略できます。</summary>
+    internal IReadOnlyList<PlaybackDisplayPoint> BmzScrollPositions { get; init; } = [];
+
     /// <summary>譜面の制御とノーツによる末端です。復号による延長は表示の準備時に受け取ります。</summary>
     internal TimeSpan Duration { get; init; } = TimeSpan.MaxValue;
 

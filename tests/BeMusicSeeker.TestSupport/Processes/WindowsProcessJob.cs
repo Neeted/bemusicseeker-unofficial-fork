@@ -188,19 +188,25 @@ internal sealed class WindowsProcessJob : IDisposable
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!Native.QueryInformationJobObject(handle, 1, out Native.Accounting accounting,
-                Marshal.SizeOf<Native.Accounting>(), IntPtr.Zero))
-            {
-                throw new Win32Exception(Marshal.GetLastWin32Error());
-            }
-
-            if (accounting.ActiveProcesses == 0)
+            if (GetActiveProcessCount() == 0)
             {
                 return;
             }
 
             await Task.Delay(10, cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>保持した Job の現在の生存プロセス数を待機せず取得します。</summary>
+    internal uint GetActiveProcessCount()
+    {
+        if (!Native.QueryInformationJobObject(handle, 1, out Native.Accounting accounting,
+            Marshal.SizeOf<Native.Accounting>(), IntPtr.Zero))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+
+        return accounting.ActiveProcesses;
     }
 
     /// <summary>保持した process ハンドルの、この Job への所属だけを照会します。無効なハンドルや native 失敗を false へ置き換えません。</summary>

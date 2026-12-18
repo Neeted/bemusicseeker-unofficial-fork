@@ -27,7 +27,7 @@
 
 ### 表示の構成
 
-`CustomTableView` は可視範囲をコードで描画する表です。表示面（`CustomTableSurface`）は、背景・見出し・行・挿入線の全面を、物理画素の寸法の描画先へDirect2D・DirectWriteで描き、WPFへ一枚の画像として置きます。画像はGPU合成（Direct3D 11の共有テクスチャを D3DImage へ渡す）を基本とし、GPUが使えない環境ではCPU側のビットマップ（WriteableBitmap）で置きます。経路の選択と復旧は[表示経路の選択と復旧](#表示経路の選択と復旧)に従います。画面には次の三つの表があり、表示先に応じて切り替えます。
+`CustomTableView` は、可視範囲の背景・見出し・行・挿入線を物理画素に合わせて描き、WPFに一枚の画像として表示します。通常はGPUで合成し、使えない場合はCPUで作った画像を使います。[表示経路の選択と復旧](#表示経路の選択と復旧)にかかわらず、表示先ごとに次の表を使います。
 
 | 表 | 行 | 列設定 |
 | --- | --- | --- |
@@ -37,50 +37,37 @@
 
 行の高さは19、見出しは22、文字サイズは11が既定です。外観設定（行の高さ、見出しの高さ、文字サイズ）はすべての表へ反映します。通常の文字と見出しのフォントは[表示フォント](appearance.md#表示フォント)に従います。メイン一覧のスコア表示には `SovjetBox` を使い、クリア、DJ LEVEL、難易度、判定、履歴のクリアとBEST DJは、`CustomTableTextStyle.Score`、現在の文字サイズ、縦補正 `1d` を共用します。
 
-表示面の描画は、再描画の要求ごとに `OnRender` の中で同期的に完結します。表示経路の用意、Direct2Dでの全面の描画、描画の終端（`EndDraw`）、WPFが読める状態への反映、画像の配置を順に行い、窓のない表（`Measure` と `Arrange` だけ）でも配置の確定（`UpdateLayout`）で描けます。描画の内容は経路によらず同じ描画先（`ID2D1RenderTarget`）への呼出しで、経路ごとに複製しません。`CompositionTarget.Rendering` の購読や非同期の描画は使いません。当たり判定・セル編集欄・スクロールバー・ツールチップ・ドラッグ・UI Automationは、従来どおりWPFの要素が受け持ちます。
+再描画は要求ごとに `OnRender` 内で同期的に完了します。窓のない表も配置の確定（`UpdateLayout`）だけで描画でき、定期的な更新や非同期の描画を必要としません。CPU・GPUの描画内容は共通です。当たり判定・セル編集欄・スクロールバー・ツールチップ・ドラッグ・UI AutomationはWPFが扱います。
 
-描画の資源は次のとおり所有します。
+| 描画資源 | 共有範囲と寿命 |
+| --- | --- |
+| DirectWrite・Direct2D・WICのファクトリ、フォントの解決と読込み、線の端の形 | プロセス終了まで共有 |
+| GPUデバイスと描画完了の確認用クエリ | 最初に必要になってからプロセスで一組を共有。UIスレッドでのみ使い、消失時だけ世代を進めて作り直す |
+| 表示面・描画先・ブラシ・WPFに渡す画像 | 表ごとに一つの経路を持ち、表どうしで共有しない。非表示・読込み解除・`ItemsSource` がnullのときUIスレッドで解放し、再表示で最新状態から描く。共有デバイスは解放しない |
+| 文字のレイアウト | 表ごとに保持し、追い出し・全体の破棄・表の解放時に解放する |
 
-| 資源 | 所有 | 解放 |
-| --- | --- | --- |
-| DirectWrite・Direct2D・WICのファクトリ、フォントの解決結果、同梱フォントの読込み、線の端の形 | `CustomTableRenderResources`（プロセスで共有する静的クラス一つ。DirectWriteは共有ファクトリ、Direct2Dはデバイスを作れるマルチスレッド用のファクトリ） | プロセスの終了まで保持し、アプリ終了専用の処理は持たない |
-| 表の表示経路の面。GPU経路は共有テクスチャ、Direct2Dの描画先とデバイスコンテキスト、Direct3D 9Exの面、`D3DImage`。CPU経路はWICビットマップ、描画先、`WriteableBitmap`。色から引く単色ブラシの対応表は、描画先ごとに持つ | `CustomTableDisplaySurface`（経路の選択と復旧）が、`CustomTableGpuDisplayPath` か `CustomTableCpuDisplayPath`（共通の基底は `CustomTableDisplayPath`）を一つ持つ。`CustomTableSurface` が表ごとに所有し、表どうしで共有しない（GPUのデバイスはプロセスで一組を共有し、次の行に従う） | 表が非表示になったとき、読み込み解除されたとき、`ItemsSource` がnullになったときに、`CustomTableSurface` の解放の経路一本（`ReleaseDrawingResources`）で `Dispose` し、再表示では最新の状態から作り直して描く。UIスレッドで解放し、ファイナライザーに頼らない。解放では共有のGPUのデバイスを解放しない。GPU経路の解放の順序と復旧は[表示経路の選択と復旧](#表示経路の選択と復旧)に従う |
-| GPUのデバイス（Direct3D 11のデバイスとコンテキスト、Direct2Dのデバイス、Direct3D 9Exの本体とデバイス） | `CustomTableGpuDevices`（プロセスで一組を共有する静的クラス。UIスレッドだけで使い、世代を持つ） | 最初に面が必要になったときに作り、プロセスの終了まで保つ。終了専用の解放は持たない。消失のときだけ、検出した表が手放して世代を進める |
-| 文字のレイアウト | `CustomTableTextLayoutCache`。`CustomTableSurface` が表ごとに所有する | 追い出すとき、全体の破棄のとき、上と同じ解放の経路で `Dispose` する |
-
-並べ替え状態は、通常一覧と履歴で共通の `MainChartList.SortParameters`（`MainChartListSortPresentation`）として公開し、表示先（通常一覧・プレイリスト詳細、履歴）ごとに設定します。プレイリスト一覧は独立した `PlaylistSummarySortParameters` を使います。統合候補一覧は `DuplicateMergeCandidateListOwner` の `SortColumnName` と `SortDirection` を使い、グループ単位の並べ替えは一覧の管理主体が行います。
+通常一覧・プレイリスト詳細・履歴の並べ替え状態は `MainChartList.SortParameters` で表示先別に扱います。プレイリスト一覧は独立の `PlaylistSummarySortParameters`、統合候補一覧は `DuplicateMergeCandidateListOwner` の `SortColumnName` と `SortDirection` を使い、後者はグループ単位で並べ替えます。
 
 #### 表示経路の選択と復旧
 
-次のいずれかなら CPU経路、それ以外は GPU経路を使います。
+WPFがソフトウェア描画なら、表示資源の生成時にCPU経路を選びます。対象は `RenderCapability.Tier` が0、またはプロセスか対象ウィンドウがソフトウェア描画を指定している場合です。それ以外はGPUを使います。文字のアンチエイリアスによる画素差を除き、どちらも同じ内容を表示します。
 
-- WPF自身がソフトウェアで描画している。`RenderCapability.Tier` が0、`RenderOptions.ProcessRenderMode` がソフトウェア、または表が属する窓の `HwndTarget.RenderMode` がソフトウェアのいずれかで、表示経路の資源を生成する時点で評価します。
-- GPU経路の共有のデバイスまたは表の面（共有面など）を作れない。
-- GPU経路の復旧に失敗した。
+GPUでは前回の複写と次の書込みを重ねず、全面の描画完了を確認してからWPFへ更新領域を通知します。全画素を不透明にし、物理画素に一対一で合わせ、リモート接続などソフトウェア合成時も表示します。
 
-後ろの二つでCPU経路へ切り替えた表は、資源が解放されるまで（非表示・読み込み解除・`ItemsSource` がnull）CPU経路を保ち、再表示で改めてGPU経路を試します。切替えは表ごと・切替えのたびに一度、理由を含めて診断ログへ記録し、利用者へは通知しません。どちらの経路でも、表示面の画素は同じ契約を満たします（字形のアンチエイリアスの画素単位の差は許容します）。
+| 条件 | 同じ描画要求での扱い |
+| --- | --- |
+| 完了確認が200ミリ秒を超過 | 待機を打ち切って更新領域を通知し、警告を表の解放まで一度だけ記録する。寸法・世代変更や復旧で再記録せず、追加の再描画もCPUへの切替えもしない |
+| Direct2Dの終端が描画先の再作成・デバイスの消失・リセットを通知 | 対象の面を解放し、共有デバイスの世代を進めてGPUで一度だけ描き直す。再度消失したらその表だけCPUに切り替えて描く |
+| GPUデバイス・面の生成失敗、ロック取得・裏面の再接続・描画後の反映失敗 | 対象の面を解放し、GPUで再試行せずCPUで描く。消失を示す場合は共有デバイスの世代も進める |
+| GPUの描画呼出しの例外・上記以外の終端失敗、CPUの失敗 | 表の資源を解放し、例外を再送出する |
+| `OutOfMemoryException` | [例外処理の方針](../core/exception-handling.md)に従い、CPUへの切替えではなく再送出する |
 
-GPU経路は、Direct3D 11の共有テクスチャ（`B8G8R8A8_UNorm`）をDirect2Dの描画先にし、Direct3D 9Exで同じ面を開いて `D3DImage` へ渡します。
+- 復旧・CPUへの切替えは表の外に例外を出さず、文字のレイアウト・行の表示値を再利用します。[保持範囲の更新](#保持範囲の更新)は一回だけで、描き直しにも同じ参照を使い、完了は一回と数えます。
+- CPUへの切替えは表ごとに理由を一度記録し、利用者には通知しません。その表の資源を解放するまでCPUを使い、再表示時に経路を選び直します。
+- 他の表は共有デバイスの世代変更で一回再描画を要求し、次の描画で新しい世代の面に替えます。これは消失の一回に数えません。通常は画素寸法・倍率が同じなら面を再利用し、変更時は共有デバイスを保って面を作り直し全面を描きます。
+- 前面バッファーが再び利用可能になったときは再描画を一回要求し、初回の試行で裏面を結び直します。解放後は通知を受けません。
 
-- 共有のDirect3D 9Exのデバイスは、窓を作らずデスクトップの窓を指定し、`HardwareVertexProcessing`・`Multithreaded`・`FpuPreserve` で作ります。
-- `D3DImage` の裏面は「ソフトウェアの代替を有効」で設定します。リモート接続などWPFがソフトウェアで合成する場面でも表示できます。
-- 画像は物理画素の寸法を持ち、DIPの (0,0) から「画素 ÷ 倍率」の矩形へ一対一で置きます。全画素を不透明にします。
-- 共有面への書込みは、`D3DImage` のロックの中で行います。描画の試行ごとに、描画先の準備の後、共有面へ最初に書く前に `Lock` を取り、裏面の結び直し、描画の開始から終端、完了の確認、更新領域の通知までを同じロックの中で行って、試行の終わりに一度だけ `Unlock` します（復旧やCPU経路への切替えの後の描き直しは、新しい試行です）。`Lock` は、WPFが前回の内容を前面バッファーへ複写し終えるまで待つため、複写の最中に次の内容を書き始めません。描画の例外、終端の失敗、反映の失敗でも、取ったロックを解放してから、下の失敗の扱い（面の解放・復旧・CPU経路への切替え・例外の再送出）へ進みます。`Unlock` 自体の失敗は、ほかに失敗がなければ反映の失敗として扱い、先に失敗があるときはその失敗を優先します。裏面の設定（面の生成）、結び直し、解除（面の解放）は画素の書込みではなく、設定と解除はそれぞれ自分のロックの中で行います。結び直しは、前面バッファーが使えるようになった通知の後の最初の試行で一回だけ行います。CPU経路はロックを持ちません。
-- 描画後は、Direct3D 11側の描画の完了を確認してから `D3DImage` の更新領域を通知します。完了は、共有のデバイスと同じ寿命で一つ持つイベントクエリを描画の後に終端し、結果が返るまで待って確認します。WPFは通知の後に、別のデバイスの命令として共有面を前面バッファーへ一回だけ複写します。命令の送り出し（`Flush`）だけでは実行の順序が保証されず、複写が描画を追い越すと、次の描画まで古い内容が画面に残るためです。
-- 完了を待つ時間の上限は200ミリ秒です。上限を超えたときは、待つのをやめて更新領域を通知し、診断ログへ警告を記録します（表ごとに、表の解放（非表示・読み込み解除・`ItemsSource` がnull）まで一度。消失からの復旧、共有のデバイスの世代の変更、寸法の変更による面の作り直しでは、記録済みの扱いを保ちます）。追加の再描画は要求せず、CPU経路へも切り替えません。
-- イベントクエリは共有のデバイスと一組で作り、一組で手放します。生成の失敗は共有のデバイスの取得の失敗（その試行で作ったものを手放し、世代は進めません）、終端と結果の取得の失敗（例外）は反映の失敗として、下の失敗の扱いに従います。
-- 表示面の画素寸法と倍率が変わらない限り、面（共有面と描画先）を作り直しません。変わったときは、共有のデバイスを保ったまま新しい寸法で作り直し、全面を描きます。
-- `D3DImage` の前面バッファーが使えるようになったとき（`IsFrontBufferAvailableChanged`）は、再描画を一回要求します。解放時に購読を外します。
-- 共有のデバイスは世代を持ちます。面は作った時点の世代を持ち、面の生成と描画の開始の両方で現在の世代と比べます。世代が進んでいれば、その表は自分の面を解放して新しいデバイスで作り直してから描きます（消失の一回には数えず、例外も出さず、文字のレイアウトも表示値も失いません）。面を持つ間だけ世代の変更の通知を受け、通知の中では再描画の要求だけを行います。
-
-描画の中でDirect2Dの終端が描画先の作り直しの要求（`D2DERR_RECREATE_TARGET`）かデバイスの消失（`DXGI_ERROR_DEVICE_REMOVED`・`DEVICE_RESET`）を返したときは、検出した表が自分の面を解放し、共有のデバイスを手放して世代を進め、同じ描画要求の中で一回だけ描き直します（ほかの表へは世代の通知で再描画が一回要求され、次の描画の開始時に追従します）。描き直しでも再び消失した場合は、その表を同じ描画要求の中でCPU経路へ切り替えて描きます。面の生成の失敗（共有のデバイスの取得、共有テクスチャ、描画先、Direct3D 9Exの面、`D3DImage` の裏面の設定）は、失敗の種類によらず、作り直さずにその表をCPU経路へ切り替えます。ロックの取得と裏面の結び直しの失敗、`EndDraw` の後の反映（イベントクエリの終端と結果の取得、`D3DImage` の更新領域の通知）の失敗も、その表の面を解放し、同じ描画要求の中でCPU経路へ切り替えて描き、理由を診断ログへ記録します。これらの失敗が消失を示す場合（上の結果コード、または共有のデバイスが消失を報告している場合）は、共有のデバイスも手放して世代を進めます。いずれも例外を表の外へ出しません。ただし `OutOfMemoryException` は、[例外処理の方針](../core/exception-handling.md)どおりCPU経路へ切り替えずに再送出します。文字のレイアウト（デバイスに依存しない）と行の表示値は復旧でもCPU経路への切替えでも失わず、整形し直しません。[保持範囲の更新](#保持範囲の更新)は描き直しの前に一回だけ行い、描き直しでも同じ保持範囲の参照で描きます。描画要求一回につき、描画の完了の計数は1だけ増えます。次の失敗は、現行どおり資源をすべて解放して例外を再送出します。
-
-- GPU経路の描画の呼出しが例外を出した場合と、終端が上の二つ以外の失敗を返した場合。
-- CPU経路の失敗。
-
-表の解放（非表示・読み込み解除・`ItemsSource` がnull）は、`D3DImage` から裏面を外してから、Direct3D 9Exの面とテクスチャ、Direct2Dのブラシ・描画先の解除・コンテキスト、Direct3D 11のテクスチャの順に、UIスレッドで行います。Direct3D 11はテクスチャの破棄を遅らせるため、テクスチャを解放した後は、そのテクスチャを作った世代の共有のデバイスが残っている場合に限り共有のコンテキストを `Flush` し、大きなテクスチャのメモリを残し続けません。共有のデバイスは解放せず、再表示では面だけを作り直します。文字のレイアウトを含む表の資源の全体を解放します。
-
-テストのために、表示面ごとに既定はなしの故障注入の設定（`CustomTableSurface.DisplayFaults`）を持ちます。資源の生成の失敗（その表のDirect3D 11・Direct3D 9Exのデバイスの取得、共有面）と、描画の試行ごとに一回確認する終端の結果の置換（作り直しの要求かデバイスの消失）、反映で描画の完了を上限まで確認できなかったものとして扱うこと（実際には待たない）を、回数で指定でき、残りの回数を読めます。デバイスの取得の失敗は、その表が面を作るときだけに効き、共有の状態（世代、既存のデバイス）を壊しません。終端の置換は、実際の消失と同じく共有のデバイスの作り直しを起こします。解放・作り直し・描き直し・CPU経路への切替えは実際の処理を通します。経路を直接指定する手段は持ちません。
+表示経路の資源・同期・故障時の点検は[実装とテストの対応](#表示面と描画経路の確認)に示します。
 
 ### 数値・日時の表示と整列
 
@@ -94,9 +81,9 @@ LEVELの整列は型付きの数値キーを優先し、文字列から読む必
 
 #### 行と見出しの高さの丸め
 
-行の高さと見出しの高さは、表示倍率を掛けて物理画素の整数へ丸めた値を実効値にします（`Math.Round(値 × 倍率, MidpointRounding.AwayFromZero)` 画素。1画素より小さくしません。DIPでは `画素数 / 倍率`）。描画・当たり判定・セル編集欄の位置・スクロール範囲と完全表示行容量・行ドロップの位置・UI Automationの矩形で、同じ実効値を使います。倍率が100%なら設定値のままです。表示倍率が変わると実効値が変わるため、行の高さの変更と同じく編集中のセルを確定し、ツールチップを閉じ、スクロール範囲と可視行を更新して描き直します。`RowHeight`・`HeaderHeight` の依存関係プロパティの値と保存値は変えず、実効値は表の `RowGeometry`（`CustomTableRowGeometry`）が一か所で求めます。以下の行と見出しの高さは、この実効値です。
+行と見出しの実効高さは設定値に表示倍率を掛けて四捨五入した物理画素数（最低1画素）です。`RowHeight`・`HeaderHeight` と保存値は変えません。倍率が変われば、行高を変更したときと同様に編集を確定し、ツールチップを閉じ、スクロール範囲と可視行を更新して描き直します。
 
-完全表示行容量、描画する行数、行の上端の位置、座標にある行は、行の高さ・見出しの高さ・表示面の高さの物理画素の整数で求め、DIPの値は画素の整数を倍率で割って換算します。丸めた高さをDIPの浮動小数で割ると、行が丁度収まる高さで容量や行の添字が一つずれるためです。行の境界ちょうどの座標は、境界から始まる行に属します。
+描画・当たり判定・編集欄・スクロール・ドロップ・UI Automationは同じ実効値を使います。完全表示行容量、描画行数、行の上端と該当行は物理画素の整数で求め、DIPへの換算時だけ倍率で割ります。ちょうど収まる行も完全表示に含め、境界上の座標はそこから始まる行に属します。
 
 列の境界と罫線は、描画時に物理画素へ丸めます（同じ丸め）。1 DIPの罫線は `max(1, round(倍率))` 画素の幅で、隣の画素と混色せずに描きます。罫線は列の右端と行の下端の内側に置きます。
 
@@ -223,9 +210,10 @@ DPIは変更通知と描画開始時の確認で追従します。配色・DPI�
 
 - 通常の文字（表示フォントの通常・太字）は、WPFの `TextFormattingMode.Display` に相当するDirectWriteのGDI互換の方式で整形し、描く位置を物理画素へ丸めます。スコア用の文字は通常の方式で整形し、位置を丸めません。どちらも一行で描き、セルの内側の矩形でクリップします。
 - 描画先は、どちらの経路でも不透明（アルファ無視）にして、ClearTypeで文字を描きます。
-- アイコン（ダウンロード、状態の各種類、チェックボックス、再読込み、三角形、並べ替えの矢印）はDirect2Dの基本の描画呼出しで描きます。形・位置・色は従来の表示のとおりです。
+- ダウンロード、各状態、チェックボックス、再読込み、三角形、並べ替えの矢印は、表示経路によらず形・位置・色を揃えます。
 - 色は単色のブラシを前提にします。単色でないブラシは、文字を既定の文字色で描き、セル固有の背景は描かず、例外にしません。
 - フォントの解決・行の高さと基線の固定・同梱のスコア用フォントの読込みは[表示フォント](appearance.md#表示フォント)に従います。
+
 ### 外観の更新
 
 コードで描画する部分は、`CustomTablePalette` がテーマのリソースを描画用の色と線へ変換します。テーマを変更すると描画色と文字のレイアウトを更新します。内蔵スクロールバーも共通の `ScrollBar.*` リソースに従い、一覧用の不透明な背景は `ScrollBar.TrackBackgroundBrush` の切替に追随します。表・行・列を作り直さず、選択・現在セル・スクロール位置・編集中の入力を保ちます。
@@ -250,7 +238,8 @@ DPIは変更通知と描画開始時の確認で追従します。配色・DPI�
 | 値 | 値・チェック状態・ツールチップ・操作可否をグループ内の全行で一致させることは行の供給側の責任です。表は各行の値をそのまま使い、描画には表示中の範囲にあるそのグループの最初の行の値を使います。グループの先頭行が画面外でも、先頭行を別に読み込みません。 |
 | 罫線 | グループの内部の横罫線をその列には描かず、グループの下端の罫線は描きます。右の縦罫線は各行が描き、途切れません。他の列の罫線は行ごとのままです。 |
 | 内容 | 文字・チェックボックス・ラジオボタンを、グループの範囲のうち表示中の部分の縦中央に一度だけ描きます。グループの下端が見えるときは、下端の罫線を除いた範囲の中央です。先頭行が画面外のときも、グループが表示行数より大きいときも、最後の行が部分表示のときも同じです。 |
-| 背景と色 | 行ごとの選択色は塗りません。グループの全行が選択済みのとき（画面外の行を含めて判定します）だけ、表示中の結合セル全体を選択色で塗り、行の境目に隙間を作りません。一部の行だけが選択されたグループの結合セルは、グループの交互色のままです。現在セルが結合列にあるときは、結合セル全体を現在セルの強調で塗ります。列のセル背景の選択子は使いません。警告行の背景は結合列では使いません。文字は、塗りの状態（現在セル、全選択）に応じた前景色（`CurrentCellForeground`、`SelectedForeground`）で描き、塗りと同じ色で消えません。色付きの区間は自身の色を使います。チェックボックスとラジオボタンの印の色は[印の色](#チェックボックスとラジオボタン)に従います。結合列以外の列は、行ごとに選択の背景と現在セルの強調を描きます。 |
+| 背景と色 | 画面外も含む全行が選択されたときだけ結合セル全体を選択色にする。一部選択なら交互色、現在セルなら全体を強調する。行の隙間やセル固有・警告の背景は付けない。結合列以外は行ごとに選択と現在セルを示す。 |
+| 文字と印 | 強調・全選択の文字色は `CurrentCellForeground`・`SelectedForeground`。色付きの区間は固有色を保つ。チェックボックスとラジオボタンは[印の色](#チェックボックスとラジオボタン)に従う。 |
 | 編集・キー | セル編集の対象外です。選択とキー操作は[結合列の選択](#結合列の選択)に従います。 |
 
 コピー・TSV・ツールチップの内容は行×列のモデルを保ち、結合列でもクリックした行・選択した行の値を使います。結合列のツールチップは、グループの範囲全体で一つの当たり判定を持ちます。同じ結合セルの中で別の行へマウスを動かしても、閉じず出し直さず、同じツールチップを保ちます。別のグループの結合セルや別の列へ移ったときは出し直します。提供元を持たない表は行ごとに出し直します。
@@ -278,7 +267,7 @@ DPIは変更通知と描画開始時の確認で追従します。配色・DPI�
 
 チェックボックスのチェックとラジオボタンの中央の塗りは、行の選択・現在セルかどうか、行グループの提供元の有無、結合列かどうかによらず、有効なら `CustomTablePalette.CheckBoxCheck`、無効なら `CheckBoxDisabledCheck` の色（印の色）で描きます。列の前景色と、行や現在セルの強調で使う文字色（選択時・現在セルの前景色）は印へ適用しません。ライト系のテーマで、セルを選んだときに印が背景と同化して消えないようにするためです。枠と内側の背景は従来どおりパレットの色です。
 
-列定義の `enabledSelector`（操作可否）がfalseを返す行では、チェックボックスとラジオボタンを同じ図形のまま、背景を塗らず、枠とチェック（ラジオボタンは中央の塗り）を無効色で描きます。無効色は `CustomTablePalette.CheckBoxDisabledBorder` と `CheckBoxDisabledCheck` で、テーマの `Table.SubtleTextBrush` から導きます。無効のセルのクリックは `CellActionRequested` を送りません。`enabledSelector` は、行グループの提供元の有無によらず、描画とクリックの判定に効きます。選択子のない列は常に操作できます。
+行グループの有無を問わず、`enabledSelector` がなければ常に操作可能です。falseなら形を保って背景を塗らず、枠と印に `Table.SubtleTextBrush` 由来の無効色（`CustomTablePalette.CheckBoxDisabledBorder` と `CheckBoxDisabledCheck`）を使います。クリックしても `CellActionRequested` は送りません。
 
 | 操作 | 提供元を持つ表 | 提供元を持たない表（現行の挙動） |
 | --- | --- | --- |
@@ -369,7 +358,7 @@ DPIは変更通知と描画開始時の確認で追従します。配色・DPI�
 
 コピーは編集用の値（`GetEditText`）を使い、URLやリンクのアイコン・表示用の文字列ではなくURLそのものを取得します。履歴のMD5/SHA256も通常の列から同じ経路でコピーし、行の交換後は現在の行・列の値を渡します。ハッシュ専用のメニューは持ちません。取得元ごとの値と列設定は[履歴](../playlist/play-history.md#外部操作と診断)に従います。
 
-再生開始の通知による表へのフォーカスの復帰は[再生パネルの面の要求とフォーカス](playback-panel.md#曲の準備・開始と次候補)に従い、通知の受信時の一回の要求で終わります。その後に始めた検索・セル編集には追加の要求を出さず、検索の候補・選択・未確定の編集を保ちます。
+再生開始の通知による表へのフォーカスの復帰は[再生パネルの面の要求とフォーカス](playback-panel.md#曲の準備開始と次候補)に従い、通知の受信時の一回の要求で終わります。その後に始めた検索・セル編集には追加の要求を出さず、検索の候補・選択・未確定の編集を保ちます。
 
 #### 左右の移動
 
@@ -627,7 +616,7 @@ FOLDERの変更不要の判定と改名の反映は、[ライブラリ変更](..
 
 選択行のTSVのコピーや明示的な全行の操作では、その対象の実体化を許します。初回の表示の代わりに常に全件を作ることは許しません。
 
-通常一覧とプレイリスト詳細の所持BMS・bmson行の再生状態は、再生の管理主体の現在値を行の `status` の読取りだけで重ねます（[再生パネルの一覧の再生状態](playback-panel.md#共通の再生対象と一覧状態)）。再生状態と対象の変化は `MainChartList.RequestDisplayRefresh` へ渡し、画面に読み込まれている表の表示値のキャッシュを再評価します。行の登録、行ごとの再生通知、全件走査、未訪問の行の実体化は行わず、行集合、並び順、選択、スコア、未確定の編集、`SEARCHING` を保ちます。時刻の進行だけでは表を更新しません。
+通常一覧とプレイリスト詳細の所持BMS・bmson行は、[一覧の再生状態](playback-panel.md#共通の再生対象と一覧状態)に従い `status` の読取り時に再生状態を重ねます。状態と対象の変更時に `MainChartList.RequestDisplayRefresh` で表示値を再評価し、時刻の進行だけでは更新しません。行の登録・個別通知・全件走査・未訪問行の実体化は行わず、行集合・順序・選択・スコア・未確定の編集・`SEARCHING` を保ちます。
 
 #### 通常一覧の入力の捕捉
 
@@ -659,7 +648,7 @@ FOLDERの変更不要の判定と改名の反映は、[ライブラリ変更](..
 
 #### 候補の範囲不足の閉じ方
 
-通常一覧の候補は、採用の時点で、配送した差分がスコア・カタログ・参照の必要位置まで候補の入力を覆っている場合に限って採用します。覆えない場合、候補はUIスケジューラーにスケジュールした処理の中で例外を投げません。本番の `WpfUiScheduler` はスケジュールした処理内の例外を完了へ入れず、未処理例外としてアプリの終了へ広げるためです。処理の中では範囲不足の事実だけを記録して戻り、候補を採用しません。処理の終端を受けた継続側の既存の失敗経路で、要求の取消、保留状態の片付け、診断の記録を行い、私有の未採用の入力の失敗として閉じます（[判断の単位](../core/exception-handling.md#判断の単位)）。同じ位置での再配送・再試行はせず、`StopAsync` は完了します。`IUiScheduler` の共通契約は変えません。
+通常一覧の候補は、配送済みの差分がスコア・カタログ・参照の必要位置まで入力を覆う場合だけ採用します。範囲が不足したときはUIで例外を出さず、未採用の入力だけを[失敗の単位](../core/exception-handling.md#判断の単位)とします。要求を取り消し、保留状態を片付け、診断を残します。同じ位置で再配送・再試行せず、`StopAsync` は完了します。
 
 通常の経路では、観測できるカタログ版の確定結果は登録済みなので（[確定の順序](../core/data-and-indexes.md#確定の順序)）、この分岐は防御用です。
 
@@ -808,7 +797,9 @@ FOLDERの変更不要の判定と改名の反映は、[ライブラリ変更](..
 
 #### プレイリスト詳細の入力
 
-プレイリスト詳細は、表の管理主体が同時に捕捉したエントリの値・エントリの版と、カタログが同時に捕捉した候補・現在値・`CatalogRevision` を入力にします。`PlaylistDetailRow` は共通の `PlaylistDetailSourceRow` を参照し、列の値を複製して相互に同期しません。所持の値は生存している所持項目の現在値、レベル・フォルダ・URL・コメント・メモなど表に固有の値はエントリの捕捉値を使います。未所持と固有の値の優先規則は[保存仕様](../playlist/storage-and-export.md)と[譜面モデル](../library/chart-model.md)に従います。専門のリソースの警告は通常一覧と同じ投影を使います。
+プレイリスト詳細は、表からエントリの値と版、カタログから候補・現在値・`CatalogRevision` をそれぞれ同時に取得します。各 `PlaylistDetailRow` は `PlaylistDetailSourceRow` を共有し、列の値を複製しません。
+
+所持の値は生存する所持項目の現在値、レベル・フォルダ・URL・コメント・メモなど表固有の値は取得したエントリを使います。未所持と固有の値の優先規則は[保存仕様](../playlist/storage-and-export.md)と[譜面モデル](../library/chart-model.md)に従います。リソース警告は通常一覧と同じように表示します。
 
 通常一覧とプレイリスト詳細でローカル成績を適用するとき、記録のない所持譜面は `NO PLAY`、記録のない未所持譜面は `NO SONG` とします。
 
@@ -1108,7 +1099,33 @@ BMTのドラッグだけは、実際に適用したドラッグ対象のIDの集
 | 生成中失効後の次回読取り、通知延期、同版接続変更と投影再利用 | [`LibraryChartRow`](../../../BeMusicSeeker/ViewModels/ChartList/LibraryChartRow.cs) | [`ChartListVirtualViewTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/ChartList/ChartListVirtualViewTests.cs)、[`ChartListVirtualViewTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/ChartList/ChartListVirtualViewTests.cs) の `PackageChartRow_NextReadUsesPublishedStateAfterInvalidationDuringProjection` は同じview/行のUI生成とworker実通知の順序を固定し、次回一読取りを確認する。`PackageChartRow_ReadsPublishedStateBeforeDeferredNotification` は通知延期中の公開版、`LibraryChartRow_DisplayRefreshInvalidatesProviderBackedChartCache` は明示失効と同版接続変更、`LibraryChartRow_UnchangedColumnsReuseProjectionAfterOneLocalMiss` は列群の再解決数・投影再利用を確認する。`RegularChartNormalLibraryRefreshTests.RankingCommit_ChangesOnlyDependentInputAndWaitsForScheduledCompletion` は実配送終端後の無関係行の投影再利用も担当する。[`LibraryChartRowCachePerformanceTests`](../../../tests/BeMusicSeeker.Performance.Tests/ChartList/LibraryChartRowCachePerformanceTests.cs) は64可視行のhitと一行missの時間・thread割当を明示測定し、代表規模の一覧構築・描画とは区別する。 |
 | 一括確定、差替えと選択・集計の保持 | [`MainChartListViewModel`](../../../BeMusicSeeker/ViewModels/ChartList/MainChartListViewModel.cs)、[`PlaylistDetailVirtualView`](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistDetailVirtualView.cs) | [`MainWindowChartPresentationWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowChartPresentationWpfTests.cs)、[`PlaylistWorkspacePresentationStateTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspacePresentationStateTests.cs) / [`PlaylistWorkspacePresentationStateTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistWorkspacePresentationStateTests.cs)、[`PlaylistWorkspaceDetailRefreshTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspaceDetailRefreshTests.cs) |
 | 選択、スクロール、セル値と文字列のキャッシュ | [`CustomTableView`](../../../BeMusicSeeker/Views/CustomTable/CustomTableView.cs)、[`CustomTableSelectionModel`](../../../BeMusicSeeker/Views/CustomTable/CustomTableSelectionModel.cs) | [`CustomTableSelectionModelTests`](../../../tests/BeMusicSeeker.Core.Tests/CustomTable/CustomTableSelectionModelTests.cs)、[`CustomTableViewportTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/CustomTable/CustomTableViewportTests.cs)、[`CustomTableViewportTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTableViewportTests.cs)、[`CustomTableRowChangeTrackerTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/CustomTable/CustomTableRowChangeTrackerTests.cs)、[`CustomTableRowChangeTrackerTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTableRowChangeTrackerTests.cs)、[`CustomTableTextLayoutCacheTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/CustomTable/CustomTableTextLayoutCacheTests.cs)、[`CustomTableTextLayoutCacheTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTableTextLayoutCacheTests.cs) |
-| 表示面の描画（行背景・セル背景・文字・アイコン・罫線・並べ替えの矢印・挿入線）、行と見出しの高さの丸め、文字のレイアウトの保持、表示フォントの解決 | [`CustomTableSurface`](../../../BeMusicSeeker/Views/CustomTable/CustomTableSurface.cs)（[アイコン](../../../BeMusicSeeker/Views/CustomTable/CustomTableSurface.Icons.cs)）、[`CustomTableDisplaySurface`](../../../BeMusicSeeker/Views/CustomTable/CustomTableDisplaySurface.cs)（経路の選択と復旧）、[`CustomTableGpuDisplayPath`](../../../BeMusicSeeker/Views/CustomTable/CustomTableGpuDisplayPath.cs)、[`CustomTableCpuDisplayPath`](../../../BeMusicSeeker/Views/CustomTable/CustomTableCpuDisplayPath.cs)（共通の[基底](../../../BeMusicSeeker/Views/CustomTable/CustomTableDisplayPath.cs)）、[故障注入](../../../BeMusicSeeker/Views/CustomTable/CustomTableDisplayFaults.cs)、[`CustomTableTextLayoutCache`](../../../BeMusicSeeker/Views/CustomTable/CustomTableTextLayoutCache.cs)、[`CustomTableRenderResources`](../../../BeMusicSeeker/Views/CustomTable/CustomTableRenderResources.cs)、[`CustomTablePixelGeometry`](../../../BeMusicSeeker/Views/CustomTable/CustomTablePixelGeometry.cs)、`AppFontService.GetCandidateFamilyNames` | [`CustomTableRenderingTests`](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTableRenderingTests.cs) が、窓のない表の配置の確定だけで描かれること、差替え待機・空の一覧、見出しの線と部分表示の行の罫線、横スクロールで半分隠れた縦罫線を描かないこと、並べ替えの矢印と挿入線、アイコンの種類、配置と上下中央とセル外へのはみ出し、省略の判定の一致と一行、字形の平行移動での一致、フォント名の未インストール・空、スコア用フォントの読込みと代替、125%・175%での高さの丸めと、行が丁度収まる高さの完全表示行容量・縦の最大値・縦バーの要否、境界の画素行の当たり判定、編集欄・罫線の画素、単色でないブラシ、読み込み解除、テーマの変更を、表示面の物理画素で確認する。表示面の画素は、描画の後にWPFへ実際に渡された画像（GPU経路は `D3DImage` を一対一で描いたビットマップ、CPU経路は `BitmapSource`）を[読取り補助](../../../tests/BeMusicSeeker.TestSupport/Wpf/CustomTableRenderProbe.cs)で読み、配置の矩形が「画素 ÷ 倍率」であることとGPU経路の全画素が不透明であることも毎回確かめる。同じケースは、製品が選ぶ経路のまま実行する。GPU経路の資源の生成の失敗（Direct3D 11のデバイス、Direct3D 9Exのデバイス、共有面）でCPU側のビットマップで描かれ、切替えのログが一回であること、ソフトウェア描画の窓の中の表がCPU経路であること、寸法の変更で全面を新しく描き画素が残らないこと、片方の表の非表示の後も他方が正しく描かれ再表示で最新の状態を描くことも、同じケース群で確認する。[`CustomTableGpuCompositionTests`](../../../tests/BeMusicSeeker.Compatibility.Tests/CustomTable/CustomTableGpuCompositionTests.cs)（Compatibilityの `table-gpu`、実GPUが前提で、環境が整わなければ失敗）が、窓のない表がGPU経路（`D3DImage`）で描かれ寸法の変更後も保たれること、GPU経路とCPU経路の同等性（背景・罫線・選択・見出しは完全一致、文字は外接矩形±1画素と赤・青の一致）、描画先の作り直しの要求とデバイスの消失からの同じ描画要求の中での復旧（描画の完了の計数は1、文字のレイアウトの新規作成と列の値の取得は0）、二度の消失と復旧中の生成の失敗でのCPU経路への切替えとログ一回、共有のデバイスの下での二つの表の独立（片方の解放がもう片方へ影響せず、片方の消失での共有のデバイスの作り直しにもう片方が配置の確定だけで追従する）、反映で描画の完了を上限まで確認できなかったとき（故障注入で再現）のGPU経路のままの反映（面を作り直さず、再描画を要求せず、画素は通常どおりで、警告は表の解放まで一度）を確認する。[`CustomTableTextLayoutCacheTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTableTextLayoutCacheTests.cs) がキー・追い出しと解放・前提の変更による破棄・整形方式を、[`CustomTableFontResolutionTests`](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTableFontResolutionTests.cs) が候補の取出し・第一候補の選択・字形のない文字の代替・固定した行の高さ・スコア用フォントの一度だけの読込みを確認する。列の並べ替えの表示（見出しの強調と挿入線）、UI Automationの矩形が実効値を使うこと、スコアの文字を丸めないこと、ファクトリとフォント集合のスレッドの扱い、GPU経路の前面バッファーの通知（戻ったときの再描画は一回、解放時に購読を外す）、経路の選択の `RenderCapability.Tier` とプロセスのソフトウェア設定、寸法が同じなら作り直さないこと、面の解放の順序（共有のデバイスを解放しないこと）・UIスレッドでの解放と共有のデバイスの使用・解放経路の一本化・復旧と解放の区別、世代の比較が面の生成と描画の開始の両方で行われること、共有の状態が故障注入で壊れないこと、共有ホストのテストの後に表ごとの面が残らないこと、描画の完了の確認（クエリの終端と待ち、上限200ミリ秒、クエリの世代と解放）の後の更新領域の通知、クエリの失敗の分類（生成は共有のデバイスの取得の失敗、終端と結果の取得は反映の失敗）、`D3DImage` のロックの範囲（描画の試行ごとに、最初の書込みの前から更新領域の通知までで、`Unlock` は一度だけ）、描画の例外・終端の失敗・反映の失敗でロックを先に解放してから面の解放・復旧・切替えへ進むこと、ロックの取得と裏面の結び直しの失敗を反映の失敗と同じ扱いにすること、CPU経路がロックを持たないこと、Direct3D 9Exのデバイスの生成フラグ、利用者へ通知しないこと、表ごとの面・ブラシ・`D3DImage` を共有しないことは静的レビューで確認する。 |
+
+#### 表示面と描画経路の確認
+
+[`CustomTableRenderingTests`](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTableRenderingTests.cs) は製品が選んだ経路でWPFに渡した画像を[読み戻し](../../../tests/BeMusicSeeker.TestSupport/Wpf/CustomTableRenderProbe.cs)、配置寸法が「画素 ÷ 倍率」であること、GPUでは全画素が不透明なことを確認します。
+
+| 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
+| --- | --- | --- |
+| 表示内容 | [`CustomTableSurface`](../../../BeMusicSeeker/Views/CustomTable/CustomTableSurface.cs)、[アイコン](../../../BeMusicSeeker/Views/CustomTable/CustomTableSurface.Icons.cs) | `CustomTableRenderingTests`：窓なしの配置確定、差替え待機・空一覧、背景、見出し・部分表示行の罫線、横スクロールで半分隠れる縦罫線の非表示、並べ替え矢印・挿入線、アイコンの種類と位置、上下中央・はみ出し、非単色ブラシ、読込み解除とテーマ変更。 |
+| 高さと境界 | [`CustomTablePixelGeometry`](../../../BeMusicSeeker/Views/CustomTable/CustomTablePixelGeometry.cs) | `CustomTableRenderingTests`：125%・175%の丸め、ちょうど収まる行数・縦最大値・バーの要否、境界の当たり判定と編集欄・罫線の画素。 |
+| 文字のレイアウト・フォント | [レイアウト](../../../BeMusicSeeker/Views/CustomTable/CustomTableTextLayoutCache.cs)、[共有資源](../../../BeMusicSeeker/Views/CustomTable/CustomTableRenderResources.cs)、`AppFontService.GetCandidateFamilyNames` | `CustomTableRenderingTests`：一行表示・省略判定、平行移動後の字形、未導入・空の書体名、スコア用書体の読込み・代替。[`CustomTableTextLayoutCacheTests`](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTableTextLayoutCacheTests.cs)：キー・追い出し・解放・前提変更時の破棄と整形。[`CustomTableFontResolutionTests`](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTableFontResolutionTests.cs)：候補と優先順位、欠けた字形の代替、固定行高とスコア用書体の一回の読込み。 |
+| 経路の選択・切替え | [経路の選択と復旧](../../../BeMusicSeeker/Views/CustomTable/CustomTableDisplaySurface.cs)、[GPU](../../../BeMusicSeeker/Views/CustomTable/CustomTableGpuDisplayPath.cs)、[CPU](../../../BeMusicSeeker/Views/CustomTable/CustomTableCpuDisplayPath.cs)、[共通の描画先](../../../BeMusicSeeker/Views/CustomTable/CustomTableDisplayPath.cs) | `CustomTableRenderingTests`：Direct3D 11・9Exのデバイスや共有面の生成失敗でCPUへ切り替え、理由を一度記録。ソフトウェア描画の窓、寸法変更時の全面更新、片方の表の非表示中と再表示後の独立性。 |
+| 実GPUでの合成 | [`CustomTableGpuDisplayPath`](../../../BeMusicSeeker/Views/CustomTable/CustomTableGpuDisplayPath.cs) | [`CustomTableGpuCompositionTests`](../../../tests/BeMusicSeeker.Compatibility.Tests/CustomTable/CustomTableGpuCompositionTests.cs)（Compatibilityの `table-gpu`。実GPUがない場合は失敗）：窓なし・寸法変更後の `D3DImage`、CPUとの同等性（背景・罫線・選択・見出しは完全一致、文字は外接矩形±1画素と赤・青の一致）。 |
+| 復旧・待機上限 | [故障注入](../../../BeMusicSeeker/Views/CustomTable/CustomTableDisplayFaults.cs)、[共有デバイス](../../../BeMusicSeeker/Views/CustomTable/CustomTableGpuDevices.cs) | `CustomTableGpuCompositionTests`：同じ要求で復旧し完了1回、文字の新規整形・列値の再取得0回。再消失や復旧中の生成失敗はCPUへ切り替えログ1回。片方の解放は他方に影響せず、消失後は他方も配置確定で追従。上限到達時はGPUと画素を保ち、再作成・再描画なし、警告は解放まで一度。 |
+
+故障注入は表ごとに生成失敗・終端の消失・完了待ちの上限到達を回数指定し、残りを確認できます。既定は無効です。経路を直接選ばず、上限到達では実時間を待ちません。生成失敗は既存の共有状態を変えず、終端の消失は実際に共有デバイスの更新を伴います。
+
+次の点は静的に照合します。
+
+- 見出しの強調と挿入線、UI Automationの実効矩形、スコア文字の非丸め、ファクトリ・フォント集合のスレッド、表示経路の選択条件と利用者通知の抑止。
+- 表ごとの面・ブラシ・画像の独立、同じ寸法での再利用、UIスレッド上の単一の解放経路と順序、共有デバイスの保持、復旧との区別。前面バッファーの再表示通知と購読解除、作成・描画開始時の世代照合、故障注入と共有ホストの後始末。
+- Direct3D 9Exの生成条件、デバイスと確認用クエリの寿命、完了確認後の更新通知。クエリ生成失敗は世代を進めずデバイス取得失敗、終端・結果取得失敗は反映失敗として扱う。
+- `D3DImage` は試行ごとに最初の書込み前から更新通知までロックし、失敗時も解放・復旧・切替え前に一度だけ解除する。取得・裏面再接続・解除の失敗は反映失敗とし、先行する失敗を優先する。CPU経路はこのロックを持たない。
+
+#### 選択と表示の更新の確認
+
+| 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
+| --- | --- | --- |
 | 譜面一覧更新後の選択集合・主行・Shift基点、消失、後続操作対象 | [`ChartListVirtualView`](../../../BeMusicSeeker/ViewModels/ChartList/ChartListVirtualView.cs)、`RegularChartListOwner.CatalogChanges`、`MainChartListViewModel`、`CustomTableView` | [`RegularChartNormalLibraryRefreshTests.Selection`（Core）](../../../tests/BeMusicSeeker.Core.Tests/ChartList/RegularChartNormalLibraryRefreshTests.Selection.cs)、[`RegularChartNormalLibraryRefreshTests.Selection`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/ChartList/RegularChartNormalLibraryRefreshTests.Selection.cs) は通常/専用の実catalog・score・参照・解析確定から実表へ配送し、副選択移動、離脱と16/128件の未訪問行を確認します。`CustomTableSelectionModelTests.RestoreIndices_PreservesIndependentAnchorAndClearsMissingSelection` は主行と基点の独立・消失規則を分担します。`MainWindowSelectedChartContextMenuWpfTests.ChartReorderAndRowsReplacement_CompiledMutationRequestsKeepSelectedCharts` はcompiled Binding・行差替え・削除/移動要求・次のShift操作・別区分/元集合の選択解除・明示Resetを確認します。物理削除・移動の成否は既存mutation系列へ分担し、`MainWindowChartPresentationWpfTests.ChartScoreValueChange_KeepsActiveEditorAndUncommittedText` は非依存更新時の実editorを確認します。 |
 | プレイリスト一覧・詳細の選択識別、局所変更とview交換、BMT選択意図 | `PlaylistSummaryVersionedCollection`、`PlaylistDetailVirtualView`、`PlaylistWorkspaceViewModel`、`CustomTableView` | [`PlaylistWorkspacePresentationStateTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspacePresentationStateTests.cs) の `SummaryApply_CapturesImmediatelyBeforeReplacementAndCompletesAfterNotifications` は一括反映直前の捕捉と公開後のID照合、`SummaryApply_SelectionCompletionFailureAggregatesWithBindingFailure` は開始・完了通知の失敗集約と次更新の終端を確認します。`PlaylistWorkspaceActionWorkflowTests.SummaryCellEdit_LocallyMaintainsOrderFilterAndDerivedValues` は局所編集のID索引・scopeとfilter離脱、`PlaylistCatalogViewChangeTests` の `EntryEdits_UpdateLevelOrderAndMemoFilterLocally` と `WorkspaceDeleteOrDrop_DoesNotRequestDuplicateDetailRefresh` は16/128背景で編集・複数削除のscopeと非選択行の未実体化を確認します。[`MainWindowPlaylistWorkspaceWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPlaylistWorkspaceWpfTests.cs) の `SummaryRowsReplacement_KeepsSelectedIdsAndPrioritizesBmtDropIntent` は実Binding後の副選択移動・行投影交換・直前選択・TSV対象・BMT意図優先（drop終端時点で意図付き完了が発行済みであること）・通知中の世代更新・購読解除を確認し、いずれの段も手動適用・drop・行捕捉の前にshellの予約と保留を本番の順序で消化して保留なし・build終端を表明します。`DetailRowsReplacement_KeepsEntrySelectionAndCompiledRemovalTargets` は同hashの別entry・同文脈view交換・採用前RowsReplacingのUI所属と直前選択変更・ViewModel主添字・次Shift・compiled削除対象と別folder解除を確認します。`PlaylistCatalogViewChangeTests.ChartInfoPatch_NormalDeliveryConsumesRegisteredProjectionBeforeUiApply` は実解析DB確定後にUI採用だけを保留し、通常配送の先行消費後に通知・仕事量・行実体化が増えないことを確認します。`PlaylistWorkspaceDetailRefreshTests.TryPatchDetailSourceChartInfo_RegisteredProjectionFollowsSourceLifetime` は登録後の失効・取消でも同sourceの投影消費を保ち、退役時には新source/viewを変更しないことを確認します。登録前の古い要求拒否は同系列の既存caseへ分担します。同Catalog系列の `ScoreRanges_CommittedDuringInitialProjectionAreAppliedBeforeAdoption` は共有DispatcherへのUI採用待ち中に別keyのscore確定を配送し、最初のRows公開から最新順序・版になることと候補投影・scoreコピーがUI外であること、`BuildingCandidate_WaitsForCommitDeliveryAndResumesWithoutRebuild` はUIの採用前callbackでcatalogを確定し、配送前の旧表示と配送後の局所追随を確認します。主行・基点の消失規則は既存 `CustomTableSelectionModelTests.RestoreIndices_PreservesIndependentAnchorAndClearsMissingSelection`、BMTのDB・config・出力bytes・受付Task終端は `PlaylistWorkspacePersistenceCommandTests.BmtOrderCommands_CompleteDatabaseSummaryAndConfigInOneAcceptedTask` へ分担します。 `DetailRowsReplacement_KeepsEntrySelectionAndCompiledRemovalTargets` は実beatoraja履歴treeの1行を選択してから実playlist treeで詳細へ移り、Binding後の表/VM主行と選択の解除、新clickなしのcompiled削除対象空を確認します。 `SummaryRowsReplacement_KeepsSelectedIdsAndPrioritizesBmtDropIntent` はOwnedCharts降順ABCからCABへのResetで同値Name編集を実F2から終端し、旧行対応での編集通知一回、保存Task終端、選択AB・主行A・Shift基点B・TSV操作対象を確認します。同identity再適用では未確定editorと文字列を保持します。 |
 | 行の受渡しと詳細・履歴の操作 | [`CustomTableDataTransfer`](../../../BeMusicSeeker/Views/CustomTable/CustomTableDataTransfer.cs) | [`MainWindowPlayHistoryWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPlayHistoryWpfTests.cs)、[`MainWindowChartPresentationWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowChartPresentationWpfTests.cs) |

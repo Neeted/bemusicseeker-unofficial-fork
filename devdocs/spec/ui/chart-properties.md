@@ -35,7 +35,10 @@
 
 定義元は解析時の出所を保持し、拡張子、解析後のAudio/Image/Movie分類、CP932の復号結果から推定しません。
 
-BMSONも三分類を使います。音声の `sound_channels` / `key_channels` / `mine_channels` と `bga_header` の未使用定義を、本来の項目名で表示します。補助画像も `info.eyecatch_image` などの本来の項目名を使い、音声に架空のWAV番号を付けません。BGAの未定義参照番号は、`bga_events` / `layer_events` / `poor_events` をまたいで同じ数値を一項目へ集約し、発生位置とイベント数は集計しません。不正なイベント値から0などの番号を補いません。説明文も譜面形式に合わせます。
+BMSONも同じ三分類で、説明文と項目名は形式に合わせます。
+
+- 音声（`sound_channels`・`key_channels`・`mine_channels`）と `bga_header` の未使用定義、補助画像（`info.eyecatch_image` など）は元の項目名で示します。音声に架空のWAV番号は付けません。
+- BGAの未定義参照番号は、`bga_events`・`layer_events`・`poor_events` を通じて同じ数値を一項目にまとめます。発生位置・件数は集計せず、不正値から0などの番号を補いません。
 
 値と一覧は有効な読取り専用TextBoxで選択でき、Ctrl+A/Cの通常操作でコピーできます。一覧の内容はこの画面内だけ上端に揃え、通常入力の共通スタイルは変えません。専用のコピー・再読込・閉じるボタンやF5操作は設けず、タイトルバーまたはEscで、読取り中にも閉じられます。
 
@@ -61,7 +64,10 @@ BMSONも三分類を使います。音声の `sound_channels` / `key_channels` /
 
 ### 読取りと解析
 
-窓を開いた時点から背景で一度だけ単一ファイルを捕捉し、既存の `BmsChartFileParser` / `BmsonChartFileParser` で軽量解析します。BMS/PMSの解析規則は[譜面ファイルの読取り](../library/chart-file-reading.md)と共用します。対象は、全行、条件分岐、LNOBJ、BASE62、00、地雷、0A、生の文字ペア、実際に採用した本文のリソース、表示メタデータ、独立したCP932診断です。未定義参照番号から必要ファイルを生成せず、BMSONの数値受理は厳格化しません。詳細ノート解析や再生の解析には接続しません。
+窓を開くと、対象ファイル一つを背景で一度だけ読み取り、軽量解析します。詳細ノート解析と再生の解析は行いません。
+
+- BMS/PMSは[譜面ファイルの読取り](../library/chart-file-reading.md)と同じ規則で、全行、条件分岐、LNOBJ、BASE62、00、地雷、0A、生の文字ペアを扱います。採用した本文のリソースと表示メタデータを使い、CP932は独立に診断します。
+- 未定義参照番号から必要ファイルを生成しません。BMSONの数値に通常の解析より厳しい条件を課しません。
 
 定義元・論理行番号・原文行は、任意の診断受取先へだけ出力し、通常の解析では長期保持しません。リソースの問題の一覧には、使用する通常リソースと任意画像の非空定義から、実際の問題とCP932の問題を原文順に集めます。
 
@@ -74,7 +80,7 @@ BMSONも三分類を使います。音声の `sound_channels` / `key_channels` /
 
 BMSは、左端に桁数を揃えた行番号、元の原文一回、短い理由を表示します。原文のインデント・パス・括弧を保持し、アプリが加える理由の括弧は、六言語とも半角 `()` 一組にまとめます。未使用欄も同じ形式です。BMSONは、保持済みの項目位置・ID・元パスを一回ずつ表示し、JSON行番号を創作しません。リソース一覧だけ等幅フォントを使い、TextBox標準の選択・コピー・横スクロールを保ちます。
 
-診断表示は、採用状態や要求数の計数説明を保持しません。通常解析の先頭非空値・CP932保存画像・健康度と要求数は従来どおりです。存在確認は健康度と同じ三分類・対応拡張子・配置照合を使い、捕捉した具体的な固定文字コードと配置を一度の読取りへ渡します。言語変更は結果の整形だけを行います。
+診断には採用状態や要求数の数え方の説明を含めず、通常解析の先頭非空値・CP932保存画像・健康度・要求数を変えません。存在確認では読取り時の固定文字コードと配置を使い、健康度と同じ三分類・対応拡張子・配置照合で判定します。言語変更では結果の整形だけを行います。
 
 ### 寿命と失敗
 
@@ -100,7 +106,7 @@ BMSは、左端に桁数を揃えた行番号、元の原文一回、短い理�
 | --- | --- | --- |
 | 一覧の局所枠と固定保護域 | `ChartPropertiesWindow.xaml` の三つのResourceList | `ChartPropertiesWindowTests` の既存表示・Copyケースで、読取り専用の選択、共通表示リソースへの接続、右下16 DIPを確認する。長い多数行での末尾文字の保護は、同じ共通TextBoxを使う `PlaylistImportDialogTests` の実入力ケースが代表する。 |
 | 単一の実ファイル、保留、複数・未所持・欠損 | [`ChartPropertiesViewModel.ResolveTarget`](../../../BeMusicSeeker/ViewModels/ChartOperations/ChartPropertiesViewModel.cs)、[`MainWindow`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs) | [`ChartPropertiesViewModelTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Resources/ChartPropertiesViewModelTests.cs) / [`ChartPropertiesViewModelTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Resources/ChartPropertiesViewModelTests.cs) は条件判定を確認する。[`MainWindowSelectedChartContextMenuWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowSelectedChartContextMenuWpfTests.cs) は、コンパイル済みメニューから実managerと独立Windowへの配送、同一譜面の複数表示、個別閉鎖、選択に追従しないこと、実Show失敗の通知と終了後の抑止を確認する。 |
-| 定義単位・未定義参照番号・必要参照と存在規則、BMSON、取得・解析失敗 | [`ChartResourceDiagnosticsService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Resources/ChartResourceDiagnosticsService.cs)、[`ChartResourceExistence`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Resources/ChartResourceExistence.cs) | [`ChartResourceDiagnosticsTests`](../../../tests/BeMusicSeeker.Core.Tests/Resources/ChartResourceDiagnosticsTests.cs) は、実際の軽量パーサーと小さい物理ディレクトリで、WAV/BMPの別名前空間、BASE62、定義単位、BMSONの音声三系統と三種のBGAイベントを確認する。CP932の未使用定義、同一番号の複数定義、任意画像の採用行は、不正なバイトを含む入力で確認する。全行と特殊IDの網羅は `ChartResourceSnapshotTests`、数値受理は `BmsonSongParserTests`、健康度と導入は `BmsLibraryMaintenanceServiceTests` / `BmsLibraryInstallEstimationServiceTests` が分担する。 |
+| 定義単位・未定義参照番号・必要参照と存在規則、BMSON、取得・解析失敗 | [`ChartResourceDiagnosticsService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Resources/ChartResourceDiagnosticsService.cs)、[`ChartResourceExistence`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Resources/ChartResourceExistence.cs) | [`ChartResourceDiagnosticsTests`](../../../tests/BeMusicSeeker.Core.Tests/Resources/ChartResourceDiagnosticsTests.cs) は、軽量パーサー（`BmsChartFileParser` / `BmsonChartFileParser`）と小さい物理ディレクトリで、WAV/BMPの別名前空間、BASE62、定義単位、BMSONの音声三系統と三種のBGAイベントを確認する。CP932の未使用定義、同一番号の複数定義、任意画像の採用行は、不正なバイトを含む入力で確認する。全行と特殊IDの網羅は `ChartResourceSnapshotTests`、数値受理は `BmsonSongParserTests`、健康度と導入は `BmsLibraryMaintenanceServiceTests` / `BmsLibraryInstallEstimationServiceTests` が分担する。 |
 | 背景で一回、現在の言語での再整形、失敗表示、閉鎖後の終端・非反映 | `ChartPropertiesViewModel` | `ChartPropertiesViewModelTests` が、BMS/BMSONの全理由、元のコマンド・番号・パス、形式説明、読取り中と完成後の言語変更、空成功の三一覧、失敗の再翻訳、捕捉した設定先、閉鎖後の言語通知0件、遅延した成功・失敗の非反映を分担する。gateと実Taskを使い、finallyでClose・解放・回収して言語を復元する。 |
 | 保留の不変配置と元譜面定義、確認基準・パス | `ChartResourcePlacement`、`ChartPropertiesViewModel`、`ChartPropertiesWindow` | `ChartResourceDiagnosticsTests.Read_PreservesOriginalDefinitionsWhileUsingCapturedInstallationPlacement` は、異なる配置でも定義番号・未使用・未定義を保持することを確認する。`ChartPropertiesViewModelTests.LoadAsync_KeepsPlacementCapturedBeforeDestinationChanges` は読取り中の設定先変更に追従しないこと、`ChartPropertiesWindowTests` は実Binding、`MainWindowSelectedChartContextMenuWpfTests` は保留文脈の実メニュー配送を確認する。 |
 | 独立窓の寿命、終了受付・実読取りの終端待機 | [`ChartPropertiesWindowManager`](../../../BeMusicSeeker/Views/ChartProperties/ChartPropertiesWindowManager.cs)、`MainWindow` | [`ChartPropertiesWindowManagerTests`](../../../tests/BeMusicSeeker.Windows.Tests/Resources/ChartPropertiesWindowManagerTests.cs) は、実Windowの個別Close後の言語通知0件、遅延成功・通常失敗の非反映、読取り終端までの終了待機、実Show失敗と再入を確認する。[`MainWindowViewHostTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowViewHostTests.cs) は、二つの読取りの最後の実終端より前に最終終了しない接続を確認する。タスクバー設定は共通表示scopeの介入前、親なし・非モーダルは実表示後に観測する。 |

@@ -80,25 +80,25 @@ internal sealed class PlaybackChartViewerSprites(ID2D1DeviceContext3 target) : I
             return;
         }
 
-        if (settings.ShowHitExplosion)
+        if (settings.Skin.ShowHitExplosion)
         {
             // 保持ボムの表示径は通常ボム径の265/269で、素材1 pxあたりのDIPは両ボムで同じです。
-            double bombPixel = settings.BombDiameter / Ninth.Size;
-            if (settings.HitExplosionSkin == PlaybackChartViewerHitExplosionSkin.Ninth)
+            double bombPixel = settings.Skin.BombDiameter / Ninth.Size;
+            if (settings.Skin.HitExplosionSkin == PlaybackChartViewerHitExplosionSkin.Ninth)
             {
                 ninthScaled.Prepare(NinthSource.Value, NinthCells, bombPixel, dpi);
             }
 
-            if (settings.HeldLongExplosionSkin == PlaybackChartViewerHeldLongExplosionSkin.SmogStar)
+            if (settings.Skin.HeldLongExplosionSkin == PlaybackChartViewerHeldLongExplosionSkin.SmogStar)
             {
                 smogStarScaled.Prepare(SmogStarSource.Value, SmogStarCells, bombPixel, dpi);
             }
         }
 
-        if (settings.ShowJudgmentText && !popn)
+        if (settings.Skin.ShowJudgmentText && !popn)
         {
-            double judgmentPixel = HowanPixel * settings.JudgmentScalePercent / 100;
-            switch (settings.JudgmentSkin)
+            double judgmentPixel = HowanPixel * settings.Skin.JudgmentScalePercent / 100;
+            switch (settings.Skin.JudgmentSkin)
             {
                 case PlaybackChartViewerJudgmentSkin.Default or PlaybackChartViewerJudgmentSkin.DefaultStatic:
                     defaultScaled.Prepare(DefaultSource.Value, DefaultCells, judgmentPixel, dpi);

@@ -3224,7 +3224,7 @@ BMS ディレクトリ一覧を見直し、親子関係になっている登録�
   <data name="About_original_credit" xml:space="preserve"><value>Original work: Copyright © 2018 ribbit.xyz</value></data>
   <data name="About_fork_credit" xml:space="preserve"><value>Fork modifications: Copyright © 2026 ﾏﾝﾊｯﾀﾝｶﾞｯﾌｪ</value></data>
   <data name="About_mit_license_link" xml:space="preserve"><value>MIT ライセンスを表示</value></data>
-  <data name="About_ffmpeg_license_link" xml:space="preserve"><value>FFmpeg のライブラリ（© FFmpeg contributors）を LGPL 2.1 以降の条件で使用しています。ライセンス本文は third_party/licenses/03-LGPL-2.1.txt にあります。入手したアプリと同じタグの GitHub リリースの Assets から ffmpeg-9.1-source.zip をダウンロードしてください。</value></data>
+  <data name="About_ffmpeg_license_link" xml:space="preserve"><value>FFmpeg のライブラリ（© FFmpeg contributors）を LGPL 2.1 以降の条件で使用しています。ライセンス本文は third_party/licenses/03-LGPL-2.1.txt にあります。対応ソースは、入手したアプリと同じタグの GitHub リリースにある Source code (zip) の third_party/ffmpeg/ にあります。</value></data>
   <data name="About_links" xml:space="preserve"><value>リンク</value></data>
   <data name="About_project_link" xml:space="preserve"><value>プロジェクトページ</value></data>
   <data name="About_original_site_link" xml:space="preserve"><value>オリジナルサイト</value></data>
@@ -5172,8 +5172,16 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Settings_playback_legacy_players_description" xml:space="preserve"><value>レガシープレイヤーは非推奨です。潜在的な不具合を今後修正する予定はありません。可能であれば、mBMplayなどへの移行をおすすめします。</value></data>
   <data name="Settings_playback_install_notice" xml:space="preserve"><value>保留譜面を INSTL DST に仮配置して試聴できるのは、内蔵プレイヤーだけです。</value></data>
   <data name="Settings_playback_bms_timing" xml:space="preserve"><value>譜面解釈</value></data>
-  <data name="Settings_playback_bms_timing_description" xml:space="preserve"><value>変更は次に開始するBMS系譜面の再生から適用されます。LR2風では、負数のSTOPでスキップし、負数のBPMで逆走し、SCROLLを無視します。</value></data>
-  <data name="Settings_playback_bms_timing_standard" xml:space="preserve"><value>標準（既定）</value></data>
+  <data name="Settings_playback_bms_timing_description" xml:space="preserve"><value>BMS系譜面の音声・曲長・シークに使う時刻を、再生開始時に決めます。LR2風は負のSTOPでスキップし、負のBPMで逆走し、SCROLLとSPEEDを無視します。bmsonは対象外です。</value></data>
+  <data name="Playback_viewer_draw_style" xml:space="preserve"><value>描画方式</value></data>
+  <data name="Settings_playback_draw_style_description" xml:space="preserve"><value>標準の譜面解釈で再生するBMS系譜面で、SCROLLとSPEEDをどう表示するかを選びます。再生パネルの「プレイヤー設定」と共通で、再生中も直ちに反映します。再生時刻や音声は変わりません。</value></data>
+  <data name="Playback_viewer_draw_style_open_lr2" xml:space="preserve"><value>OpenLR2風</value></data>
+  <data name="Playback_viewer_draw_style_bmz" xml:space="preserve"><value>BMZ風</value></data>
+  <data name="Playback_viewer_cover_skin" xml:space="preserve"><value>カバー</value></data>
+  <data name="Playback_viewer_cover_gray" xml:space="preserve"><value>単色(グレー)</value></data>
+  <data name="Playback_viewer_cover_black" xml:space="preserve"><value>単色(黒)</value></data>
+  <data name="Playback_viewer_cover" xml:space="preserve"><value>カバー(%)</value></data>
+  <data name="Settings_playback_bms_timing_standard" xml:space="preserve"><value>標準</value></data>
   <data name="Settings_playback_bms_timing_lr2" xml:space="preserve"><value>LR2風</value></data>
   <data name="Lr2PlaybackTimingUnsupportedValue" xml:space="preserve"><value>LR2互換の再生時刻を確定できません（{0}）。</value></data>
   <data name="Settings_playback_arguments" xml:space="preserve"><value>再生引数</value></data>
@@ -5187,8 +5195,21 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Playback_viewer_title" xml:space="preserve"><value>譜面ビューア</value></data>
   <data name="Playback_viewer_skin" xml:space="preserve"><value>スキン</value></data>
   <data name="Playback_viewer_play_options" xml:space="preserve"><value>演奏オプション</value></data>
+  <data name="Playback_viewer_pop" xml:space="preserve"><value>POP（アニメON）</value></data>
+  <data name="Playback_viewer_pop_static" xml:space="preserve"><value>POP（アニメOFF）</value></data>
+  <data name="Playback_viewer_pms_beat" xml:space="preserve"><value>PMS-beat</value></data>
+  <data name="Playback_viewer_pms_beat_pulse" xml:space="preserve"><value>PMS-beat（拍拡大）</value></data>
+  <data name="Playback_viewer_lift" xml:space="preserve"><value>リフト (DIP)</value></data>
+  <data name="Playback_viewer_measure_opacity" xml:space="preserve"><value>小節線の濃さ (%)</value></data>
+  <data name="Playback_viewer_flash_line" xml:space="preserve"><value>判定線の点滅</value></data>
+  <data name="Playback_viewer_lower_width" xml:space="preserve"><value>下段幅</value></data>
+  <data name="Playback_viewer_upper_width" xml:space="preserve"><value>上段幅</value></data>
+  <data name="Playback_viewer_time_travel" xml:space="preserve"><value>ノーツ表示時間(DIP/秒)</value></data>
+  <data name="Playback_viewer_beat_travel" xml:space="preserve"><value>ノーツ表示時間(DIP/拍)</value></data>
+  <data name="Playback_viewer_time_hint" xml:space="preserve"><value>実時間1秒あたりの表示距離です。</value></data>
+  <data name="Playback_viewer_beat_hint" xml:space="preserve"><value>四分音符1拍あたりの表示距離です。</value></data>
+  <data name="Playback_viewer_reset" xml:space="preserve"><value>選択スキンを既定に戻す</value></data>
   <data name="Playback_viewer_note_skin" xml:space="preserve"><value>ノーツ</value></data>
-  <data name="Playback_viewer_pms_note_skin" xml:space="preserve"><value>PMSノーツ</value></data>
   <data name="Playback_viewer_hit_explosion_skin" xml:space="preserve"><value>通常ボム</value></data>
   <data name="Playback_viewer_held_long_explosion_skin" xml:space="preserve"><value>LNボム</value></data>
   <data name="Playback_viewer_skin_simple" xml:space="preserve"><value>Simple</value></data>
@@ -5231,11 +5252,13 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Playback_viewer_arrangement_rotational" xml:space="preserve"><value>R-RANDOM</value></data>
   <data name="Playback_viewer_arrangement_numeric" xml:space="preserve"><value>数値指定</value></data>
   <data name="Playback_viewer_key_sequence" xml:space="preserve"><value>左から順に元の鍵番号を入力</value></data>
+  <data name="Playback_viewer_key_order" xml:space="preserve"><value>ドラッグまたはCtrl+←→で並べ替え</value></data>
   <data name="Playback_viewer_playside" xml:space="preserve"><value>プレイサイド</value></data>
   <data name="Playback_viewer_double_flip" xml:space="preserve"><value>DP FLIP</value></data>
   <data name="Playback_viewer_held_long" xml:space="preserve"><value>LN保持を強調</value></data>
   <data name="Playback_viewer_hit_explosion" xml:space="preserve"><value>ボム</value></data>
   <data name="Playback_viewer_key_beam" xml:space="preserve"><value>キービーム</value></data>
+  <data name="Playback_viewer_long_key_beam" xml:space="preserve"><value>LNキービーム</value></data>
   <data name="Playback_viewer_judgment_text" xml:space="preserve"><value>判定文字</value></data>
   <data name="Playback_viewer_hit_glow" xml:space="preserve"><value>拍同期グロー</value></data>
   <data name="Playback_viewer_double_gap" xml:space="preserve"><value>DPの間隔(DIP)</value></data>
@@ -5255,7 +5278,6 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Playback_viewer_event_line" xml:space="preserve"><value>イベント線</value></data>
   <data name="Playback_viewer_judgment_line" xml:space="preserve"><value>判定線</value></data>
   <data name="Playback_viewer_view_height" xml:space="preserve"><value>レーン高</value></data>
-  <data name="Playback_viewer_judgment_position" xml:space="preserve"><value>判定線の位置</value></data>
   <data name="Playback_viewer_game_travel" xml:space="preserve"><value>ノーツ表示時間(ms,緑数字)</value></data>
   <data name="Playback_viewer_green_number" xml:space="preserve"><value>緑数字</value></data>
   <data name="Playback_viewer_measure_numbers" xml:space="preserve"><value>小節番号</value></data>
@@ -5267,7 +5289,6 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Playback_viewer_seek" xml:space="preserve"><value>シークバー</value></data>
   <data name="Playback_viewer_standard" xml:space="preserve"><value>標準</value></data>
   <data name="Playback_viewer_density" xml:space="preserve"><value>ノーツ密度付き</value></data>
-  <data name="Playback_viewer_reset" xml:space="preserve"><value>表示を既定に戻す</value></data>
   <data name="Playback_viewer_unsupported" xml:space="preserve"><value>この譜面のレーン配置は表示に対応していません。</value></data>
   <data name="Playback_viewer_speed_lines" xml:space="preserve"><value>速度線</value></data>
   <data name="Playback_viewer_bga_ratio" xml:space="preserve"><value>縦横比</value></data>

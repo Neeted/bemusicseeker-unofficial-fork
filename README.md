@@ -95,16 +95,16 @@ The project's first-party source code is distributed under the **MIT License**, 
 - **Third-party binaries, fonts, SDKs, and similar components**: These bundled external components are governed by the licenses and terms of their respective providers.
 - If terms conflict, the provider's license and notices take precedence for that component.
 
-**Audit trail and third-party notices**
+**Third-party notices**
 
-- [`ThirdPartyNotices.txt`](ThirdPartyNotices.txt): notices and legal-risk notes for bundled dependencies.
-- [`third_party/licenses/`](third_party/licenses/): original license texts for bundled proprietary components, fonts, and similar assets.
+- [`ThirdPartyNotices.txt`](ThirdPartyNotices.txt): copyright holders, licenses, and sources of bundled components.
+- [`third_party/licenses/`](third_party/licenses/): license texts and notice summaries for bundled components.
 
 ### FFmpeg
 
-This software uses FFmpeg libraries under the GNU Lesser General Public License version 2.1 or later. To get the corresponding source, license texts, and rebuild instructions, download `ffmpeg-9.1-source.zip` from **Assets** in the GitHub release with the same tag as your copy of BeMusicSeeker. [FFmpeg](https://ffmpeg.org/) · [GNU LGPL 2.1](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html) · [GitHub Releases](https://github.com/Neeted/bemusicseeker-unofficial-fork/releases)
+This software uses FFmpeg libraries under the GNU Lesser General Public License version 2.1 or later. The corresponding source, license texts, and rebuild instructions are in the `third_party/ffmpeg/` folder of **Source code (zip)** in the GitHub release with the same tag as your copy of BeMusicSeeker. [FFmpeg](https://ffmpeg.org/) · [GNU LGPL 2.1](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html) · [GitHub Releases](https://github.com/Neeted/bemusicseeker-unofficial-fork/releases)
 
 ### Important Notice About BASS
 
 The release package includes `BASS`-related audio components that are outside the scope of the MIT License.
-These native binaries are not open source. The current release is non-commercial, non-revenue end-user software and is classified GREEN for the BASS core and official add-ons, BASSASIO, and BASS_FX under their upstream terms. BASS_FX is a third-party add-on attributed to JOBnik / Arthur Aminov. If a future release becomes commercial or monetized, review the applicable upstream terms before distribution; that future trigger is not a current YELLOW condition. The ManagedBass bindings are MIT licensed; see the third-party notices for the separate terms.
+These native binaries are not open source. BASS, its official add-ons, and BASSASIO are products of Un4seen Developments and are free for non-commercial use under their upstream terms. BASS_FX is a third-party add-on by JOBnik / Arthur Aminov. BeMusicSeeker is non-commercial software distributed free of charge and includes these components under those terms. The ManagedBass bindings are MIT licensed. See the third-party notices for the terms of each component.

@@ -141,7 +141,14 @@ internal static class PlaybackPanelTestSupport
         public PlaybackViewerPreferences LoadViewerPreferences() => viewerPreferences;
 
         /// <inheritdoc />
-        public void CommitViewerPreferences(PlaybackViewerPreferences value) => viewerPreferences = value;
+        public void CommitViewerPreferences(PlaybackViewerPreferences value)
+        {
+            viewerPreferences = value;
+            ViewerCommitCount++;
+        }
+
+        /// <summary>編集先の変更や一括初期化に伴う不要な保存を検出するための呼出し回数です。</summary>
+        internal int ViewerCommitCount { get; private set; }
 
         private PlaybackViewerPreferences viewerPreferences = PlaybackViewerPreferences.Default;
 

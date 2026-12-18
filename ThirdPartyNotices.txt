@@ -1,59 +1,43 @@
 BeMusicSeeker Third-Party Notices
 
-Last updated: 2026-12-08
-Scope: Third-party files referenced by the current .NET 10 x64 projects and distributed in
-       the self-contained x64 publish/package output, native/, and BeMusicSeeker/Assets/.
+Last updated: 2026-12-16
 
-Status legend:
-- GREEN: Primary source and redistribution conditions are confirmed.
-- YELLOW: Primary source exists, but additional confirmation/documents are still needed.
-- RED: Provenance or redistribution conditions are unclear. Treat as release blocker.
-
-NOTICE:
-- This file is a technical compliance aid and does not constitute legal advice.
-- For license text files bundled with this repository, see third_party/licenses/.
+This file lists the third-party components distributed with BeMusicSeeker,
+with their copyright holders, licenses, and sources. The license texts and
+notice summaries referenced below are in third_party/licenses/.
 
 ================================================================================
 1) BASS core and official add-ons (native binaries)
 ================================================================================
-Status: GREEN
 Component: bass.dll, bassmix.dll, bassenc.dll, basswasapi.dll (x64)
 Copyright: Un4seen Developments Ltd.
-License: Proprietary upstream terms; free for the current non-commercial,
-          non-revenue end-user release
+License: Proprietary; free for non-commercial use under the upstream terms
 Source: https://www.un4seen.com/bass.html, https://www.un4seen.com/doc/bass/bass.html
         https://www.un4seen.com/bassmix.html, https://www.un4seen.com/bassenc.html
         https://www.un4seen.com/basswasapi.html
 Notice Summary: third_party/licenses/01-BASS-NOTICE.txt
-Retained NET10 x64 set: bass.dll 2.4.18.3 (API 0x02041203, SHA-256 FEBB2CF1882D554C3A958280777DA0B69F07DE6E262DF271DE11C56E4A54AFD4), bassmix.dll 2.4.13.0 (API 0x02040D00, SHA-256 3A1777CD14C0FC6E2D6F879CE9B66CB60CD1C6607F344D70D2434164526063AB), bassenc.dll 2.4.17.0 (API 0x02041100, SHA-256 9D8EE8D750DEF93E927E62E35D02A4CC8457C509CFA561C47AED3381691F51F8), basswasapi.dll 2.4.4.1 (API 0x02040401, SHA-256 6F0869C11431E01F759FBE1CD6080299C833C519EB8AB1FEAE12106907B1FBD1)
+Version: bass.dll 2.4.18.3, bassmix.dll 2.4.13.0, bassenc.dll 2.4.17.0, basswasapi.dll 2.4.4.1
 Redistribution Notes:
-- Not covered by this repository MIT license.
-- The current release is non-commercial, non-revenue end-user software and is GREEN.
-- A future commercial or monetized release requires a new upstream license review;
-  that future trigger is not a current YELLOW condition.
+- Not covered by the MIT License of this project.
 - Keep the BASS-specific notice in every distributed package.
 
 ================================================================================
 1a) BASSASIO (native third-party component)
 ================================================================================
-Status: GREEN
 Component: bassasio.dll (x64)
 Copyright: Un4seen Developments Ltd.
-License: Separate proprietary upstream terms; free for the current
-         non-commercial, non-revenue end-user release
+License: Proprietary, separate from BASS; free for non-commercial use under
+         the upstream terms
 Source: https://www.un4seen.com/bassasio.html, https://www.un4seen.com/doc/bassasio/bassasio.html
 Notice Summary: third_party/licenses/01a-BASSASIO-NOTICE.txt
-Retained NET10 x64 set: bassasio.dll 1.4.3.0 (API 0x01040300, SHA-256 73BF79C8ECCD63DEA8EB3E3E9B5FFE6F9406DEB9BBCCCC7557CA54F5013B4B96)
+Version: bassasio.dll 1.4.3.0
 Redistribution Notes:
 - BASSASIO has a separate upstream license from the BASS core and official add-ons.
-- The current release is non-commercial, non-revenue end-user software and is GREEN.
-- A future commercial or monetized release requires a new license review;
-  that future trigger is not a current YELLOW condition.
+- Not covered by the MIT License of this project.
 
 ================================================================================
 1b) BASS_FX (third-party add-on)
 ================================================================================
-Status: GREEN
 Component: bass_fx.dll (x64)
 Copyright: (: JOBnik! :) [Arthur Aminov, ISRAEL]
 License: BASS_FX third-party package terms; see the separate notice summary
@@ -61,24 +45,20 @@ Source: https://www.un4seen.com/bass.html (third-party add-on listing)
         https://jobnik.net/projects/bass_fx/
         https://www.un4seen.com/files/z/0/bass_fx24.zip
 Notice Summary: third_party/licenses/01b-BASS_FX-NOTICE.txt
-Retained NET10 x64 set: bass_fx.dll 2.4.12.6 (API 0x02040C06, SHA-256 A6E1847EEF52D882B4137AF514D834C2E220DACEB417C821D1E502FB7A34C84A)
+Version: bass_fx.dll 2.4.12.6
 Redistribution Notes:
 - BASS_FX is not authored by Un4seen; retain the JOBnik / Arthur Aminov attribution.
-- The current release is non-commercial, non-revenue end-user software and is GREEN.
-- The retained DLL is distributed unmodified. A future commercial or monetized
-  release requires a fresh review of the package readme and embedded-source terms;
-  that future trigger is not a current YELLOW condition.
+- The DLL is distributed unmodified.
+- Not covered by the MIT License of this project.
 
 ================================================================================
 2) ManagedBass (managed bindings)
 ================================================================================
-Status: GREEN
 Components: ManagedBass, ManagedBass.Mix, ManagedBass.Fx, ManagedBass.Enc, ManagedBass.Asio, ManagedBass.Wasapi 4.0.2
 Copyright: Mathew Sachin
 License: MIT
 Source: https://www.nuget.org/packages/ManagedBass/4.0.2
 License Text: third_party/licenses/02-ManagedBass-MIT.txt
-Normalized license text SHA-256: 41810CB2403489DB4FB5B2F961B78DC3629CE5B9DF06251D939A89ED3FB05063
 Redistribution Notes:
 - ManagedBass assemblies are supplied by the exact 4.0.2 package set and are distinct from the proprietary native BASS binaries.
 - Framework-dependent builds expose the six managed assemblies; single-file publish bundles them.
@@ -87,7 +67,6 @@ Redistribution Notes:
 ================================================================================
 3) 7-Zip core library
 ================================================================================
-Status: GREEN
 Component: 7z.dll (x64, SevenZipExtractor 1.0.19 build asset)
 Copyright: Igor Pavlov
 License: GNU LGPL with unRAR restriction notice
@@ -95,13 +74,12 @@ Source: https://www.7-zip.org/
 License Text: third_party/licenses/03-LGPL-2.1.txt, third_party/licenses/03-7zip-unRAR-restriction.txt
 Redistribution Notes:
 - Distributed as separate DLL (dynamic linking).
-- The runtime distributes the package's build/x64 7z.dll asset only (FileVersion/ProductVersion 24.07, SHA256 3691ADCEFC6DA67EEDD02A1B1FC7A21894AFD83ECF1B6216D303ED55A5F8D129).
+- The runtime distributes the package's build/x64 7z.dll asset only (version 24.07).
 - Keep LGPL text and unRAR restriction notice with distribution.
 
 ================================================================================
 4) SevenZipExtractor wrapper
 ================================================================================
-Status: GREEN
 Component: SevenZipExtractor.dll
 Copyright: Alexander Selishchev and contributors
 License: MIT
@@ -111,9 +89,9 @@ Redistribution Notes:
 - The managed wrapper is resolved from the NuGet package's lib/netstandard2.0 asset; no repository-tracked wrapper binary is distributed.
 - Keep MIT text with distribution.
 
+================================================================================
 7) LivetCask runtime
 ================================================================================
-Status: GREEN
 Component: Livet.Core.dll, Livet.EventListeners.dll, Livet.Messaging.dll, Livet.Mvvm.dll
 Copyright: Livet Project (2010-2019)
 License: zlib/libpng
@@ -125,7 +103,6 @@ Redistribution Notes:
 ================================================================================
 7a) Microsoft.Xaml.Behaviors.Wpf runtime dependency
 ================================================================================
-Status: GREEN
 Component: Microsoft.Xaml.Behaviors.dll (transitive Microsoft.Xaml.Behaviors.Wpf 1.1.31)
 Copyright: Microsoft Corporation
 License: MIT
@@ -137,7 +114,6 @@ Redistribution Notes:
 ================================================================================
 12) SQLite
 ================================================================================
-Status: GREEN
 Component: SQLite-net.dll 1.11.285, SQLitePCLRaw 3.0.4, SourceGear e_sqlite3.dll 3.53.3
 Copyright: sqlite-net: Frank A. Krueger and contributors; SQLitePCLRaw and SourceGear: SourceGear, LLC; SQLite: D. Richard Hipp and contributors
 License: sqlite-net: MIT; SQLitePCLRaw: Apache-2.0; SourceGear e_sqlite3: SQLite Public Domain
@@ -150,7 +126,6 @@ Redistribution Notes:
 ================================================================================
 13) NLog
 ================================================================================
-Status: GREEN
 Component: NLog.dll
 Copyright: NLog contributors
 License: BSD-3-Clause
@@ -162,7 +137,6 @@ Redistribution Notes:
 ================================================================================
 14) System.Collections.Immutable
 ================================================================================
-Status: GREEN
 Component: .NET 10 runtime pack System.Collections.Immutable.dll
 Copyright: .NET Foundation and contributors
 License: MIT
@@ -175,7 +149,6 @@ Redistribution Notes:
 ================================================================================
 15) System.Resources.Extensions and transitive runtime assemblies
 ================================================================================
-Status: GREEN
 Component: System.Resources.Extensions.dll, System.Memory.dll, System.Buffers.dll,
            System.Numerics.Vectors.dll, System.Runtime.CompilerServices.Unsafe.dll,
            System.IO.Hashing.dll (10.0.15)
@@ -190,7 +163,6 @@ Redistribution Notes:
 ================================================================================
 16) Everything SDK
 ================================================================================
-Status: GREEN
 Component: Everything3_x64.dll
 Copyright: voidtools / David Carpenter
 License: MIT
@@ -202,7 +174,6 @@ Redistribution Notes:
 ================================================================================
 17) EverythingBridge
 ================================================================================
-Status: GREEN
 Component: EverythingBridge_x64.dll (required, locally built from tracked source)
 Copyright: ﾏﾝﾊｯﾀﾝｶﾞｯﾌｪ@CyanHowan
 License: MIT (project LICENSE)
@@ -214,7 +185,6 @@ Redistribution Notes:
 ================================================================================
 19) Xiph.org libogg and libvorbis (static native dependencies)
 ================================================================================
-Status: GREEN
 Component: bms_vorbis.dll (x64; statically linked libogg, libvorbis and libvorbisfile)
 Copyright: Xiph.org Foundation
 License: BSD 3-Clause
@@ -231,18 +201,15 @@ Redistribution Notes:
 20) Fonts
 ================================================================================
 20-1) Ligature Symbols
-Status: GREEN
 Component: ligaturesymbols-2.11.otf
 Copyright: Kazuki Ujiie (kudakurage)
 License: SIL Open Font License 1.1
 Source: https://kudakurage.com/ligature_symbols/
 License Text: third_party/licenses/20-LigatureSymbols-OFL-1.1.txt
 Redistribution Notes:
-- Confirmed OFL 1.1.
 - Retain the license text.
 
 20-2) Sovjet Box
-Status: GREEN
 Component: sovjetboxbd_v0_9.otf
 Copyright: Jyrki Ihalainen
 License: SIL Open Font License 1.1
@@ -253,19 +220,17 @@ Redistribution Notes:
 - Retain the OFL license text.
 
 20-3) Commodore Rounded
-Status: GREEN
 Component: commodore-20rounded-20v1.2.ttf
 Copyright: Devin Cook
 License: Freeware (100% Free)
 Source: https://www.dafont.com/commodore-64.font, http://www.devincook.com/
 License Text: N/A (Freeware)
 Redistribution Notes:
-- Verified as 100% Free for commercial and personal use by the author.
+- The author distributes the font as 100% free for commercial and personal use.
 
 ================================================================================
 21) Walkure offline model and GRM calculation
 ================================================================================
-Status: GREEN
 Component: Embedded recommendation-model-entries.json, recommendation-star-rating-mapping.json,
            ported GRM calculation, and fixed test observations/report
 Copyright: Copyright (c) 2026 walkure.net
@@ -277,7 +242,6 @@ Redistribution Notes: Retain the copyright notice and complete MIT license with 
 ================================================================================
 22) Vortice.Windows (Direct2D / DirectWrite / Direct3D managed bindings)
 ================================================================================
-Status: GREEN
 Component: Vortice.Direct2D1.dll, Vortice.Direct3D11.dll, Vortice.Direct3D9.dll, Vortice.DXGI.dll, Vortice.DirectX.dll, Vortice.Mathematics.dll (Vortice.Direct2D1 3.8.3, Vortice.Direct3D11 3.8.3, Vortice.Direct3D9 3.8.3, Vortice.Mathematics 2.1.0)
 Copyright: Copyright (c) Amer Koleci and Contributors
 License: MIT (NuGet license expression)
@@ -290,7 +254,6 @@ Redistribution Notes:
 ================================================================================
 23) SharpGen.Runtime
 ================================================================================
-Status: GREEN
 Component: SharpGen.Runtime.dll, SharpGen.Runtime.COM.dll (2.4.2-beta)
 Copyright: (c) 2010-2017 Alexandre Mutel, 2017-2023 Jeremy Koritzinsky, 2023-2024 Amer Koleci
 License: MIT (NuGet license expression)
@@ -303,7 +266,6 @@ Redistribution Notes:
 ================================================================================
 24) AngleSharp
 ================================================================================
-Status: GREEN
 Component: AngleSharp 1.11.0 (AngleSharp.dll, included in BeMusicSeeker.exe)
 Copyright: Copyright (c) 2013 - 2026 AngleSharp
 License: MIT
@@ -314,7 +276,6 @@ Redistribution Notes: Include the upstream copyright notice and complete MIT lic
 ================================================================================
 25) Tomlyn
 ================================================================================
-Status: GREEN
 Component: Tomlyn 2.11.1 (Tomlyn.dll, included in BeMusicSeeker.exe)
 Copyright: Copyright (c) 2019-2026, Alexandre Mutel
 License: BSD 2-Clause
@@ -323,44 +284,19 @@ License Text: third_party/licenses/25-Tomlyn-BSD-2-Clause.txt
 Redistribution Notes: Include the upstream copyright notice and complete BSD 2-Clause license.
 
 ================================================================================
-Action summary for GitHub release readiness
-================================================================================
-Blockers that must be addressed immediately (RED):
-(None)
-
-Conditionally releasable with minor remediation (YELLOW):
-(None)
-
-Ready for release (GREEN):
-- BASS core and official add-ons (bass.dll, bassmix.dll, bassenc.dll, basswasapi.dll),
-  BASSASIO, BASS_FX, ManagedBass 4.0.2,
-  7z.dll, Livet, NLog, MIT runtime dependencies for .NET,
-  Everything3_x64.dll, EverythingBridge_x64.dll,
-  SevenZipExtractor.dll, SQLite-net.dll, SQLitePCLRaw, e_sqlite3.dll,
-  AngleSharp, Tomlyn, bms_vorbis.dll,
-  Vortice.Windows, SharpGen.Runtime,
-  Fonts "Ligature Symbols", "Sovjet Box", commodore-20rounded-20v1.2.ttf
-
-Current release policy:
-- The current release is non-commercial, non-revenue end-user software.
-- Future commercial or monetized distribution triggers a new upstream license
-  review; it is not a current YELLOW condition.
-
-================================================================================
 26) FFmpeg 9.1 (Windows x64 shared video decoding libraries)
 ================================================================================
-Status: GREEN
 Components: libs/x64/avcodec-63.dll, avformat-63.dll, avutil-61.dll, swscale-10.dll
 Copyright: FFmpeg contributors (see CREDITS and individual source notices)
 License: GNU Lesser General Public License version 2.1 or later (LGPL-2.1-or-later)
 License Text: third_party/licenses/03-LGPL-2.1.txt
 Upstream Source: https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
-Corresponding Source: Download ffmpeg-9.1-source.zip from Assets in the GitHub
-  release with the same tag as your copy of BeMusicSeeker.
+Corresponding Source: Download "Source code (zip)" from the GitHub release with
+  the same tag as your copy of BeMusicSeeker.
   https://github.com/Neeted/bemusicseeker-unofficial-fork/releases
-  The ZIP contains the unmodified third_party/ffmpeg/ffmpeg-9.1.tar.xz and
-  third_party/ffmpeg/README.md with build and replacement instructions,
-  configuration, DLL versions and hashes.
+  Its third_party/ffmpeg/ folder contains the unmodified ffmpeg-9.1.tar.xz and
+  README.md with build and replacement instructions, configuration, DLL versions
+  and hashes.
 Redistribution Notes:
 - BeMusicSeeker uses these FFmpeg libraries through the dynamically linked bms_video.dll.
   Users may replace the four FFmpeg DLLs with interface-compatible builds. Users

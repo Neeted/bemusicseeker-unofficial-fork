@@ -94,6 +94,69 @@ public sealed class PlaybackDisplayDataTests
         Assert.AreEqual("a.wav", normal.ResourceNames[normal.AudioEvents.Single().ResourceIndex]);
     }
 
+    /// <summary>SPは採用枝・BASE62・最後の有効指定を使い、STOP前の同時刻と同値の補間先を残します。SPだけの末尾が音や打点を延ばす誤りも検出します。</summary>
+    [TestMethod]
+    public void BmsSpeedUsesIndependentIdsAndTheUnchangedClock()
+    {
+        const string source = """
+            #BASE 62
+            #BPM 120
+            #WAV01 beat.wav
+            #STOP01 48
+            #SCROLLAa -1
+            #000SC:00Aa
+            #00009:0001
+            #00011:01010101
+            """;
+        const string extra = """
+
+            #RANDOM 2
+            #IF 1
+            #SPEEDAa 5
+            #SPEEDAa 2.5e-1
+            #SPEEDAa Infinity
+            #SPEEDAa NaN
+            #SPEEDAa 1e999
+            #SPEEDAa 99x
+            #SPEEDaa -2
+            #SPEEDab -0
+            #SPEED00 9
+            #000SP:Aa00Aa00aaAaaaab
+            #000SP:00000000Aa000000
+            #000SP:ZZ
+            #002SP:00aa
+            #ELSE
+            #SPEEDAa 20
+            #001SP:Aa
+            #ENDIF
+            #ENDRANDOM
+            """;
+        PlaybackChart baseline = LoadBms(source);
+        PlaybackChart chart = LoadBms(source + extra, randomChoice: 1);
+        PlaybackDisplayData display = chart.CreateDisplayData();
+        Assert.IsTrue(display.IsBms);
+        CollectionAssert.AreEqual(new[]
+        {
+            new PlaybackDisplaySpeed(Point(0, 0), 0.25),
+            new PlaybackDisplaySpeed(Point(1, 0.5), 0.25),
+            new PlaybackDisplaySpeed(Point(2, 1), 0.25),
+            new PlaybackDisplaySpeed(Point(2.5, 1.75), 0.25),
+            new PlaybackDisplaySpeed(Point(3, 2), -2),
+            new PlaybackDisplaySpeed(Point(3.5, 2.25), -0d),
+            new PlaybackDisplaySpeed(Point(10, 5.5), -2),
+        }, display.Speeds.ToArray());
+        Assert.IsTrue(double.IsNegative(display.Speeds[^2].Value));
+        Assert.AreEqual(TimeSpan.FromSeconds(2.5), chart.Duration);
+        Assert.AreEqual(baseline.Duration, chart.Duration);
+        Assert.AreEqual(baseline.TotalNoteCount, chart.TotalNoteCount);
+        CollectionAssert.AreEqual(baseline.AudioEvents.ToArray(), chart.AudioEvents.ToArray());
+        CollectionAssert.AreEqual(baseline.CreateDisplayData().Controls.ToArray(), display.Controls.ToArray());
+        CollectionAssert.AreEqual(baseline.CreateDisplayData().Measures.ToArray(), display.Measures.ToArray());
+        CollectionAssert.AreEqual(baseline.CreateDisplayData().Notes.ToArray(), display.Notes.ToArray());
+        PlaybackDisplayData normal = LoadBms("#BPM 120\n#SPEEDaa 5\n#SPEEDAa 2\n#000SP:aaAa\n#00011:01").CreateDisplayData();
+        CollectionAssert.AreEqual(new[] { 2d, 2d }, normal.Speeds.Select(point => point.Value).ToArray());
+    }
+
     /// <summary>採用枝の素材、同じ時計の2・4・6秒、04・07・0Aの各層で同位置の最後の非00参照が巻き戻し後も選ばれることを確認します。</summary>
     [TestMethod]
     public void BmsBgaUsesSelectedDefinitionsAndRestoresLayersWhenSeeking()
