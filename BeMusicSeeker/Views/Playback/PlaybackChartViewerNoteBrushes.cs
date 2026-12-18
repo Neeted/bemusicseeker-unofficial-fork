@@ -62,7 +62,7 @@ internal static class PlaybackChartViewerNoteBrushes
         return Frozen(drawing);
     }
 
-    /// <summary>等倍の真円を水平に切ったPOPの片方の表情を、透過・乗算済みBGRAの画素にします。</summary>
+    /// <summary>真円を水平に切り、四隅を描画高の1/4の半径で丸めたPOPの表情を、透過・乗算済みBGRAの画素にします。</summary>
     /// <remarks>帯と球面を同じ法線・切断面の陰影で暗くします。輪郭線・光沢・背景への影は付けません。</remarks>
     internal static BitmapSource Pop(int width, int height, int rgb, bool closed)
     {
@@ -70,6 +70,12 @@ internal static class PlaybackChartViewerNoteBrushes
         const int count = samples * samples;
         double radius = width * 0.5;
         double cut = Math.Min(height * 0.5, radius * 0.88);
+        // 水平辺に接し、元の円に内接する円弧を、元の円との接点から水平辺まで使う。
+        double cornerRadius = cut * 0.5;
+        double centerY = cut - cornerRadius;
+        double centerDistance = radius - cornerRadius;
+        double centerX = Math.Sqrt(centerDistance * centerDistance - centerY * centerY);
+        double tangentY = radius * centerY / centerDistance;
         Color pigment = FromRgb(rgb);
         Color stripe = FromRgb(0xe9ebef);
         Color ink = FromRgb(0x152131);
@@ -89,6 +95,12 @@ internal static class PlaybackChartViewerNoteBrushes
                         double x = col + (sx + 0.5) / samples - radius;
                         double distance = (x * x + y * y) / (radius * radius);
                         if (distance > 1) { continue; }
+                        if (Math.Abs(y) > tangentY && Math.Abs(x) > centerX)
+                        {
+                            double dx = Math.Abs(x) - centerX;
+                            double dy = Math.Abs(y) - centerY;
+                            if (dx * dx + dy * dy > cornerRadius * cornerRadius) { continue; }
+                        }
                         double normal = Math.Sqrt(1 - distance);
                         double shade = (0.59 + 0.41 * Math.Pow(normal, 0.65))
                             * (1 - 0.19 * Smooth((Math.Abs(y) / cut - 0.47) / 0.53))
