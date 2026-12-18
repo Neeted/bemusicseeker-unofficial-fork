@@ -172,7 +172,7 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
         }
     }
 
-    /// <summary>判定線から伸びるビームを描き、通常押下の末尾と離鍵直後は高さを保って中央へ縮めます。</summary>
+    /// <summary>判定線から伸びるビームを描き、通常押下の末尾と離鍵直後は高さを保って幅と不透明度を同じ割合で減らします。</summary>
     internal void DrawBeam(PlaybackChartViewerEffectAt effect, PlaybackChartViewerLane lane,
         PlaybackChartViewerSettings settings, double x, double width, double judge)
     {
@@ -194,8 +194,9 @@ internal sealed class PlaybackChartViewerSkin(ID2D1DeviceContext3 target) : IDis
             double remaining = double.IsFinite(effect.ReleaseAge)
                 ? PlaybackChartViewerEffectAt.BeamShrinkSeconds - effect.ReleaseAge
                 : PlaybackChartViewerEffectAt.TransientPressSeconds - effect.PressAge;
-            double beamWidth = effect.IsHeld ? width : width * Math.Min(1, remaining / PlaybackChartViewerEffectAt.BeamShrinkSeconds);
-            SetBeam(brush, judge, height, 1);
+            double fraction = effect.IsHeld ? 1 : Math.Clamp(remaining / PlaybackChartViewerEffectAt.BeamShrinkSeconds, 0, 1);
+            double beamWidth = width * fraction;
+            SetBeam(brush, judge, height, fraction);
             FillBeam(brush, x + (width - beamWidth) / 2, beamWidth, judge, height);
         }
     }
