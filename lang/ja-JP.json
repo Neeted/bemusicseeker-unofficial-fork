@@ -1679,6 +1679,7 @@
   "Audio_duplicate_candidate_reason_unreadable": "解析不能",
   "Audio_duplicate_candidate_reason_non_equivalent": "WAV/OGG非同等",
   "Audio_duplicate_candidate_non_equivalent_description": "同等と判定されていない同名のWAVとOGGがあります。",
+  "Audio_duplicate_candidate_equivalence_tooltip_format": "同等率：{0}\n同等：{1}組\n非同等：{2}組\n衝突：{3}組",
   "Duplicate_merge_candidate_copy_details": "検査結果の詳細をコピー",
   "Duplicate_merge_candidate_copy_details_none": "コピーできる検査結果の詳細がありません。先に確認を実行してください（統合候補一覧では「衝突WAV/OGGの同等性を検査」をオンにします）。",
   "Duplicate_merge_candidate_audio_result_equivalent": "同等",

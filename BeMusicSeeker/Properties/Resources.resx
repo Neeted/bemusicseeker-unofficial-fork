@@ -4845,6 +4845,12 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Audio_duplicate_candidate_non_equivalent_description" xml:space="preserve">
     <value>同等と判定されていない同名のWAVとOGGがあります。</value>
   </data>
+  <data name="Audio_duplicate_candidate_equivalence_tooltip_format" xml:space="preserve">
+    <value>同等率：{0}
+同等：{1}組
+非同等：{2}組
+衝突：{3}組</value>
+  </data>
   <data name="Duplicate_merge_candidate_copy_details" xml:space="preserve">
     <value>検査結果の詳細をコピー</value>
   </data>

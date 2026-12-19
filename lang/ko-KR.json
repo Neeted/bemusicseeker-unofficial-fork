@@ -1679,6 +1679,7 @@
   "Audio_duplicate_candidate_reason_unreadable": "분석 불가",
   "Audio_duplicate_candidate_reason_non_equivalent": "WAV/OGG 비동등",
   "Audio_duplicate_candidate_non_equivalent_description": "동등하다고 판정되지 않은 같은 이름의 WAV와 OGG가 있습니다.",
+  "Audio_duplicate_candidate_equivalence_tooltip_format": "동등 비율: {0}\n동등: {1}쌍\n비동등: {2}쌍\n충돌: {3}쌍",
   "Duplicate_merge_candidate_copy_details": "검사 결과 상세 복사",
   "Duplicate_merge_candidate_copy_details_none": "복사할 검사 결과 상세가 없습니다. 먼저 확인을 실행하세요(통합 후보 목록에서는 ‘충돌하는 WAV/OGG의 동등성 검사’를 켭니다).",
   "Duplicate_merge_candidate_audio_result_equivalent": "동등",

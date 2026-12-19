@@ -20,6 +20,69 @@ public sealed class AudioDuplicateCandidateListOwnerTests
     private static string[] Names(AudioDuplicateCandidateListOwner owner) => [.. owner.RowSet.Select(row => row.Path)];
 
     /// <summary>
+    /// 確認で確定した組だけを分母にし、真の端点と丸めで端点になる割合を区別する。
+    /// 探索時の組数の混入、四捨五入の誤り、同等・非同等の取り違えを検出する。
+    /// </summary>
+    [TestMethod]
+    public void EquivalentPercent_UsesConfirmedPairsAndReservesEndpoints()
+    {
+        AudioDuplicateCandidateListOwner owner = CreateOwner();
+        AudioDuplicateFolder folder = Folder(@"C:\S\a", "x");
+        Adopt(owner, new object(), [folder]);
+        AudioDuplicateCandidateRow row = owner.RowSet[0];
+        Assert.AreEqual("—", row.EquivalentPercentText);
+        Assert.IsNull(row.EquivalentPercentTooltipText);
+
+        void Check(AudioDuplicateFolderInspection inspection, string expected)
+        {
+            Verify(owner, folder, inspection);
+            Assert.AreEqual(expected, owner.RowSet[0].EquivalentPercentText);
+            if (expected == "—") { Assert.IsNull(owner.RowSet[0].EquivalentPercentTooltipText); }
+        }
+
+        Check(Unorganizable(DuplicateMergeVerificationReasonKind.Link, folder.Folder), "—");
+        Check(Inspection(AudioDuplicateInspectionStage.Safe, []), "—");
+        Check(Inspection(AudioDuplicateInspectionStage.Safe, ["a"]), "100%");
+        Check(Inspection(AudioDuplicateInspectionStage.Caution, ["a"], []), "0%");
+        string[] names = [.. Enumerable.Range(0, 2500).Select(i => i.ToString("D4"))];
+        Check(Inspection(AudioDuplicateInspectionStage.Caution, names, names[..1]), "<0.1%");
+        Check(Inspection(AudioDuplicateInspectionStage.Caution, names[..2000], names[..1999]), ">99.9%");
+        Check(Inspection(AudioDuplicateInspectionStage.Caution, names[..16], names[..9]), "56.3%");
+        Check(Inspection(AudioDuplicateInspectionStage.Caution, names[..4], names[..1]), "25%");
+        Check(Inspection(AudioDuplicateInspectionStage.Caution, names[..3], names[..1]), "33.3%");
+        Assert.AreEqual(string.Format(Resources.Audio_duplicate_candidate_equivalence_tooltip_format, "33.3%", 1, 2, 3),
+            owner.RowSet[0].EquivalentPercentTooltipText);
+    }
+
+    /// <summary>
+    /// 表示が同じ50%でも丸め前の割合で並べ、同率と割合なしは探索順、割合なしは常に末尾にする。
+    /// 表示文字列での比較、降順での同率の反転、確認直後の再配置漏れを検出する。
+    /// </summary>
+    [TestMethod]
+    public void EquivalentPercent_SortsUnroundedValuesAndReordersAfterVerification()
+    {
+        AudioDuplicateCandidateListOwner owner = CreateOwner();
+        AudioDuplicateFolder pending = Folder(@"C:\S\pending", "x"), half = Folder(@"C:\S\half", "x"),
+            empty = Folder(@"C:\S\empty", "x"), above = Folder(@"C:\S\above", "x"),
+            same = Folder(@"C:\S\same", "x"), blocked = Folder(@"C:\S\blocked", "x"), zero = Folder(@"C:\S\zero", "x");
+        Adopt(owner, new object(), [pending, half, empty, above, same, blocked, zero]);
+        string[] names = [.. Enumerable.Range(0, 1001).Select(i => i.ToString("D4"))];
+        Verify(owner, half, Inspection(AudioDuplicateInspectionStage.Caution, names[..2], names[..1]));
+        Verify(owner, empty, Inspection(AudioDuplicateInspectionStage.Safe, []));
+        Verify(owner, above, Inspection(AudioDuplicateInspectionStage.Caution, names, names[..501]));
+        Verify(owner, same, Inspection(AudioDuplicateInspectionStage.Caution, names[..4], names[..2]));
+        Verify(owner, blocked, Unorganizable(DuplicateMergeVerificationReasonKind.Link, blocked.Folder));
+        Verify(owner, zero, Inspection(AudioDuplicateInspectionStage.Caution, ["x"], []));
+
+        owner.RequestSort("EquivalentPercent", ListSortDirection.Ascending);
+        CollectionAssert.AreEqual(new[] { zero.Folder, half.Folder, same.Folder, above.Folder, pending.Folder, empty.Folder, blocked.Folder }, Names(owner));
+        owner.RequestSort("EquivalentPercent", ListSortDirection.Descending);
+        CollectionAssert.AreEqual(new[] { above.Folder, half.Folder, same.Folder, zero.Folder, pending.Folder, empty.Folder, blocked.Folder }, Names(owner));
+        Verify(owner, pending, Inspection(AudioDuplicateInspectionStage.Safe, ["x"]));
+        CollectionAssert.AreEqual(new[] { pending.Folder, above.Folder, half.Folder, same.Folder, zero.Folder, empty.Folder, blocked.Folder }, Names(owner));
+    }
+
+    /// <summary>
     /// 保証：初期値は未確認・SELECTオフ・CONFLICTSは探索時点の衝突名の数で、行は探索結果の順に一フォルダ一行になる。確認結果の書込みで、安全と要注意のCONFLICTSは確認が確定した数に、
     /// 整理不可は探索時点の数のままになり、書き込んだフォルダのSELECTは段階によらずオフになる。整理不可はSELECTを操作できない。
     /// 検出する誤り：未確認の既定値の誤り、確認で確定した数の不反映・整理不可への反映、SELECTの消費漏れ、整理不可のSELECT可。

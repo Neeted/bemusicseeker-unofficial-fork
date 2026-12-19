@@ -1802,6 +1802,7 @@ Selecting `Cleanup candidates` at the top of the tree lists the folders that wer
 | `SELECT` | The check mark for folders to check or organize. |
 | `STATUS` | The result of the check. It is `Unchecked` before you check the folder. |
 | `CONFLICTS` | The number of same-name WAV and OGG pairs. |
+| `EQUIV%` | The percentage of same-name WAV and OGG pairs judged equivalent. Click the heading to sort by percentage. Hover over a value to see the counts of equivalent and non-equivalent pairs and the total. A dash (`—`) means the folder is unchecked, cannot be organized, or has no conflicting pairs. |
 | `PATH`, `FOLDER` | The path and name of the folder. |
 | `TITLE`, `ARTIST` | The representative title and artist of the folder. |
 

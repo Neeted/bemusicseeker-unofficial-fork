@@ -3867,6 +3867,8 @@ public class Resources
     public static string Audio_duplicate_candidate_reason_non_equivalent => ResourceManager.GetString("Audio_duplicate_candidate_reason_non_equivalent", resourceCulture);
     /// <summary>整理候補一覧のSTATUSのツールチップで、同等と判定されていない衝突名の見出しです。</summary>
     public static string Audio_duplicate_candidate_non_equivalent_description => ResourceManager.GetString("Audio_duplicate_candidate_non_equivalent_description", resourceCulture);
+    /// <summary>整理候補一覧の同等率の内訳です。{0}は同等率、{1}は同等、{2}は非同等、{3}は衝突の組数です。</summary>
+    public static string Audio_duplicate_candidate_equivalence_tooltip_format => ResourceManager.GetString("Audio_duplicate_candidate_equivalence_tooltip_format", resourceCulture);
     /// <summary>統合候補一覧と整理候補一覧の右クリックメニューで、選択行の検査結果の詳細（WAVとOGGの組ごとの結果・理由・測定値）をTSVでコピーする項目の文言です。</summary>
     public static string Duplicate_merge_candidate_copy_details => ResourceManager.GetString("Duplicate_merge_candidate_copy_details", resourceCulture);
     /// <summary>検査結果の詳細をコピーする対象に、組の診断が一件もないときの案内です。</summary>

@@ -695,10 +695,13 @@ internal static class CustomTableColumnFactory
                 tooltipTextWidth: WrappedTooltipTextWidth, tooltipGrowsToContent: true),
             new CustomTableColumn("Conflicts", "CONFLICTS", settings.Conflicts, 2, "Conflicts", TextAlignment.Right,
                 row => (row as AudioDuplicateCandidateRow)?.ConflictsText ?? string.Empty, autoTrimTooltip: false),
-            new CustomTableColumn("Path", "PATH", settings.Path, 3, "Path", TextAlignment.Left, row => (row as AudioDuplicateCandidateRow)?.Path ?? string.Empty),
-            new CustomTableColumn("Folder", "FOLDER", settings.Folder, 4, "Folder", TextAlignment.Left, row => (row as AudioDuplicateCandidateRow)?.FolderName ?? string.Empty),
-            new CustomTableColumn("Title", "TITLE", settings.Title, 5, "Title", TextAlignment.Left, row => (row as AudioDuplicateCandidateRow)?.Title ?? string.Empty),
-            new CustomTableColumn("Artist", "ARTIST", settings.Artist, 6, "Artist", TextAlignment.Left, row => (row as AudioDuplicateCandidateRow)?.Artist ?? string.Empty)
+            new CustomTableColumn("EquivalentPercent", "EQUIV%", settings.EquivalentPercent, 3, "EquivalentPercent", TextAlignment.Right,
+                row => (row as AudioDuplicateCandidateRow)?.EquivalentPercentText ?? string.Empty,
+                tooltipSelector: row => (row as AudioDuplicateCandidateRow)?.EquivalentPercentTooltipText, autoTrimTooltip: false),
+            new CustomTableColumn("Path", "PATH", settings.Path, 4, "Path", TextAlignment.Left, row => (row as AudioDuplicateCandidateRow)?.Path ?? string.Empty),
+            new CustomTableColumn("Folder", "FOLDER", settings.Folder, 5, "Folder", TextAlignment.Left, row => (row as AudioDuplicateCandidateRow)?.FolderName ?? string.Empty),
+            new CustomTableColumn("Title", "TITLE", settings.Title, 6, "Title", TextAlignment.Left, row => (row as AudioDuplicateCandidateRow)?.Title ?? string.Empty),
+            new CustomTableColumn("Artist", "ARTIST", settings.Artist, 7, "Artist", TextAlignment.Left, row => (row as AudioDuplicateCandidateRow)?.Artist ?? string.Empty)
         ];
     }
 

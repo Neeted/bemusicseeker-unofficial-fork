@@ -335,13 +335,13 @@ public sealed class AudioDuplicateCandidateListOwner : ViewModel, ICandidateList
     }
 
     /// <summary>
-    /// 列見出しの指定で並べ替えます。SELECTはオフが先、STATUSは表示文言、CONFLICTSは数値の比較で、同値は既定の結果順です。
+    /// 列見出しの指定で並べ替えます。SELECTはオフが先、STATUSは表示文言、CONFLICTSは数値、EQUIV%は丸め前の割合で比較します。割合なしは昇降順とも末尾、同値は既定の結果順です。
     /// </summary>
-    /// <param name="memberPath">列の並べ替えの識別子（<c>Select</c>、<c>Status</c>、<c>Conflicts</c>、<c>Path</c>、<c>Folder</c>、<c>Title</c>、<c>Artist</c>）。</param>
+    /// <param name="memberPath">列の並べ替えの識別子（<c>Select</c>、<c>Status</c>、<c>Conflicts</c>、<c>EquivalentPercent</c>、<c>Path</c>、<c>Folder</c>、<c>Title</c>、<c>Artist</c>）。</param>
     /// <param name="direction">方向です。</param>
     internal void RequestSort(string memberPath, ListSortDirection direction)
     {
-        if (memberPath is not ("Select" or "Status" or "Conflicts" or "Path" or "Folder" or "Title" or "Artist")) { return; }
+        if (memberPath is not ("Select" or "Status" or "Conflicts" or "EquivalentPercent" or "Path" or "Folder" or "Title" or "Artist")) { return; }
         sortColumnName = memberPath;
         sortDirection = direction;
         RaisePropertyChanged(nameof(SortColumnName));
@@ -469,7 +469,7 @@ public sealed class AudioDuplicateCandidateListOwner : ViewModel, ICandidateList
     /// <summary>
     /// 確認結果を、複数のフォルダ分まとめてUIスレッドで書き込みます。現在の状態表にないフォルダの結果は捨てます。
     /// 書き込んだフォルダのSELECTは、段階によらずオフにします（整理不可はオフで無効）。
-    /// 行集合の差し替えは、検索・除外・並べ替えがSTATUS・SELECT・CONFLICTSに依存するときだけ、全体で一回です。
+    /// 行集合の差し替えは、検索・除外・並べ替えがSTATUS・SELECT・CONFLICTS・EQUIV%に依存するときだけ、全体で一回です。
     /// </summary>
     /// <returns>書き込んだ結果。捨てた結果は含みません。</returns>
     internal IReadOnlyList<AudioDuplicateVerificationWrite> WriteVerifications(IEnumerable<AudioDuplicateVerificationWrite> writes)
@@ -485,7 +485,7 @@ public sealed class AudioDuplicateCandidateListOwner : ViewModel, ICandidateList
             accepted.Add(write);
         }
         if (accepted.Count == 0) { return accepted; }
-        if (searchQuery.HasTokens || excludeQuery.HasTokens || sortColumnName is "Status" or "Select" or "Conflicts") { RebuildView(); }
+        if (searchQuery.HasTokens || excludeQuery.HasTokens || sortColumnName is "Status" or "Select" or "Conflicts" or "EquivalentPercent") { RebuildView(); }
         else { NotifyStateChanged(); }
         return accepted;
     }
@@ -598,6 +598,14 @@ public sealed class AudioDuplicateCandidateListOwner : ViewModel, ICandidateList
         if (sortColumnName == "Conflicts")
         {
             return descending ? [.. source.OrderByDescending(state => state.ConflictCount)] : [.. source.OrderBy(state => state.ConflictCount)];
+        }
+        if (sortColumnName == "EquivalentPercent")
+        {
+            return [.. source.OrderBy(state =>
+            {
+                decimal? percent = state.EquivalentPercent;
+                return (percent is null, descending ? -percent : percent);
+            })];
         }
         Func<AudioDuplicateCandidateState, string> key = sortColumnName switch
         {
