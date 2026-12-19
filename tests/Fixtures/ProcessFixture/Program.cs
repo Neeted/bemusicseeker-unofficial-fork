@@ -155,19 +155,13 @@ internal static class Program
             "stop-unconfirmed" => AudioEncoderCleanupObservation.NativeStopUnconfirmed,
             "exit-unconfirmed" or "diagnostic-write-failed" => AudioEncoderCleanupObservation.ChildExitUnconfirmed,
             "writer-unreleased" => AudioEncoderCleanupObservation.WriterOwnerUnreleased,
-            "not-started" or "initialization-failed" or "assertion" or "fault" or "cancel" or "released" or "handle-dispose-failed"
-                => AudioEncoderCleanupObservation.NoUnconfirmedOwner,
+            "released" or "fault" => AudioEncoderCleanupObservation.NoUnconfirmedOwner,
             _ => throw new ArgumentException("未知の音声終了観測条件です。", nameof(mode))
         };
         using var workspace = TestWorkspace.Create(runRoot);
         File.WriteAllText(Path.Combine(runRoot, "audio-owner-reached"), workspace.RootDirectory);
         File.WriteAllText(workspace.GetPath("source-retained"), "owned input");
-        Exception? primary = mode switch
-        {
-            "not-started" or "released" => null,
-            "cancel" => new OperationCanceledException("audio-primary-cancel"),
-            _ => new InvalidOperationException("audio-primary-" + mode)
-        };
+        Exception? primary = mode == "released" ? null : new InvalidOperationException("audio-primary-" + mode);
         if (primary is not null)
         {
             primary.Data["AudioSmoke.CleanupFailures"] = new List<Exception>

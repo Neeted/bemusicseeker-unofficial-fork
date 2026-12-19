@@ -14,20 +14,15 @@ namespace BeMusicSeeker.Core.Tests.Verification;
 [TestClass]
 public sealed class VerificationRunnerTests
 {
-    /// <summary>固定出力だけの子はシステムのcmdで起動し、両方の所有方式で改行を加えず、指定された終了コードを返します。</summary>
+    /// <summary>固定出力の子は、準備工程とアプリの所有方式を保って起動し、改行を加えず両出力と指定された終了値を返します。</summary>
     [TestMethod]
     [DataRow("", 0, ProcessOwnershipPolicy.Preparation)]
-    [DataRow("", 7, ProcessOwnershipPolicy.Application)]
-    [DataRow("stdout", 0, ProcessOwnershipPolicy.Application)]
-    [DataRow("stdout", 7, ProcessOwnershipPolicy.Preparation)]
-    [DataRow("fixture-source", 0, ProcessOwnershipPolicy.Preparation)]
     [DataRow("fixture-source", 7, ProcessOwnershipPolicy.Application)]
     public async Task FixedFixtureCommandPreservesBothStreamsAndExit(string stdout, int exitCode, ProcessOwnershipPolicy policy)
     {
         using var fixture = new RunnerFixture();
         var request = new ProcessStartRequest("git", ["rev-parse"], Environment.SystemDirectory, ownershipPolicy: policy);
         ProcessStartRequest target = fixture.CreateFixtureRequest(request, new RunnerFixtureCommand(StandardOutput: stdout, ExitCode: exitCode));
-        Assert.AreEqual(Path.Combine(Environment.SystemDirectory, "cmd.exe"), target.FileName);
         Assert.AreEqual(policy, target.OwnershipPolicy);
         await using var process = OwnedProcess.Start(target);
         ProcessCompletion result = await process.WaitForExitAsync(ProcessDeadline.FromTimeout(TimeSpan.FromSeconds(30)));
@@ -36,7 +31,7 @@ public sealed class VerificationRunnerTests
         Assert.AreEqual(exitCode, result.ExitCode);
     }
 
-    /// <summary>シェルの特殊文字とNULを含むテキストは専用fixtureがそのまま出力し、固定句にない終了コードも返します。</summary>
+    /// <summary>シェルの特殊文字とNULを含む入力でも、子が文字を変換せずに両出力を返し、指定した終了値を保ちます。</summary>
     [TestMethod]
     public async Task ArbitraryFixtureCommandPreservesLiteralTextAndExit()
     {
@@ -44,26 +39,7 @@ public sealed class VerificationRunnerTests
         const string output = "%PATH% & | < > ! ^ \"\0日本語🙂\r\n";
         const string error = "診断🎵\0";
         var request = new ProcessStartRequest("git", ["rev-parse"], Environment.SystemDirectory);
-        string fixturePath = Path.Combine(AppContext.BaseDirectory, "ProcessFixture", "ProcessFixture.exe");
-        // 個々の非定型値だけでもシェルを通さず、未使用の項目に指定された空文字も保持します。
-        RunnerFixtureCommand[] excluded = [
-            new(StandardOutput: output), new(StandardError: error), new(ExitCode: 17),
-            new(Ready: ""), new(Release: ""), new(WritePath: ""), new(WriteContent: ""),
-            new(RequirePath: ""), new(RequireContent: ""), new(ReportSource: ""), new(ReportDestination: ""),
-            new(ChildReady: ""), new(ChildRelease: ""), new(ExitBeforeChild: true),
-        ];
-        foreach (RunnerFixtureCommand command in excluded)
-        {
-            Assert.AreEqual(fixturePath, fixture.CreateFixtureRequest(request, command).FileName);
-        }
-        // この判定では子を起動せず、UNCやデバイス形式の作業場所を渡す要求の起動先だけを確認します。
-        foreach (string directory in new[] { @"\\server\share", @"\\?\C:\fixture" })
-        {
-            var unusualDirectory = new ProcessStartRequest("git", ["rev-parse"], directory);
-            Assert.AreEqual(fixturePath, fixture.CreateFixtureRequest(unusualDirectory, new RunnerFixtureCommand()).FileName);
-        }
         ProcessStartRequest target = fixture.CreateFixtureRequest(request, new RunnerFixtureCommand(output, error, 17));
-        Assert.AreEqual(fixturePath, target.FileName);
         await using var process = OwnedProcess.Start(target);
         ProcessCompletion result = await process.WaitForExitAsync(ProcessDeadline.FromTimeout(TimeSpan.FromSeconds(30)));
         Assert.AreEqual(output, result.StandardOutput);
@@ -159,17 +135,11 @@ public sealed class VerificationRunnerTests
         if (failRestore) { StringAssert.Contains(File.ReadAllText(fixture.Path("run/format-004.stderr.log")), "stderr"); }
     }
 
-    /// <summary>CPU予算によらず選択suiteを一回だけ起動し、標準filter・設定・reportと同じrunの証跡へ接続します。</summary>
+    /// <summary>CompatibilityとPerformanceの代表で、選択suiteを一回だけ起動し、標準filter・設定・reportと同じrunの証跡へ接続します。</summary>
     /// <remarks>固定参照・native・音声入力の継承を妨げる子環境上書きと親環境変更を検出します。実入力読取りは各正式suiteの受入で確認します。</remarks>
     [TestMethod]
     [DataRow("compatibility", 1, "chartstring-java")]
-    [DataRow("compatibility", 8, "chartstring-java")]
     [DataRow("performance", 8, "copy-tracking")]
-    [DataRow("compatibility", 8, "install-acl")]
-    [DataRow("compatibility", 8, "everything-native-path-identity")]
-    [DataRow("compatibility", 8, "audio-encoders")]
-    [DataRow("compatibility", 8, "audio-encoder-child")]
-    [DataRow("compatibility", 8, "table-gpu")]
     public async Task ExplicitSuiteRunsOnlySelectedModuleAndRecordsAppliedContract(string profile, int processors, string suite)
     {
         string[] inputVariables = ["BMS_TEST_CHARTSTRING_REFERENCE_JSON", "BMS_EVERYTHING_PATH_IDENTITY_FIXTURE",

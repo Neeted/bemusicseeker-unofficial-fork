@@ -107,13 +107,17 @@ beatorajaの受付後に決まる通知（最終ルートの検証失敗・URL�
 
 ### 直接表示を許可する実装
 
-次の表は直接表示を許可する範囲です。一般の機能コードは、`ShowDialog`、標準のメッセージボックス、選択画面、進捗画面を直接呼びません。構造検証は、本番コードで直接呼出しを含むファイルの集合を、この表と比較します。
+次の表は直接表示を許可する範囲です。一般の機能コードは、`ShowDialog`、標準のメッセージボックス、選択画面、進捗画面を直接呼びません。構造検証では、この表のファイル欄だけを本番の直接呼出し元と比較します。
+
+<!-- direct-dialog-source-files -->
 
 | ファイル | 責務 |
 | --- | --- |
 | `BeMusicSeeker/Views/ThemedMessageBox.cs` | テーマに従うメッセージ画面の表示部品。 |
 | `BeMusicSeeker/Views/Dialogs/EmergencyDialog.cs` | 通常の表示基盤を使えない場合の標準メッセージボックス。 |
 | `BeMusicSeeker/Views/Dialogs/UiDialogCoordinator.cs` | 進捗、選択、子ウィンドウなどの実際の表示。 |
+
+<!-- /direct-dialog-source-files -->
 
 ### 要求と失敗の扱い
 

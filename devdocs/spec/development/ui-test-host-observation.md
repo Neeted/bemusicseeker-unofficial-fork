@@ -112,7 +112,7 @@ MSTest.Sdk（現在 `global.json` の4.5.2）またはMTPの版を上げると�
 
 `ShowDialog` の初回レイアウトはスレッドがモーダルになる前です。検出器は `SizeChanged` の中で閉じたりDispatcherを進めたりせず、表示を観測した直後に `Send` の操作を一つ予約します。
 
-実行時に `ComponentDispatcher.IsThreadModal` が真で、かつ `Application.Windows` に残っているWindowだけに `action=close-scheduled` を追記し、復元と同じ `HostResidueRestoration.CloseWindow`（入口の選択は `SelectCloseEntry`）で閉じます。閉じても `B` の記録と失敗は残ります。
+実行時に `ComponentDispatcher.IsThreadModal` が真で、かつ `Application.Windows` に残っているWindowだけに `action=close-scheduled` を追記し、復元と同じ `HostResidueRestoration.CloseWindow`で閉じます。閉じても `B` の記録と失敗は残ります。
 
 ##### 閉鎖の失敗の記録
 
@@ -292,12 +292,12 @@ Win32のコモンダイアログとネイティブのMessageBox（`EmergencyDial
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
 | 未準備の表示（`B`） | [`HostObservationLog`](../../../tests/BeMusicSeeker.TestSupport/Wpf/HostObservationLog.cs)、[`TestWindowPresentationScope`](../../../tests/BeMusicSeeker.TestSupport/Wpf/TestWindowPresentationScope.cs) | [`WindowPresentationScopeTests`](../../../tests/BeMusicSeeker.Windows.Tests/Infrastructure/WindowPresentationScopeTests.cs)：準備済みは記録せず、未準備は表示・閉鎖・Dispatcherの進行を変えずに記録し、閉じても記録を残す。表示中の未準備のWindowは復元で閉じる。 |
-| モーダルの検出と閉鎖 | `UnpreparedWindowDetector`、[`HostResidueRestoration`](../../../tests/BeMusicSeeker.TestSupport/Wpf/HostResidueRestoration.cs) | `WindowPresentationScopeTests`：未準備のモーダルを閉じて `close-scheduled` を残す。準備済みのモーダルや、スレッドが非モーダルのときの未準備のWindowは閉じない。指定の3型には `CloseForOwnerShutdown`、それ以外には `Close` を選ぶ。 |
+| モーダルの検出と閉鎖 | `UnpreparedWindowDetector`、[`HostResidueRestoration`](../../../tests/BeMusicSeeker.TestSupport/Wpf/HostResidueRestoration.cs) | `WindowPresentationScopeTests`：未準備のモーダルを閉じて `close-scheduled` を残す。準備済みのモーダルや、スレッドが非モーダルのときの未準備のWindowは閉じない。 |
 | 閉鎖の取消と例外 | `UnpreparedWindowDetector`、[`TestUiDispatcherHost`](../../../tests/BeMusicSeeker.TestSupport/Wpf/TestUiDispatcherHost.cs) | `WindowPresentationScopeTests`：取消は `close-failed`（`canceled`）として自分のタイトルの記録だけを消費する。`Closing` の例外は `close-failed` ではなく元の参照のまま未処理例外に一度だけ現れ、WPFが閉じて `ShowDialog` が戻る。 |
-| 未宣言の要求（`D`） | [`UndeclaredUiDialogService`](../../../tests/BeMusicSeeker.TestSupport/Wpf/UndeclaredUiDialogService.cs)、[`UndeclaredDialogs`](../../../tests/BeMusicSeeker.TestSupport/Wpf/UndeclaredDialogs.cs) | [`UndeclaredUiDialogServiceTests`](../../../tests/BeMusicSeeker.Windows.Tests/Infrastructure/UndeclaredUiDialogServiceTests.cs)：7メンバーの呼出し時の記録形式・Owner・要約、表示失敗、Window生成・処理の不実行、`MainWindowViewModelTestFactory.Create` の既定の接続。[`UndeclaredUiDialogServiceBoundaryTests`](../../../tests/BeMusicSeeker.Core.Tests/Verification/UndeclaredUiDialogServiceBoundaryTests.cs)：Coreでの生成時の例外。`HostResidueBoundary.IsEnabled` による選択は静的に確認する。 |
+| 未宣言の要求（`D`） | [`UndeclaredUiDialogService`](../../../tests/BeMusicSeeker.TestSupport/Wpf/UndeclaredUiDialogService.cs)、[`UndeclaredDialogs`](../../../tests/BeMusicSeeker.TestSupport/Wpf/UndeclaredDialogs.cs) | [`UndeclaredUiDialogServiceTests`](../../../tests/BeMusicSeeker.Windows.Tests/Infrastructure/UndeclaredUiDialogServiceTests.cs)：7メンバーの呼出し時の記録と明示Ownerの型、表示失敗とWindow生成・処理の不実行、Owner省略、要約の改行・長さ・サロゲートペアの境界、`MainWindowViewModelTestFactory.Create` の既定の接続。[`UndeclaredUiDialogServiceBoundaryTests`](../../../tests/BeMusicSeeker.Core.Tests/Verification/UndeclaredUiDialogServiceBoundaryTests.cs)：Coreでの生成時の例外。`HostResidueBoundary.IsEnabled` による選択は静的に確認する。 |
 | 残留の比較と再報告 | [`HostResidueComparison`](../../../tests/BeMusicSeeker.TestSupport/Wpf/HostResidueComparison.cs) | [`DispatcherHostTests`](../../../tests/BeMusicSeeker.Windows.Tests/Infrastructure/DispatcherHostTests.cs)：独立の状態でWindow・MainWindow・HWNDのみの残留と分類、`Resources["vm"]`・文化圏・NLog構成の観測値・未消化操作を一度だけ報告する。`vm`・文化圏・基準のWindowのMainWindow化は基準へ戻った後の再発も報告する。同じ操作やHWNDの再出現による印の整理は未検証。 |
 | 失敗の判定と復元 | `HostObservationVerdict`、`HostResidueRestoration` | `DispatcherHostTests`：指定の8項目だけを失敗とし、未処理例外・復元失敗を元の例外参照のまままとめる。Dispatcherを進めず、Window・MainWindow・`Resources["vm"]`（キー削除または同一参照）・文化圏と表示通知・テーマの保存値と適用・NLog構成を復元する。 |
-| 閉鎖失敗・復元後の再発 | `HostResidueRestoration`、`HostResidueComparison` | `DispatcherHostTests`：`SettingsWindow` は所有者終了の入口で閉じる。取消・例外でもMainWindowを基準に戻し、残りを復元し、元の例外を保持して再報告しない。復元に成功した項目の報告済みの印を消し、直後に同じ値へずれると再報告する。 |
+| 閉鎖失敗・復元後の再発 | `HostResidueRestoration`、`HostResidueComparison` | `DispatcherHostTests`：未表示の設定・プレイリスト情報・一括編集の各Windowが所有者終了となり `Application.Windows` から外れる。取消・例外でもMainWindowを基準に戻し、残りを復元し、元の例外を保持して再報告しない。復元に成功した項目の報告済みの印を消し、直後に同じ値へずれると再報告する。 |
 | 境界と出力 | [`UiModuleLifetime`](../../../tests/ModuleInitialization/UiModuleLifetime.cs)、`TestUiDispatcherHost`、`HostObservationLog` | 実ダイアログ（`ThemedMessageBox` など）の閉鎖、同期例外の `close-failed`、ケースの開始・終了・ケース間・module終了時の出力と失敗、未起動ホストを起動しないことは静的に確認する。検証1回分のTRXへの出力は局所MTPで確認する。 |
 
 ## 関連資料

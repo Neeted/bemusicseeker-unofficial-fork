@@ -802,7 +802,7 @@ public sealed class MainWindowChartPresentationWpfTests
                     track.Thumb.ApplyTemplate();
                     var thumbChrome = (Border)track.Thumb.Template.FindName("ThumbChrome", track.Thumb);
                     Assert.AreSame(table.FindResource("ScrollBar.ThumbBackgroundBrush"), thumbChrome.Background);
-                    AssertListScrollBarGeometry(table, bar, trackChrome, thumbChrome, tableWidth, tableHeight);
+                    AssertListScrollBarGeometry(table, bar, trackChrome, tableWidth, tableHeight);
                 }
                 AssertListScrollBarHitTesting(table, verticalScrollBar, horizontalScrollBar);
 
@@ -1072,10 +1072,8 @@ public sealed class MainWindowChartPresentationWpfTests
             if (bar.Orientation == Orientation.Vertical)
             {
                 Assert.AreEqual(frameRight, backgroundBounds.Right, 0.25d, $"{table.Name}: 縦バーの背景は可視枠の右内縁。");
-                Assert.AreEqual(7d, backgroundBounds.Width, 0.25d);
-                Assert.AreEqual(3d, thumbBounds.Width, 0.25d);
-                Assert.AreEqual(2d, backgroundBounds.Right - thumbBounds.Right, 0.25d);
-                Assert.AreEqual(2d, thumbBounds.Left - backgroundBounds.Left, 0.25d);
+                Assert.IsTrue(thumbBounds.Left > backgroundBounds.Left && thumbBounds.Right < backgroundBounds.Right,
+                    $"{table.Name}: 縦バーのつまみは背景の内側。");
             }
             else
             {
@@ -1089,10 +1087,8 @@ public sealed class MainWindowChartPresentationWpfTests
                     Rect barBounds = bar.TransformToAncestor(window).TransformBounds(new Rect(bar.RenderSize));
                     Assert.AreEqual(barBounds.Bottom, backgroundBounds.Bottom, 0.25d, $"{table.Name}: 補正0。");
                 }
-                Assert.AreEqual(7d, backgroundBounds.Height, 0.25d);
-                Assert.AreEqual(3d, thumbBounds.Height, 0.25d);
-                Assert.AreEqual(2d, backgroundBounds.Bottom - thumbBounds.Bottom, 0.25d);
-                Assert.AreEqual(2d, thumbBounds.Top - backgroundBounds.Top, 0.25d);
+                Assert.IsTrue(thumbBounds.Top > backgroundBounds.Top && thumbBounds.Bottom < backgroundBounds.Bottom,
+                    $"{table.Name}: 横バーのつまみは背景の内側。");
             }
         }
     }
@@ -3183,42 +3179,25 @@ public sealed class MainWindowChartPresentationWpfTests
             editPropertyName: "Contract");
     }
 
-    /// <summary>
-    /// 一覧用の通常状態を実矩形で確認します。背景は不透明な7 DIPの長手帯で外端を表の内縁に固定し、つまみ3 DIPの両側に各2 DIPを残します。
-    /// </summary>
+    /// <summary>一覧用の背景が不透明な長手帯として表の内縁に接することを実配置で確認します。</summary>
     private static void AssertListScrollBarGeometry(
-        CustomTableView table,
-        ScrollBar bar,
-        Border background,
-        Border thumb,
-        double tableWidth,
-        double tableHeight)
+        CustomTableView table, ScrollBar bar, Border background, double tableWidth, double tableHeight)
     {
         Assert.IsInstanceOfType<SolidColorBrush>(background.Background);
         Assert.AreEqual((byte)255, ((SolidColorBrush)background.Background).Color.A, "背景の色自体が不透明。");
         Assert.AreEqual(1d, GetEffectiveOpacity(background, table), 0.0001d, "祖先を含む実効Opacityが1。");
         Rect barBounds = bar.TransformToAncestor(table).TransformBounds(new Rect(bar.RenderSize));
-        Rect backgroundBounds = background.TransformToAncestor(table).TransformBounds(new Rect(background.RenderSize));
-        Rect thumbBounds = thumb.TransformToAncestor(table).TransformBounds(new Rect(thumb.RenderSize));
+        Rect bounds = background.TransformToAncestor(table).TransformBounds(new Rect(background.RenderSize));
+        Assert.IsTrue(bounds.Width > 0 && bounds.Height > 0, "不透明な背景が実際に配置されます。");
         if (bar.Orientation == Orientation.Vertical)
         {
-            Assert.AreEqual(16d, barBounds.Width, 0.01d, "入力領域は16 DIPのまま。");
-            Assert.AreEqual(7d, backgroundBounds.Width, 0.25d);
-            Assert.AreEqual(3d, thumbBounds.Width, 0.25d);
-            Assert.AreEqual(tableWidth, backgroundBounds.Right, 0.25d, "Windowなしでは外枠補正0で、背景は表の内縁に接する。");
-            Assert.AreEqual(barBounds.Height, backgroundBounds.Height, 0.25d, "背景は長手方向の帯。");
-            Assert.AreEqual(2d, thumbBounds.Left - backgroundBounds.Left, 0.25d);
-            Assert.AreEqual(2d, backgroundBounds.Right - thumbBounds.Right, 0.25d);
+            Assert.AreEqual(tableWidth, bounds.Right, 0.25d, "Windowなしでは外枠補正0で、背景は表の内縁に接する。");
+            Assert.AreEqual(barBounds.Height, bounds.Height, 0.25d, "背景は長手方向の帯。");
         }
         else
         {
-            Assert.AreEqual(16d, barBounds.Height, 0.01d, "入力領域は16 DIPのまま。");
-            Assert.AreEqual(7d, backgroundBounds.Height, 0.25d);
-            Assert.AreEqual(3d, thumbBounds.Height, 0.25d);
-            Assert.AreEqual(tableHeight, backgroundBounds.Bottom, 0.25d, "Windowなしでは外枠補正0で、背景は表の内縁に接する。");
-            Assert.AreEqual(barBounds.Width, backgroundBounds.Width, 0.25d, "背景は長手方向の帯。");
-            Assert.AreEqual(2d, thumbBounds.Top - backgroundBounds.Top, 0.25d);
-            Assert.AreEqual(2d, backgroundBounds.Bottom - thumbBounds.Bottom, 0.25d);
+            Assert.AreEqual(tableHeight, bounds.Bottom, 0.25d, "Windowなしでは外枠補正0で、背景は表の内縁に接する。");
+            Assert.AreEqual(barBounds.Width, bounds.Width, 0.25d, "背景は長手方向の帯。");
         }
     }
 

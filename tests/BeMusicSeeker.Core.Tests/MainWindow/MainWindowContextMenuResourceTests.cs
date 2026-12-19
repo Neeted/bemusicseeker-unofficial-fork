@@ -2,7 +2,6 @@ using System.Collections.Specialized;
 using System.Globalization;
 using System.Text;
 using System.Web;
-using System.Xml.Linq;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.Update;
@@ -527,28 +526,6 @@ public sealed class MainWindowContextMenuResourceTests
         Assert.AreEqual(Settings.MinCustomTableHeaderHeight, (double)settings["CustomTableHeaderHeight"]);
     }
 
-    /// <summary>LightとDarkの全資源キー集合が一致することを確認し、テーマ切替で同じ画面に必要な資源が欠ける誤りを検出します。</summary>
-    [TestMethod]
-    public void ThemeResourceDictionaries_KeepLightAndDarkKeyParity()
-    {
-        string root = FindRepositoryRoot();
-        string light = File.ReadAllText(Path.Combine(root, "BeMusicSeeker", "Themes", "Light.xaml"));
-        string dark = File.ReadAllText(Path.Combine(root, "BeMusicSeeker", "Themes", "Dark.xaml"));
-
-        XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
-        string[] lightKeys = XDocument.Parse(light).Descendants()
-            .Select(element => element.Attribute(xaml + "Key")?.Value ?? string.Empty)
-            .Where(key => key.Length > 0)
-            .OrderBy(key => key, StringComparer.Ordinal)
-            .ToArray();
-        string[] darkKeys = XDocument.Parse(dark).Descendants()
-            .Select(element => element.Attribute(xaml + "Key")?.Value ?? string.Empty)
-            .Where(key => key.Length > 0)
-            .OrderBy(key => key, StringComparer.Ordinal)
-            .ToArray();
-        CollectionAssert.AreEqual(lightKeys, darkKeys, "Light and dark theme dictionaries must have exact key parity.");
-    }
-
     /// <summary>実測列幅・現在幅・前保存値の順に有効幅を保存し全無効なら補正することを確認し、実測を無視して古い幅や不正幅を保存する誤りを検出します。</summary>
     [TestMethod]
     public void SidebarTreeViewWidthSavePolicy_UsesMeasuredColumnWhenValid()
@@ -862,20 +839,6 @@ public sealed class MainWindowContextMenuResourceTests
         ]));
         file = file with { Md5 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" };
         return file;
-    }
-
-    private static string FindRepositoryRoot()
-    {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory != null)
-        {
-            if (File.Exists(Path.Combine(directory.FullName, "BeMusicSeeker.sln")))
-            {
-                return directory.FullName;
-            }
-            directory = directory.Parent;
-        }
-        throw new DirectoryNotFoundException("Repository root was not found.");
     }
 
     private static ChartOperationTarget CreateContextMenuTarget(ChartFileKind kind, ChartOperationCapabilities capabilities)

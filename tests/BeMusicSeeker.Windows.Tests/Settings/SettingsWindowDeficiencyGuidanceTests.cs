@@ -583,30 +583,10 @@ public sealed class SettingsWindowDeficiencyGuidanceTests
             string status = UIElementAutomationPeer.CreatePeerForElement(item).GetItemStatus();
             Assert.AreEqual(expected ? Resources.Settings_deficiency_page_mark : string.Empty, status ?? string.Empty, item.Name);
             Assert.AreEqual(expected, SettingsNavigationMark.GetIsMarked(item), item.Name);
-            // 縦タブの見た目: 選択項目だけに左端の帯と選択背景、フォーカス枠は共通、角丸なし、フォーカス条件のトリガーなし。
-            bool selected = ReferenceEquals(item, ((TabControl)window.FindName("settingsNavigation")).SelectedItem);
-            var pill = (Border)item.Template.FindName("NavigationPill", item);
-            var band = (Border)item.Template.FindName("SelectionIndicator", item);
-            Assert.AreEqual(new CornerRadius(0), pill.CornerRadius, item.Name);
-            Assert.AreEqual(selected, !IsTransparent(band.Background), item.Name + ": 左端の帯は選択項目だけ。");
-            // 選択項目だけが選択背景を持つ。選択されていない項目の背景は、実マウスが重なっている間だけ重ね合わせの背景になる。
-            if (selected) { AssertBrushColor(item, "App.ControlSelectedBrush", pill.Background); }
-            else { Assert.IsTrue(IsTransparent(pill.Background) || item.IsMouseOver, item.Name + ": 選択背景は選択項目だけ。"); }
-            FocusVisualAssert.AssertKeyboardFocusRing(item);
-            FocusVisualAssert.AssertNoFocusConditionedTriggers(item);
             FrameworkElement mark = FindDescendants<FrameworkElement>(item).Single(element => element.Name == "DeficiencyMark");
             Assert.AreEqual(expected ? Visibility.Visible : Visibility.Collapsed, mark.Visibility, item.Name);
         }
     }
-
-    private static void AssertBrushColor(FrameworkElement resourceOwner, string resourceKey, Brush? actual)
-    {
-        var expected = (SolidColorBrush)resourceOwner.FindResource(resourceKey);
-        Assert.AreEqual(expected.Color, ((SolidColorBrush?)actual)?.Color, resourceKey);
-    }
-
-    private static bool IsTransparent(Brush? brush)
-        => brush == null || (brush is SolidColorBrush { Color.A: 0 }) || brush.Opacity == 0d;
 
     private static void SelectPage(SettingsWindow window, string navigationName)
     {

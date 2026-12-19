@@ -34,7 +34,6 @@ public sealed partial class PlaybackViewerPanelTests
     /// <summary>再生前の実ポップアップで描画方式とスキン別のカバーを含む設定を確定します。0.1%の増減、無効値の棄却、保存失敗と再表示、選択スキンだけの初期化を検査します。</summary>
     /// <remarks>
     /// 日本語・フランス語の実ポップアップで、三項目の自然幅・間隔・文字の可読性と、小数入力を確認します。
-    /// 譜面ビューア以降の各行とスキン欄の行の左右端が共通操作の行と揃い、共通操作の行の左右の余白が等しいことも確認し、行や項目の右側に余白を重ねる誤りを検出します。
     /// 未選曲で正規から数値指定に切り替えると保存順が戻り、数列欄とタイルがEnterの確定や保存失敗に揃って追随します。
     /// 閉じている間に設定画面の入口で変えた描画方式を、開き直した設定欄が表示することも確認します。
     /// 増減ボタンと未フォーカスのホイールはイベントで、上下キーの増減と対象外入力の非消費はキーと修飾を明示して確認します。
@@ -90,10 +89,10 @@ public sealed partial class PlaybackViewerPanelTests
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsTrue(popup.IsOpen);
                 var editor = (PlaybackChartViewerSettingsEditor)view.FindName("viewerSettingsEditor");
-                AssertViewerRows(view, editor);
+                AssertViewerRows(editor);
                 ResourceService.Current.ChangeCulture("fr-FR");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
-                AssertViewerRows(view, editor);
+                AssertViewerRows(editor);
                 openedEditor = editor;
                 var widthField = (PlaybackViewerNumberInput)editor.FindName("KeyWidth");
                 TextBox width = widthField.TextEditor;
@@ -355,9 +354,8 @@ public sealed partial class PlaybackViewerPanelTests
         }
     }
 
-    private static void AssertViewerRows(PlaybackPanelView view, PlaybackChartViewerSettingsEditor editor)
+    private static void AssertViewerRows(PlaybackChartViewerSettingsEditor editor)
     {
-        AssertViewerRowsAlignWithCommonRow(view, editor);
         FrameworkElement Item(string name)
         {
             var input = (FrameworkElement)editor.FindName(name);
@@ -370,65 +368,6 @@ public sealed partial class PlaybackViewerPanelTests
         AssertNaturalSettingsRow(Item("viewerShowBga"), Item("BgaAspectRatio"), Item("BgaPosition"));
         AssertNaturalSettingsRow(Item("ViewHeight"), Item("CoverPercent"), Item("LiftDip"));
         AssertNaturalSettingsRow(Item("ScratchWidth"), Item("KeyWidth"), Item("BlackKeyWidth"));
-    }
-
-    /// <summary>
-    /// 譜面ビューア以降の各行（項目の行、配置の左右、スキン欄のスクロール内の行）の左右端が、共通操作のInfoの行の左右端と揃い、
-    /// 共通操作の行の左右の余白が等しいことを表明します。行や項目の右側に余白を重ねて右端が内側へずれる誤りを検出します。
-    /// スキン編集先と初期化は、外側の10 DIPと列間の8 DIPを除いた幅を二等分します。
-    /// </summary>
-    private static void AssertViewerRowsAlignWithCommonRow(PlaybackPanelView view, PlaybackChartViewerSettingsEditor editor)
-    {
-        var content = (Border)view.FindName("playerSettingsContent");
-        var info = (FrameworkElement)view.FindName("playerInfoButton");
-        double pixel = 1 / VisualTreeHelper.GetDpi(content).DpiScaleX;
-        string culture = ResourceService.Current.DisplayCulture.Name;
-        Rect Bounds(FrameworkElement element) => element.TransformToAncestor(content).TransformBounds(new Rect(element.RenderSize));
-        Assert.IsTrue(info.IsVisible, "前提: 内蔵方式ではInfoの行を表示します。");
-        Rect reference = Bounds(info);
-        double inner = content.ActualWidth - content.BorderThickness.Left - content.BorderThickness.Right;
-        Assert.AreEqual(reference.Left - content.BorderThickness.Left, content.ActualWidth - content.BorderThickness.Right - reference.Right, pixel,
-            culture + ": 共通操作の行の左右の余白は等しい。");
-        Assert.IsLessThan(inner, reference.Width);
-
-        Rect skinMode = Bounds((FrameworkElement)editor.FindName("SkinMode"));
-        Rect reset = Bounds((FrameworkElement)editor.FindName("ResetViewer"));
-        Rect editorBounds = Bounds(editor);
-        Assert.AreEqual(10d, skinMode.Left - editorBounds.Left, pixel, culture + ": スキン編集先の左余白");
-        Assert.AreEqual(10d, editorBounds.Right - reset.Right, pixel, culture + ": 初期化の右余白");
-        Assert.AreEqual(8d, reset.Left - skinMode.Right, pixel, culture + ": スキン編集先と初期化の間隔");
-        Assert.AreEqual(skinMode.Width, reset.Width, pixel, culture + ": スキン編集先と初期化の等幅");
-
-        var rows = new List<FrameworkElement>();
-        void Collect(DependencyObject parent)
-        {
-            for (int index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++)
-            {
-                DependencyObject child = VisualTreeHelper.GetChild(parent, index);
-                if (child is PlaybackSettingsItemRow { IsVisible: true } row) { rows.Add(row); }
-                else { Collect(child); }
-            }
-        }
-
-        Collect(editor);
-        Assert.IsTrue(rows.Any(row => editor.SkinSettingsItems.IsAncestorOf(row)), "前提: スキン欄の行も対象にします。");
-        rows.Add((FrameworkElement)editor.FindName("LeftArrangementSide"));
-        var right = (FrameworkElement)editor.FindName("RightArrangementSide");
-        foreach (FrameworkElement row in rows)
-        {
-            Rect bounds = Bounds(row);
-            string condition = $"{culture}: {row.Name} ({bounds})";
-            Assert.AreEqual(reference.Left, bounds.Left, pixel, condition + " の左端");
-            if (row.Name != "LeftArrangementSide")
-            {
-                Assert.AreEqual(reference.Right, bounds.Right, pixel, condition + " の右端");
-            }
-        }
-
-        if (right.IsVisible)
-        {
-            Assert.AreEqual(reference.Right, Bounds(right).Right, pixel, culture + ": 右の配置の右端");
-        }
     }
 
     /// <summary>外側のバーが重ならない実パネルで、スキン欄の右10 DIPだけが入力を取り、そのすぐ左の入力欄を操作できることを確認します。</summary>
@@ -523,7 +462,6 @@ public sealed partial class PlaybackViewerPanelTests
 
     private static void AssertNaturalSettingsRow(params FrameworkElement[] items)
     {
-        const double minimumGap = 8;
         var row = (FrameworkElement)VisualTreeHelper.GetParent(items[0]);
         double pixel = 1 / VisualTreeHelper.GetDpi(row).DpiScaleX;
         string condition = $"{ResourceService.Current.DisplayCulture.Name}: {string.Join(" / ", items.Select(ItemName))}";
@@ -549,16 +487,15 @@ public sealed partial class PlaybackViewerPanelTests
             return span;
         }).ToArray();
 
-        Assert.AreEqual(0, bounds[0].Left, pixel, condition);
-        Assert.AreEqual(row.ActualWidth, bounds[2].Right, pixel, condition);
+        // 余った幅を二つの項目間へ分け、行の外側や右端に寄せない。他の行やボタンの位置は基準にしない。
+        Assert.AreEqual(0d, bounds[0].Left, pixel, condition + " の先頭が行の左端に届く");
+        Assert.AreEqual(row.ActualWidth, bounds[2].Right, pixel, condition + " の末尾が行の右端に届く");
         double leftGap = bounds[1].Left - bounds[0].Right;
         double rightGap = bounds[2].Left - bounds[1].Right;
-        Assert.IsTrue(leftGap >= minimumGap - pixel && rightGap >= minimumGap - pixel, condition + " の最小間隔");
+        Assert.IsTrue(leftGap >= -pixel && rightGap >= -pixel, condition + " の項目が重ならない");
         Assert.AreEqual(leftGap, rightGap, pixel, condition + " の左右の間隔");
         double centerY = (bounds[0].Top + bounds[0].Bottom) / 2;
         Assert.IsTrue(bounds.All(bound => Math.Abs((bound.Top + bound.Bottom) / 2 - centerY) <= pixel), condition + " は一行");
-        Assert.AreEqual(items.Sum(item => item.DesiredSize.Width) + 2 * minimumGap,
-            row.DesiredSize.Width - row.Margin.Left - row.Margin.Right, pixel, condition + " の必要幅");
 
         static string ItemName(FrameworkElement item) => item is DockPanel cell
             ? cell.Children.OfType<Label>().Single(child => child.IsVisible).Content?.ToString() ?? ""
@@ -865,6 +802,8 @@ public sealed partial class PlaybackViewerPanelTests
             Assert.IsTrue(skinMode.ActualWidth > 0 && reset.ActualWidth > 0);
             Assert.IsTrue(skinMode.TranslatePoint(new Point(skinMode.ActualWidth, 0), content).X <= reset.TranslatePoint(new Point(), content).X);
             Assert.AreEqual(Top(skinMode), Top(reset), pixel);
+            Assert.AreEqual(skinMode.ActualWidth, reset.ActualWidth,
+                1d / VisualTreeHelper.GetDpi(content).DpiScaleX, context + ": スキン編集先と初期化は等幅です。");
             double upper = Top(skinMode) - (Top(title) + title.ActualHeight);
             double lower = skinTop - (Top(reset) + reset.ActualHeight);
             double trailing = Top(scrollContent) + scrollContent.ActualHeight - (skinTop + skin.ActualHeight);

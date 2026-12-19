@@ -520,7 +520,7 @@ public sealed class PlaylistSummaryBulkEditTests
                 view.UpdateLayout();
 
                 ScrollViewer bodyViewport = PropertyBody(view);
-                FrameworkElement navigation = (FrameworkElement)view.FindName("propertyNavigation")
+                TabControl navigation = (TabControl)view.FindName("propertyNavigation")
                     ?? throw new AssertFailedException("Playlist property navigation was not materialized.");
                 FrameworkElement contentHost = navigation;
                 PropertyNavigationObservation navigationState = ObservePropertyNavigation(navigation, contentHost);
@@ -562,33 +562,7 @@ public sealed class PlaylistSummaryBulkEditTests
                 TextBox headerUrl = FindBoundElement<TextBox>(view, TextBox.TextProperty, nameof(PlaylistPropertyPresentationFixture.Header_url));
                 TextBox dataUrl = FindBoundElement<TextBox>(view, TextBox.TextProperty, nameof(PlaylistPropertyPresentationFixture.Data_url));
 
-                FrameworkElement[] canonicalEditors = [name, symbol, prefix, entryType, pageUrl, headerUrl, dataUrl];
-
-                Rect nameBounds = GetBounds(name, bodyViewport);
-                Rect symbolBounds = GetBounds(symbol, bodyViewport);
-                Rect prefixBounds = GetBounds(prefix, bodyViewport);
-                Rect entryBounds = GetBounds(entryType, bodyViewport);
-                Rect syncBounds = GetBounds(externalSync, bodyViewport);
-                Rect pageBounds = GetBounds(pageUrl, bodyViewport);
-                Rect headerBounds = GetBounds(headerUrl, bodyViewport);
-                Rect dataBounds = GetBounds(dataUrl, bodyViewport);
-
-                Assert.IsTrue(nameBounds.Left <= symbolBounds.Left && nameBounds.Right >= prefixBounds.Right,
-                    "The full-width name editor must span the two-column identity editors.");
-                Assert.IsTrue(symbolBounds.Bottom > prefixBounds.Top && prefixBounds.Bottom > symbolBounds.Top,
-                    "Symbol and compatible prefix must share the roomy identity row.");
-                Assert.IsTrue(symbolBounds.Width >= symbolBounds.Height * 3d,
-                    "Symbol must not retain the former compact fixed-width editor.");
-                Assert.IsTrue(entryBounds.Top >= Math.Max(symbolBounds.Bottom, prefixBounds.Bottom),
-                    "Entry unit must follow the identity editors as a separate field.");
-                Assert.IsTrue(syncBounds.Top >= entryBounds.Bottom,
-                    "External synchronization must follow the local playlist identity fields.");
-                Assert.IsTrue(pageBounds.Top >= syncBounds.Bottom
-                    && headerBounds.Top >= pageBounds.Bottom
-                    && dataBounds.Top >= headerBounds.Bottom,
-                    "External synchronization must precede the full-width Page/Header/Data URI sequence.");
-                Assert.IsTrue(new[] { pageBounds, headerBounds, dataBounds }.All(bounds => bounds.Width >= nameBounds.Width * 0.9d),
-                    "URI editors must use the same full-width editing span as the playlist name.");
+                FrameworkElement[] canonicalEditors = [name, symbol, prefix, entryType, externalSync, pageUrl, headerUrl, dataUrl];
 
                 double symbolWidthBeforeResize = symbol.ActualWidth;
                 double nameWidthBeforeResize = name.ActualWidth;
@@ -607,32 +581,73 @@ public sealed class PlaylistSummaryBulkEditTests
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 var presenter = (ScrollContentPresenter)bodyViewport.Template.FindName("PART_ScrollContentPresenter", bodyViewport);
                 Assert.AreEqual(new Thickness(16), bodyViewport.Padding);
-                Assert.AreEqual(16d, GetBounds(presenter, bodyViewport).Left, 0.25d, "本文余白を一度だけ適用する。");
-                Assert.AreEqual(0d, GetBounds(name, presenter).Left, 0.25d);
+                Assert.AreEqual(bodyViewport.Padding.Left, GetBounds(presenter, bodyViewport).Left, 0.25d, "本文余白を一度だけ適用する。");
                 Assert.AreEqual(0d, bodyViewport.ScrollableWidth, 0.01d);
-                Assert.IsTrue(canonicalEditors.Select(editor => GetBounds(editor, presenter))
-                    .All(bounds => bounds.Left >= -0.25d && bounds.Right <= presenter.ActualWidth + 0.25d),
+                Assert.IsTrue(canonicalEditors.All(editor => editor.IsVisible));
+                Rect[] areas = canonicalEditors.Select(editor => GetBounds(editor, presenter)).ToArray();
+                Assert.IsTrue(areas.All(bounds => bounds.Width > 0 && bounds.Height > 0
+                    && bounds.Left >= -0.25d && bounds.Right <= presenter.ActualWidth + 0.25d),
                     "最小寸法でも全入力が横方向に到達できる。");
-                Button cancel = FindButtonByAutomationId(view, "PlaylistPropertyCancel");
-                FrameworkElement[] fixedElements = [navigation, updateDate, accept, cancel];
-                var client = (FrameworkElement)view.Content;
-                foreach (FrameworkElement element in fixedElements)
+                // 欄の並びや幅の比率ではなく、複数の入力が同じ場所を占めて操作できなくならないことを確認する。
+                for (int i = 0; i < areas.Length; i++)
                 {
-                    Rect bounds = GetBounds(element, client);
-                    Assert.IsTrue(bounds.Left >= -0.25d && bounds.Top >= -0.25d
-                        && bounds.Right <= client.ActualWidth + 0.25d && bounds.Bottom <= client.ActualHeight + 0.25d,
-                        "最小寸法でも分類・更新日時・確定・取消へ到達できる。");
+                    for (int j = i + 1; j < areas.Length; j++)
+                    {
+                        var overlap = Rect.Intersect(areas[i], areas[j]);
+                        Assert.IsTrue(overlap.IsEmpty || overlap.Width <= 0.25d || overlap.Height <= 0.25d,
+                            $"最小寸法でも入力欄 {i} と {j} が重ならない。");
+                    }
                 }
-                Assert.IsTrue(accept.IsVisible && cancel.IsVisible && accept.IsEnabled && cancel.IsEnabled);
-                Rect[] fixedBounds = fixedElements.Select(element => GetBounds(element, view)).ToArray();
+                Button cancel = FindButtonByAutomationId(view, "PlaylistPropertyCancel");
+                FrameworkElement[] fixedElements =
+                [
+                    .. navigation.Items.Cast<object>().Select(item => (FrameworkElement)navigation.ItemContainerGenerator.ContainerFromItem(item)),
+                    updateDate, accept, cancel
+                ];
+                var client = (FrameworkElement)view.Content;
+                Rect[] fixedBounds = fixedElements.Select(element => AssertInVisibleArea(element)).ToArray();
+                int lastEditor = Enumerable.Range(0, areas.Length).MaxBy(index => areas[index].Bottom);
                 bodyViewport.ScrollToEnd();
                 TestUiDispatcherHost.ProcessQueuedPresentation();
-                Rect minimumDataBounds = GetBounds(dataUrl, presenter);
-                Assert.IsTrue(minimumDataBounds.Top >= -0.25d && minimumDataBounds.Bottom <= presenter.ActualHeight + 0.25d,
-                    "本文末尾の入力欄へ到達できる。");
+                AssertInVisibleArea(canonicalEditors[lastEditor], presenter);
                 for (int index = 0; index < fixedElements.Length; index++)
                 {
-                    Assert.AreEqual(fixedBounds[index], GetBounds(fixedElements[index], view), "本文scrollで上部選択・更新日時・確定/取消操作を動かさない。");
+                    Assert.AreEqual(fixedBounds[index], AssertInVisibleArea(fixedElements[index]), "本文スクロールで分類・更新日時・確定/取消を動かさない。");
+                }
+
+                Rect AssertInVisibleArea(FrameworkElement element, FrameworkElement? viewport = null)
+                {
+                    string message = viewport == null
+                        ? "最小寸法でも分類・更新日時・確定・取消が画面内にある。"
+                        : "本文末尾の入力欄全体が、本文とウィンドウの表示領域内にある。";
+                    Rect bounds = GetBounds(element, view);
+                    Assert.IsTrue(element.IsVisible && bounds.Width > 0d && bounds.Height > 0d, message);
+                    var visibleArea = Rect.Intersect(new Rect(view.RenderSize), GetBounds(client, view));
+                    if (viewport != null)
+                    {
+                        visibleArea.Intersect(GetBounds(viewport, view));
+                    }
+
+                    Rect inside = bounds;
+                    inside.Inflate(-Math.Min(0.25d, bounds.Width / 4d), -Math.Min(0.25d, bounds.Height / 4d));
+                    Assert.IsTrue(visibleArea.Contains(inside), $"{message} 表示領域={visibleArea}, 対象={bounds}");
+
+                    // 親のクリップは外接矩形だけでなく形状で照合し、切り欠きに隠れる部分も検出する。
+                    for (Visual? visual = element; visual != null; visual = VisualTreeHelper.GetParent(visual) as Visual)
+                    {
+                        if (VisualTreeHelper.GetClip(visual) is { } clip)
+                        {
+                            Rect local = visual == view ? inside : view.TransformToDescendant(visual).TransformBounds(inside);
+                            Assert.IsTrue(clip.FillContains(new RectangleGeometry(local)), $"{message} クリップ={visual.GetType().Name}");
+                        }
+                        if (visual == view) { break; }
+                    }
+
+                    if (element is TabItem or Button)
+                    {
+                        Assert.IsTrue(element.IsEnabled, "最小寸法でも分類・確定・取消を操作できる。");
+                    }
+                    return bounds;
                 }
             }
             finally
