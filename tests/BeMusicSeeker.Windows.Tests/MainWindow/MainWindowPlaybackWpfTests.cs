@@ -219,6 +219,36 @@ public sealed class MainWindowPlaybackWpfTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    /// <summary>再生面と操作帯の表示部分だけが移動対象で、押下中にモーダルを挟んで解放されると移動しません。</summary>
+    /// <remarks>実画面の入力元と開始時点のボタン状態を判定します。OSによるウィンドウの移動は実機で確認します。</remarks>
+    [TestMethod]
+    public void WindowDrag_RequiresPlaybackDisplayAndStillPressedLeftButton()
+    {
+        MainWindowPackageMaintenanceTestHarness.RunConstructorOnly(
+            TestSettingsFactory.CreateIsolatedSettings(),
+            (scope, viewModel, window) =>
+            {
+                MainWindowPresentationTestHarness.ShowCompiledContent(scope, viewModel, window);
+                var panel = (PlaybackPanelView)window.FindName("playbackPanelView");
+                foreach (string name in new[] { "gridBMSPlayerImage", "gridBMSPlayerControlsTitle", "gridBMSPlayerControls",
+                    "gridBMSPlayerControlsTitle2", "playerTimeTextBlock", "chartViewerSurface", "viewerBgaSurface" })
+                {
+                    object source = panel.FindName(name);
+                    Assert.IsNotNull(source, name);
+                    Assert.IsTrue(panel.CanStartWindowDrag(source, MouseButtonState.Pressed), name);
+                    Assert.IsFalse(panel.CanStartWindowDrag(source, MouseButtonState.Released), name);
+                }
+
+                foreach (string name in new[] { "buttonBMSPlayerControlsFastForwardButton", "sliderPlayer", "playerSettingsButton",
+                    "externalPlayerHost", "treeView", "customTableView", "mainTableToolbar" })
+                {
+                    object source = panel.FindName(name) ?? window.FindName(name);
+                    Assert.IsNotNull(source, name);
+                    Assert.IsFalse(panel.CanStartWindowDrag(source, MouseButtonState.Pressed), name);
+                }
+            });
+    }
+
     /// <summary>停止中の内蔵方式では早巻きが無効で、表の選択とEnterは構成済み再生入口へ行とindexを一回渡します。</summary>
     /// <remarks>方式別の条件はPlaybackPanelのケース、構成済みのMainWindowでの操作表示とLoadedの表からの配送はこのケースで確認します。</remarks>
     [TestMethod]

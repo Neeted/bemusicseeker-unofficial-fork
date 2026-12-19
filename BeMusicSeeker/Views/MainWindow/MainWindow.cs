@@ -1443,16 +1443,17 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         e.Handled = true;
     }
     /// <summary>
-    /// メインウィンドウ上でマウスの左ボタンが押し込まれた際の処理。
-    /// 一覧やツリーなどの操作可能要素以外をクリックしたと判定された場合、
-    /// ウィンドウ全体をドラッグ移動できるようにします (DragMove)。
+    /// 再生パネルの表示部分からだけ、メインウィンドウの移動を開始します。
     /// </summary>
-    private void Window_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    private void PlaybackPanel_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (!(customTableView?.IsMouseOver ?? false) && !(customTablePlaylistSummary?.IsMouseOver ?? false) && !(treeView?.IsMouseOver ?? false))
+        // モーダル表示を挟むと、押下イベントの処理中に左ボタンが離されることがあります。
+        if (!playbackPanelView.CanStartWindowDrag(e.OriginalSource, Mouse.LeftButton))
         {
-            DragMove();
+            return;
         }
+        e.Handled = true;
+        DragMove();
     }
     /// <summary>
     /// ウィンドウの表示状態（最大化、最小化、通常）が変更された際に呼び出され、

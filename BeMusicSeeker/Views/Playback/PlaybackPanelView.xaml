@@ -97,7 +97,7 @@
     <RowDefinition Height="*" />
     <RowDefinition Height="Auto" />
   </Grid.RowDefinitions>
-    <Grid Name="gridBMSPlayerBody" Grid.Row="0">
+    <Grid Name="gridBMSPlayerBody" Grid.Row="0" Background="Transparent">
       <Image Name="gridBMSPlayerImage" Stretch="UniformToFill" ClipToBounds="True" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="-10,-10,-10,0">
         <UIElement.Effect>
           <BlurEffect Radius="0" />
