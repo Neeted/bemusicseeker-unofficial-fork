@@ -1180,6 +1180,9 @@ public sealed partial class PlaybackViewerPanelTests
         };
         RunArrangementFixture([PlaybackLaneMode.Popn9, PlaybackLaneMode.Keyboard24], chart, fixture =>
         {
+            // 合成した項目選択で ComboBox がマウスの捕捉を解くと、親の設定まで閉じることがあります。
+            // 両方の鍵数を同じ画面で検証するため、親だけは fixture の終了時に明示的に閉じます。
+            fixture.Popup.StaysOpen = true;
             ComboBox rotation = Named<ComboBox>(fixture, "LeftRotation");
             PlaybackViewerPreferences saved = fixture.ReadSaved();
             foreach ((int row, int keyCount) in new[] { (0, 9), (1, 24) })
