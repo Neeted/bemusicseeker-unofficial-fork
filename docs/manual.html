@@ -2667,6 +2667,8 @@ For example, a differential chart by itself is typically added to <code>Pending<
 </tr>
 </tbody>
 </table></div>
+<p>Choose <code>View inspection details</code> to compare WAV and OGG in a separate window. Non-equivalent pairs appear first, and the selected pair loads automatically. Switch between A and B to listen from the same position. When either file finishes playing, the shared position returns to the start. You can show the waves side by side, overlay them, or see the difference.</p>
+<p>Select an original chart below and choose <code>Prepare both versions</code> to hear and compare the chart after keeping WAV or OGG. You can follow the progress or cancel while the two versions are being prepared. Selecting another pair in the same group keeps the chart playing. The last pair you select loads when the chart finishes. To hear it sooner, use A or B in the upper panel. For both audio pairs and charts, turn on <code>Match listening levels</code> to reduce the louder side during playback without changing the waveforms or comparison results. Longer renders use the temporary folder and are removed when you switch charts or close the window. If there is not enough space to prepare both versions, the whole-song comparison is unavailable. Comparing the chart does not change audio-pair results or cleanup decisions. Split placement and duplicate audio use the same window.</p>
 <p>Choosing <code>Copy inspection details</code> from the context menu copies the inspection result of every WAV and OGG pair in the groups of the selected rows to the clipboard. The text is tab-separated with a header on the first line, so you can paste it straight into a spreadsheet. Every pair is included, including pairs judged equivalent.</p>
 <div class="table-scroll"><table>
 <thead>
@@ -2780,7 +2782,7 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <li>Clicking a column header sorts by group. Rows inside a group are always in path order.</li>
 <li>When you register folders with <code>Preferred destinations...</code> and confirm, for every group, a folder that is the same as or under one of them becomes <code>KEEP</code> when it is the only such folder in its group. The registered folders are kept until you close the application.</li>
 <li>Double-clicking a row moves to that folder in the duplicate-file-check tree.</li>
-<li>From the context menu, you can <code>Check</code>, <code>Uncheck</code>, <code>Verify this group</code>, or <code>Copy inspection details</code> for the groups of the selected rows, and <code>Open in Explorer</code> for the folders. The <code>Space</code> key also toggles the check mark. Clicking a <code>SELECT</code> or <code>STATUS</code> cell selects every row of that group.</li>
+<li>From the context menu, you can <code>Check</code>, <code>Uncheck</code>, <code>Verify this group</code>, <code>View inspection details</code>, or <code>Copy inspection details</code> for the groups of the selected rows, and <code>Open in Explorer</code> for the folders. The <code>Space</code> key also toggles the check mark. Clicking a <code>SELECT</code> or <code>STATUS</code> cell selects every row of that group.</li>
 </ul>
 <h3 id="split-placement-check">Split Placement Check</h3>
 <p>This view finds songs whose files are split across several folders and lets you merge those folders together. Duplicate file check finds folders that contain the same chart (charts whose MD5 matches). Split placement check finds folders that share many audio file names even when they have no chart in common. It is useful, for example, when only the additional charts of a song are stored in a separate folder.</p>
@@ -2843,7 +2845,7 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <p>A pair is a WAV and an OGG in the same folder whose names match without the extension. Subfolders of a chart folder are searched too, so <code>sound/kick.wav</code> and <code>sound/kick.ogg</code> count as one pair. mp3 and flac files are not covered and are never changed.</p>
 <p>When the library changes, for example by deleting or moving charts or by installing packages, the result is discarded and the folders disappear from the tree. Click <code>Duplicate audio check</code> again to search again.</p>
 <h4 id="organize-audio-from-cleanup-candidates">Organize Audio from Cleanup Candidates</h4>
-<p>Selecting <code>Cleanup candidates</code> at the top of the tree lists the folders that were found, one per row. The search and exclude boxes and the check marks work the same way as in <a href="#organize-multiple-groups-from-merge-candidates">Organize Multiple Groups from Merge Candidates</a> for duplicate file check. From the context menu, you can <code>Check</code>, <code>Uncheck</code>, <code>Check this folder</code>, or <code>Copy inspection details</code> for the selected rows, and <code>Open in Explorer</code> for the folders. Double-clicking a row moves to that folder in the tree. There is no <code>KEEP</code> column because folders are not merged.</p>
+<p>Selecting <code>Cleanup candidates</code> at the top of the tree lists the folders that were found, one per row. The search and exclude boxes and the check marks work the same way as in <a href="#organize-multiple-groups-from-merge-candidates">Organize Multiple Groups from Merge Candidates</a> for duplicate file check. From the context menu, you can <code>Check</code>, <code>Uncheck</code>, <code>Check this folder</code>, <code>View inspection details</code>, or <code>Copy inspection details</code> for the selected rows, and <code>Open in Explorer</code> for the folders. Double-clicking a row moves to that folder in the tree. There is no <code>KEEP</code> column because folders are not merged.</p>
 <div class="table-scroll"><table>
 <thead>
 <tr>
@@ -2863,6 +2865,10 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <tr>
 <td><code>CONFLICTS</code></td>
 <td>The number of same-name WAV and OGG pairs.</td>
+</tr>
+<tr>
+<td><code>EQUIV%</code></td>
+<td>The percentage of same-name WAV and OGG pairs judged equivalent. Click the heading to sort by percentage. Hover over a value to see the counts of equivalent and non-equivalent pairs and the total. A dash (<code>—</code>) means the folder is unchecked, cannot be organized, or has no conflicting pairs.</td>
 </tr>
 <tr>
 <td><code>PATH</code>, <code>FOLDER</code></td>

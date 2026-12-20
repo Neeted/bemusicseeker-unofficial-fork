@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Properties;
@@ -38,8 +37,6 @@ internal sealed class ArchiveInsufficientSpaceException(UInt128 requiredBytes, u
 internal static class SevenZipArchiveExtractor
 {
     private const string NativeArchitectureDirectoryName = "x64";
-    private const int ErrorFileNotFound = 2;
-    private const int ErrorPathNotFound = 3;
     private static readonly char[] invalidFileNameChars = Path.GetInvalidFileNameChars();
     private static readonly Regex reservedDeviceName = new(@"^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³]) *(?:\.|$)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -99,7 +96,7 @@ internal static class SevenZipArchiveExtractor
     {
         try
         {
-            getAvailableBytes ??= GetAvailableBytes;
+            getAvailableBytes ??= LongPathFileSystem.GetAvailableDiskBytes;
             List<ArchiveEntryMetadata> archiveEntries = [];
             // native生成より先に入力を所有し、書庫生成・解放の失敗でも外側の通常解放へ進みます。
             using (FileStream source = File.OpenRead(archivePath))
@@ -220,31 +217,6 @@ internal static class SevenZipArchiveExtractor
         }
         if (requiredBytes > availableBytes) { throw new ArchiveInsufficientSpaceException(requiredBytes, availableBytes); }
     }
-
-    private static ulong GetAvailableBytes(string directoryPath)
-    {
-        string directory = Path.GetFullPath(directoryPath);
-        while (true)
-        {
-            // UNCの共有ルートには末尾の区切りが必要です。ユーザーのクォータを反映した空きを受け取ります。
-            string extendedPath = LongPathFileSystem.ToExtendedPath(directory);
-            if (!Path.EndsInDirectorySeparator(extendedPath)) { extendedPath += Path.DirectorySeparatorChar; }
-            if (GetDiskFreeSpaceEx(extendedPath, out ulong availableBytes, IntPtr.Zero, IntPtr.Zero)) { return availableBytes; }
-
-            int errorCode = Marshal.GetLastWin32Error();
-            // 展開先がまだ無い場合は、作成せずに同じボリューム上の直近の既存親を照会します。
-            string parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(directory));
-            if (parent == null || errorCode is not (ErrorFileNotFound or ErrorPathNotFound))
-            {
-                throw new Win32Exception(errorCode);
-            }
-            directory = parent;
-        }
-    }
-
-    [DllImport("kernel32.dll", EntryPoint = "GetDiskFreeSpaceExW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetDiskFreeSpaceEx(string directoryPath, out ulong availableBytes, IntPtr totalBytes, IntPtr totalFreeBytes);
 
     private static void CheckExtractedReparsePoints(string extractedTempDirectoryPath)
     {

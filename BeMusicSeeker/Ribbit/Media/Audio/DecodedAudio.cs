@@ -267,6 +267,9 @@ internal sealed class DecodedAudio
     /// <summary>checked演算で求めたPCMデータのバイト数を取得します。</summary>
     internal long PcmByteCount => checked((long)sampleCount * sizeof(float));
 
+    /// <summary>比較・包絡線生成に有効範囲の読み取り専用ビューを渡します。</summary>
+    internal ReadOnlySpan<float> Samples => samples.AsSpan(0, sampleCount);
+
     /// <summary>変更可能な配列を公開せずにインターリーブサンプルを1つ読み取ります。</summary>
     internal float GetSample(int sampleIndex) => sampleIndex >= 0 && sampleIndex < sampleCount
         ? samples[sampleIndex]

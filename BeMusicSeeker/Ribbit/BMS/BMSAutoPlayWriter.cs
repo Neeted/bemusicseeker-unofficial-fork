@@ -1,6 +1,8 @@
 using System;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Ribbit.Logging;
@@ -73,74 +75,23 @@ public class BMSAutoPlayWriter : BMSAutoPlayer
                 "Normalization amplifier must be finite and non-negative.");
         }
 
-        ResetPlaybackState();
+        (AudioPcmFormat format, float[] renderedPcm) = RenderRawPcm(cancellationToken, reportSynthesisProgress);
+        int channels = format.ChannelCount;
         string artist = ((base.Chart.Artist.Trim() ?? string.Empty) + " " + (base.Chart.Subartist?.Trim() ?? string.Empty)).Trim();
         string title = ((base.Chart.Title.Trim() ?? string.Empty) + " " + (base.Chart.Subtitle?.Trim() ?? string.Empty)).Trim();
-        if (base.Duration < TimeSpan.Zero)
-        {
-            throw new InvalidOperationException("The BMS render duration must not be negative.");
-        }
-
-        AudioPcmRenderer renderer = BassAudioWriter.CreatePcmRenderer();
-        long totalFrames = GetRenderFrameCount(renderer.SampleRate);
-        if (totalFrames == 0)
-        {
-            // BASSencはPCMを供給しないとWAVヘッダーも出力しません。
-            throw new InvalidOperationException("The chart contains no audio frames to encode.");
-        }
-        if (totalFrames < 0)
-        {
-            throw new InvalidOperationException("The BMS render duration resolved to a negative frame count.");
-        }
-        int totalFrameCount = checked((int)totalFrames);
-        int totalSampleCount = checked(totalFrameCount * renderer.ChannelCount);
-        float[] renderedPcm = new float[totalSampleCount];
         AudioTagInfo tagInfo = new(
             artist,
             title,
             genre: base.Chart.Genre.Trim() ?? string.Empty,
-            durationSeconds: (double)totalFrames / renderer.SampleRate,
+            durationSeconds: (double)format.FrameCount / format.SampleRate,
             bpm: (base.Bms?.Bpm?.ToDouble() ?? base.Chart.Bpm.ToDouble()).ToString(CultureInfo.InvariantCulture),
             fileName: base.Chart.Path,
             comment: base.Chart.Hash + ((base.Bms?.RandomPattern.Count > 0)
                 ? (" \n" + string.Join(", ", [.. base.Bms.RandomPattern.Select(i => i.ToString())]))
                 : string.Empty));
 
-        using (var scheduledMixer = new BmsScheduledAudioMixer(
-                   base.AudioSchedule,
-                   base.AudioResourcesByIndex,
-                   base.ResourceSession,
-                   new BassMixerSourceNativeBoundary(),
-                   directVoices: base.DirectVoices))
-        {
-            long renderedFrames = 0;
-            reportSynthesisProgress?.Invoke(0d);
-            while (renderedFrames < totalFrames)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                int intervalFrames = checked((int)System.Math.Min(
-                    PullBlockFrames,
-                    totalFrames - renderedFrames));
-                long nextRenderFrame = checked(renderedFrames + intervalFrames);
-                scheduledMixer.ReserveBeforeFrame(
-                    nextRenderFrame,
-                    renderedFrames,
-                    audioEvent => audioEvent.AbsoluteTime <= base.Duration);
-                renderer.ReadFramesExactly(
-                    renderedPcm,
-                    checked((int)renderedFrames),
-                    intervalFrames);
-                renderedFrames = nextRenderFrame;
-                scheduledMixer.AdvanceAndRetire();
-                reportSynthesisProgress?.Invoke((double)renderedFrames / totalFrames);
-            }
-
-            scheduledMixer.AdvanceAndRetire();
-        }
-        cancellationToken.ThrowIfCancellationRequested();
         reportWriting?.Invoke();
-
-        AudioPcmLevels levels = AudioPcmRenderer.Measure(renderedPcm, renderer.ChannelCount);
+        AudioPcmLevels levels = AudioPcmRenderer.Measure(renderedPcm, channels);
         double gain = GetNormalizationGain(normalize, levels, normalizationAmplifier);
         double finalPeak = AudioOutputProcessor.ApplyConstantGain(renderedPcm, gain);
 
@@ -185,6 +136,64 @@ public class BMSAutoPlayWriter : BMSAutoPlayer
             throw;
         }
         ResetPlaybackState();
+    }
+
+    /// <summary>正規化・エンコード前のfloat PCMを、同じスケジューラ・余韻でメモリか一時出力へ合成します。</summary>
+    /// <param name="cancellationToken">処理中に確認する取消。</param>
+    /// <param name="reportSynthesisProgress">合成済みの割合。</param>
+    /// <param name="openTemporaryOutput">確保前の出力選択。nullを返せばRAM、ストリームを返せば完了まで所有してfloat32を順に書きます。</param>
+    internal (AudioPcmFormat Format, float[] Samples) RenderRawPcm(CancellationToken cancellationToken,
+        Action<double> reportSynthesisProgress = null, Func<AudioPcmFormat, Stream> openTemporaryOutput = null)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ResetPlaybackState();
+        if (base.Duration < TimeSpan.Zero)
+        {
+            throw new InvalidOperationException("The BMS render duration must not be negative.");
+        }
+
+        AudioPcmRenderer renderer = BassAudioWriter.CreatePcmRenderer();
+        long totalFrames = GetRenderFrameCount(renderer.SampleRate);
+        if (totalFrames <= 0)
+        {
+            // BASSencはPCMを供給しないとWAVヘッダーも出力しません。
+            throw new InvalidOperationException("The chart contains no audio frames to encode.");
+        }
+        var format = new AudioPcmFormat(renderer.SampleRate, AudioChannelLayout.CreateBassOutput(renderer.ChannelCount), totalFrames);
+        using Stream temporary = openTemporaryOutput?.Invoke(format);
+        int capacity = checked((int)(temporary == null ? totalFrames : System.Math.Min(totalFrames, PullBlockFrames)) * renderer.ChannelCount);
+        float[] buffer = new float[capacity];
+        using (var scheduledMixer = new BmsScheduledAudioMixer(
+                   base.AudioSchedule,
+                   base.AudioResourcesByIndex,
+                   base.ResourceSession,
+                   new BassMixerSourceNativeBoundary(),
+                   directVoices: base.DirectVoices))
+        {
+            long renderedFrames = 0;
+            reportSynthesisProgress?.Invoke(0d);
+            while (renderedFrames < totalFrames)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int intervalFrames = checked((int)System.Math.Min(
+                    PullBlockFrames,
+                    totalFrames - renderedFrames));
+                long nextRenderFrame = checked(renderedFrames + intervalFrames);
+                scheduledMixer.ReserveBeforeFrame(
+                    nextRenderFrame,
+                    renderedFrames,
+                    audioEvent => audioEvent.AbsoluteTime <= base.Duration);
+                renderer.ReadFramesExactly(buffer, temporary == null ? checked((int)renderedFrames) : 0, intervalFrames);
+                temporary?.Write(MemoryMarshal.AsBytes(buffer.AsSpan(0, intervalFrames * renderer.ChannelCount)));
+                renderedFrames = nextRenderFrame;
+                scheduledMixer.AdvanceAndRetire();
+                reportSynthesisProgress?.Invoke((double)renderedFrames / totalFrames);
+            }
+
+            scheduledMixer.AdvanceAndRetire();
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        return (format, temporary == null ? buffer : null);
     }
 
     private long GetRenderFrameCount(int outputSampleRate)

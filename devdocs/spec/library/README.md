@@ -17,6 +17,7 @@
 | [重複譜面の確認と整理](duplicate-files.md) | 主ハッシュによる重複検索、グループ表示、削除とフォルダ統合 |
 | [分裂配置の確認と整理](split-placement.md) | 主ハッシュは異なるが音源の配置名を多く共有するフォルダの探索、グループ表示と統合 |
 | [重複音源の確認と整理](audio-duplicates.md) | 同一フォルダ内の同名WAV・OGGの探索、一覧表示、同等性の確認と片方の削除 |
+| [WAV・OGG検査結果の詳細と仮想試聴](duplicate-audio-details.md) | 素材のA/B・波形と、整理後を仮定した曲の比較 |
 | [譜面の警告](warnings.md) | 警告の種類、保持場所と一覧での要約・詳細・強調 |
 
 [仕様の入口](../README.md)・[共通用語集](../glossary.md)・[設計判断](../../decisions/README.md)へ進みます。

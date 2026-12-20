@@ -6850,10 +6850,8 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
     [TestMethod]
     public void IsSmartOverwriteProtectedExtension_DoesNotTreatBmsonAsProtectedResource()
     {
-        var service = new BmsLibraryPackageInstallService();
-
-        Assert.IsFalse(service.IsSmartOverwriteProtectedExtension("chart.bmson"));
-        Assert.IsTrue(service.IsSmartOverwriteProtectedExtension("notes.txt"));
+        Assert.IsFalse(BmsLibraryPackageInstallService.IsSmartOverwriteProtectedExtension("chart.bmson"));
+        Assert.IsTrue(BmsLibraryPackageInstallService.IsSmartOverwriteProtectedExtension("notes.txt"));
     }
 
     /// <summary>

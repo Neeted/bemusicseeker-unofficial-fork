@@ -212,6 +212,8 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
 
     private readonly ChartPropertiesWindowManager chartPropertiesWindowManager;
 
+    private readonly DuplicateAudioInspectionWindowManager audioInspectionWindows;
+
     private readonly MainWindowForegroundTerminal mainWindowForegroundTerminal;
 
     private readonly MainWindowProgressStatusBarTerminals progressStatusBarTerminals;
@@ -596,6 +598,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
             playlistWorkspaceDialogService,
             historicalSourceContextFactory: viewModel.ResolvePlaylistLampHistoricalScoreSourceContext);
         chartPropertiesWindowManager = chartPropertiesManagerFactory?.Invoke(this) ?? new ChartPropertiesWindowManager(this);
+        audioInspectionWindows = new DuplicateAudioInspectionWindowManager(this);
         DataContext = viewModel;
         InitializeComponent();
         customTableView.ConfigureDialogs(dialogService);
@@ -1552,6 +1555,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         Task settingsAudioTask = viewModel?.SettingDialog.AudioSettingsCompletionTask ?? Task.CompletedTask;
         Task lampCleanupTask = playlistLampViewerWindowManager.DisposeAsync().AsTask();
         Task chartPropertiesReadTask = chartPropertiesWindowManager.CompleteShutdownAsync();
+        Task audioInspectionTask = audioInspectionWindows.CompleteShutdownAsync();
         // 描画スレッドの失敗は再生面の停止処理が診断へ記録済みです。回収の終端だけを待ち、失敗で終了を止めません。
         Task viewerCloseTask = playbackPanelView.CloseNativeViewerAsync()
             .ContinueWith(static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
@@ -1561,7 +1565,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         // reached their terminal signals.
         await Task.WhenAll(propertyOperationTask, bulkApplyTask, settingsAudioTask, settingsOperationTask,
             lampCleanupTask, propertyCleanupTask, bulkCleanupTask, chartPropertiesReadTask,
-            playlistImportDialogCleanupTask, viewerCloseTask).ConfigureAwait(true);
+            playlistImportDialogCleanupTask, viewerCloseTask, audioInspectionTask).ConfigureAwait(true);
 
         CaptureWindowStateForClosing();
         if (viewModel?.ShellShutdownWorkflow is { } shellShutdownWorkflow)
@@ -1584,6 +1588,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         activePlaylistSummaryBulkEditDialog?.CloseForOwnerShutdown();
         playlistLampViewerWindowManager.Dispose();
         chartPropertiesWindowManager.BeginShutdown();
+        audioInspectionWindows.BeginShutdown();
         CaptureWindowStateForClosing();
         UnsubscribeViewModelUiInteractions();
     }
@@ -1604,6 +1609,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
             e.Cancel = true;
             bool closeRequestStarted = shellShutdownWorkflow.TryBeginWindowCloseRequest(out Task<ShellShutdownWorkflowCompletionReceipt> closeRequest);
             chartPropertiesWindowManager.BeginShutdown();
+            audioInspectionWindows.BeginShutdown();
             // Pの実終端待ちより前に所有dialogへcloseを伝えます。applyは捨てず、
             // 後段で実Task・DataContext回収までjoinするため終了待ちとの循環を作りません。
             activePlaylistPropertyDialog?.CloseForOwnerShutdown();
@@ -1638,6 +1644,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         activePlaylistImportDialog?.Close();
         playlistLampViewerWindowManager.CloseAll();
         chartPropertiesWindowManager.BeginShutdown();
+        audioInspectionWindows.BeginShutdown();
         base.OnClosing(e);
         CaptureWindowStateForClosing();
     }

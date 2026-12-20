@@ -283,6 +283,9 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
 
     internal ISettingsEditSession SettingsEditSession => settingsEditSession;
 
+    /// <summary>確認窓は確定した内蔵プレイヤーの時刻解釈・出力を、準備または試聴の開始時に捕捉します。</summary>
+    internal PlayerSettingsSnapshot CapturePlayerSettings() => playerSettingsGateway.CaptureSnapshot();
+
     internal IUiScheduler UiScheduler => uiScheduler;
 
     internal IApplicationLifetimePort ApplicationLifetime => applicationLifetime;

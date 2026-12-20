@@ -240,7 +240,7 @@ internal static class DuplicateMergeAudioDiagnosticPresentation
     }
 
     /// <summary>WAVの形式です。<c>PCM</c>・<c>FLOAT</c>、それ以外は <c>0x</c> に続く4桁の大文字16進の形式タグです。</summary>
-    private static string FormatWavFormat(int? tag) => tag switch
+    internal static string FormatWavFormat(int? tag) => tag switch
     {
         null => string.Empty,
         1 => "PCM",

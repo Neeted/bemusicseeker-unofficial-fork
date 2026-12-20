@@ -185,7 +185,7 @@ internal static class BmsAudioResourceLoader
                 cancellationToken.ThrowIfCancellationRequested();
                 DecodedAudio audio = decode == null ? AudioSourceLoader.Decode(input, session) : decode(input, session);
                 cancellationToken.ThrowIfCancellationRequested();
-                return new PathResult(candidate.Path, new BmsAudioResource(candidate.Path, audio, gain), null);
+                return new PathResult(candidate.Path, new BmsAudioResource(input.Path, audio, gain), null);
             }
         }
         catch (AudioSourceLoadException failure) when (failure.IsInputFailure)

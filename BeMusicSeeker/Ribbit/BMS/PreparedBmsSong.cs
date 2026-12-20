@@ -31,8 +31,11 @@ internal sealed class PreparedBmsSong
         BmsAudioResourceLoadResult result = BmsAudioResourceLoader.Load(chart,
             System.IO.Path.GetDirectoryName(chart.Path) ?? string.Empty, gain, cancellationToken, expectedSession);
         cancellationToken.ThrowIfCancellationRequested();
-        return new PreparedBmsSong(chart, result);
+        return FromLoadedResources(chart, result);
     }
+
+    /// <summary>基点と実パスが異なる仮想配置で、読み取った資源を同じスケジューラへ渡します。</summary>
+    internal static PreparedBmsSong FromLoadedResources(PlaybackChart chart, BmsAudioResourceLoadResult result) => new(chart, result);
 
     /// <summary>準備結果の所有を実再生へ一回だけ渡します。二回目の採用は拒否します。</summary>
     internal BmsAudioResourceLoadResult TakeResources() =>

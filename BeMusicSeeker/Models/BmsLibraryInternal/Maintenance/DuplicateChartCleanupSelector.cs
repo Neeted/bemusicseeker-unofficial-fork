@@ -12,6 +12,18 @@ namespace BeMusicSeeker.Models.BmsLibraryInternal;
 /// </summary>
 internal static class DuplicateChartCleanupSelector
 {
+    /// <summary>統合前に整理する重複を、移動元直下の所有Tokenと実際に移す主ハッシュに限って選びます。</summary>
+    internal static List<ChartFile> SelectMovingSourceDeletions(IEnumerable<ChartFile> directCharts,
+        IEnumerable<ChartFile> preparedCharts, IPrimaryHashLookup existingHashes)
+    {
+        var preparedTokens = new HashSet<OwnedChartToken>(preparedCharts.Where(chart => chart.Token != null).Select(chart => chart.Token));
+        return SelectDeletions(directCharts.Where(chart =>
+            chart.Token != null
+            && preparedTokens.Contains(chart.Token)
+            && ChartLookupKey.GetPrimaryHash(chart) is { } hash
+            && !existingHashes.ContainsPrimaryHash(hash)));
+    }
+
     /// <summary>
     /// 主ハッシュごとに一件だけを残し、残りを削除対象として返します。
     /// 同じ主ハッシュの譜面が二件以上あるときだけ、各譜面の実ファイルの実在と更新日時を確認します。

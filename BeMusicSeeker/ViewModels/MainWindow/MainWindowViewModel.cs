@@ -13,6 +13,7 @@ using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.Models.Utils;
+using BeMusicSeeker.Properties;
 using BeMusicSeeker.Runtime;
 using BeMusicSeeker.Views.Dialogs;
 using Livet;
@@ -358,6 +359,20 @@ public partial class MainWindowViewModel : ViewModel,
 
     /// <summary>構成が全体で共有する通知・確認の窓口をshellへ渡します。更新案内・更新失敗・表の通知・プレイ履歴の取得失敗の通知がこの窓口へ届きます。プレイリスト系とシェルの操作失敗の通知は <see cref="PlaylistWorkspaceDialogService"/> へ届き、一部の同期経路は移行まで固定の窓口を使います。</summary>
     internal IUiDialogService DialogService => applicationComposition.DialogService;
+
+    /// <summary>元ファイルを読む間は既存のライブラリ変更受付を共有し、指定移動元だけの所持譜面を同じ索引から捕捉します。</summary>
+    internal DuplicateAudioPreview CreateAudioInspectionPreview(DuplicateAudioTemporaryStorage storage) => new(applicationComposition.OperationAdmission,
+        createTemporaryWorkspace: (target, budget) => DuplicateAudioTemporaryWorkspace.ForApplication(
+            target, applicationComposition.BmsRootRegistrations.CaptureUserRoots, budget),
+        captureMergeInputs: files.CaptureDuplicateAudioMergeInputs, temporaryStorage: storage);
+
+    /// <summary>仮想整理用の上書き設定と内蔵再生の確定値を捕捉します。設定を変更しません。</summary>
+    internal (PlayerSettingsSnapshot Player, bool Smart, bool KeepProtected) CaptureAudioInspectionSettings()
+    {
+        Settings values = applicationComposition.SettingsEditSession.Values;
+        return (applicationComposition.CapturePlayerSettings(), values.EnableSmartComponentOverwrite,
+            values.KeepSmartOverwriteProtectedFilesByRenaming);
+    }
 
     /// <summary>構成で選ばれたプレイリスト作業領域の通知・確認の窓口をshellへ渡します。専用の指定がなければ共通の窓口と同じです。プレイリスト系の通知・確認と、シェル全般の操作失敗の通知がこの窓口へ届きます。</summary>
     internal IUiDialogService PlaylistWorkspaceDialogService => applicationComposition.PlaylistWorkspaceDialogService;

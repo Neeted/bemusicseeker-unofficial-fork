@@ -1,12 +1,6 @@
-using System.ComponentModel;
-using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
-using System.Security.AccessControl;
-using System.Security.Principal;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.ViewModels;
-using Microsoft.Win32.SafeHandles;
 
 namespace BeMusicSeeker.Tests;
 
@@ -41,7 +35,7 @@ public sealed class PlaybackBgaResourcesTests
         string source = workspace.GetPath("package");
         string destination = Directory.CreateDirectory(workspace.GetPath("library")).FullName;
         string chart = WriteFile(workspace, "package/charts/preview_.bms");
-        if (OperatingSystem.IsWindows()) { EnableCaseSensitiveDirectory(workspace.GetPath("package/visuals")); }
+        if (OperatingSystem.IsWindows()) { CaseSensitiveDirectoryFixture.Enable(workspace.GetPath("package/visuals")); }
         string image = WriteFile(workspace, "package/visuals/title.png");
         string otherImage = WriteFile(workspace, "package/charts/visuals/title.png");
         string movie = WriteFile(workspace, "package/visuals/intro.mpg");
@@ -80,8 +74,8 @@ public sealed class PlaybackBgaResourcesTests
         string destination = workspace.GetPath("library");
         if (OperatingSystem.IsWindows())
         {
-            EnableCaseSensitiveDirectory(workspace.GetPath("package/visuals"));
-            EnableCaseSensitiveDirectory(workspace.GetPath("library/visuals"));
+            CaseSensitiveDirectoryFixture.Enable(workspace.GetPath("package/visuals"));
+            CaseSensitiveDirectoryFixture.Enable(workspace.GetPath("library/visuals"));
         }
         string chart = WriteFile(workspace, "package/chart.bms");
         string lowerImage = WriteFile(workspace, "package/visuals/title.png", "first original");
@@ -155,7 +149,7 @@ public sealed class PlaybackBgaResourcesTests
     public void Resolve_FolderPreviewKeepsCaseSensitiveSiblingOutsidePackage()
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        if (OperatingSystem.IsWindows()) { EnableCaseSensitiveDirectory(workspace.GetPath("library")); }
+        if (OperatingSystem.IsWindows()) { CaseSensitiveDirectoryFixture.Enable(workspace.GetPath("library")); }
         string destination = Directory.CreateDirectory(workspace.GetPath("library/pack")).FullName;
         Directory.CreateDirectory(workspace.GetPath("library/PACK"));
         string source = workspace.GetPath("package");
@@ -204,35 +198,4 @@ public sealed class PlaybackBgaResourcesTests
         File.WriteAllText(path, content);
         return path;
     }
-
-    [SupportedOSPlatform("windows")]
-    private static void EnableCaseSensitiveDirectory(string directory)
-    {
-        const int fileCaseSensitiveInfo = 23;
-        const uint caseSensitiveDirectory = 1;
-        const uint updateDirectoryAttributes = 0x100 | 0x02 | 0x04 | 0x40;
-        const uint openExisting = 3;
-        const uint backupSemantics = 0x02000000;
-        DirectoryInfo folder = Directory.CreateDirectory(directory);
-        // 実行領域から継承する変更権限に含まれない子削除権を、この空のテストディレクトリにだけ付与します。
-        using var identity = WindowsIdentity.GetCurrent();
-        SecurityIdentifier user = identity.User ?? throw new InvalidOperationException("テストの実行ユーザーを取得できません。");
-        DirectorySecurity security = folder.GetAccessControl(AccessControlSections.Access);
-        security.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.DeleteSubdirectoriesAndFiles, AccessControlType.Allow));
-        folder.SetAccessControl(security);
-
-        using SafeFileHandle handle = CreateFileW(directory, updateDirectoryAttributes, 7, IntPtr.Zero, openExisting, backupSemantics, IntPtr.Zero);
-        if (handle.IsInvalid || !SetFileInformationByHandle(handle, fileCaseSensitiveInfo, caseSensitiveDirectory, sizeof(uint)))
-        {
-            throw new Win32Exception(Marshal.GetLastWin32Error());
-        }
-    }
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
-    private static extern SafeFileHandle CreateFileW(
-        string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int informationClass, in uint flags, uint size);
 }

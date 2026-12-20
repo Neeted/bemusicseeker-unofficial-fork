@@ -435,6 +435,21 @@ public sealed class AudioDuplicateCandidateListOwner : ViewModel, ICandidateList
     /// </summary>
     /// <returns>TSV。対象に組の診断が一件もなければ <c>null</c> で、呼出し側はクリップボードを変えず案内を出します。</returns>
     internal string BuildInspectionDetailsTsv(IEnumerable<AudioDuplicateCandidateRow> targetRows)
+        => DuplicateMergeAudioDiagnosticPresentation.BuildTsv(InspectionRows(targetRows)
+            .Select(row => (row.State.Folder, row.State.Inspection?.PairDiagnostics)));
+
+    /// <summary>TSVと同じ選択行から、譜面と型付き診断を詳細窓用に捕捉します。</summary>
+    internal IReadOnlyList<DuplicateAudioInspectionTarget> CaptureInspectionDetails(IEnumerable<AudioDuplicateCandidateRow> targetRows)
+        => [.. InspectionRows(targetRows).Select(row =>
+        {
+            AudioDuplicateCandidateState state = row.State;
+            AudioDuplicateFolderInspection result = state.Inspection;
+            return new DuplicateAudioInspectionTarget(state.Group.Header, state.Folder, [],
+                [.. state.Group.ChartFiles], result?.CollisionNames ?? [], result?.PairDiagnostics ?? [],
+                result is { Stage: not AudioDuplicateInspectionStage.Unorganizable, CollisionNames.Count: > 0 });
+        })];
+
+    private IEnumerable<AudioDuplicateCandidateRow> InspectionRows(IEnumerable<AudioDuplicateCandidateRow> targetRows)
     {
         var seen = new HashSet<AudioDuplicateCandidateState>(ReferenceEqualityComparer.Instance);
         var ordered = new List<AudioDuplicateCandidateRow>();
@@ -442,8 +457,7 @@ public sealed class AudioDuplicateCandidateListOwner : ViewModel, ICandidateList
         {
             if (IsCurrent(row) && seen.Add(row.State)) { ordered.Add(row); }
         }
-        return DuplicateMergeAudioDiagnosticPresentation.BuildTsv(
-            ordered.OrderBy(row => row.Index).Select(row => (row.State.Folder, row.State.Inspection?.PairDiagnostics)));
+        return ordered.OrderBy(row => row.Index);
     }
 
     /// <summary>表示中でSELECTがオンのフォルダを、確認結果と、捕捉時点の衝突整理とともに、表示順に捕捉します。以後の状態の変更は影響しません。</summary>

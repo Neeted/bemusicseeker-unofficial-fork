@@ -23,26 +23,32 @@ internal static class DuplicateMergeAudioResampler
     /// <param name="outputFrames">出力のフレーム数（WAVのフレーム数）。</param>
     internal static double[] Convert(float[] input, int channels, int outputFrames)
     {
-        long inputFrames = input.Length / channels;
         double[] output = new double[(long)outputFrames * channels];
         for (int frame = 0; frame < outputFrames; frame++)
         {
-            long scaled = (long)frame * DuplicateMergeSafetyPolicy.AudioResampleInputUnits;
-            long floor = scaled / Phases;
-            ReadOnlySpan<double> weights = Coefficients.AsSpan((int)(scaled % Phases) * Taps, Taps);
-            long first = floor - (Taps / 2 - 1);
-            for (int channel = 0; channel < channels; channel++)
-            {
-                double sum = 0;
-                for (int tap = 0; tap < Taps; tap++)
-                {
-                    long position = first + tap;
-                    if (position >= 0 && position < inputFrames) { sum += weights[tap] * input[position * channels + channel]; }
-                }
-                output[(long)frame * channels + channel] = sum;
-            }
+            InterpolateFrame(input, channels, frame, output.AsSpan(frame * channels, channels));
         }
         return output;
+    }
+
+    /// <summary>波形表示では全サンプルの変換配列を保持せず、同じ補間規則で一フレームずつ比較します。</summary>
+    internal static void InterpolateFrame(ReadOnlySpan<float> input, int channels, int outputFrame, Span<double> output)
+    {
+        int inputFrames = input.Length / channels;
+        long scaled = (long)outputFrame * DuplicateMergeSafetyPolicy.AudioResampleInputUnits;
+        long floor = scaled / Phases;
+        ReadOnlySpan<double> weights = Coefficients.AsSpan((int)(scaled % Phases) * Taps, Taps);
+        long first = floor - (Taps / 2 - 1);
+        for (int channel = 0; channel < channels; channel++)
+        {
+            double sum = 0;
+            for (int tap = 0; tap < Taps; tap++)
+            {
+                long position = first + tap;
+                if (position >= 0 && position < inputFrames) { sum += weights[tap] * input[(int)position * channels + channel]; }
+            }
+            output[channel] = sum;
+        }
     }
 
     private static double[] CreateCoefficients()

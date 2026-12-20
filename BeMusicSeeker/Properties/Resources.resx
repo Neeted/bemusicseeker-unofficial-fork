@@ -5305,4 +5305,121 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Playback_viewer_outer_transparency" xml:space="preserve"><value>外側背景の透明度(%)</value></data>
   <data name="Playback_viewer_failed" xml:space="preserve"><value>譜面を表示できませんでした。</value></data>
   <data name="Playback_viewer_density_failed" xml:space="preserve"><value>ノーツ密度を表示できませんでした。</value></data>
+  <data name="AudioInspectionTitle" xml:space="preserve">
+    <value>検査結果の詳細を確認</value>
+  </data>
+  <data name="AudioInspectionMaterials" xml:space="preserve">
+    <value>選択した素材</value>
+  </data>
+  <data name="AudioInspectionPairs" xml:space="preserve">
+    <value>素材ペアの検査結果</value>
+  </data>
+  <data name="AudioInspectionCharts" xml:space="preserve">
+    <value>グループ内の譜面で確認</value>
+  </data>
+  <data name="AudioInspectionResult" xml:space="preserve">
+    <value>判定</value>
+  </data>
+  <data name="AudioInspectionName" xml:space="preserve">
+    <value>衝突名</value>
+  </data>
+  <data name="AudioInspectionReason" xml:space="preserve">
+    <value>最初の理由</value>
+  </data>
+  <data name="AudioInspectionHint" xml:space="preserve">
+    <value>音質の目安</value>
+  </data>
+  <data name="AudioInspectionGroup" xml:space="preserve">
+    <value>対象フォルダ／KEEP</value>
+  </data>
+  <data name="AudioInspectionPrepare" xml:space="preserve">
+    <value>2通りを準備</value>
+  </data>
+  <data name="AudioInspectionRaw" xml:space="preserve">
+    <value>検査時の判定と、現在のファイルから読み込んだ音・波形を分けて表示します。</value>
+  </data>
+  <data name="AudioInspectionListenA" xml:space="preserve">
+    <value>A：WAVを再生</value>
+  </data>
+  <data name="AudioInspectionListenB" xml:space="preserve">
+    <value>B：OGGを再生</value>
+  </data>
+  <data name="AudioInspectionKeepA" xml:space="preserve">
+    <value>A：WAVを残す場合</value>
+  </data>
+  <data name="AudioInspectionKeepB" xml:space="preserve">
+    <value>B：OGGを残す場合</value>
+  </data>
+  <data name="AudioInspectionPause" xml:space="preserve">
+    <value>一時停止</value>
+  </data>
+  <data name="AudioInspectionPosition" xml:space="preserve">
+    <value>比較の再生位置</value>
+  </data>
+  <data name="AudioInspectionSeparate" xml:space="preserve">
+    <value>左右並列</value>
+  </data>
+  <data name="AudioInspectionOverlay" xml:space="preserve">
+    <value>重ね合わせ</value>
+  </data>
+  <data name="AudioInspectionDifference" xml:space="preserve">
+    <value>差分 B−A</value>
+  </data>
+  <data name="AudioInspectionLevel" xml:space="preserve">
+    <value>音量をそろえて試聴</value>
+  </data>
+  <data name="AudioInspectionLevelHint" xml:space="preserve">
+    <value>同じ再生区間の平均音量（RMS）で大きい側を下げます。波形と判定は補正しません。</value>
+  </data>
+  <data name="AudioInspectionProgress" xml:space="preserve">
+    <value>曲を準備中</value>
+  </data>
+  <data name="AudioInspectionBusy" xml:space="preserve">
+    <value>他の音声またはライブラリ操作が実行中です。終了後に再操作してください。</value>
+  </data>
+  <data name="AudioInspectionMissing" xml:space="preserve">
+    <value>音源を読み取れないか、復号できません。</value>
+  </data>
+  <data name="AudioInspectionPlacement" xml:space="preserve">
+    <value>この配置では仮想整理を作れません。候補を再確認してください。</value>
+  </data>
+  <data name="AudioInspectionNoAudio" xml:space="preserve">
+    <value>再生できる発音がありません。</value>
+  </data>
+  <data name="AudioInspectionTooLong" xml:space="preserve">
+    <value>PCMが比較上限を超えます。必要量／残り上限：</value>
+  </data>
+  <data name="AudioInspectionTemporary" xml:space="preserve">
+    <value>一時PCMを保存または読み取りできません。一時フォルダーと空き容量を確認してください。</value>
+  </data>
+  <data name="AudioInspectionPrepareFailed" xml:space="preserve">
+    <value>比較の準備ができませんでした。</value>
+  </data>
+  <data name="AudioInspectionPlaybackFailed" xml:space="preserve">
+    <value>試聴できませんでした。</value>
+  </data>
+  <data name="AudioInspectionWaveHint" xml:space="preserve">
+    <value>先頭からの秒・共通振幅 ±{0:0.##} FS。網掛けは音源の範囲外です。</value>
+  </data>
+  <data name="AudioInspectionUnavailable" xml:space="preserve">
+    <value>この組の差分を表示できません（片側が未取得、またはレート・チャンネル配置が非対応）。</value>
+  </data>
+  <data name="AudioInspectionResampled" xml:space="preserve">
+    <value>差分だけOGGを48 kHzに変換。検査時の判定には反映しません。</value>
+  </data>
+  <data name="AudioInspectionDelta" xml:space="preserve">
+    <value>共通部分の残差 RMS {0} dBFS。</value>
+  </data>
+  <data name="AudioInspectionTail" xml:space="preserve">
+    <value>片側だけの末尾 {0:0.###} 秒、ピーク {1} dBFS。</value>
+  </data>
+  <data name="AudioInspectionChanged" xml:space="preserve">
+    <value>現在のファイルサイズが検査時と異なります。必要なら再検査してください。</value>
+  </data>
+  <data name="AudioInspectionNoDiagnostics" xml:space="preserve">
+    <value>選んだうち {0} グループに組の診断がありません。</value>
+  </data>
+  <data name="AudioInspectionSources" xml:space="preserve">
+    <value>両版で採用元が変わる音源</value>
+  </data>
 </root>

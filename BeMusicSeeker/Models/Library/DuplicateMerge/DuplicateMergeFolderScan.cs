@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using BeMusicSeeker.Models.Utils;
 
 namespace BeMusicSeeker.Models;
@@ -82,8 +83,12 @@ internal sealed class DuplicateMergeFolderScan
     /// 本体がリンクなら、配下へ入りません。
     /// </summary>
     /// <param name="excludeDirectory">配下のディレクトリのパス（<paramref name="folder"/> を正規化した位置と相対パスをつないだ値）を受け、真なら、そのディレクトリを記録せず、その配下へも入らない判定です。重複音源の確認が、配下の別の対象フォルダを所有範囲から除くために使います。省略時はすべて走査します。</param>
-    internal static DuplicateMergeFolderScan Scan(string folder, bool descend, Func<string, bool> excludeDirectory = null)
+    /// <param name="cancellationToken">列挙の中断を許す呼出元の取消。未指定では既存の確認と同じく完走します。</param>
+    /// <param name="requireDistinctNames">仮想配置に限り、大小文字を無視する索引へ別々の実エントリが重なる走査を使いません。</param>
+    internal static DuplicateMergeFolderScan Scan(string folder, bool descend, Func<string, bool> excludeDirectory = null,
+        CancellationToken cancellationToken = default, bool requireDistinctNames = false)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         string root = DuplicateMergeSafetyPolicy.NormalizeFolder(folder);
         var scan = new DuplicateMergeFolderScan(folder);
         FileAttributes attributes;
@@ -116,16 +121,17 @@ internal sealed class DuplicateMergeFolderScan
             scan.Failures.Add(string.Empty);
             return scan;
         }
-        if (descend) { scan.Walk(root, excludeDirectory); }
+        if (descend) { scan.Walk(root, excludeDirectory, cancellationToken, requireDistinctNames); }
         return scan;
     }
 
-    private void Walk(string root, Func<string, bool> excludeDirectory)
+    private void Walk(string root, Func<string, bool> excludeDirectory, CancellationToken cancellationToken, bool requireDistinctNames)
     {
         var pending = new Stack<string>();
         pending.Push(string.Empty);
         while (pending.Count > 0)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             string relativeDirectory = pending.Pop();
             string directory = relativeDirectory.Length == 0 ? root : Path.Combine(root, relativeDirectory);
             List<FileSystemInfo> entries;
@@ -141,12 +147,18 @@ internal sealed class DuplicateMergeFolderScan
             }
             foreach (FileSystemInfo entry in entries)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 string relative = relativeDirectory.Length == 0 ? entry.Name : relativeDirectory + "\\" + entry.Name;
                 try
                 {
                     if ((entry.Attributes & FileAttributes.ReparsePoint) != 0 && entry.LinkTarget != null)
                     {
                         Links.Add(relative);
+                        continue;
+                    }
+                    if (requireDistinctNames && (Files.ContainsKey(relative) || Directories.Contains(relative)))
+                    {
+                        Failures.Add(relative);
                         continue;
                     }
                     if (entry is DirectoryInfo)

@@ -646,6 +646,23 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateList
     /// </summary>
     /// <returns>TSV。対象に組の診断が一件もなければ <c>null</c> で、呼出し側はクリップボードを変えず案内を出します。</returns>
     internal string BuildInspectionDetailsTsv(IEnumerable<DuplicateMergeCandidateRow> targetRows)
+        => DuplicateMergeAudioDiagnosticPresentation.BuildTsv(InspectionRows(targetRows)
+            .Select(row => (row.State.KeepFolder, row.State.Verification?.AudioPairDiagnostics)));
+
+    /// <summary>TSVと同じ選択行から、譜面と型付き診断を詳細窓用に捕捉します。</summary>
+    internal IReadOnlyList<DuplicateAudioInspectionTarget> CaptureInspectionDetails(IEnumerable<DuplicateMergeCandidateRow> targetRows)
+        => [.. InspectionRows(targetRows).Select(row =>
+        {
+            DuplicateMergeCandidateGroupState state = row.State;
+            DuplicateMergeVerificationResult result = state.Verification;
+            string[] sources = [.. DuplicateBatchOrganizePresentation.EnumerateMergeSources(state.Folders, state.KeepFolder)];
+            IReadOnlyList<string> names = result.WavOggCollisionNames ?? [];
+            return new DuplicateAudioInspectionTarget(state.Group.Header, state.KeepFolder, sources,
+                [.. state.Group.ChartFiles], names, result.AudioPairDiagnostics ?? [],
+                sources.Length > 0 && (result.Stage is DuplicateMergeVerificationStage.Safe or DuplicateMergeVerificationStage.Caution) && names.Count > 0);
+        })];
+
+    private IEnumerable<DuplicateMergeCandidateRow> InspectionRows(IEnumerable<DuplicateMergeCandidateRow> targetRows)
     {
         var seen = new HashSet<DuplicateMergeCandidateGroupState>(ReferenceEqualityComparer.Instance);
         var ordered = new List<DuplicateMergeCandidateRow>();
@@ -653,9 +670,7 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateList
         {
             if (IsCurrent(row) && seen.Add(row.State)) { ordered.Add(row); }
         }
-        return DuplicateMergeAudioDiagnosticPresentation.BuildTsv(
-            ordered.OrderBy(row => row.GroupIndex).ThenBy(row => row.Index)
-                .Select(row => (row.State.KeepFolder, row.State.Verification?.AudioPairDiagnostics)));
+        return ordered.OrderBy(row => row.GroupIndex).ThenBy(row => row.Index);
     }
 
     /// <summary>

@@ -146,18 +146,20 @@ internal static class FileDbMutationDestinationTypeGuard
     /// <param name="sourcePath">宛先に関連する元 path。</param>
     /// <param name="destinationPath">検査する宛先 path。</param>
     /// <param name="expectedIsDirectory">操作が directory を公開するかどうか。</param>
+    /// <param name="hasEntry">確定済みの宛先の型を照会する場合の観測。省略時は実ファイルシステムを確認します。</param>
     internal static void ValidatePath(
         string sourcePath,
         string destinationPath,
-        bool expectedIsDirectory)
+        bool expectedIsDirectory,
+        Func<string, bool, bool> hasEntry = null)
     {
         if (string.IsNullOrWhiteSpace(destinationPath))
         {
             throw new ArgumentException("A destination path is required.", nameof(destinationPath));
         }
 
-        bool existingDirectory = LongPathFileSystem.DirectoryExists(destinationPath);
-        bool existingFile = LongPathFileSystem.FileExists(destinationPath);
+        bool existingDirectory = HasEntry(destinationPath, isDirectory: true, hasEntry);
+        bool existingFile = HasEntry(destinationPath, isDirectory: false, hasEntry);
         if ((expectedIsDirectory && existingFile)
             || (!expectedIsDirectory && existingDirectory))
         {
@@ -168,15 +170,19 @@ internal static class FileDbMutationDestinationTypeGuard
                 existingDirectory);
         }
 
-        ValidateParentDirectories(sourcePath, destinationPath);
+        ValidateParentDirectories(sourcePath, destinationPath, hasEntry);
     }
 
-    private static void ValidateParentDirectories(string sourcePath, string destinationPath)
+    private static bool HasEntry(string path, bool isDirectory, Func<string, bool, bool> hasEntry)
+        => hasEntry?.Invoke(path, isDirectory)
+            ?? (isDirectory ? LongPathFileSystem.DirectoryExists(path) : LongPathFileSystem.FileExists(path));
+
+    private static void ValidateParentDirectories(string sourcePath, string destinationPath, Func<string, bool, bool> hasEntry)
     {
         string parentPath = Path.GetDirectoryName(destinationPath);
         while (!string.IsNullOrWhiteSpace(parentPath))
         {
-            if (LongPathFileSystem.FileExists(parentPath))
+            if (HasEntry(parentPath, isDirectory: false, hasEntry))
             {
                 throw new FileDbMutationDestinationTypeConflictException(
                     sourcePath,
@@ -184,7 +190,7 @@ internal static class FileDbMutationDestinationTypeGuard
                     expectedIsDirectory: true,
                     existingIsDirectory: false);
             }
-            if (LongPathFileSystem.DirectoryExists(parentPath))
+            if (HasEntry(parentPath, isDirectory: true, hasEntry))
             {
                 return;
             }

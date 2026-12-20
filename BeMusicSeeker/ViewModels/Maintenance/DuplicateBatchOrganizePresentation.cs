@@ -29,12 +29,14 @@ internal static class DuplicateBatchOrganizePresentation
             string keep = target.KeepFolder ?? string.Empty;
             return new DuplicateBatchOrganizeGroup(
                 keep,
-                target.Folders
-                    .Where(folder => !string.Equals(folder, target.KeepFolder, StringComparison.OrdinalIgnoreCase))
-                    .Order(StringComparer.OrdinalIgnoreCase),
+                EnumerateMergeSources(target.Folders, target.KeepFolder),
                 CreateAudioCollisionCleanup(target));
         }), GetDeleteMethod(targets));
     }
+
+    /// <summary>実整理と仮想試聴が共用する、KEEP以外の移動元の順序です。</summary>
+    internal static IEnumerable<string> EnumerateMergeSources(IEnumerable<string> folders, string keep)
+        => folders.Where(folder => !string.Equals(folder, keep, StringComparison.OrdinalIgnoreCase)).Order(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// 捕捉した対象の削除方法です。「削除」の値は全対象で捕捉時点の同じ値のため、先頭の対象から読みます。対象がなければ、既定のごみ箱へ移動です。
