@@ -68,9 +68,9 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateList
     private int visibleGroupCount;
     private int selectedGroupCount;
     private bool quickCompareEnabled;
-    private bool audioEquivalenceEnabled;
+    private bool audioEquivalenceEnabled = true;
     private DuplicateMergeCollisionCleanupMode collisionCleanupMode;
-    private DuplicateOrganizeDeleteMethod deleteMethod;
+    private DuplicateOrganizeDeleteMethod deleteMethod = DuplicateOrganizeDeleteMethod.DeletePermanently;
     private IReadOnlyList<string> preferredDestinations = [];
 
     /// <param name="directoryExists">フォルダの存在を確認する窓口です。エクスプローラーで開く対象の判定に使います。</param>
@@ -235,7 +235,7 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateList
 
     /// <summary>
     /// 安全性の確認で、同名のWAVとOGGの波形が同等かを検査し、同等な名前を「同名音源の拡張子違い」から外すか（衝突WAV/OGGの同等性を検査）です。
-    /// 既定はオフで、<see cref="QuickCompareEnabled"/> と同じく、アプリの起動中だけ保持し、ライブラリの交換後も残ります。
+    /// 既定はオンで、<see cref="QuickCompareEnabled"/> と同じく、アプリの起動中だけ保持し、ライブラリの交換後も残ります。
     /// 確認の開始時に一度だけ読み、確認の途中の変更は進行中の確認へ影響しません。
     /// 画面のチェックから直接書き込みます（切替えで案内は出しません）。
     /// </summary>
@@ -266,7 +266,7 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateList
     }
 
     /// <summary>
-    /// 一括整理で削除するファイル（重複した譜面と、衝突整理の音源）を、ごみ箱へ移動するか完全に削除するか（削除）です。既定はごみ箱へ移動で、<see cref="CollisionCleanupMode"/> と同じく、
+    /// 一括整理で削除するファイル（重複した譜面と、衝突整理の音源）を、ごみ箱へ移動するか完全に削除するか（削除）です。既定は完全に削除で、<see cref="CollisionCleanupMode"/> と同じく、
     /// アプリの起動中だけ保持し、ライブラリの交換後も残ります。設定へは保存しません。対象の捕捉と同じ時点で一度だけ読み、整理の途中の変更は進行中の整理へ影響しません。切替えで案内は出さず、安全性の確認には使いません。
     /// </summary>
     public DuplicateOrganizeDeleteMethod DeleteMethod

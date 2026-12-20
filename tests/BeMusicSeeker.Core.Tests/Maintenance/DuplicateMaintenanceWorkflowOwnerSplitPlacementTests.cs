@@ -327,7 +327,7 @@ public sealed class DuplicateMaintenanceWorkflowOwnerSplitPlacementTests
     }
 
     /// <summary>
-    /// 保証：未確認がなく要注意を含む対象は、重複と同じ確認を一回出す（警告のアイコン、警告用の本文は要注意の件数だけ、承認チェック必須）。承認後に整理し、
+    /// 保証：未確認がなく要注意を含む対象は、重複と同じ確認を一回出す（警告のアイコン、警告用の本文は完全削除の警告と要注意の件数の順、承認チェック必須）。承認後に整理し、
     /// 要求は分裂配置の一覧の表示順の対象だけで、重複の一覧の選択を含めない。検索で非表示の未確認グループ（SELECTオン）は対象外で整理を妨げない。
     /// モデルが所持集合を変えなければ有効な結果が残るため、探索し直さない。処理した対象のSELECTは分裂配置の一覧でだけオフになり、
     /// 非表示の未確認グループ（SELECTオン）と、重複の一覧の選択は変わらない。
@@ -355,7 +355,8 @@ public sealed class DuplicateMaintenanceWorkflowOwnerSplitPlacementTests
             Assert.AreEqual(DuplicateBatchOrganizeRunStatus.Completed, run.Status, run.Failure?.ToString());
             UiConfirmationRequest confirmation = fixture.Dialogs.ConfirmationRequest!;
             Assert.AreEqual(MessageBoxImage.Warning, confirmation.Icon);
-            Assert.AreEqual(string.Format(Resources.Duplicate_batch_organize_confirm_caution_format, 1), confirmation.WarningMessageBoxText);
+            Assert.AreEqual(string.Join(Environment.NewLine, Resources.Duplicate_batch_organize_confirm_permanent_warning,
+                string.Format(Resources.Duplicate_batch_organize_confirm_caution_format, 1)), confirmation.WarningMessageBoxText);
             Assert.AreEqual(Resources.Duplicate_batch_organize_acknowledgment, confirmation.AcknowledgmentText, "承認チェックが必須");
             Assert.AreEqual(1, fixture.Events.Count(item => item == "confirm"), "確認は一回");
             CollectionAssert.AreEqual(
@@ -387,7 +388,6 @@ public sealed class DuplicateMaintenanceWorkflowOwnerSplitPlacementTests
                 DuplicateMergeVerificationStage.Safe, [], EquivalentAudioNames: ["x"], AllAudioCollisionsEquivalent: true, WavOggCollisionNames: ["x"]));
             fixture.SplitList.CollisionCleanupMode = DuplicateMergeCollisionCleanupMode.KeepWav;
             fixture.DuplicateList.CollisionCleanupMode = DuplicateMergeCollisionCleanupMode.KeepOgg;
-            fixture.SplitList.DeleteMethod = DuplicateOrganizeDeleteMethod.DeletePermanently;
             fixture.DuplicateList.DeleteMethod = DuplicateOrganizeDeleteMethod.MoveToRecycleBin;
             fixture.SplitList.SelectVisible();
             fixture.SplitList.SearchText = Path.GetFileName(fixture.State(safe).Folders[0]);

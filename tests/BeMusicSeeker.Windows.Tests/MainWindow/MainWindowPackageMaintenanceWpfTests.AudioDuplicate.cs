@@ -108,7 +108,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
 
     /// <summary>
     /// 保証：整理候補一覧のノードの選択で、専用の表（KEEPの列がなくCONFLICTSの直後にEQUIV%があり、統合候補一覧の表は出ない）と、一行の操作の行が表示され、
-    /// 操作の行は「衝突整理」のコンボボックス（既定は「OGGを残す」）、続けて「削除」のラベルとコンボボックス（既定は「ごみ箱へ移動」、選択肢・ツールチップはリソースの文言）、
+    /// 操作の行は「衝突整理」のコンボボックス（既定は「OGGを残す」）、続けて「削除」のラベルとコンボボックス（既定は「完全に削除」、選択肢・ツールチップはリソースの文言）、
     /// 「表示中をすべて選択」「表示中をすべて解除」「選択フォルダを確認」「選択フォルダを整理」を持つ。
     /// 優先統合先・簡易チェック・同等性検査のチェック・分裂配置の探索条件の行は出ない。ノードの選択は結果が現在のものでなければ探索する。
     /// 検出する誤り：統合候補一覧の表・操作の行の流用、KEEP列の混入、CONFLICTS・EQUIV%列の欠落、重複用の行の混入、操作の既定値の誤り。
@@ -161,7 +161,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                 ids, "操作の行は一行で、衝突整理のラベル・衝突整理・削除のラベル・削除・選択・解除・確認・整理の順。");
             var deleteMode = (ComboBox)window.FindName("audioDuplicateCandidateDeleteModeComboBox");
             Assert.AreEqual(Resources.Duplicate_merge_candidate_delete_method, ((TextBlock)panel.Children[panel.Children.IndexOf(deleteMode) - 1]).Text, "削除のラベル");
-            Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, deleteMode.SelectedValue, "削除の既定は「ごみ箱へ移動」。");
+            Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, deleteMode.SelectedValue, "削除の既定は「完全に削除」。");
             CollectionAssert.AreEqual(
                 new[] { Resources.Duplicate_merge_candidate_delete_method_recycle_bin, Resources.Duplicate_merge_candidate_delete_method_permanent },
                 deleteMode.Items.OfType<ComboBoxItem>().Select(item => (string)item.Content).ToArray());
@@ -245,8 +245,13 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             Assert.AreEqual(string.Format(Resources.Audio_duplicate_verify_result_format, 1, 1, 0, 0), dialogs.Messages.Last().MessageBoxText);
             Assert.IsTrue(File.Exists(wav) && File.Exists(ogg), "確認はファイルを変えない");
 
-            // 実際のコンボボックスで「完全に削除」を選んでから整理する。重複・分裂配置の一覧の値は変わらない。
+            // 他の一覧とは異なる値を選び、整理候補一覧だけが切り替わることを確かめる。
+            viewModel.DuplicateMergeCandidateList.DeleteMethod = DuplicateOrganizeDeleteMethod.MoveToRecycleBin;
+            viewModel.SplitPlacementMergeCandidateList.DeleteMethod = DuplicateOrganizeDeleteMethod.MoveToRecycleBin;
             var deleteMode = (ComboBox)window.FindName("audioDuplicateCandidateDeleteModeComboBox");
+            deleteMode.SelectedItem = deleteMode.Items.OfType<ComboBoxItem>()
+                .Single(item => Equals(item.Content, Resources.Duplicate_merge_candidate_delete_method_recycle_bin));
+            Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, list.DeleteMethod);
             deleteMode.SelectedItem = deleteMode.Items.OfType<ComboBoxItem>()
                 .Single(item => Equals(item.Content, Resources.Duplicate_merge_candidate_delete_method_permanent));
             Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, list.DeleteMethod, "選択は整理候補一覧の管理主体へ届く");

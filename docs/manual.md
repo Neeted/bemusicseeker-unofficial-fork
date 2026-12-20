@@ -1657,7 +1657,7 @@ When comparing content, same-name files with different sizes are treated as diff
 > [!CAUTION]
 > Content comparison does not guarantee that whole files are identical. Partial comparisons can miss differences outside the sampled regions. While `Quick check for speed` is enabled, files with different content may be judged identical. Files with the same name, size, and modified time almost always have the same content, but a file whose content has changed through corruption is missed. With old BMS packages, mismatches that appear to be audio files corrupted by a single flipped bit have actually been found, depending on where the files were obtained. Leaving it disabled is recommended when you handle old BMS packages.
 
-`Check WAV/OGG collisions for equivalence` is a check below the search box row. It is disabled by default. When it is enabled and you press `Verify selected groups`, a same-name WAV and OGG that collide are both read and compared by waveform to judge whether the OGG was converted from the WAV. The files are decoded for the comparison, so verification takes longer. Only names that have just WAV and OGG are judged; a name that includes mp3 or flac is not judged.
+`Check WAV/OGG collisions for equivalence` is a check below the search box row. It is enabled by default. When it is enabled and you press `Verify selected groups`, a same-name WAV and OGG that collide are both read and compared by waveform to judge whether the OGG was converted from the WAV. The files are decoded for the comparison, so verification takes longer. Only names that have just WAV and OGG are judged; a name that includes mp3 or flac is not judged.
 
 A name judged equivalent is removed from `same audio name, different extension`. When every colliding WAV and OGG in a group was judged equivalent, `STATUS` gets the `WAV/OGG equivalent` note, and becomes `Safe (WAV/OGG equivalent)` if nothing else gets in the way. A group that still has even one collision that is not equivalent keeps `same audio name, different extension`. The `STATUS` tooltip shows how many names were judged equivalent.
 
@@ -1723,13 +1723,13 @@ The tolerance of the judgment is based on the change in sound caused by converti
 
 | Choice | Description |
 | --- | --- |
-| `Move to Recycle Bin` | The default. Deleted files are moved to the Recycle Bin. |
-| `Delete permanently` | Files are deleted without using the Recycle Bin. This is faster when you organize a large number of audio files. |
+| `Move to Recycle Bin` | Deleted files are moved to the Recycle Bin. |
+| `Delete permanently` | The default. Files are deleted without using the Recycle Bin. This can be faster when you organize a large number of audio files. |
 
 > [!CAUTION]
 > Files deleted with `Delete permanently` do not go to the Recycle Bin and cannot be restored. The confirmation dialog also shows a warning. Keep copies of any files you need before organizing.
 
-The values of `Check WAV/OGG collisions for equivalence`, `Collision cleanup`, and `Delete` are kept per list until you close the application. `Delete` returns to `Move to Recycle Bin` each time the application starts.
+The values of `Check WAV/OGG collisions for equivalence`, `Collision cleanup`, and `Delete` are kept per list until you close the application. `Delete` returns to `Delete permanently` each time the application starts.
 
 `Organize selected groups` processes the shown, checked groups in order. The confirmation before it runs is shown even when confirmation messages are turned off. For a group with two or more folders, every folder other than `KEEP` is merged into the `KEEP` folder. Files are moved and overwritten by the same rules as [Merge Duplicate Folders](#merge-duplicate-folders). Then, for duplicate charts in the same folder, one is kept and the rest are deleted by the method chosen with `Delete`. For a group with only one folder, only this duplicate-chart cleanup is performed. The chart to keep is chosen in the same way as in [Continuous Cleanup with `Ctrl + G`](#continuous-cleanup-with-ctrl--g).
 
@@ -1814,6 +1814,9 @@ Selecting `Cleanup candidates` at the top of the tree lists the folders that wer
 | `PATH`, `FOLDER` | The path and name of the folder. |
 | `TITLE`, `ARTIST` | The representative title and artist of the folder. |
 
+> [!CAUTION]
+> Organizing a folder marked `Caution: WAV/OGG not equivalent` keeps only one file of each pair, including pairs that were not judged equivalent, so a different sound may be lost. The confirmation dialog shows the number of folders marked as caution, and `OK` stays disabled until you tick the box to continue. Check the contents before organizing. Equivalence is judged by comparing waveforms, so a different sound that is too similar to tell apart by ear may also be judged equivalent. Files deleted with `Delete permanently` do not go to the Recycle Bin and cannot be restored.
+
 Organize in the following order.
 
 1. Check the folders you want to organize and press `Check selected folders`. Each same-name WAV and OGG pair is compared by waveform to judge whether the OGG was converted from the WAV. The method and the differences treated as equivalent are the same as for `Check WAV/OGG collisions for equivalence` in the merge candidates list (see [Organize Multiple Groups from Merge Candidates](#organize-multiple-groups-from-merge-candidates)).
@@ -1826,17 +1829,14 @@ Organize in the following order.
    | `Cannot organize: Link`, `Cannot organize: Unreadable` | The folder is a link, or the folder or its audio could not be read, so it cannot be organized. |
 
 3. Choose the format to keep with `Collision cleanup` (`Keep OGG` or `Keep WAV`). The default is `Keep OGG`.
-4. Choose how files are deleted with `Delete` (`Move to Recycle Bin` or `Delete permanently`). The default is `Move to Recycle Bin`.
+4. Choose how files are deleted with `Delete` (`Move to Recycle Bin` or `Delete permanently`). The default is `Delete permanently`.
 5. Check the folders to organize again and press `Organize selected folders`. When you press `OK` in the confirmation dialog, the files of the other format are deleted by the chosen method.
 
 The reasons for not being judged equivalent, the quality hints, and the columns written by `Copy inspection details` are the same as in the merge candidates list (see [Organize Multiple Groups from Merge Candidates](#organize-multiple-groups-from-merge-candidates)). The `FOLDER` column contains the folder of the row.
 
 Folders are unchecked when their check finishes. If you press `Organize selected folders` while a folder whose `STATUS` is `Unchecked` is checked, a message asks you to check it first and nothing is organized. Folders that have been organized disappear from the list.
 
-> [!CAUTION]
-> Organizing a folder marked `Caution: WAV/OGG not equivalent` keeps only one file of each pair, including pairs that were not judged equivalent, so a different sound may be lost. The confirmation dialog shows the number of folders marked as caution, and `OK` stays disabled until you tick the box to continue. Check the contents before organizing. Equivalence is judged by comparing waveforms, so a different sound that is too similar to tell apart by ear may also be judged equivalent. Files deleted with `Delete permanently` do not go to the Recycle Bin and cannot be restored.
-
-The check marks, check results, the conditions in the search and exclude boxes, and the values of `Collision cleanup` and `Delete` are kept separately from the merge candidates lists of duplicate file check and split placement check. The values of `Collision cleanup` and `Delete` are kept until you close the application, and `Delete` returns to `Move to Recycle Bin` each time the application starts.
+The check marks, check results, the conditions in the search and exclude boxes, and the values of `Collision cleanup` and `Delete` are kept separately from the merge candidates lists of duplicate file check and split placement check. The values of `Collision cleanup` and `Delete` are kept until you close the application, and `Delete` returns to `Delete permanently` each time the application starts.
 
 ### Resource Shortage Check
 

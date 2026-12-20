@@ -142,6 +142,7 @@ public sealed class DuplicateMergeCandidateListOwnerTests
         }
 
         Check("-", "-", null);
+        owner.AudioEquivalenceEnabled = false;
         var off = new DuplicateMergeVerificationResult(DuplicateMergeVerificationStage.Caution, [], WavOggCollisionNames: ["kick", "snare"]);
         owner.WriteVerifications([new(group, off)]);
         string notice = string.Format(Resources.Duplicate_merge_candidate_equivalence_unchecked_format, Resources.Duplicate_merge_candidate_audio_equivalence);
@@ -1630,21 +1631,21 @@ public sealed class DuplicateMergeCandidateListOwnerTests
     }
 
     /// <summary>
-    /// 保証：同等性検査の値は既定でオフで、有効にして変更を一回通知し、ライブラリを交換しても有効を保つ（アプリの起動中だけの値）。
-    /// 検出する誤り：既定がオン、ライブラリの交換での値の消失、変更の通知の欠落・重複。
+    /// 保証：同等性検査の値は既定でオンで、無効にして変更を一回通知し、ライブラリを交換しても無効を保つ（アプリの起動中だけの値）。
+    /// 検出する誤り：既定がオフ、ライブラリの交換での値の消失、変更の通知の欠落・重複。
     /// </summary>
     [TestMethod]
-    public void AudioEquivalence_DefaultsOffAndKeepsEnabledValueAcrossLibraryExchange()
+    public void AudioEquivalence_DefaultsOnAndKeepsDisabledValueAcrossLibraryExchange()
     {
         var fixture = new Fixture();
         var changed = new List<string?>();
         fixture.Owner.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
-        Assert.IsFalse(fixture.Owner.AudioEquivalenceEnabled, "既定は無効です。");
+        Assert.IsTrue(fixture.Owner.AudioEquivalenceEnabled, "既定は有効です。");
 
-        fixture.Owner.AudioEquivalenceEnabled = true;
+        fixture.Owner.AudioEquivalenceEnabled = false;
         fixture.Owner.AttachLibrary(new object());
 
-        Assert.IsTrue(fixture.Owner.AudioEquivalenceEnabled, "ライブラリの交換後も有効のまま残ります。");
+        Assert.IsFalse(fixture.Owner.AudioEquivalenceEnabled, "ライブラリの交換後も無効のまま残ります。");
         Assert.AreEqual(1, changed.Count(name => name == nameof(DuplicateMergeCandidateListOwner.AudioEquivalenceEnabled)));
     }
 
@@ -1677,34 +1678,34 @@ public sealed class DuplicateMergeCandidateListOwnerTests
     }
 
     /// <summary>
-    /// 保証：「削除」の値は既定でごみ箱へ移動で、変わったときだけ変更を通知し（同じ値の設定では通知しない）、ライブラリを交換しても保つ。対象の捕捉は捕捉時点の値を持ち、以後の変更は捕捉した値へ影響しない。
+    /// 保証：「削除」の値は既定で完全に削除で、変わったときだけ変更を通知し（同じ値の設定では通知しない）、ライブラリを交換しても保つ。対象の捕捉は捕捉時点の値を持ち、以後の変更は捕捉した値へ影響しない。
     /// 「衝突整理」の値とは独立している。
-    /// 検出する誤り：既定がごみ箱へ移動以外、ライブラリの交換での値の消失・既定への復帰、変更の通知の欠落・重複、捕捉した値の後からの変化、衝突整理の値との連動。
+    /// 検出する誤り：既定が完全に削除以外、ライブラリの交換での値の消失・既定への復帰、変更の通知の欠落・重複、捕捉した値の後からの変化、衝突整理の値との連動。
     /// </summary>
     [TestMethod]
-    public void DeleteMethod_DefaultsToRecycleBinAndKeepsValueAcrossLibraryExchange()
+    public void DeleteMethod_DefaultsToPermanentDeletionAndKeepsValueAcrossLibraryExchange()
     {
         var fixture = new Fixture();
         var changed = new List<string?>();
         fixture.Owner.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
-        Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, fixture.Owner.DeleteMethod, "既定はごみ箱へ移動です。");
+        Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, fixture.Owner.DeleteMethod, "既定は完全に削除です。");
 
         fixture.Adopt(Group(@"C:\S\a1", @"C:\S\a2"));
         fixture.Owner.SelectVisible();
-        fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.MoveToRecycleBin;
+        fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.DeletePermanently;
         Assert.AreEqual(0, changed.Count(name => name == nameof(DuplicateMergeCandidateListOwner.DeleteMethod)), "既定と同じ値の設定では通知しません。");
-        fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.DeletePermanently;
-        fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.DeletePermanently;
-        IReadOnlyList<DuplicateMergeCandidateGroupTarget> captured = fixture.Owner.CaptureSelectedGroups();
         fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.MoveToRecycleBin;
-        Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, captured.Single().DeleteMethod, "捕捉した値は後の変更で変わりません。");
-        Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, fixture.Owner.CaptureSelectedGroups().Single().DeleteMethod);
+        fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.MoveToRecycleBin;
+        IReadOnlyList<DuplicateMergeCandidateGroupTarget> captured = fixture.Owner.CaptureSelectedGroups();
+        fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.DeletePermanently;
+        Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, captured.Single().DeleteMethod, "捕捉した値は後の変更で変わりません。");
+        Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, fixture.Owner.CaptureSelectedGroups().Single().DeleteMethod);
         Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepBoth, fixture.Owner.CollisionCleanupMode, "衝突整理の値は連動しません。");
 
-        fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.DeletePermanently;
+        fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.MoveToRecycleBin;
         fixture.Owner.AttachLibrary(new object());
 
-        Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, fixture.Owner.DeleteMethod, "ライブラリの交換後も保ちます。");
+        Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, fixture.Owner.DeleteMethod, "ライブラリの交換後も保ちます。");
         Assert.AreEqual(3, changed.Count(name => name == nameof(DuplicateMergeCandidateListOwner.DeleteMethod)),
             "値が変わった三回だけ通知し、同じ値の設定と交換では通知しません。");
     }
