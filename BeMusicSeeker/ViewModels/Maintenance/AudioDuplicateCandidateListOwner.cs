@@ -611,15 +611,11 @@ public sealed class AudioDuplicateCandidateListOwner : ViewModel, ICandidateList
         }
         if (sortColumnName == "Conflicts")
         {
-            return descending ? [.. source.OrderByDescending(state => state.ConflictCount)] : [.. source.OrderBy(state => state.ConflictCount)];
+            return [.. source.OrderBy(state => AudioCollisionSummary.SortKey(state.AudioCollisions.Conflicts, descending))];
         }
         if (sortColumnName == "EquivalentPercent")
         {
-            return [.. source.OrderBy(state =>
-            {
-                decimal? percent = state.EquivalentPercent;
-                return (percent is null, descending ? -percent : percent);
-            })];
+            return [.. source.OrderBy(state => AudioCollisionSummary.SortKey(state.AudioCollisions.Percent, descending))];
         }
         Func<AudioDuplicateCandidateState, string> key = sortColumnName switch
         {

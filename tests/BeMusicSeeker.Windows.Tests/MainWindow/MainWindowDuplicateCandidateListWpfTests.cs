@@ -29,6 +29,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
     /// 保証：重複ツリーの子の先頭に統合候補一覧のノードが現れ、選ぶと専用の表へ切り替わる。表示中は譜面一覧の表・メインの検索欄・メインの件数表示・
     /// 保留譜面の操作バー・プレイログの集計バーを出さず、専用の検索欄と除外欄を出す。譜面一覧は行0件・選択なし、ツリーの選択表示は一つだけで、
     /// 件数表示は「表示中 n グループ／選択 m グループ」になる。専用の検索欄・除外欄への入力は束縛を通って一覧を絞り込み、件数表示へ反映する。
+    /// STATUSとKEEPの間にはグループ結合の衝突数と同等率があり、列の欠落・結合漏れを検出する。
     /// 表の操作で変えた列幅は一覧の列設定だけに入り、保存される側の列設定（設定の全列設定と、表示中の譜面一覧の列設定）を変えない。
     /// 別の画面へ移ると専用の表・検索欄を隠し、メインの表・検索欄・件数表示を移動先の元の条件で表示し、戻っても状態・並べ替え・検索語・除外語（欄の文字）・列幅を保つ。
     /// 検出する誤り：ノードの位置・欠落、切り替わらない表示、表示中に残るメインの件数表示・バー、検索欄・除外欄と一覧の束縛の欠落、
@@ -81,8 +82,14 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             Assert.AreEqual(4, table.ItemsSource.Count);
             Assert.AreEqual(string.Format(Resources.Duplicate_merge_candidate_summary, 2, 0), summary.Text);
             Assert.AreEqual(1, FindDescendants<TreeViewItem>(tree).Count(item => item.IsSelected), "選択表示は一つだけです。");
-            CollectionAssert.AreEqual(
-                new[] { "SELECT", "STATUS", "KEEP", "PATH", "FOLDER", "TITLE", "ARTIST" }, table.Columns.Select(column => column.Header).ToArray());
+            string[] headers = [.. table.Columns.Select(column => column.Header)];
+            CollectionAssert.AreEquivalent(new[] { "SELECT", "STATUS", "CONFLICTS", "EQUIV%", "KEEP", "PATH", "FOLDER", "TITLE", "ARTIST" }, headers);
+            CollectionAssert.AreEqual(new[] { "STATUS", "CONFLICTS", "EQUIV%", "KEEP" }, headers.Skip(Array.IndexOf(headers, "STATUS")).Take(4).ToArray());
+            foreach (CustomTableColumn column in table.Columns.Where(column => column.Header is "CONFLICTS" or "EQUIV%"))
+            {
+                Assert.IsTrue(column.MergesRowGroup);
+                Assert.AreEqual(TextAlignment.Right, column.Alignment);
+            }
 
             Click(table, 1, "Select");
             Assert.AreEqual(1, candidates.SelectedGroupCount);
@@ -802,7 +809,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
 
     /// <summary>
     /// 保証：実画面の同等性検査のチェックと衝突整理の選択が、実ファイル（実のWAVとOGG）・実の復号・実際の保存窓口を通る一連の操作として働く。
-    /// 初期はチェックなし・「両方残す」で、チェックを入れても案内は増えない。「選択グループを確認」でSTATUSが「安全（WAV/OGG同等）」になり、
+    /// 初期はチェックなし・「両方残す」で、検査オフの確認では衝突1件と再確認案内、オンで再確認すると同等率100%と内訳を示す。チェックを入れても案内は増えない。「選択グループを確認」でSTATUSが「安全（WAV/OGG同等）」になり、
     /// ツールチップの最後の文が1組を示す。三つの選択肢の選択は値へ届き、案内を出さず、STATUSを変えない。「OGGを残す」でSELECTを入れて整理すると、
     /// 確認文にOGGを残す行が1グループで出て、結果の案内に音源1件の行が出る。KEEP側にはOGGが元のバイト列で残りWAVはなくなり、ごみ箱へ送った音源はKEEP側のWAVだけで、移動元のフォルダは消える。
     /// 「削除」は既定の「ごみ箱へ移動」のままで、削除の窓口へ渡った指定がすべて「ごみ箱へ送る」である（このテストはごみ箱のまま残す）。
@@ -849,9 +856,19 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                 Assert.AreEqual(
                     DuplicateOrganizeDeleteMethod.MoveToRecycleBin,
                     ((ComboBox)window.FindName("duplicateCandidateDeleteModeComboBox")).SelectedValue, "削除の初期の表示は「ごみ箱へ移動」です。");
+                Click(table, 0, "Select");
+                AwaitHandler(() => ClickButton(window, "duplicateCandidateVerifyButton"), "verify-without-audio-equivalence");
+                CustomTableHitTestResult conflicts = HitCell(table, 0, "Conflicts", out _);
+                Assert.AreEqual("1", conflicts.Column.GetText(conflicts.Row));
+                Assert.AreEqual(Resources.Duplicate_merge_candidate_conflicts_tooltip, table.ResolveCellToolTip(conflicts));
+                CustomTableHitTestResult percent = HitCell(table, 0, "EquivalentPercent", out _);
+                Assert.AreEqual("-", percent.Column.GetText(percent.Row));
+                Assert.AreEqual(string.Format(Resources.Duplicate_merge_candidate_equivalence_unchecked_format,
+                    Resources.Duplicate_merge_candidate_audio_equivalence), table.ResolveCellToolTip(percent));
+                Assert.AreEqual(1, dialogs.Messages.Count);
                 audioEquivalence.SetCurrentValue(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, true);
                 Assert.IsTrue(candidates.AudioEquivalenceEnabled);
-                Assert.AreEqual(0, dialogs.Messages.Count, "チェックを入れても案内は出ません。");
+                Assert.AreEqual(1, dialogs.Messages.Count, "チェックを入れても案内は増えません。");
 
                 Click(table, 0, "Select");
                 AwaitHandler(() => ClickButton(window, "duplicateCandidateVerifyButton"), "verify-audio-equivalence");
@@ -861,7 +878,11 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                     string.Format(Resources.Duplicate_merge_candidate_tooltip_audio_equivalent_format, 1),
                     ResolveStatusTooltip(table, 0).Split(Environment.NewLine)[^1]);
                 int messagesAfterVerify = dialogs.Messages.Count;
-                Assert.AreEqual(1, messagesAfterVerify, "確認の結果の案内だけが一件です。");
+                Assert.AreEqual(2, messagesAfterVerify, "確認ごとに結果の案内だけが一件です。");
+                percent = HitCell(table, 0, "EquivalentPercent", out _);
+                Assert.AreEqual("100%", percent.Column.GetText(percent.Row));
+                Assert.AreEqual(string.Format(Resources.Duplicate_merge_candidate_equivalence_tooltip_format, "100%", 1, 0, 1),
+                    table.ResolveCellToolTip(percent));
 
                 (string Label, DuplicateMergeCollisionCleanupMode Mode)[] choices =
                 [

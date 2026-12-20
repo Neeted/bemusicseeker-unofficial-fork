@@ -30,18 +30,18 @@ public sealed class AudioDuplicateCandidateListOwnerTests
         AudioDuplicateFolder folder = Folder(@"C:\S\a", "x");
         Adopt(owner, new object(), [folder]);
         AudioDuplicateCandidateRow row = owner.RowSet[0];
-        Assert.AreEqual("—", row.EquivalentPercentText);
+        Assert.AreEqual("-", row.EquivalentPercentText);
         Assert.IsNull(row.EquivalentPercentTooltipText);
 
         void Check(AudioDuplicateFolderInspection inspection, string expected)
         {
             Verify(owner, folder, inspection);
             Assert.AreEqual(expected, owner.RowSet[0].EquivalentPercentText);
-            if (expected == "—") { Assert.IsNull(owner.RowSet[0].EquivalentPercentTooltipText); }
+            if (expected == "-") { Assert.IsNull(owner.RowSet[0].EquivalentPercentTooltipText); }
         }
 
-        Check(Unorganizable(DuplicateMergeVerificationReasonKind.Link, folder.Folder), "—");
-        Check(Inspection(AudioDuplicateInspectionStage.Safe, []), "—");
+        Check(Unorganizable(DuplicateMergeVerificationReasonKind.Link, folder.Folder), "-");
+        Check(Inspection(AudioDuplicateInspectionStage.Safe, []), "-");
         Check(Inspection(AudioDuplicateInspectionStage.Safe, ["a"]), "100%");
         Check(Inspection(AudioDuplicateInspectionStage.Caution, ["a"], []), "0%");
         string[] names = [.. Enumerable.Range(0, 2500).Select(i => i.ToString("D4"))];

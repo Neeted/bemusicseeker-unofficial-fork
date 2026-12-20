@@ -4442,6 +4442,20 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Duplicate_merge_candidate_tooltip_audio_equivalent_format" xml:space="preserve">
     <value>同名のWAVとOGG {0}組を同等と判定しました。</value>
   </data>
+  <data name="Duplicate_merge_candidate_conflicts_tooltip" xml:space="preserve">
+    <value>同名のWAVとOGGが衝突する音源名の数です。
+同等と判定された音源名も含みます。</value>
+  </data>
+  <data name="Duplicate_merge_candidate_equivalence_tooltip_format" xml:space="preserve">
+    <value>同等率：{0}
+同等：{1}件
+非同等：{2}件
+衝突：{3}件</value>
+  </data>
+  <data name="Duplicate_merge_candidate_equivalence_unchecked_format" xml:space="preserve">
+    <value>同等性検査を実施していません。
+「{0}」をオンにして再確認すると、同等率を表示できます。</value>
+  </data>
   <data name="Duplicate_merge_candidate_audio_equivalence" xml:space="preserve">
     <value>衝突WAV/OGGの同等性を検査</value>
   </data>

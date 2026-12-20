@@ -3601,6 +3601,12 @@ public class Resources
     public static string Duplicate_merge_candidate_status_audio_equivalent => ResourceManager.GetString("Duplicate_merge_candidate_status_audio_equivalent", resourceCulture);
     /// <summary>STATUSのツールチップの末尾に、同等と判定した同名のWAVとOGGの組数を示す書式です。</summary>
     public static string Duplicate_merge_candidate_tooltip_audio_equivalent_format => ResourceManager.GetString("Duplicate_merge_candidate_tooltip_audio_equivalent_format", resourceCulture);
+    /// <summary>統合候補一覧の衝突名数の説明です。</summary>
+    public static string Duplicate_merge_candidate_conflicts_tooltip => ResourceManager.GetString("Duplicate_merge_candidate_conflicts_tooltip", resourceCulture);
+    /// <summary>統合候補一覧の同等率の内訳です。{0}は同等率、{1}は同等、{2}は非同等、{3}は衝突の名前数です。</summary>
+    public static string Duplicate_merge_candidate_equivalence_tooltip_format => ResourceManager.GetString("Duplicate_merge_candidate_equivalence_tooltip_format", resourceCulture);
+    /// <summary>同等性検査を省略した場合の案内です。{0}はチェック欄のラベルです。</summary>
+    public static string Duplicate_merge_candidate_equivalence_unchecked_format => ResourceManager.GetString("Duplicate_merge_candidate_equivalence_unchecked_format", resourceCulture);
     /// <summary>統合候補一覧の「衝突WAV/OGGの同等性を検査」のチェックの文言です。</summary>
     public static string Duplicate_merge_candidate_audio_equivalence => ResourceManager.GetString("Duplicate_merge_candidate_audio_equivalence", resourceCulture);
     /// <summary>「衝突WAV/OGGの同等性を検査」のチェックのツールチップです。</summary>

@@ -87,7 +87,7 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateList
     /// <summary>統合が使う現在の上書きの設定です。読むたびに取得し、STATUSのツールチップと一括整理の確認文の衝突の説明に使います。</summary>
     internal DuplicateMergeOverwriteSettings OverwriteSettings => overwriteSettings();
 
-    /// <summary>表示内容（SELECT・STATUS・KEEP）が変わり、表が再描画する必要があるときに通知します。行集合は変わりません。</summary>
+    /// <summary>表示内容（SELECT・STATUS・衝突数・同等率・KEEP）が変わり、表が再描画する必要があるときに通知します。行集合は変わりません。</summary>
     internal event EventHandler DisplayInvalidated;
 
     /// <summary>列の幅・順序です。起動中だけ保持し、設定へ保存しません。</summary>
@@ -471,9 +471,9 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateList
 
     /// <summary>
     /// 列見出しの指定で、グループの先頭行（PATH昇順の先頭）の値を使ってグループ単位に並べ替えます。
-    /// SELECTとSTATUSはグループの値を使います。KEEPなど並べ替えの対象外の列は無視します。
+    /// SELECT・STATUS・CONFLICTS・EQUIV%はグループの値を使い、件数と割合の値なしは昇降順とも末尾に置きます。KEEPなど並べ替えの対象外の列は無視します。
     /// </summary>
-    /// <param name="memberPath">列の並べ替えの識別子（<c>Select</c>、<c>Status</c>、<c>Path</c>、<c>Folder</c>、<c>Title</c>、<c>Artist</c>）。</param>
+    /// <param name="memberPath">列の並べ替えの識別子（<c>Select</c>、<c>Status</c>、<c>Conflicts</c>、<c>EquivalentPercent</c>、<c>Path</c>、<c>Folder</c>、<c>Title</c>、<c>Artist</c>）。</param>
     /// <param name="direction">方向です。</param>
     internal void RequestSort(string memberPath, ListSortDirection direction)
     {
@@ -486,7 +486,7 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateList
     }
 
     private static bool IsSortable(string memberPath)
-        => memberPath is "Select" or "Status" or "Path" or "Folder" or "Title" or "Artist";
+        => memberPath is "Select" or "Status" or "Conflicts" or "EquivalentPercent" or "Path" or "Folder" or "Title" or "Artist";
 
     /// <summary>SELECTのセルの操作です。そのグループのオン・オフを切り替えます。統合不可は変わりません。</summary>
     internal bool ToggleSelect(DuplicateMergeCandidateRow row)
@@ -709,7 +709,7 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateList
     /// 確認結果を、複数のグループ分まとめてUIスレッドで書き込みます。現在の状態表にないグループの結果は捨てます。
     /// 書き込んだグループのSELECTは、段階によらずオフにします（統合不可はオフで無効）。SELECTは確認の対象を指定する状態で、確認を終えると消費され、
     /// 安全なグループを自動ではオンにしません。解析不能で統合不可だったグループが再確認で統合不可でなくなれば、オフのまま操作できる状態に戻ります。
-    /// 行集合の差し替えは、検索・除外・並べ替えがSTATUS・SELECTに依存するときだけ、全体で一回です。
+    /// 行集合の差し替えは、検索・除外・並べ替えがSTATUS・SELECT・CONFLICTS・EQUIV%に依存するときだけ、全体で一回です。
     /// </summary>
     /// <returns>書き込んだ結果。捨てた結果は含みません。</returns>
     internal IReadOnlyList<DuplicateMergeVerificationWrite> WriteVerifications(IEnumerable<DuplicateMergeVerificationWrite> writes)
@@ -726,8 +726,7 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateList
             accepted.Add(write);
         }
         if (accepted.Count == 0) { return accepted; }
-        // STATUSは検索・除外・並べ替えの対象のため、それらが有効なときは新しい値で行集合を当て直す。
-        if (searchQuery.HasTokens || excludeQuery.HasTokens || sortColumnName is "Status" or "Select") { RebuildView(); }
+        if (searchQuery.HasTokens || excludeQuery.HasTokens || sortColumnName is "Status" or "Select" or "Conflicts" or "EquivalentPercent") { RebuildView(); }
         else { NotifyStateChanged(); }
         return accepted;
     }
@@ -842,6 +841,14 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateList
             return descending
                 ? [.. source.OrderByDescending(state => state.IsSelected)]
                 : [.. source.OrderBy(state => state.IsSelected)];
+        }
+        if (sortColumnName == "Conflicts")
+        {
+            return [.. source.OrderBy(state => AudioCollisionSummary.SortKey(state.AudioCollisions.Conflicts, descending))];
+        }
+        if (sortColumnName == "EquivalentPercent")
+        {
+            return [.. source.OrderBy(state => AudioCollisionSummary.SortKey(state.AudioCollisions.Percent, descending))];
         }
         Func<DuplicateMergeCandidateGroupState, string> key = sortColumnName switch
         {

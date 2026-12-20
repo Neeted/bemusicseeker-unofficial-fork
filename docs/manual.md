@@ -1599,9 +1599,13 @@ Selecting `Merge candidates` at the top of the duplicate-file-check tree shows d
 | --- | --- |
 | `SELECT` | Check mark for the groups to verify or organize. One per group. |
 | `STATUS` | Result of the safety check. Hover to see the reasons and the files involved. |
+| `CONFLICTS` | The number of distinct names with WAV/OGG conflicts, including those judged equivalent. A hyphen (`-`) indicates an unchecked group, a group that cannot be merged, or a single folder. |
+| `EQUIV%` | The percentage of conflicting names for which every WAV/OGG pair was judged equivalent. Hover to see the counts of equivalent and non-equivalent names. A hyphen (`-`) means no percentage is available. |
 | `KEEP` | The folder to keep. Choose one per group. The default is the folder with the most charts. |
 | `PATH` / `FOLDER` | Folder path and folder name. |
 | `TITLE` / `ARTIST` | Representative title and artist of the folder. |
+
+Click `CONFLICTS` or `EQUIV%` to sort groups by that column. If you skipped the equivalence check, only the conflict count is available. To see the percentage for groups with conflicts, enable `Check WAV/OGG collisions for equivalence` and verify the groups again. Changing the checkbox alone leaves the last results in place.
 
 After the stage and reasons, `STATUS` shows supplementary notes that do not affect the safety rating or whether the group can be organized, all in one pair of parentheses. When there are several, they are separated by commas in the following order, as in `Caution: same audio name, different extension (Representative TITLE mismatch, .bmx/.txt collision)`. Notes appear whether the stage is `Safe`, `Caution`, or `Cannot merge`.
 
@@ -1806,7 +1810,7 @@ Selecting `Cleanup candidates` at the top of the tree lists the folders that wer
 | `SELECT` | The check mark for folders to check or organize. |
 | `STATUS` | The result of the check. It is `Unchecked` before you check the folder. |
 | `CONFLICTS` | The number of same-name WAV and OGG pairs. |
-| `EQUIV%` | The percentage of same-name WAV and OGG pairs judged equivalent. Click the heading to sort by percentage. Hover over a value to see the counts of equivalent and non-equivalent pairs and the total. A dash (`—`) means the folder is unchecked, cannot be organized, or has no conflicting pairs. |
+| `EQUIV%` | The percentage of same-name WAV and OGG pairs judged equivalent. Click the heading to sort by percentage. Hover over a value to see the counts of equivalent and non-equivalent pairs and the total. A hyphen (`-`) means the folder is unchecked, cannot be organized, or has no conflicting pairs. |
 | `PATH`, `FOLDER` | The path and name of the folder. |
 | `TITLE`, `ARTIST` | The representative title and artist of the folder. |
 

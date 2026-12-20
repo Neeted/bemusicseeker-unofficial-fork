@@ -16,6 +16,9 @@ namespace BeMusicSeeker.ViewModels;
 /// </summary>
 internal static class DuplicateMergeAudioDiagnosticPresentation
 {
+    /// <summary>候補一覧と検査結果の詳細画面で、件数・割合・測定値などが不明のときに使う半角ハイフンです。</summary>
+    internal const string MissingValue = "-";
+
     /// <summary>検査結果の詳細のTSVの見出しです。表示言語によらない固定の英字で、列の順は書式の定義のとおりです。</summary>
     internal static readonly IReadOnlyList<string> TsvHeaders =
     [

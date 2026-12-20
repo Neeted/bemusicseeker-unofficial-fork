@@ -96,15 +96,19 @@ Busy・カタログ未収束・登録ルートによる拒否判定の後、物�
 | --- | --- |
 | SELECT | グループ結合のチェックボックス。初期値はオフ。統合不可は操作できない。 |
 | STATUS | グループ結合の文字。「未確認」、または[安全性確認](#安全性確認)の結果（段階と、成立した理由のすべて）。代表TITLE・ARTISTの不一致があれば付記。ツールチップに理由と該当を出す。 |
+| CONFLICTS | グループ結合。確認で得た[WAV・OGGの衝突名](#wavとoggの同等性検査)の数。同等の名前を含むことをツールチップで説明する。未確認・統合不可・一フォルダだけの場合は `-`。 |
+| EQUIV% | グループ結合。衝突名のうち全組が同等の名前の割合。ツールチップは同等率と同等・非同等・衝突の名前数。CONFLICTSが未確定または0件、同等性検査を省略した場合は `-`。検査を省略して衝突があるときだけ、内訳の代わりに再確認の方法を示す。 |
 | KEEP | 残すフォルダのラジオボタン。グループで常に一つ。 |
 | PATH、FOLDER | フォルダのパスと名前。 |
 | TITLE、ARTIST | そのフォルダ（子孫を含む所持範囲）の導入先候補プロフィールの実在最頻ペアの表示値。有効なペアがなければ両方空。 |
+
+両列は分裂配置の統合候補一覧でもグループごとの最後の確認結果を使います。KEEPや同等性検査のチェックを変えても値は変わりません。同等率の丸めと端点の表示は[整理候補一覧](audio-duplicates.md#整理候補一覧)と共通です。
 
 列の幅と順序は起動中だけ保持し、設定へ保存しません。初期のKEEPは、グループの譜面（兄弟譜面を含む）のうちそのフォルダ直下にある所持譜面数が最多のフォルダで、同数ならPATH昇順の先頭です。登録範囲（手動統合が移動元として拒否するのと同じ判定。構築ごとに登録を一度捕捉）のフォルダが一つならKEEPをそこへ固定し、二つ以上ならPATH昇順の先頭へ固定して「統合不可：登録ルート」とし、SELECTをオフかつ無効にします。一フォルダのグループはKEEP固定です。固定のKEEPと統合不可のSELECTは操作しても変わりません。
 
 SELECT・KEEP・確認結果は `DuplicateGroup` インスタンスごとに持ち、永続化しません。再検索で同じインスタンスを引き継ぎ、登録範囲のフォルダ集合（順序・大小文字を無視）が前回採用時と同じ場合だけ状態を保ちます。それ以外は初期化し、消えたグループの状態は採用時に、全グループの状態はライブラリの解除・交換時に破棄します。別画面との行き来では状態と並べ替え・検索語・除外語を保ち、新しい結果にも並べ替え・検索・除外を適用します。
 
-- 並べ替え: 列見出しで、グループの先頭行の値を使ってグループ単位に並べます。SELECTはオフが先、STATUSは表示文言の比較で、KEEPは対象外です。同値は既定の結果順で、グループ内の行順は変えません。
+- 並べ替え: 列見出しで、グループの先頭行の値を使ってグループ単位に並べます。SELECTはオフが先、STATUSは表示文言、CONFLICTSは件数、EQUIV%は丸め前の割合で比較し、件数・割合の値なしは昇降順とも末尾です。KEEPは対象外です。同値は既定の結果順で、グループ内の行順は変えません。
 - 検索と除外: 検索欄とその右の除外欄は、共通のキーワード検索構文（`path`、`folder`、`title`、`artist`、`status`）で行ごとに判定します。検索に一致する行があり、除外に一致する行のないグループを全行表示します。除外欄が空なら除外しません。`status:` は要注意・統合不可のすべての理由名にも一致します。
 - 除外してもSELECT・KEEP・確認結果を保ち、解除すると同じインスタンスで再表示します。除外語は検索語と同様に画面移動・結果変更・ライブラリ交換を越えて保持し、表示言語の切替直後には再評価せず、次の作り直しまで保ちます。
 - 入力支援: 幅260 DIPの検索欄と除外欄を一覧の表示中だけ出します。両欄のアクセシブル名と、空の除外欄のプレースホルダーは現在の表示言語に従います。候補、IME、キーボード操作、構文警告、クリアは[キーワード検索の入力支援](../ui/keyword-search.md#統合候補一覧)に従い、各欄が独立に動きます。絞り込みと除外は入力から300ミリ秒後に反映します。
@@ -297,7 +301,7 @@ KEEPに依存する理由（親ディレクトリ参照、配下に別の譜面�
 結果は次のとおり反映します。
 
 - 確認を終えたグループのSELECTを、段階によらずオフにします（統合不可はオフで無効）。SELECTは確認または整理の対象を指定するための状態で、確認を終えると消費されます。安全なグループを自動ではオンにしません。取消で着手しなかったグループと、予期しない例外で確認を終えなかったグループのSELECTは変えません。解析不能で統合不可になったグループは、再確認で統合不可でなくなれば、オフのまま操作できる状態に戻ります。
-- 複数グループの書込みは一括の窓口（`DuplicateMergeCandidateListOwner.WriteVerifications`）で行い、検索・除外・並べ替えがSTATUS・SELECTに依存するときだけ、行集合の差し替えを全体で一回にして新しい値で当て直します。SELECT・KEEPの利用者操作では並べ直しません。
+- 複数グループの書込みは一括の窓口（`DuplicateMergeCandidateListOwner.WriteVerifications`）で行い、検索・除外・並べ替えがSTATUS・SELECT・CONFLICTS・EQUIV%に依存するときだけ、行集合の差し替えを全体で一回にして新しい値で当て直します。SELECT・KEEPの利用者操作では並べ直しません。
 - 確認中に状態表から消えたグループの結果は捨て、結果の案内のどの件数にも数えません。
 - 確認の終端で、結果を一度だけ案内します。「{n}グループを確認しました。安全 {a}／要注意 {b}／統合不可 {c}。」で、取消で着手しなかったグループがあれば「{n}グループを確認しました。安全 {a}／要注意 {b}／統合不可 {c}／未確認 {d}。」にします。確認を終えたグループが0件なら案内を出しません。予期しない例外で止まった場合の案内の有無は、従来の挙動のまま変えません。
 - STATUSは、段階の文言と、補助情報の付記からなります。段階の文言は、未確認が「未確認」、安全が「安全」、要注意・統合不可が「要注意：<理由>, <理由>…」「統合不可：<理由>, <理由>…」で、成立した理由をすべて、上の表の順（統合不可の理由、次に要注意の理由）に、表示言語によらない「, 」（譜面一覧のWARNING列と同じ区切り）で並べます。理由が一つなら一つだけです。統合不可と要注意の理由が混在する結果は、段階は統合不可のまま、両方の理由を並べます。
@@ -583,6 +587,7 @@ SELECTは整理を始めた一覧だけで更新し、表示中かどうかは�
 | 削除の確認件数とカタログ反映 | [`LibraryMutationOwner`](../../../BeMusicSeeker/Models/Library/BMSLibrary.LibraryMutationOwner.cs) | [`OwnedChartCollectionLibraryMutationTests`](../../../tests/BeMusicSeeker.Windows.Tests/Catalog/OwnedChartCollectionLibraryMutationTests.cs)、[`BmsLibraryFolderRenameRefreshTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/BmsLibraryFolderRenameRefreshTests.cs) |
 | 終端の分類と多言語表示 | [`FileDbMutationReport`](../../../BeMusicSeeker/ViewModels/ChartOperations/FileDbMutationReport.cs) | [`FileDbMutationReportTests`](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/FileDbMutationReportTests.cs)、[`LocalizationResourceParityTests`](../../../tests/BeMusicSeeker.Core.Tests/Localization/LocalizationResourceParityTests.cs) |
 | 統合候補一覧のノード（有無、位置、同一性、Resetなし） | [`MaintenanceTreeViewModel`](../../../BeMusicSeeker/ViewModels/Maintenance/MaintenanceTreeViewModel.cs)、[`DuplicateTreeChildCollection`](../../../BeMusicSeeker/ViewModels/Maintenance/DuplicateTreeChildCollection.cs)、`MainWindow.xaml` の `duplicateTreeItemContainerStyleSelector` | [`MaintenanceTreeViewModelTests`](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/MaintenanceTreeViewModelTests.cs) の `CandidateListNode_ExistsOnlyWhileResultsExist` と `CandidateListNode_KeepsInstanceAndRelaysGroupChangesWithoutReset` |
+| 統合候補一覧のCONFLICTS・EQUIV% | [AudioCollisionSummary](../../../BeMusicSeeker/ViewModels/Maintenance/AudioCollisionSummary.cs)、`DuplicateMergeCandidateGroupState.AudioCollisions`、`DuplicateMergeCandidateListOwner`、`CustomTableColumnFactory` | `DuplicateMergeCandidateListOwnerTests` の `AudioColumns_` で衝突名の集計、検査有無・KEEPと再確認、並べ替えを検証する。実表の列と案内は `CandidateList_NodeSwitchesToDedicatedTableAndKeepsStateAcrossScreens`、`CandidateList_AudioEquivalenceCheckAndCollisionCleanupCarryRealWavOggFromVerificationToTrash`、分裂配置は `SplitPlacementCandidateList_VerificationWritesOnlyTheSplitPlacementListUsingItsOwnGroupsAsBaseline` で確認する。 |
 | 統合候補一覧の構築・行の順・初期KEEP・並べ替え・検索・件数・操作・優先統合先・状態の寿命・後続向けの窓口・解決回数 | [`DuplicateMergeCandidateListOwner`](../../../BeMusicSeeker/ViewModels/Maintenance/DuplicateMergeCandidateListOwner.cs)、[`DuplicateMergeCandidateModels`](../../../BeMusicSeeker/ViewModels/Maintenance/DuplicateMergeCandidateModels.cs) | [`DuplicateMergeCandidateListOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/DuplicateMergeCandidateListOwnerTests.cs) が、メモリ上のグループと解決・登録範囲の代替で各項目を確認する。`Capture_FollowsSortedDisplayOrderAndCarriesTheVerificationOfTheMoment` は並べ替えを当てた表示順での捕捉と、捕捉時点の確認結果の保持を、`RemoveUnresolvedGroups_DropsResolvedGroupsWhileHiddenAndKeepsTheRest` は一覧が隠れている間も解消したグループの状態と行を取り除くこと・結果が空なら行が0件になること・残るグループの状態の同一性を確認する。`Exclude_RemovesGroupsHavingAnyMatchingRowAndKeepsHiddenState` は除外語を検索欄と同じ構文で行単位に評価すること（行単位のAND・否定・項目指定・正規表現・空と空白・検索との組合せ）、件数・序数・表示中をすべて選択／解除・捕捉が非表示のグループへ及ばないこと、除外を解除した後に同じインスタンスで状態が残ることをデータ駆動で、`StateLifetime_` と `Operations_DoNotResolveOrCaptureAgain` は除外語の寿命と解決・捕捉を呼ばないことを、`StateLifetime_RegisteredRangeChangeAdoptsNewInitialStateAndUnchangedRangeKeepsState` は登録範囲のフォルダの集合が変わったグループだけが新しい初期状態（KEEP・固定・統合不可・SELECTオフ・未確認）になり、変わらないグループは同じ状態を保つことをデータ駆動で確認する |
 | TITLE・ARTISTの一括解決、登録範囲の判定、構築前にプロフィールを作らない | [`BMSLibrary.DuplicateMergeCandidates`](../../../BeMusicSeeker/Models/Library/BMSLibrary.DuplicateMergeCandidates.cs)、`LibraryMutationOwner.CaptureRegisteredBmsRootPredicate` | [`DuplicateMergeCandidateListLibraryTests`](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/DuplicateMergeCandidateListLibraryTests.cs) が実検索・実登録で確認する |
 | ノードの選択、専用の表への切替、状態の保持、セル・Space・メニュー・ツールバー・ダブルクリック遷移・優先統合先のウィンドウ・表示言語 | `MainWindow.DuplicateMergeCandidateList.cs`、`MainWindow.xaml`、[`DuplicatePreferredDestinationDialog`](../../../BeMusicSeeker/Views/Dialogs/DuplicatePreferredDestinationDialog.xaml.cs)、`CustomTableColumnFactory.CreateDuplicateCandidateColumns` | [`MainWindowDuplicateCandidateListWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowDuplicateCandidateListWpfTests.cs) の `CandidateList_` で始まるケース。`CandidateList_NodeSwitchesToDedicatedTableAndKeepsStateAcrossScreens` は、専用の検索欄の表示と入力からの束縛による絞込み・再訪での復元、表示中にメインの件数表示・保留譜面の操作バー・プレイログの集計バーを出さないこと、表の操作で変えた列幅が行き来で保たれ保存される側の列設定を変えないことを確認する。`CandidateList_LeavingForPendingOrPlayHistoryShowsThatScreensOwnBars` は、保留とプレイログの画面へ移るとその画面のバーと件数表示が元の条件で出て、一覧へ戻ると隠れることを確認する |

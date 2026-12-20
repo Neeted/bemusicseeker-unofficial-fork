@@ -14,6 +14,12 @@ public sealed class DuplicateMergeCandidateColumnSettings
     /// <summary>STATUS列（グループ結合の文字）。</summary>
     public PlaylistSummaryColumnSettings.ColumnLayout Status { get; } = new() { Width = 160 };
 
+    /// <summary>CONFLICTS列（グループのWAV・OGG衝突名数）。</summary>
+    public PlaylistSummaryColumnSettings.ColumnLayout Conflicts { get; } = new() { Width = 96 };
+
+    /// <summary>EQUIV%列（グループの同等率）。</summary>
+    public PlaylistSummaryColumnSettings.ColumnLayout EquivalentPercent { get; } = new() { Width = 72 };
+
     /// <summary>KEEP列（ラジオボタン）。</summary>
     public PlaylistSummaryColumnSettings.ColumnLayout Keep { get; } = new() { Width = 56 };
 

@@ -228,7 +228,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             Assert.AreEqual(1, list.RowSet.Count);
             var table = (CustomTableView)window.FindName("customTableAudioDuplicateCandidates");
             CustomTableHitTestResult hit = HitCell(table, 0, "EquivalentPercent", out _);
-            Assert.AreEqual("—", hit.Column.GetText(hit.Row));
+            Assert.AreEqual("-", hit.Column.GetText(hit.Row));
             Assert.IsNull(table.ResolveCellToolTip(hit));
 
             ClickButton(window, "audioDuplicateCandidateSelectVisibleButton");

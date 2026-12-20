@@ -78,16 +78,11 @@ internal sealed class AudioDuplicateCandidateState
     /// <summary>SELECTを操作できるかです。整理不可のフォルダはオンにできません。</summary>
     internal bool CanSelect => Inspection?.Stage != AudioDuplicateInspectionStage.Unorganizable;
 
-    /// <summary>CONFLICTSの値です。安全と要注意は確認が確定した数、未確認と整理不可は探索時点の数です。</summary>
-    internal int ConflictCount
-        => Inspection is { Stage: AudioDuplicateInspectionStage.Safe or AudioDuplicateInspectionStage.Caution }
-            ? Inspection.CollisionNames.Count
-            : CollisionNames.Count;
-
-    /// <summary>表示と並べ替えに使う丸め前の同等率です。未確認・整理不可・衝突なしは分母が確定しないかゼロなのでnullです。</summary>
-    internal decimal? EquivalentPercent => Inspection is { CollisionNames.Count: > 0 } result
-        ? 100m * result.EquivalentCollisionNames.Count / result.CollisionNames.Count
-        : null;
+    /// <summary>安全と要注意は確認時の集計、未確認と整理不可は探索時点の件数だけを表示します。</summary>
+    internal AudioCollisionSummary AudioCollisions
+        => Inspection is { Stage: AudioDuplicateInspectionStage.Safe or AudioDuplicateInspectionStage.Caution } result
+            ? new(result.CollisionNames.Count, result.EquivalentCollisionNames.Count)
+            : new(CollisionNames.Count, null);
 
     /// <summary>表示・検索・除外・並べ替えが共用する、現在の表示言語のSTATUSです。</summary>
     internal string StatusText => AudioDuplicateStatusPresentation.FormatStatus(Inspection);
@@ -152,29 +147,14 @@ internal sealed class AudioDuplicateCandidateRow
     internal string StatusTooltipText => AudioDuplicateStatusPresentation.FormatTooltip(State.Inspection, State.Folder);
 
     /// <summary>CONFLICTSの表示文言です。</summary>
-    internal string ConflictsText => State.ConflictCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    internal string ConflictsText => State.AudioCollisions.ConflictsText;
 
-    /// <summary>同等の組が一部だけある場合に、丸めで全件同等や全件非同等に見せない表示です。</summary>
-    internal string EquivalentPercentText => State.EquivalentPercent switch
-    {
-        null => "—",
-        > 0 and < 0.05m => "<0.1%",
-        >= 99.95m and < 100 => ">99.9%",
-        decimal percent => percent.ToString("0.#'%'", System.Globalization.CultureInfo.InvariantCulture)
-    };
+    /// <summary>確認した衝突名の同等率です。</summary>
+    internal string EquivalentPercentText => State.AudioCollisions.PercentText;
 
     /// <summary>同等率と確認で確定した組数の内訳です。割合がない行には表示しません。</summary>
     internal string EquivalentPercentTooltipText
-    {
-        get
-        {
-            if (State.Inspection is not { CollisionNames.Count: > 0 } result) { return null; }
-            int equivalent = result.EquivalentCollisionNames.Count;
-            int total = result.CollisionNames.Count;
-            return string.Format(Resources.Audio_duplicate_candidate_equivalence_tooltip_format,
-                EquivalentPercentText, equivalent, total - equivalent, total);
-        }
-    }
+        => State.AudioCollisions.FormatTooltip(Resources.Audio_duplicate_candidate_equivalence_tooltip_format);
 }
 
 /// <summary>

@@ -173,12 +173,12 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
     {
         DuplicateMergeAudioPairMeasurement m = pair.Measurement;
         DuplicateMergeAudioComparison? c = m.Comparison;
-        string wavFormat = m.Wav.FormatTag == null ? "—" : DuplicateMergeAudioDiagnosticPresentation.FormatWavFormat(m.Wav.FormatTag);
+        string wavFormat = m.Wav.FormatTag == null ? DuplicateMergeAudioDiagnosticPresentation.MissingValue : DuplicateMergeAudioDiagnosticPresentation.FormatWavFormat(m.Wav.FormatTag);
         return string.Join(Environment.NewLine, "WAV · " + pair.WavPath,
             $"{wavFormat} · {FormatNumber(m.Wav.BitsPerSample)} bit · {FormatNumber(m.Wav.SampleRate)} Hz · {FormatNumber(m.Wav.Channels)} ch · {FormatNumber(m.Wav.Seconds)} s · {FormatNumber(m.Wav.Frames)} frames · {FormatNumber(m.Wav.FileBytes)} B",
             "OGG · " + pair.OggPath,
             $"{FormatNumber(m.Ogg.SampleRate)} Hz · {FormatNumber(m.Ogg.Channels)} ch · {FormatNumber(m.Ogg.Seconds)} s · {FormatNumber(m.Ogg.Frames)} frames · {FormatNumber(m.Ogg.FileBytes)} B · {FormatNumber(m.Ogg.AverageKbps)} kbps",
-            $"FRAME_DIFF {FormatNumber(m.FrameDifference)}   EXCESS_SILENT {(m.ExcessSilent?.ToString().ToUpperInvariant() ?? "—")}",
+            $"FRAME_DIFF {FormatNumber(m.FrameDifference)}   EXCESS_SILENT {(m.ExcessSilent?.ToString().ToUpperInvariant() ?? DuplicateMergeAudioDiagnosticPresentation.MissingValue)}",
             $"CORRELATION {FormatNumber(c?.Correlation)}   VOLUME_DB {FormatNumber(c?.VolumeDb)}   LOW_VOLUME_DB {FormatNumber(c?.LowVolumeDb)}",
             $"LOW_ERROR_1K {FormatNumber(c?.LowErrorRatio1k)}   LOW_ERROR_4K {FormatNumber(c?.LowErrorRatio4k)}   SEGMENT_MIN_DB {FormatNumber(c?.SegmentMinDb)}");
     }
@@ -600,7 +600,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
     }) + (string.IsNullOrEmpty(path) ? string.Empty : " " + path);
 
     private static string Format(string message, params object[] args) => string.Format(CultureInfo.CurrentCulture, message, args);
-    private static string FormatNumber(double? number) => number?.ToString("0.###", CultureInfo.CurrentCulture) ?? "—";
+    private static string FormatNumber(double? number) => number?.ToString("0.###", CultureInfo.CurrentCulture) ?? DuplicateMergeAudioDiagnosticPresentation.MissingValue;
     private static string Db(double amplitude) => amplitude == 0 ? "−∞" : FormatNumber(20 * Math.Log10(amplitude));
     private static bool PathEquals(string a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 

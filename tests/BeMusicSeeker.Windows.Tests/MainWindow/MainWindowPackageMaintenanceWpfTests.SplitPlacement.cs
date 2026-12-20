@@ -546,7 +546,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
     }
 
     /// <summary>
-    /// 保証：分裂配置の一覧のツールバーの確認と右クリックの確認は、実際の検査器を実フォルダへ動かし、結果を分裂配置の一覧主体にだけ書く。
+    /// 保証：分裂配置の一覧のツールバーの確認と右クリックの確認は、実際の検査器を実フォルダへ動かし、結果を分裂配置の一覧主体にだけ書く。衝突なしの0件と未確認を区別して表示する。
     /// 「別のグループを巻き込む」の基準は分裂配置の一覧の全グループで、重複検索のグループ（同じフォルダを別の組み合わせで含む）は基準に入らない。
     /// 検出する誤り：確認結果の重複の一覧主体への書込み、重複検索のグループを基準にした統合不可・要注意の誤判定、メニューの確認の行き先の取り違え。
     /// </summary>
@@ -577,6 +577,12 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             Assert.AreEqual(DuplicateMergeVerificationStage.Safe, rows[0].State.Verification.Stage,
                 "分裂配置の一覧の全グループを基準にするため、重複検索のグループと重なるフォルダでも巻き込みにならない");
             Assert.IsFalse(rows[0].State.IsSelected, "確認を終えたグループのSELECTはオフ");
+            CustomTableHitTestResult conflicts = HitCell(table, 0, "Conflicts", out _);
+            CustomTableHitTestResult percent = HitCell(table, 0, "EquivalentPercent", out _);
+            Assert.AreEqual("0", conflicts.Column.GetText(conflicts.Row));
+            Assert.AreEqual("-", percent.Column.GetText(percent.Row));
+            Assert.IsNull(table.ResolveCellToolTip(percent));
+            Assert.AreEqual("-", rows[2].ConflictsText);
             Assert.AreEqual(DuplicateMergeVerificationStage.Unverified, rows[2].State.Verification.Stage, "選択していないグループは確認しない");
             Assert.AreEqual(Resources.Duplicate_merge_candidate_verify_progress_title, dialogs.ProgressRequest!.Title);
             Assert.AreSame(window, dialogs.ProgressRequest.Owner);
