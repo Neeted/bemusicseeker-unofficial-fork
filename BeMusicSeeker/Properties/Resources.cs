@@ -3928,6 +3928,12 @@ public class Resources
     public static string AudioInspectionBusy => ResourceManager.GetString("AudioInspectionBusy", resourceCulture);
     /// <summary>音声検査詳細窓の「音源を読み取れないか、復号できません。」です。</summary>
     public static string AudioInspectionMissing => ResourceManager.GetString("AudioInspectionMissing", resourceCulture);
+    /// <summary>曲の比較で「見つからず省略した音源：{0}」を表示します。</summary>
+    public static string AudioInspectionOmittedMissing => ResourceManager.GetString("AudioInspectionOmittedMissing", resourceCulture);
+    /// <summary>曲の比較で「読み取れず省略した音源：{0}」を表示します。</summary>
+    public static string AudioInspectionOmittedUnreadable => ResourceManager.GetString("AudioInspectionOmittedUnreadable", resourceCulture);
+    /// <summary>曲の比較で「残す予定の音源が見つかりません：{0}」を表示します。</summary>
+    public static string AudioInspectionMissingKept => ResourceManager.GetString("AudioInspectionMissingKept", resourceCulture);
     /// <summary>音声検査詳細窓の「この配置では仮想整理を作れません。候補を再確認してください。」です。</summary>
     public static string AudioInspectionPlacement => ResourceManager.GetString("AudioInspectionPlacement", resourceCulture);
     /// <summary>音声検査詳細窓の「再生できる発音がありません。」です。</summary>

@@ -13,6 +13,9 @@ namespace Ribbit.BMS;
 /// <summary>一つの音源参照へ対応する、全候補失敗後の代表入力失敗です。</summary>
 internal sealed record BmsAudioLoadFailure(int Index, string ResourceName, string Path, string NormalizedPath, Exception Exception);
 
+/// <summary>一つの参照が実際に試した候補です。全候補を使い切ったときだけ、パス集約前の最終失敗を伴います。</summary>
+internal readonly record struct BmsAudioCandidateAttempt(int Index, string Path, AudioSourceLoadException? Failure, BmsAudioLoadFailure? Omission);
+
 /// <summary>譜面から省略した一意の音声pathです。</summary>
 internal sealed record BmsAudioSourceOmission(string ResourceName, string Path);
 
@@ -56,9 +59,11 @@ internal static class BmsAudioResourceLoader
     /// <param name="expectedSession">先読み開始時のsessionです。未指定なら現在sessionを捕捉します。</param>
     /// <param name="readInput">呼出し単位の入力read境界です。未指定なら実ファイルを読み込みます。</param>
     /// <param name="decode">呼出し単位の復号境界です。未指定なら実decoderを使います。</param>
+    /// <param name="observeCandidate">比較で必要な場合だけ、共有済み候補の結果を参照ID別に通知します。候補選択には使いません。</param>
     internal static BmsAudioResourceLoadResult Load(PlaybackChart bms, string basePath, float sourceGain,
         CancellationToken cancellationToken = default, BassAudioSession? expectedSession = null,
-        Func<string, AudioInputFile>? readInput = null, Func<AudioInputFile, BassAudioSession, DecodedAudio>? decode = null)
+        Func<string, AudioInputFile>? readInput = null, Func<AudioInputFile, BassAudioSession, DecodedAudio>? decode = null,
+        Action<BmsAudioCandidateAttempt>? observeCandidate = null)
     {
         ArgumentNullException.ThrowIfNull(bms);
         ArgumentNullException.ThrowIfNull(basePath);
@@ -111,6 +116,8 @@ internal static class BmsAudioResourceLoader
                                 candidate.Path, candidate.Path, failure);
                         }
                     }
+                    observeCandidate?.Invoke(new(reference.Index, result.Path, result.Failure,
+                        result.Resource == null && stage + 1 == reference.Candidates.Length ? reference.Failure : null));
                 }
             }
             cancellationToken.ThrowIfCancellationRequested();
@@ -194,7 +201,8 @@ internal static class BmsAudioResourceLoader
         }
     }
 
-    private static bool IsMissing(Exception exception) => exception is FileNotFoundException or DirectoryNotFoundException
+    /// <summary>入力の読取り・復号不能と、ファイルまたは親フォルダの不存在を区別します。</summary>
+    internal static bool IsMissing(Exception exception) => exception is FileNotFoundException or DirectoryNotFoundException
         || (exception.InnerException is Exception cause && IsMissing(cause));
 
     private sealed class AudioReference(int index, string name, string[] candidates)

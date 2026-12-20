@@ -92,6 +92,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
             CollectionAssert.Contains(result.A.UsedPaths!.Values.ToArray(), wav);
             CollectionAssert.Contains(result.B.UsedPaths!.Values.ToArray(), ogg);
             Assert.IsNotNull(result.Waves.Residual);
+            Assert.IsEmpty(result.ReportedInputs(), "予定どおり廃棄した形式や、元から一形式だけの音源は警告しない。");
             Assert.AreEqual(0, a.GetSample(47999 * a.ChannelCount), 1e-8);
             Assert.AreEqual(0, b.GetSample(47999 * b.ChannelCount), 1e-8);
             Assert.IsTrue(a.FrameCount >= 48000 * 5, "末尾の発音と余韻を曲に含む。");
@@ -100,13 +101,14 @@ public sealed class DuplicateAudioPreviewWindowsTests
                 .SequenceEqual(b.Samples.Slice(2 * 48000 * b.ChannelCount, 48000 * b.ChannelCount)),
                 "音源を差し替える2～3秒の発音に差がある。");
 
-            // 同じ欠落がA/B双方にあるときも、無音で埋めて比較を成立させない。
+            // 共通の欠落を除いた各版の音を、実際の残存候補から合成した通常のPCMと照合する。
             string missing = Path.Combine(folder, "missing" + Path.GetExtension(chart));
-            File.WriteAllText(missing, (bmson ? bmsonText : bms).Replace("untouched.wav", "missing.wav", StringComparison.Ordinal));
-            DuplicateAudioPreviewPair invalid = maker.RenderChart(target, missing, false, false, settings, CancellationToken.None);
-            Assert.AreEqual(DuplicateAudioPreviewFailure.MissingResource, invalid.A.Failure);
-            Assert.AreEqual(DuplicateAudioPreviewFailure.MissingResource, invalid.B.Failure);
-            Assert.IsNull(invalid.Waves.Residual);
+            File.WriteAllText(missing, (bmson ? bmsonText : bms).Replace("sub/hit.ogg", "missing.wav", StringComparison.Ordinal));
+            using DuplicateAudioPreviewPair partial = maker.RenderChart(target, missing, false, false, settings, CancellationToken.None);
+            CollectionAssert.AreEqual(RenderOrdinaryCopy(workspace.GetPath("wav"), missing, [@"sub\hit.wav", "untouched.wav"]), Samples(partial.A));
+            CollectionAssert.AreEqual(RenderOrdinaryCopy(workspace.GetPath("ogg"), missing, [@"sub\hit.ogg", "untouched.wav"]), Samples(partial.B));
+            Assert.IsNotNull(partial.Waves.Residual);
+            Assert.IsEmpty(partial.ReportedInputs());
             CollectionAssert.AreEqual(beforeA, File.ReadAllBytes(wav));
             CollectionAssert.AreEqual(beforeB, File.ReadAllBytes(ogg));
             CollectionAssert.AreEqual(beforeChart, File.ReadAllBytes(chart));
@@ -114,6 +116,170 @@ public sealed class DuplicateAudioPreviewWindowsTests
             Assert.IsFalse(admission.IsActive);
         }
         finally { BassAudioRuntime.Shutdown(); }
+    }
+
+    /// <summary>検査後にOGGだけ消えた使用名は、両版とも第1候補のWAVで鳴る。案内は片版だけで、実窓から一部を選んでコピーできる。</summary>
+    [TestMethod]
+    public void BothEditionsCanPlayWhileOnlyTheLostKeptFormatIsReported()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string folder = workspace.GetPath("inspected");
+        foreach (string name in new[] { "sub/hit", "sub/gone", "unused" })
+        {
+            WriteWave(Path.Combine(folder, name + ".wav"), 48000, 1, Noise(3703, 3));
+            File.Copy(OggFixture, Path.Combine(folder, name + ".ogg"));
+        }
+        string[] remaining = ["sub/hit.wav", "gone.wav", "solo.ogg", "unused.wav"];
+        WriteWave(Path.Combine(folder, "gone.wav"), 48000, 1, Noise(4131, 21));
+        File.Copy(OggFixture, Path.Combine(folder, "solo.ogg"));
+        string chart = Path.Combine(folder, "used.bms");
+        File.WriteAllText(chart, "#PLAYER 1\n#TITLE test\n#BPM 120\n#WAV01 sub/hit.ogg\n#WAV02 sub/gone.wav\n#WAV03 solo.wav\n#00101:010203\n");
+        AudioDuplicateFolderInspection inspected = new AudioDuplicateFolderInspector().Inspect(new AudioDuplicateInspectionRequest(folder, null));
+        var target = new DuplicateAudioInspectionTarget("test", folder, [], [BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(chart))],
+            inspected.CollisionNames, inspected.PairDiagnostics, true);
+        foreach (string lost in new[] { "sub/hit.ogg", "sub/gone.wav", "sub/gone.ogg", "unused.ogg" }) { File.Delete(Path.Combine(folder, lost)); }
+        try
+        {
+            float[] expectedA = RenderOrdinaryCopy(workspace.GetPath("wav"), chart, remaining);
+            float[] expectedB = RenderOrdinaryCopy(workspace.GetPath("ogg"), chart, remaining);
+            TestUiDispatcherHost.RunWindowTest(scope =>
+            {
+                DuplicateAudioInspectionWindow window = CreateNullOutputWindow();
+                scope.ShowAndWaitForContentRendered(window);
+                try
+                {
+                    window.ShowTargets([target]);
+                    Wait(window, "素材を準備");
+                    Click((Button)window.FindName("prepareChart"));
+                    Wait(window, "消失後の2通りを準備");
+                    var deck = (DuplicateAudioDeck)window.FindName("song");
+                    Assert.IsTrue(((Button)deck.FindName("playA")).IsEnabled && ((Button)deck.FindName("playB")).IsEnabled);
+                    Assert.IsNotNull(deck.Pair?.Waves.Difference);
+                    CollectionAssert.AreEqual(expectedA, Samples(deck.Pair.A));
+                    CollectionAssert.AreEqual(expectedB, Samples(deck.Pair.B));
+                    Assert.AreEqual((false, true, @"sub\hit", DuplicateAudioInputIssueKind.MissingKeptFormat),
+                        deck.Pair.ReportedInputs().Select(item => (item.A, item.B, item.Issue.Name, item.Issue.Kind)).Single());
+                    var summary = (TextBox)window.FindName("songSummary");
+                    string name = @"sub\hit.ogg";
+                    Assert.IsTrue(summary.IsReadOnly && summary.IsVisible);
+                    StringAssert.StartsWith(summary.Text, "B");
+                    StringAssert.Contains(summary.Text, name);
+                    summary.Select(summary.Text.IndexOf(name, StringComparison.Ordinal), name.Length);
+                    Assert.AreEqual(name, summary.SelectedText);
+                    Assert.IsTrue(System.Windows.Input.ApplicationCommands.Copy.CanExecute(null, summary));
+                }
+                finally { window.Close(); Wait(window, "詳細窓の回収"); }
+            });
+        }
+        finally { BassAudioRuntime.Shutdown(); }
+    }
+
+    /// <summary>同じIDでも欠落・破損を混同しない。別IDが同じ排他中の実体へ達した場合も共通の入力不良を失わず、両版の残った実音は通常合成と一致する。</summary>
+    [TestMethod]
+    public void MixedInputFailuresAreComparedByUsedReferenceAndReason()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string folder = workspace.GetPath("mixed");
+        foreach (string name in new[] { "hit", "vanished", "locked", "tail" })
+        {
+            WriteWave(Path.Combine(folder, name + ".wav"), 48000, 1, Noise(6203, name.Length));
+        }
+        File.WriteAllBytes(Path.Combine(folder, "hit.ogg"), "OggSbad input"u8.ToArray());
+        File.Copy(Path.Combine(folder, "hit.ogg"), Path.Combine(folder, "vanished.ogg"));
+        string chart = Path.Combine(folder, "mixed.bms");
+        File.WriteAllText(chart, "#PLAYER 1\n#TITLE test\n#BPM 120\n#WAV01 hit.wav\n#WAV02 locked.wav\n#WAV03 vanished.wav\n"
+            + "#WAV04 tail.wav\n#WAV05 nested/locked.wav\n#00101:01020305\n#00201:04\n");
+        var target = new DuplicateAudioInspectionTarget("test", folder, [], [], ["hit", "vanished"], [], true);
+        PlayerSettingsSnapshot settings = new SettingsPlayerSettingsGateway(static () => new Settings()).CaptureSnapshot();
+        try
+        {
+            float[] expectedA = RenderOrdinaryCopy(workspace.GetPath("wav"), chart, ["hit.wav", "tail.wav", "locked.wav"], lockName: "locked.wav");
+            float[] expectedB = RenderOrdinaryCopy(workspace.GetPath("ogg"), chart, ["hit.ogg", "vanished.ogg", "tail.wav", "locked.wav"], lockName: "locked.wav");
+            using FileStream held = File.Open(Path.Combine(folder, "locked.wav"), FileMode.Open, FileAccess.Read, FileShare.None);
+            var maker = new DuplicateAudioPreview(new ChartFileOperationSynchronizer());
+            bool disappeared = false;
+            using DuplicateAudioPreviewPair result = maker.RenderChart(target, chart, false, false, settings, CancellationToken.None, (b, _) =>
+            {
+                // 配置を決めてから保持側のWAVを失う。実整理で除外する他形式を読み戻してはならない。
+                if (!b && !disappeared)
+                {
+                    File.Delete(Path.Combine(folder, "vanished.wav"));
+                    disappeared = true;
+                }
+            });
+            CollectionAssert.AreEqual(expectedA, Samples(result.A));
+            CollectionAssert.AreEqual(expectedB, Samples(result.B));
+            CollectionAssert.AreEquivalent(new[]
+            {
+                (false, true, "hit.wav", DuplicateAudioInputIssueKind.Unreadable),
+                (true, true, "locked.wav", DuplicateAudioInputIssueKind.Unreadable),
+                (true, false, "vanished.wav", DuplicateAudioInputIssueKind.Missing),
+                (false, true, "vanished.wav", DuplicateAudioInputIssueKind.Unreadable),
+                (true, true, "nested/locked.wav", DuplicateAudioInputIssueKind.Unreadable)
+            }, result.ReportedInputs().Select(item => (item.A, item.B, item.Issue.Name.Replace('\\', '/'), item.Issue.Kind)).ToArray());
+        }
+        finally { BassAudioRuntime.Shutdown(); }
+    }
+
+    /// <summary>正の長さで復号した無音は試聴できるが、発音をすべて失った側は差分の対象にしない。どちらにも何もない場合も同等な無音を作らない。</summary>
+    [TestMethod]
+    public void SilentDecodedFramesAreNotAnEditionWithoutAudio()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string folder = workspace.GetPath("silent");
+        string wav = WriteWave(Path.Combine(folder, "sound.wav"), 48000, 1, new float[2400]);
+        string ogg = Path.Combine(folder, "sound.ogg");
+        File.WriteAllBytes(ogg, "OggSbad input"u8.ToArray());
+        string chart = Path.Combine(folder, "silent.bms");
+        File.WriteAllText(chart, "#PLAYER 1\n#TITLE test\n#BPM 120\n#WAV01 sound.wav\n#00101:01\n");
+        var target = new DuplicateAudioInspectionTarget("test", folder, [], [], ["sound"], [], true);
+        var maker = new DuplicateAudioPreview(new ChartFileOperationSynchronizer());
+        PlayerSettingsSnapshot settings = new SettingsPlayerSettingsGateway(static () => new Settings()).CaptureSnapshot();
+        try
+        {
+            float[] expected = RenderOrdinaryCopy(workspace.GetPath("silent-wav"), chart, ["sound.wav"]);
+            Assert.IsTrue(expected.Length > 0 && expected.All(value => value == 0));
+            using DuplicateAudioPreviewPair one = maker.RenderChart(target, chart, false, false, settings, CancellationToken.None);
+            CollectionAssert.AreEqual(expected, Samples(one.A));
+            Assert.AreEqual(DuplicateAudioPreviewFailure.NoAudio, one.B.Failure);
+            Assert.IsNull(one.B.Audio);
+            Assert.IsNull(one.Waves.Residual);
+            Assert.IsNull(one.Waves.Difference);
+            File.Delete(wav);
+            File.Delete(ogg);
+            using DuplicateAudioPreviewPair neither = maker.RenderChart(target, chart, false, false, settings, CancellationToken.None);
+            Assert.AreEqual(DuplicateAudioPreviewFailure.NoAudio, neither.A.Failure);
+            Assert.AreEqual(DuplicateAudioPreviewFailure.NoAudio, neither.B.Failure);
+            Assert.IsNull(neither.A.Audio);
+            Assert.IsNull(neither.B.Audio);
+            Assert.IsNull(neither.Waves.Difference);
+            Assert.IsEmpty(neither.ReportedInputs());
+        }
+        finally { BassAudioRuntime.Shutdown(); }
+    }
+
+    // 独立した実フォルダに残る候補だけを置き、仮想配置や比較器を経由せず、通常の読込みとWriterで対照PCMを作る。
+    private static float[] RenderOrdinaryCopy(string folder, string chart, string[] inputs, string? lockName = null)
+    {
+        string source = Path.GetDirectoryName(chart) ?? throw new AssertFailedException("譜面の親が必要です。");
+        foreach (string name in inputs.Append(Path.GetFileName(chart)))
+        {
+            string destination = Path.Combine(folder, name);
+            Directory.CreateDirectory(Path.GetDirectoryName(destination) ?? throw new AssertFailedException("対照フォルダが必要です。"));
+            File.Copy(Path.Combine(source, name), destination);
+        }
+        using FileStream? held = lockName == null ? null : File.Open(Path.Combine(folder, lockName), FileMode.Open, FileAccess.Read, FileShare.None);
+        PlayerSettingsSnapshot settings = new SettingsPlayerSettingsGateway(static () => new Settings()).CaptureSnapshot();
+        BassAudioWriter.InitializeOwnedSession(out BassAudioSession session, SampleRate.SAMPLE_RATE_48000Hz,
+            settings.SampleRateConversionQuality, NullOutputProcessing.Raw, 1f);
+        try
+        {
+            using var writer = new Ribbit.BMS.BMSAutoPlayWriter(Ribbit.BMS.PlaybackChart.Load(
+                Path.Combine(folder, Path.GetFileName(chart)), settings.InternalBmsPlaybackTimingMode));
+            writer.LoadResources();
+            return writer.RenderRawPcm(CancellationToken.None).Samples;
+        }
+        finally { Assert.IsTrue(BassAudioPlayer.Free(session)); }
     }
 
     /// <summary>ローカル譜面の絶対参照でも、同じ廃棄エントリならBだけ次候補へ進む。別親の同名と別名のハードリンクは残し、名前空間が照合不能ならBを合成しない。</summary>
@@ -141,7 +307,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
 
         string chart = Path.Combine(keep, "local.bmson");
         string name = System.Text.Json.JsonSerializer.Serialize(candidate.Replace('\\', '/'));
-        File.WriteAllText(chart, """{"info":{"init_bpm":120,"resolution":240},"sound_channels":[{"name":RESOURCE,"notes":[{"y":960,"x":0}]}]}"""
+        File.WriteAllText(chart, """{"info":{"init_bpm":120,"resolution":240},"sound_channels":[{"name":RESOURCE,"notes":[{"y":960,"x":0}]},{"name":"absent.wav","notes":[{"y":480,"x":0}]}]}"""
             .Replace("RESOURCE", name, StringComparison.Ordinal));
         var maker = new DuplicateAudioPreview(new ChartFileOperationSynchronizer(), resolvePhysicalDirectory: ResolveDirectory);
         var target = new DuplicateAudioInspectionTarget("test", keep, [], [], ["hit"], [], true);
@@ -155,6 +321,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
                 Assert.AreEqual(DuplicateAudioPreviewFailure.Placement, pair.B.Failure);
                 Assert.IsNull(pair.B.Audio);
                 Assert.IsNull(pair.Waves.Residual);
+                Assert.IsEmpty(pair.ReportedInputs(), "Bの配置が未確定なら、Aの欠落を片版だけと断定しない。");
             }
             else
             {
@@ -627,7 +794,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     Wait(window, "短い素材の範囲外");
                     Assert.AreEqual(.5, deck.Position, .001);
                     Assert.IsTrue(pause.IsEnabled);
-                    Assert.IsFalse(((TextBlock)deck.FindName("actionError")).IsVisible);
+                    Assert.IsFalse(((TextBox)deck.FindName("actionError")).IsVisible);
                     ClaimMarker(-.25f, .5f);
 
                     double nearEnd = DuplicateAudioWaveforms.Seconds(deck.Pair!.B.Audio) - .025;
@@ -883,7 +1050,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     void Select(string name)
                     {
                         pairs.SelectedItem = pairs.Items.Cast<DuplicateAudioInspectionWindow.PairRow>().Single(row => row.Name == name);
-                        StringAssert.Contains(((TextBlock)window.FindName("materialTitle")).Text, name);
+                        StringAssert.Contains(((TextBox)window.FindName("materialTitle")).Text, name);
                     }
                 }
                 finally
@@ -1073,7 +1240,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
         }
     }
 
-    /// <summary>Bで容量が不足したときは完成したAだけを返す。Bの書込み途中の取消は両方を回収して結果を返さない。</summary>
+    /// <summary>Bでの容量不足が入力診断を変えず、Aだけを試聴できる。Bの書込み途中の取消は両方を回収して結果を返さない。</summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -1082,6 +1249,11 @@ public sealed class DuplicateAudioPreviewWindowsTests
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         var session = new TemporaryDirectorySession(workspace.GetPath("managed"));
         (DuplicateAudioInspectionTarget target, string chart) = CreateSpillFixture(workspace);
+        if (!cancel)
+        {
+            File.AppendAllText(chart, "#WAV02 missing.wav\n#WAV03 broken.ogg\n#00101:0203\n");
+            File.WriteAllBytes(Path.Combine(target.Folder, "broken.ogg"), "OggSbad input"u8.ToArray());
+        }
         byte[] original = File.ReadAllBytes(chart);
         PlayerSettingsSnapshot settings = new SettingsPlayerSettingsGateway(static () => new Settings()).CaptureSnapshot();
         var admission = new ChartFileOperationSynchronizer();
@@ -1110,6 +1282,9 @@ public sealed class DuplicateAudioPreviewWindowsTests
                 Assert.AreEqual(DuplicateAudioPreviewFailure.TemporaryUnavailable, partial.B.Failure);
                 Assert.IsNull(partial.B.Audio);
                 Assert.IsNull(partial.Waves.Residual);
+                Assert.AreEqual((true, true, DuplicateAudioInputIssueKind.Unreadable),
+                    partial.ReportedInputs().Select(item => (item.A, item.B, item.Issue.Kind)).Single(),
+                    "共通欠落の誤警告はなく、共通の入力不良はAだけでなく両版に一度だけ表示する。");
             }
             Assert.IsNotNull(temporaryFolder);
             Assert.IsFalse(Directory.Exists(temporaryFolder));
@@ -1253,7 +1428,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     Wait("曲");
                     var deck = (DuplicateAudioDeck)window.FindName("song");
                     var material = (DuplicateAudioDeck)window.FindName("materials");
-                    var summary = (TextBlock)window.FindName("songSummary");
+                    var summary = (TextBox)window.FindName("songSummary");
                     DuplicateAudioPreviewPair pair = deck.Pair ?? throw new AssertFailedException("曲が未準備");
                     // 曲同士の切替では小さい方を失う。他の切替では短い側の包絡線が元の秒軸に残ることを確かめる。
                     bool failB = switchSongSide || !duringPlayback || pair.B.Audio!.FrameCount > pair.A.Audio!.FrameCount;
@@ -1354,7 +1529,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
                             Assert.IsFalse(string.IsNullOrWhiteSpace(comparison));
                             Click(brokenButton);
                             Wait("機器の開始失敗");
-                            var error = (TextBlock)deck.FindName("actionError");
+                            var error = (TextBox)deck.FindName("actionError");
                             Assert.IsTrue(error.IsVisible);
                             Assert.AreEqual(Resources.AudioInspectionPlaybackFailed, error.Text);
                             Assert.IsFalse(summary.Text.Contains(error.Text, StringComparison.Ordinal), "出力機器の失敗を比較結果へ重ねて載せない。");
@@ -1381,7 +1556,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     Assert.IsFalse(brokenButton.IsEnabled);
                     Assert.IsTrue(goodButton.IsEnabled);
                     StringAssert.Contains(summary.Text, Resources.AudioInspectionTemporary);
-                    Assert.IsFalse(((TextBlock)deck.FindName("actionError")).IsVisible, "一時PCMの失敗は該当側の結果だけで知らせる。");
+                    Assert.IsFalse(((TextBox)deck.FindName("actionError")).IsVisible, "一時PCMの失敗は該当側の結果だけで知らせる。");
                     if (switchSongSide)
                     {
                         Assert.IsTrue(pause.IsEnabled);
@@ -1480,7 +1655,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     var cancel = (Button)window.FindName("cancelWork");
                     var progress = (ProgressBar)window.FindName("chartProgress");
                     var song = (DuplicateAudioDeck)window.FindName("song");
-                    var error = (TextBlock)song.FindName("actionError");
+                    var error = (TextBox)song.FindName("actionError");
                     window.ShowTargets([target]);
                     Assert.IsFalse(progress.IsVisible || cancel.IsVisible);
                     Wait(window, "素材準備");
@@ -1507,7 +1682,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     Assert.IsNull(song.Pair);
                     Assert.IsTrue(error.IsVisible);
                     Assert.AreEqual(Resources.AudioInspectionPrepareFailed, error.Text);
-                    Assert.IsFalse(((TextBlock)window.FindName("songSummary")).Text.Contains(error.Text, StringComparison.Ordinal));
+                    Assert.IsFalse(((TextBox)window.FindName("songSummary")).Text.Contains(error.Text, StringComparison.Ordinal));
 
                     preparationUnavailable = false;
                     release.Reset();
@@ -1517,7 +1692,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     TestUiDispatcherHost.AwaitPresentationOnDispatcher(preparing.Task, "再準備中の実合成");
                     var materials = (DuplicateAudioDeck)window.FindName("materials");
                     ((DataGrid)window.FindName("pairs")).SelectedIndex = 1;
-                    StringAssert.Contains(((TextBlock)window.FindName("materialTitle")).Text, "zzz");
+                    StringAssert.Contains(((TextBox)window.FindName("materialTitle")).Text, "zzz");
                     Assert.IsNull(materials.Pair);
                     Assert.IsTrue(progress.IsVisible && cancel.IsEnabled);
                     Assert.IsFalse(((Button)materials.FindName("playA")).IsEnabled);

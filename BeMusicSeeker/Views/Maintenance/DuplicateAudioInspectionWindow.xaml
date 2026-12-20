@@ -32,9 +32,13 @@
         <Setter Property="FontSize" Value="15" />
         <Setter Property="Margin" Value="0,0,0,6" />
       </Style>
-      <Style x:Key="MutedText" TargetType="TextBlock">
-        <Setter Property="TextWrapping" Value="Wrap" />
-        <Setter Property="Foreground" Value="{DynamicResource App.SubtleTextBrush}" />
+      <Style x:Key="InspectionMessage" TargetType="TextBox" BasedOn="{StaticResource App.Canonical.DialogMessageTextBoxStyle}">
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="Background" Value="{DynamicResource App.SurfaceBrush}" />
+        <Style.Triggers>
+          <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed" /></Trigger>
+        </Style.Triggers>
       </Style>
       <Style x:Key="SectionBox" TargetType="Border">
         <Setter Property="BorderBrush" Value="{DynamicResource App.BorderBrush}" />
@@ -65,12 +69,11 @@
           <StackPanel>
             <TextBlock Style="{StaticResource SectionHeading}"
               Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionMaterials}" />
-            <TextBlock x:Name="materialTitle" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,5" />
+            <TextBox x:Name="materialTitle" Style="{StaticResource InspectionMessage}" FontWeight="SemiBold" Margin="0,0,0,5" />
             <v:DuplicateAudioDeck x:Name="materials" />
-            <TextBlock x:Name="materialSummary" TextWrapping="Wrap" Margin="0,4,0,0" />
+            <TextBox x:Name="materialSummary" Style="{StaticResource InspectionMessage}" Margin="0,4,0,0" />
             <Expander Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionRaw}" Margin="0,3,0,0">
-              <TextBox x:Name="materialDetails" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0"
-                Background="{DynamicResource App.SurfaceBrush}" Foreground="{DynamicResource App.TextBrush}" />
+              <TextBox x:Name="materialDetails" Style="{StaticResource InspectionMessage}" />
             </Expander>
           </StackPanel>
         </Border>
@@ -78,7 +81,8 @@
           <StackPanel>
             <TextBlock Style="{StaticResource SectionHeading}"
               Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionPairs}" />
-            <TextBlock x:Name="noDiagnostics" Visibility="Collapsed" Style="{StaticResource MutedText}" />
+            <TextBox x:Name="noDiagnostics" Visibility="Collapsed" Style="{StaticResource InspectionMessage}"
+              Foreground="{DynamicResource App.SubtleTextBrush}" />
             <DataGrid x:Name="pairs" Height="154" AutoGenerateColumns="False" HeadersVisibility="Column"
                 SelectionMode="Single" SelectionUnit="FullRow" IsReadOnly="True" CanUserAddRows="False"
                 EnableRowVirtualization="True" EnableColumnVirtualization="True"
@@ -169,12 +173,11 @@
                     AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionProgress}" />
                 </DockPanel>
                 <v:DuplicateAudioDeck x:Name="song" ChartMode="True" />
-                <TextBlock x:Name="songSummary" TextWrapping="Wrap" Margin="0,4,0,0" />
+                <TextBox x:Name="songSummary" Style="{StaticResource InspectionMessage}" MaxHeight="140" Margin="0,4,0,0" />
                 <Expander x:Name="changedSources" Visibility="Collapsed"
                   Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionSources}">
-                  <TextBox x:Name="sourceText" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="140"
-                    VerticalScrollBarVisibility="Auto" Background="{DynamicResource App.BackgroundBrush}"
-                    Foreground="{DynamicResource App.TextBrush}" />
+                  <TextBox x:Name="sourceText" Style="{StaticResource InspectionMessage}" MaxHeight="140"
+                    Background="{DynamicResource App.BackgroundBrush}" />
                 </Expander>
               </StackPanel>
             </Grid>

@@ -10,9 +10,16 @@ using Ribbit.Media.Audio;
 
 namespace BeMusicSeeker.Models;
 
+/// <summary>同じ元譜面の発音を省略した理由、または代替で鳴った検査済み形式の欠落です。</summary>
+internal enum DuplicateAudioInputIssueKind { Missing, Unreadable, MissingKeptFormat }
+
+/// <summary>照合には譜面の参照IDを使い、案内には参照名または検査済みの衝突名を使います。</summary>
+internal readonly record struct DuplicateAudioInputIssue(int Index, string Name, DuplicateAudioInputIssueKind Kind);
+
 /// <summary>素材の読取りまたは曲の合成で得た、一方の音声と失敗の情報です。</summary>
 internal sealed record DuplicateAudioPreviewSide(DuplicateAudioPreviewPcm? Audio, DuplicateAudioPreviewFailure? Failure = null,
-    string? Detail = null, bool SizeChanged = false, IReadOnlyDictionary<int, string>? UsedPaths = null)
+    string? Detail = null, bool SizeChanged = false, IReadOnlyDictionary<int, string>? UsedPaths = null,
+    IReadOnlySet<DuplicateAudioInputIssue>? InputIssues = null)
 {
     /// <summary>失敗した実体がこの側の完成PCMのときだけ、試聴不能にします。</summary>
     internal DuplicateAudioPreviewSide WithoutUnreadableFile(FloatPcmFile file) => ReferenceEquals(Audio?.File, file)
@@ -27,6 +34,25 @@ internal sealed record DuplicateAudioPreviewPair(DuplicateAudioPreviewSide A, Du
 
     /// <summary>どちらかを再生するとき、その側の音声だけを入口に渡します。</summary>
     internal DuplicateAudioPreviewSide GetSide(bool useB) => useB ? B : A;
+
+    /// <summary>共通の単純欠落は表示せず、共通の入力不良と各版だけの問題を同じ参照IDで分けます。</summary>
+    internal IEnumerable<(bool A, bool B, DuplicateAudioInputIssue Issue)> ReportedInputs()
+    {
+        // ロードが完了しなかった側を「省略なし」とみなして、片版だけの問題にしません。
+        if (A.InputIssues is not { } left || B.InputIssues is not { } right) { yield break; }
+        foreach (DuplicateAudioInputIssue issue in left.Union(right).OrderBy(item => item.Index))
+        {
+            bool a = left.Contains(issue), b = right.Contains(issue);
+            if (a && b && issue.Kind != DuplicateAudioInputIssueKind.Unreadable) { continue; }
+            if (issue.Kind == DuplicateAudioInputIssueKind.MissingKeptFormat)
+            {
+                // 最終的に省略した発音は、その理由だけを案内します。
+                a &= A.UsedPaths?.ContainsKey(issue.Index) == true;
+                b &= B.UsedPaths?.ContainsKey(issue.Index) == true;
+            }
+            if (a || b) { yield return (a, b, issue); }
+        }
+    }
 
     /// <summary>表示中の完成PCMが失われたとき、残る波形の元の秒軸・倍率と管理領域を引き継ぎ、両側の比較を取り下げます。</summary>
     internal DuplicateAudioPreviewPair WithoutUnreadableFile(FloatPcmFile file)
@@ -202,17 +228,26 @@ internal sealed class DuplicateAudioPreview(ChartFileOperationSynchronizer libra
         CancellationToken token, Action<double> progress)
     {
         FloatPcmFile? file = null;
+        var side = new DuplicateAudioPreviewSide(null);
         bool openedTemporary = false;
         bool published = false;
         try
         {
             token.ThrowIfCancellationRequested();
+            var issues = new HashSet<DuplicateAudioInputIssue>();
             BmsAudioResourceLoadResult loaded = BmsAudioResourceLoader.Load(chart, basePath, 1f, token, session,
-                candidate => placement.ReadInput(candidate, keepWav));
-            if (loaded.Failures.Count != 0)
-            {
-                return new(null, DuplicateAudioPreviewFailure.MissingResource, loaded.Failures[0].Path);
-            }
+                candidate => placement.ReadInput(candidate, keepWav), observeCandidate: attempt =>
+                {
+                    if (attempt.Omission is { } omitted)
+                    {
+                        issues.Add(new(omitted.Index, omitted.ResourceName, BmsAudioResourceLoader.IsMissing(omitted.Exception)
+                            ? DuplicateAudioInputIssueKind.Missing : DuplicateAudioInputIssueKind.Unreadable));
+                    }
+                    if (placement.FindMissingKeptInput(attempt, keepWav) is { } kept)
+                    {
+                        issues.Add(new(attempt.Index, kept, DuplicateAudioInputIssueKind.MissingKeptFormat));
+                    }
+                });
             var adopted = new Dictionary<int, string>();
             for (int index = 0; index < loaded.ResourcesByIndex.Length; index++)
             {
@@ -223,8 +258,10 @@ internal sealed class DuplicateAudioPreview(ChartFileOperationSynchronizer libra
             }
             if (!loaded.ResourcesByIndex.Any(source => source?.Audio.FrameCount > 0))
             {
-                return new(null, DuplicateAudioPreviewFailure.NoAudio);
+                return new(null, DuplicateAudioPreviewFailure.NoAudio, InputIssues: issues);
             }
+            // 入力の選定は完了済みです。次の合成・一時保存の成否で、参照間の診断を失いません。
+            side = side with { UsedPaths = adopted, InputIssues = issues };
             // BGAだけの末尾などを含む譜面長ではなく、実際の出力フレーム数を確保直前に確認します。
             using var writer = new BMSAutoPlayWriter(chart);
             writer.AdoptPreparedSong(PreparedBmsSong.FromLoadedResources(chart, loaded), token);
@@ -238,28 +275,28 @@ internal sealed class DuplicateAudioPreview(ChartFileOperationSynchronizer libra
             if (file == null)
             {
                 var audio = new DecodedAudio(format.SampleRate, format.ChannelLayout, samples);
-                return new(new DuplicateAudioPreviewPcm(audio), UsedPaths: adopted);
+                return side with { Audio = new(audio) };
             }
 
             token.ThrowIfCancellationRequested();
             published = true;
-            return new(new DuplicateAudioPreviewPcm(file), UsedPaths: adopted);
+            return side with { Audio = new(file) };
         }
         catch (DuplicateAudioPreviewException failure)
         {
-            return new(null, failure.Reason, failure.Detail);
+            return side with { Failure = failure.Reason, Detail = failure.Detail };
         }
         catch (AudioSourceFatalException failure) when (failure.InnerException is AggregateException errors
             && errors.Flatten().InnerExceptions is { Count: > 0 } causes
             && causes.All(error => error is DuplicateAudioPreviewException))
         {
             var cause = (DuplicateAudioPreviewException)causes[0];
-            return new(null, cause.Reason, cause.Detail);
+            return side with { Failure = cause.Reason, Detail = cause.Detail };
         }
         catch (Exception failure) when (openedTemporary && DuplicateAudioTemporaryWorkspace.IsTemporaryFailure(failure))
         {
             DuplicateAudioTemporaryWorkspace.LogCleanup(file?.Path ?? string.Empty, failure);
-            return new(null, DuplicateAudioPreviewFailure.TemporaryUnavailable, file?.Path);
+            return side with { Failure = DuplicateAudioPreviewFailure.TemporaryUnavailable, Detail = file?.Path };
         }
         finally
         {

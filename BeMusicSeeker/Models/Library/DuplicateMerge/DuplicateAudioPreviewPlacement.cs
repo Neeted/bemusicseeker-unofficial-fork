@@ -9,6 +9,7 @@ using System.Linq;
 using System.Threading;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.Utils;
+using Ribbit.BMS;
 using Ribbit.Media.Audio;
 using Relation = BeMusicSeeker.Models.Utils.LongPathFileSystem.PhysicalDirectoryRelation;
 
@@ -27,6 +28,8 @@ internal sealed class DuplicateAudioPreviewPlacement
     private readonly MergeEntries? merge;
     private readonly EditionDiscards wavDiscards;
     private readonly EditionDiscards oggDiscards;
+    // 検査済み衝突名の保持形式を、廃棄選定が実際に観測できた範囲だけ記録します。
+    private readonly Dictionary<string, Dictionary<string, InspectedCollision>> inspectedByName = new(StringComparer.OrdinalIgnoreCase);
     private readonly Func<string, bool, string> resolveDirectory;
     private readonly ConcurrentDictionary<(string Path, bool AllowUncreated), string> physicalDirectories = new();
 
@@ -352,6 +355,54 @@ internal sealed class DuplicateAudioPreviewPlacement
         catch (Exception failure) when (IsUnverifiable(failure)) { return (name, false); }
     }
 
+    private sealed class InspectedCollision(string stem, string name)
+    {
+        internal string Stem { get; } = stem;
+        internal string Name { get; } = name;
+        internal bool? WavPresent { get; set; }
+        internal bool? OggPresent { get; set; }
+    }
+
+    /// <summary>実際に試した候補と検査済みの保持形式を照合します。別の位置や確認不能な位置は診断に使いません。</summary>
+    internal string? FindMissingKeptInput(BmsAudioCandidateAttempt attempt, bool keepWav)
+    {
+        if (inspectedByName.Count == 0) { return null; }
+        bool missingKeep = attempt.Failure != null && attempt.Path.EndsWith(keepWav ? ".wav" : ".ogg", StringComparison.OrdinalIgnoreCase)
+            && BmsAudioResourceLoader.IsMissing(attempt.Failure);
+        // 第1候補のWAVで鳴る場合だけ、Bは保持予定のOGGを試さない。その実在は廃棄選定の観測を使います。
+        bool usedWavFirst = !keepWav && attempt.Failure == null && attempt.Path.EndsWith(".wav", StringComparison.OrdinalIgnoreCase);
+        if (!missingKeep && !usedWavFirst) { return null; }
+        string stem = attempt.Path[..^4];
+        if (!inspectedByName.TryGetValue(Path.GetFileName(stem), out Dictionary<string, InspectedCollision>? named)) { return null; }
+        if (named.TryGetValue(stem, out InspectedCollision? exact) && LongPathFileSystem.HasMatchingPathCasing(stem, exact.Stem))
+        {
+            return IsLost(exact) ? exact.Name : null;
+        }
+        // 単一フォルダの親別名は、同じ名前に案内すべき欠落がある場合だけ、廃棄選定と同じ物理親で照合します。
+        if (merge == null && Path.GetDirectoryName(stem) is { } parent && named.Values.Any(IsLost)
+            && KnownDirectory(parent) is { } physical)
+        {
+            foreach (InspectedCollision item in named.Values.Where(IsLost))
+            {
+                if (Compare(physical, KnownDirectory(Path.GetDirectoryName(item.Stem)), includeDescendants: false) == Relation.Within
+                    && LongPathFileSystem.HasMatchingPathCasing(stem, Path.Combine(parent, Path.GetFileName(item.Stem))))
+                {
+                    return item.Name;
+                }
+            }
+        }
+        return null;
+
+        bool IsLost(InspectedCollision item) => (keepWav ? item.WavPresent : item.OggPresent) is bool present
+            && (usedWavFirst ? !present : item is not { WavPresent: false, OggPresent: false });
+
+        string? KnownDirectory(string? directory)
+        {
+            try { return directory == null ? null : GetPhysicalDirectory(directory); }
+            catch (Exception failure) when (IsUnverifiable(failure)) { return null; }
+        }
+    }
+
     private EditionDiscards CaptureDiscards(string extension, IReadOnlyList<string> names, CancellationToken token)
     {
         var discarded = new EditionDiscards(merge != null);
@@ -382,16 +433,38 @@ internal sealed class DuplicateAudioPreviewPlacement
                 if (entry.Selected) { return false; }
                 throw Unknown(path);
             }
+            bool exists;
             if (merge != null)
             {
                 DestinationEntry observed = merge.Observe(path);
                 if (observed.UncertainAt != null) { throw Unknown(observed.UncertainAt); }
-                return observed.File != null;
+                exists = observed.File != null;
             }
-            if (!DuplicateAudioCollisionCleaner.ObserveAudioFileExists(path)) { return false; }
-            if (FindPhysicalDiscard(path, discarded) is not { } prior) { return true; }
-            if (prior.Selected) { return false; }
-            throw Unknown(path);
+            else
+            {
+                exists = DuplicateAudioCollisionCleaner.ObserveAudioFileExists(path);
+                if (exists && FindPhysicalDiscard(path, discarded) is { } prior)
+                {
+                    if (prior.Selected) { return false; }
+                    throw Unknown(path);
+                }
+            }
+            if (path.EndsWith(cleanup.KeepExtension, StringComparison.Ordinal))
+            {
+                string stem = path[..^4];
+                string leaf = Path.GetFileName(stem);
+                if (!inspectedByName.TryGetValue(leaf, out Dictionary<string, InspectedCollision>? named))
+                {
+                    inspectedByName.Add(leaf, named = new(StringComparer.OrdinalIgnoreCase));
+                }
+                if (!named.TryGetValue(stem, out InspectedCollision? collision))
+                {
+                    named.Add(stem, collision = new(stem, Path.GetRelativePath(keep, stem)));
+                }
+                if (cleanup.KeepExtension == ".wav") { collision.WavPresent = exists; }
+                else { collision.OggPresent = exists; }
+            }
+            return exists;
         }
 
         void AddDiscard(string path, bool selected)

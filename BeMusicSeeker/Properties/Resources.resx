@@ -5394,6 +5394,15 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="AudioInspectionMissing" xml:space="preserve">
     <value>音源を読み取れないか、復号できません。</value>
   </data>
+  <data name="AudioInspectionOmittedMissing" xml:space="preserve">
+    <value>見つからず省略した音源：{0}</value>
+  </data>
+  <data name="AudioInspectionOmittedUnreadable" xml:space="preserve">
+    <value>読み取れず省略した音源：{0}</value>
+  </data>
+  <data name="AudioInspectionMissingKept" xml:space="preserve">
+    <value>残す予定の音源が見つかりません：{0}</value>
+  </data>
   <data name="AudioInspectionPlacement" xml:space="preserve">
     <value>この配置では仮想整理を作れません。候補を再確認してください。</value>
   </data>

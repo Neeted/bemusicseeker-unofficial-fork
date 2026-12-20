@@ -28,18 +28,9 @@
       <v:DuplicateAudioWaveSurface x:Name="wave" Height="92" IsHitTestVisible="False"
         AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionPosition}" />
     </Border>
-    <TextBlock x:Name="waveHint" Margin="0,4,0,0" TextWrapping="Wrap"
+    <TextBox x:Name="waveHint" Margin="0,4,0,0" Style="{DynamicResource InspectionMessage}"
       Foreground="{DynamicResource App.SubtleTextBrush}" />
-    <TextBlock x:Name="actionError" TextWrapping="Wrap" Foreground="{DynamicResource App.ErrorTextBrush}"
-      AutomationProperties.LiveSetting="Polite">
-      <TextBlock.Style>
-        <Style TargetType="TextBlock">
-          <Setter Property="Margin" Value="0,4,0,0" />
-          <Style.Triggers>
-            <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed" /></Trigger>
-          </Style.Triggers>
-        </Style>
-      </TextBlock.Style>
-    </TextBlock>
+    <TextBox x:Name="actionError" Margin="0,4,0,0" Style="{DynamicResource InspectionMessage}"
+      Foreground="{DynamicResource App.ErrorTextBrush}" AutomationProperties.LiveSetting="Polite" />
   </StackPanel>
 </UserControl>

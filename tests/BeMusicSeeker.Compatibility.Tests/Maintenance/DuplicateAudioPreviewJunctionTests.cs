@@ -3,6 +3,7 @@ using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.Runtime;
 using BeMusicSeeker.TestSupport.Files;
+using Ribbit.Media;
 using Ribbit.Media.Audio;
 using static BeMusicSeeker.TestSupport.Components.DuplicateMergeAudioTestFiles;
 
@@ -217,7 +218,7 @@ public sealed class DuplicateAudioPreviewJunctionTests
                 Assert.ThrowsExactly<DuplicateAudioPreviewException>(() => Capture(keep, sources)).Reason);
     }
 
-    /// <summary>単一フォルダの別名参照でも、各版が通常の候補順で残す試料の実PCMを合成する。実整理の辞書型配置で解決できない別名は一致にしない。</summary>
+    /// <summary>単一フォルダの親別名でも、各版の保持音と検査後の消失を同じ実体で照合する。別親の同名には案内せず、投影できない別名は一致にしない。</summary>
     [TestMethod]
     [TestCategory("ProcessIntegration")]
     [TestCategory("EnvironmentIntegration")]
@@ -253,9 +254,7 @@ public sealed class DuplicateAudioPreviewJunctionTests
                 AudioDuplicateFolderInspection found = new AudioDuplicateFolderInspector().Inspect(new AudioDuplicateInspectionRequest(root, null));
                 CollectionAssert.AreEqual(new[] { @"samples\hit" }, found.CollisionNames.ToArray());
                 var target = new DuplicateAudioInspectionTarget("test", root, [], [], found.CollisionNames, found.PairDiagnostics, true);
-                using DuplicateAudioPreviewPair onlyWav = RenderPlain(baselineWav);
-                using DuplicateAudioPreviewPair onlyOgg = RenderPlain(baselineOgg);
-                float[] wavPcm = Samples(onlyWav.A), oggPcm = Samples(onlyOgg.A);
+                float[] wavPcm = RenderPlain(baselineWav), oggPcm = RenderPlain(baselineOgg);
                 foreach (string chart in new[] { direct, throughAlias })
                 {
                     using DuplicateAudioPreviewPair result = maker.RenderChart(target, chart, false, false, settings, CancellationToken.None);
@@ -276,15 +275,31 @@ public sealed class DuplicateAudioPreviewJunctionTests
                 {
                     CollectionAssert.AreEqual(before[index], File.ReadAllBytes(originals[index]));
                 }
+                File.Delete(ogg);
+                using DuplicateAudioPreviewPair lost = maker.RenderChart(target, throughAlias, false, false, settings, CancellationToken.None);
+                CollectionAssert.AreEqual(wavPcm, Samples(lost.A));
+                CollectionAssert.AreEqual(wavPcm, Samples(lost.B));
+                Assert.AreEqual((false, true, @"samples\hit", DuplicateAudioInputIssueKind.MissingKeptFormat),
+                    lost.ReportedInputs().Select(item => (item.A, item.B, item.Issue.Name, item.Issue.Kind)).Single());
+                string unrelated = Chart(root, "other.bms", Path.GetRelativePath(root, laterSource));
+                using DuplicateAudioPreviewPair separate = maker.RenderChart(target, unrelated, false, false, settings, CancellationToken.None);
+                Assert.AreEqual(laterSource, separate.B.UsedPaths?.Values.Single());
+                Assert.IsEmpty(separate.ReportedInputs());
             });
         }
         finally { BassAudioRuntime.Shutdown(); }
 
-        DuplicateAudioPreviewPair RenderPlain(string chart)
+        float[] RenderPlain(string chart)
         {
-            string folder = Path.GetDirectoryName(chart) ?? throw new AssertFailedException("対照フォルダがありません。");
-            var source = new DuplicateAudioInspectionTarget("baseline", folder, [], [], [], [], true);
-            return maker.RenderChart(source, chart, false, false, settings, CancellationToken.None);
+            BassAudioWriter.InitializeOwnedSession(out BassAudioSession owned, SampleRate.SAMPLE_RATE_48000Hz,
+                settings.SampleRateConversionQuality, NullOutputProcessing.Raw, 1f);
+            try
+            {
+                using var writer = new Ribbit.BMS.BMSAutoPlayWriter(Ribbit.BMS.PlaybackChart.Load(chart, settings.InternalBmsPlaybackTimingMode));
+                writer.LoadResources();
+                return writer.RenderRawPcm(CancellationToken.None).Samples;
+            }
+            finally { Assert.IsTrue(BassAudioPlayer.Free(owned)); }
         }
 
         static float[] Samples(DuplicateAudioPreviewSide side)

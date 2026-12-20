@@ -143,7 +143,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         }
 
         materialTitle.Text = row.Name + "    " + row.Result;
-        materialTitle.SetResourceReference(TextBlock.ForegroundProperty, row.IsNonEquivalent ? "App.WarningTextBrush" : "App.TextBrush");
+        materialTitle.SetResourceReference(Control.ForegroundProperty, row.IsNonEquivalent ? "App.WarningTextBrush" : "App.TextBrush");
         materialDetails.Text = DescribeMeasurement(row.Pair);
         bool sameGroup = ReferenceEquals(activeGroup, row.Target);
         if (!sameGroup)
@@ -262,7 +262,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
                 if (!adopted) { await Task.Run(result.Dispose); }
             }
             songSummary.Text = Describe(result);
-            if (result.A.UsedPaths is { } left && result.B.UsedPaths is { } right)
+            if (result.A is { Audio: not null, UsedPaths: { } left } && result.B is { Audio: not null, UsedPaths: { } right })
             {
                 IEnumerable<string> changes = left.OrderBy(item => item.Key)
                     .Where(item => right.TryGetValue(item.Key, out string? other) && !PathEquals(item.Value, other))
@@ -566,6 +566,20 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         {
             if (pair.A.Failure is { } a) { lines.Add("A · " + DescribeFailure(a, pair.A.Detail)); }
             if (pair.B.Failure is { } b) { lines.Add("B · " + DescribeFailure(b, pair.B.Detail)); }
+        }
+        foreach (IGrouping<(bool A, bool B, DuplicateAudioInputIssueKind Kind), (bool A, bool B, DuplicateAudioInputIssue Issue)> group in pair.ReportedInputs().GroupBy(item => (item.A, item.B, item.Issue.Kind)))
+        {
+            (bool a, bool b, DuplicateAudioInputIssueKind kind) = group.Key;
+            string side = a && b ? "A / B" : a ? "A" : "B";
+            string message = kind switch
+            {
+                DuplicateAudioInputIssueKind.Missing => Strings.AudioInspectionOmittedMissing,
+                DuplicateAudioInputIssueKind.Unreadable => Strings.AudioInspectionOmittedUnreadable,
+                _ => Strings.AudioInspectionMissingKept
+            };
+            IEnumerable<string> names = group.Select(item => item.Issue.Name);
+            if (kind == DuplicateAudioInputIssueKind.MissingKeptFormat) { names = names.Select(name => name + (a ? ".wav" : ".ogg")); }
+            lines.Add(side + " · " + Format(message, string.Join(", ", names.Distinct(StringComparer.Ordinal))));
         }
         if (pair.A.SizeChanged || pair.B.SizeChanged) { lines.Add(Strings.AudioInspectionChanged); }
         if (pair.Waves.Residual is { } residual)
