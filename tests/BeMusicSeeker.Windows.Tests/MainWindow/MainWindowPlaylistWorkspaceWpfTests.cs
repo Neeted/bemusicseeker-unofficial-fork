@@ -5336,7 +5336,8 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
     /// <summary>
     /// プレイリスト一覧（サマリー）の行の右クリックメニューの「ページを開く」が、右クリックした行に外部で開けるページがある場合だけ有効になることを確認します。
     /// ページなし・相対URI・内蔵表（bmseeker）は無効、httpsなどの絶対URIは有効で、判定は実際に開くかどうかと一致します。
-    /// 押しても何も起きない項目を有効にする誤りと、開けるページの項目を無効にする誤りを検出します。
+    /// メニューを開いたまま次の要求を出すと、前回のメニューを閉じて新しいインスタンスを表の下（キーボードからの要求）に開きます。
+    /// 押しても何も起きない項目を有効にする誤りと、開けるページの項目を無効にする誤り、共有インスタンスの開き直しと前回のメニューの残りを検出します。
     /// </summary>
     [TestMethod]
     [TestCategory("Playlist")]
@@ -5351,7 +5352,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                 MethodInfo requested = typeof(MainWindow).GetMethod(
                     "customTablePlaylistSummary_RowContextMenuRequested", BindingFlags.Instance | BindingFlags.NonPublic)
                     ?? throw new AssertFailedException("サマリー行の右クリック入口がありません。");
-                var menu = (ContextMenu)fixture.Window.FindResource("playlistSummaryContextMenu");
+                ContextMenu? menu = null;
                 (string? Uri, bool Enabled)[] cases =
                 [
                     (null, false),
@@ -5366,12 +5367,25 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                         var row = new PlaylistSummaryRow { Name = "Row", LinkUri = uri == null ? null : new Uri(uri, UriKind.RelativeOrAbsolute) };
                         var hit = new CustomTableHitTestResult(CustomTableHitKind.Cell, 0, row, null!, -1, Rect.Empty);
                         requested.Invoke(fixture.Window, [summary, new CustomTableRowRequestedEventArgs(hit, openAtMousePosition: false)]);
+                        ContextMenu? previous = menu;
+                        menu = fixture.Window.LastOpenedTableContextMenu ?? throw new AssertFailedException("サマリー行のメニューが開きません。");
+                        Assert.IsTrue(menu.IsOpen);
+                        Assert.AreSame(summary, menu.PlacementTarget);
+                        Assert.AreEqual(PlacementMode.Bottom, menu.Placement, "キーボードからの要求は表の下に出します。");
+                        if (previous != null)
+                        {
+                            Assert.AreNotSame(previous, menu, "要求ごとに新しいメニューを開きます。");
+                            Assert.IsFalse(previous.IsOpen, "前回のメニューは閉じています。");
+                        }
                         MenuItem openPage = menu.Items.OfType<MenuItem>().Single(item => item.Name == "playlistSummaryContextMenuOpenPage");
                         Assert.AreEqual(enabled, openPage.IsEnabled, "「ページを開く」の可否: " + (uri ?? "(なし)"));
                         Assert.AreEqual(enabled, fixture.ViewModel.PlaylistWorkspace.CanOpenPlaylistSummaryRowPage(row));
                     }
                 }
-                finally { menu.IsOpen = false; }
+                finally
+                {
+                    if (menu != null) { menu.IsOpen = false; }
+                }
             }
             finally { fixture.Close(); }
         });
@@ -6991,7 +7005,8 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
             });
             PlaylistWorkspaceViewModel workspace = fixture.ViewModel.PlaylistWorkspace;
             var treeMenu = (ContextMenu)fixture.Window.FindResource("treeViewPlaylistTableContextMenu");
-            var summaryMenu = (ContextMenu)fixture.Window.FindResource("playlistSummaryContextMenu");
+            // 確認中の無効化は項目の束縛で決まるため、同じ定義から作った別のインスタンスで観測します。操作は右クリックで開いたインスタンスで行います。
+            var summaryMenuDefinition = (ContextMenu)fixture.Window.FindResource("playlistSummaryContextMenu");
             Task? pendingClick = null;
             try
             {
@@ -7036,7 +7051,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                 [
                     collect, importDiffs,
                     FindMenuItem(treeMenu, "treePlaylistCollectUnowned"), FindMenuItem(treeMenu, "treePlaylistImportUnownedDiffs"),
-                    FindMenuItem(summaryMenu, "summaryPlaylistCollectUnowned"), FindMenuItem(summaryMenu, "summaryPlaylistImportUnownedDiffs")
+                    FindMenuItem(summaryMenuDefinition, "summaryPlaylistCollectUnowned"), FindMenuItem(summaryMenuDefinition, "summaryPlaylistImportUnownedDiffs")
                 ];
                 Assert.IsTrue(acquisitionControls.All(control => control.IsEnabled));
                 Assert.AreEqual(Resources.Playlist_collect_unowned, collect.Content);
@@ -7069,15 +7084,14 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                     string.Format(Resources.Confirm_SelectedPlaylistExternalPackageLookup, 3, summaryScope), 5);
                 AssertSummaryConfirmation("summaryPlaylistImportUnownedDiffs",
                     string.Format(Resources.Confirm_SelectedPlaylistUrlDownload, 3, Resources.Diff_URL, summaryScope), 6);
-                RightClickSummaryRow(unselected);
-                AssertMenuConfirmation(summaryMenu, "summaryPlaylistCollectUnowned",
+                AssertMenuConfirmation(RightClickSummaryRow(unselected), "summaryPlaylistCollectUnowned",
                     string.Format(Resources.Confirm_SelectedPlaylistExternalPackageLookup, 1, SingleTable(unselectedTable)), 7);
 
                 void AssertSummaryConfirmation(string command, string message, int total)
                 {
                     summary.ItemsSource = new List<PlaylistSummaryRow> { selected, otherSelection, unselected };
                     summary.SelectRowsByPredicate(row => !ReferenceEquals(row, unselected));
-                    RightClickSummaryRow(selected);
+                    ContextMenu summaryMenu = RightClickSummaryRow(selected);
                     AssertMenuOrder(summaryMenu, "playlistSummaryContextMenuOpenLampViewer",
                         "summaryPlaylistCollectUnowned", "summaryPlaylistImportUnownedDiffs");
                     summary.ItemsSource = new List<PlaylistSummaryRow> { unselected };
@@ -7090,20 +7104,23 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                     TestUiDispatcherHost.ProcessQueuedPresentation();
                 }
 
-                void RightClickSummaryRow(PlaylistSummaryRow expected)
+                ContextMenu RightClickSummaryRow(PlaylistSummaryRow expected)
                 {
                     int rowIndex = summary.ItemsSource.IndexOf(expected);
                     Assert.IsTrue(rowIndex >= 0);
                     // 画面外で動くfixtureにセルの位置判定結果を渡し、実表の右クリック選択とメニュー要求を通します。
                     var hit = new CustomTableHitTestResult(CustomTableHitKind.Cell, rowIndex, expected, null!, -1, Rect.Empty);
                     Assert.IsTrue(summary.HandleCellMouseDown(hit, MouseButton.Right, ModifierKeys.None, 1, new Point()));
+                    ContextMenu summaryMenu = fixture.Window.LastOpenedTableContextMenu ?? throw new AssertFailedException("サマリー行のメニューが開きません。");
                     Assert.IsTrue(summaryMenu.IsOpen);
+                    Assert.AreSame(summary, summaryMenu.PlacementTarget);
+                    return summaryMenu;
                 }
             }
             finally
             {
                 treeMenu.IsOpen = false;
-                summaryMenu.IsOpen = false;
+                if (fixture.Window.LastOpenedTableContextMenu is { } summaryMenu) { summaryMenu.IsOpen = false; }
                 try
                 {
                     if (pendingClick != null)

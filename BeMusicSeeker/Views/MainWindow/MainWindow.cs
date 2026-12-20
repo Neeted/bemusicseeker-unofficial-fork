@@ -350,7 +350,11 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }
     }
 
+    /// <summary><see cref="OpenCustomTableContextMenu"/> が最後に開いた表のメニューです。次のメニューを開く前と終了要求の受理時に閉じます。</summary>
     private ContextMenu _lastOpenedContextMenu;
+
+    /// <summary>表の行・見出しの右クリックで最後に開いたメニューです。開いた実際のインスタンスをテストから操作するための読取り口です。</summary>
+    internal ContextMenu LastOpenedTableContextMenu => _lastOpenedContextMenu;
 
     private PlayHistoryDateSearchTerm playHistoryDateSearchSnapshot;
 
@@ -1689,6 +1693,25 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }
     }
 
+    /// <summary>
+    /// 表の行・見出しの右クリックメニューを、要求元の表を基準に開きます。マウスからの要求はカーソル位置、キーボードからの要求は表の下に出します。
+    /// 開いたメニューは、次のメニューを開く前と終了要求の受理時に閉じる対象として記録します。
+    /// </summary>
+    /// <remarks>
+    /// <paramref name="contextMenu"/> は <c>x:Shared="False"</c> の資源から要求ごとに取得した新しいインスタンスにします。
+    /// メニューを開いたまま別の行を右クリックすると、その押下で閉じ始めた同じ Popup を同じ入力処理の中で開き直すことになり、
+    /// <see cref="PlacementMode.MousePoint"/> の位置が求まらず画面の原点に出るためです。
+    /// </remarks>
+    private void OpenCustomTableContextMenu(ContextMenu contextMenu, CustomTableView placementTarget, bool openAtMousePosition, object tag)
+    {
+        CloseContextMenuIfOpen(_lastOpenedContextMenu);
+        contextMenu.Tag = tag;
+        contextMenu.PlacementTarget = placementTarget;
+        contextMenu.Placement = openAtMousePosition ? PlacementMode.MousePoint : PlacementMode.Bottom;
+        _lastOpenedContextMenu = contextMenu;
+        contextMenu.IsOpen = true;
+    }
+
     private bool ShouldBlockStartupUiInteraction(string action)
     {
         if (IsShellClosingOrClosed())
@@ -2133,11 +2156,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         {
             return;
         }
-        CloseContextMenuIfOpen(contextMenu);
-        contextMenu.Tag = new CustomTableContextMenuContext(e.Row, e.RowIndex);
-        contextMenu.PlacementTarget = customTableView;
-        contextMenu.Placement = e.OpenAtMousePosition ? PlacementMode.MousePoint : PlacementMode.Bottom;
-        contextMenu.IsOpen = true;
+        OpenCustomTableContextMenu(contextMenu, customTableView, e.OpenAtMousePosition, new CustomTableContextMenuContext(e.Row, e.RowIndex));
     }
 
     private sealed class PlaylistSummaryContextMenuContext(PlaylistSummaryRow row, int rowIndex, BMSTable[] selectedTables)
@@ -2160,7 +2179,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         {
             return;
         }
-        CloseContextMenuIfOpen(contextMenu);
         if (base.DataContext is MainWindowViewModel viewModel)
         {
             // 内蔵表など、外部で開けるページがない行では「ページを開く」を無効にし、押しても何も起きない項目にしない。
@@ -2172,11 +2190,9 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
                 }
             }
         }
-        contextMenu.Tag = new PlaylistSummaryContextMenuContext(row, e.RowIndex,
-            getSelectedPlaylistSummaryRows(row).Select(selected => selected.TableRef).ToArray());
-        contextMenu.PlacementTarget = customTablePlaylistSummary;
-        contextMenu.Placement = e.OpenAtMousePosition ? PlacementMode.MousePoint : PlacementMode.Bottom;
-        contextMenu.IsOpen = true;
+        OpenCustomTableContextMenu(contextMenu, customTablePlaylistSummary, e.OpenAtMousePosition,
+            new PlaylistSummaryContextMenuContext(row, e.RowIndex,
+                getSelectedPlaylistSummaryRows(row).Select(selected => selected.TableRef).ToArray()));
     }
 
     private void customTableView_HeaderContextMenuRequested(object sender, CustomTableHeaderRequestedEventArgs e)
@@ -2190,11 +2206,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         {
             return;
         }
-        CloseContextMenuIfOpen(contextMenu);
-        contextMenu.Tag = null;
-        contextMenu.PlacementTarget = customTableView;
-        contextMenu.Placement = e.OpenAtMousePosition ? PlacementMode.MousePoint : PlacementMode.Bottom;
-        contextMenu.IsOpen = true;
+        OpenCustomTableContextMenu(contextMenu, customTableView, e.OpenAtMousePosition, tag: null);
     }
 
     internal static string ResolveMainColumnHeaderContextMenuResourceKey(CustomTableColumnSettings columnSettings)
@@ -2214,11 +2226,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         {
             return;
         }
-        CloseContextMenuIfOpen(contextMenu);
-        contextMenu.Tag = null;
-        contextMenu.PlacementTarget = customTablePlaylistSummary;
-        contextMenu.Placement = e.OpenAtMousePosition ? PlacementMode.MousePoint : PlacementMode.Bottom;
-        contextMenu.IsOpen = true;
+        OpenCustomTableContextMenu(contextMenu, customTablePlaylistSummary, e.OpenAtMousePosition, tag: null);
     }
 
     private void customTablePlaylistSummary_CellEditBeginning(object sender, CustomTableCellEditBeginningEventArgs e)
@@ -6690,7 +6698,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         {
             return;
         }
-        _lastOpenedContextMenu = contextMenu;
         bool isPlaylistRow = GridRowResolver.IsPlaylistRow(row);
         MainChartListOperationContext operationContext = mainWindowViewModel.MainChartList.CurrentOperationContext;
         MainViewOperationSection effectiveSection = operationContext.OperationSection;
@@ -7185,7 +7192,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
             NLogWrapper.FileLogger?.Info("playlist_missing_context_menu rowResolve=False sourceType=" + sender?.GetType().FullName);
             return;
         }
-        _lastOpenedContextMenu = contextMenu;
         if (base.DataContext is not MainWindowViewModel mainWindowViewModel)
         {
             return;
@@ -7343,7 +7349,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
             out playHistoryDateSearchSnapshot);
 
         CancelRelatedDocumentRequest();
-        _lastOpenedContextMenu = contextMenu;
         RightClickActionResolutionInput configuredInput = null;
         if (hasContextMenuState)
         {

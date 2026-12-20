@@ -20,14 +20,14 @@ public partial class MainWindow
     private async void duplicateCandidateContextMenuShowDetailsClick(object sender, RoutedEventArgs e)
     {
         if (ShouldBlockStartupUiInteraction("duplicate_candidate_show_details") || DuplicateCandidateList is not { } list) { return; }
-        try { await OpenAudioInspectionAsync(list.CaptureInspectionDetails(GetSelectedDuplicateCandidateRows())); }
+        try { await OpenAudioInspectionAsync(list.CaptureInspectionDetails(GetDuplicateCandidateMenuRows(sender))); }
         catch (Exception failure) { await NotifyMainWindowOperationFailureAsync(failure, "duplicateCandidateContextMenuShowDetailsClick"); }
     }
 
     private async void audioDuplicateCandidateContextMenuShowDetailsClick(object sender, RoutedEventArgs e)
     {
         if (ShouldBlockStartupUiInteraction("audio_duplicate_candidate_show_details") || AudioDuplicateCandidates is not { } list) { return; }
-        try { await OpenAudioInspectionAsync(list.CaptureInspectionDetails(GetSelectedAudioDuplicateCandidateRows())); }
+        try { await OpenAudioInspectionAsync(list.CaptureInspectionDetails(GetAudioDuplicateCandidateMenuRows(sender))); }
         catch (Exception failure) { await NotifyMainWindowOperationFailureAsync(failure, "audioDuplicateCandidateContextMenuShowDetailsClick"); }
     }
 

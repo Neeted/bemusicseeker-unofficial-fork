@@ -562,7 +562,6 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             var splitRoot = (TreeViewItem)window.FindName("treeViewItemSearchSplitPlacement");
             var duplicateRoot = (TreeViewItem)window.FindName("treeViewItemSearchDuplicated");
             var table = (CustomTableView)window.FindName("customTableDuplicateCandidates");
-            var menu = (ContextMenu)window.FindResource("duplicateCandidateContextMenu");
             DuplicateMergeCandidateListOwner split = viewModel.SplitPlacementMergeCandidateList;
             DuplicateMergeCandidateListOwner duplicate = viewModel.DuplicateMergeCandidateList;
             // 重複の一覧も採用しておき、確認の前後で状態が変わらないことを確かめる。
@@ -590,8 +589,10 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
 
             // 右クリックの確認：選択行のグループを確認する。
             table.SelectRowsByPredicate(row => row is DuplicateMergeCandidateRow { Index: 2 });
+            ContextMenu menu = OpenCandidateMenuByKeyboard(window, table);
             MenuItem verifyGroup = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, Resources.Duplicate_merge_candidate_verify_group));
             AwaitHandler(() => RaiseMenuClick(verifyGroup), "split placement verify menu");
+            menu.IsOpen = false;
             Assert.AreEqual(DuplicateMergeVerificationStage.Safe, rows[2].State.Verification.Stage);
 
             Assert.IsTrue(duplicate.RowSet.All(row => row.State.Verification.Stage == DuplicateMergeVerificationStage.Unverified),

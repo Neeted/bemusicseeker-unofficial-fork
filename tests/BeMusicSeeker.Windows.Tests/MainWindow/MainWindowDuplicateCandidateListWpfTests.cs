@@ -401,24 +401,22 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             RaiseSpace(table);
             Assert.IsTrue(rows.All(row => !row.State.IsSelected), "すべてオンならすべてオフ");
 
-            // メニュー。
-            var menu = (ContextMenu)window.FindResource("duplicateCandidateContextMenu");
-            // 項目は見出しのリソースで特定する（並びは固定しない）。
-            MenuItem MenuItemOf(string header) => menu.Items.OfType<MenuItem>().Single(item => (string)item.Header == header);
-            MenuItem checkOn = MenuItemOf(Resources.Duplicate_merge_candidate_check_on);
-            MenuItem checkOff = MenuItemOf(Resources.Duplicate_merge_candidate_check_off);
-            MenuItem openExplorer = MenuItemOf(Resources.Open_file_explorer);
-            Assert.IsNotNull(MenuItemOf(Resources.Duplicate_merge_candidate_verify_group), "「このグループを確認」の項目があります。");
+            // メニュー：選択を決めてから表の実入力で開き、開いたメニューの項目を押す。項目は見出しのリソースで特定する（並びは固定しない）。
+            static MenuItem MenuItemOf(ContextMenu menu, string header) => menu.Items.OfType<MenuItem>().Single(item => (string)item.Header == header);
             table.SelectRowsByPredicate(row => row is DuplicateMergeCandidateRow { Index: 0 or 1 });
-            RaiseMenuClick(checkOn);
+            ContextMenu menu = OpenCandidateMenuByKeyboard(window, table);
+            Assert.IsNotNull(MenuItemOf(menu, Resources.Duplicate_merge_candidate_verify_group), "「このグループを確認」の項目があります。");
+            RaiseMenuClick(MenuItemOf(menu, Resources.Duplicate_merge_candidate_check_on));
             Assert.IsTrue(rows[0].State.IsSelected && !rows[2].State.IsSelected);
-            RaiseMenuClick(checkOff);
+            RaiseMenuClick(MenuItemOf(menu, Resources.Duplicate_merge_candidate_check_off));
             Assert.IsFalse(rows[0].State.IsSelected);
 
             // エクスプローラー：存在するフォルダごとに一度。
             Directory.Delete(rows[3].Path, recursive: true);
             table.SelectRowsByPredicate(row => true);
-            RaiseMenuClick(openExplorer);
+            menu = OpenCandidateMenuByKeyboard(window, table);
+            RaiseMenuClick(MenuItemOf(menu, Resources.Open_file_explorer));
+            menu.IsOpen = false;
             CollectionAssert.AreEquivalent(new[] { rows[0].Path, rows[1].Path, rows[2].Path }, gateway.OpenedDirectoryPaths.ToArray(),
                 "存在するフォルダだけを、一度ずつ開きます。");
 
@@ -432,6 +430,94 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             ClickButton(window, "duplicateCandidateClearVisibleButton");
             Assert.AreEqual(0, candidates.SelectedGroupCount);
         }, externalShellGateway: gateway);
+    }
+
+    /// <summary>
+    /// 保証：統合候補一覧・整理候補一覧で行メニューを開いたまま別の単位の行を右クリックすると、前回のメニューを閉じ、新しいインスタンスを表を基準にカーソル位置（MousePoint）で開く。
+    /// 項目は開いた時点の選択行に作用し、その後に表の選択が変わっても対象は変わらない。開いているメニューは終了要求の受理時に閉じる。
+    /// 検出する誤り：共有インスタンスの開き直し（開いたまま右クリックするとメニューが画面の原点に出る不具合の原因）、前回のメニューの残り、配置方式・配置先の取り違え、
+    /// クリック時点の選択を読む誤り、終了時に候補一覧のメニューが閉じない誤り。
+    /// </summary>
+    /// <remarks>
+    /// 共有ホストはPopupを画面外に置くため、実画面の座標は合否条件にできない。ここでは位置が正しく求まる前提（要求ごとの新しいインスタンスとMousePoint）を観測し、
+    /// メニューがカーソルの近くに出ること自体の確認は実機確認に分担する。IsOpenは要求の直後、キューを処理する前に表明し、外部入力で閉じることを合否条件にしない。
+    /// </remarks>
+    [TestMethod]
+    [DataRow("duplicate")]
+    [DataRow("audio")]
+    public void CandidateList_RowMenuReopensAsNewInstanceAtCursorActsOnRowsAtOpenAndClosesOnShutdown(string kind)
+    {
+        var dialogs = new ConversionTestSupport.RecordingDialogService(new ConversionTestSupport.EventLog());
+        RunDuplicateSelectionFixture((scope, viewModel, window, library, charts, navigation) =>
+        {
+            MainWindowPresentationTestHarness.ShowCompiledContent(scope, viewModel, window);
+            bool audio = kind == "audio";
+            CustomTableView table;
+            Func<object, object> unitOf;
+            Func<object, bool> isSelected;
+            if (audio)
+            {
+                CreateAudioDuplicatePair(charts[0].Directory);
+                CreateAudioDuplicatePair(charts[1].Directory);
+                SelectAudioDuplicateCandidateListNode(viewModel, (TreeViewItem)window.FindName("treeViewItemSearchAudioDuplicate"));
+                table = (CustomTableView)window.FindName("customTableAudioDuplicateCandidates");
+                unitOf = row => ((AudioDuplicateCandidateRow)row).State;
+                isSelected = row => ((AudioDuplicateCandidateRow)row).State.IsSelected;
+            }
+            else
+            {
+                SelectCandidateListAndAwaitView(viewModel, navigation, RealizeCandidateListNode((TreeViewItem)window.FindName("treeViewItemSearchDuplicated")));
+                table = (CustomTableView)window.FindName("customTableDuplicateCandidates");
+                unitOf = row => ((DuplicateMergeCandidateRow)row).State;
+                isSelected = row => ((DuplicateMergeCandidateRow)row).State.IsSelected;
+            }
+            object[] rows = [.. table.ItemsSource.Cast<object>()];
+            object rowA = rows[0];
+            int indexB = Array.FindIndex(rows, row => !ReferenceEquals(unitOf(row), unitOf(rowA)));
+            Assert.IsTrue(indexB > 0, "前提：別の単位の行があります。");
+            object rowB = rows[indexB];
+            Assert.IsFalse(isSelected(rowA) || isSelected(rowB), "前提：どちらの単位もSELECTはオフです。");
+
+            ContextMenu? first = null;
+            ContextMenu? second = null;
+            try
+            {
+                first = RightClickCandidateRow(window, table, 0);
+                second = RightClickCandidateRow(window, table, indexB);
+                Assert.AreNotSame(first, second, "要求ごとに新しいメニューを開きます。");
+                Assert.IsFalse(first.IsOpen, "前回のメニューは閉じています。");
+                Assert.IsTrue(second.IsOpen);
+
+                // 開いた後に表の選択を行Aの単位へ変えても、項目は開いた時点の選択（行Bの単位）に作用する。
+                table.SelectRowsByPredicate(row => ReferenceEquals(unitOf(row), unitOf(rowA)));
+                string checkOn = Resources.Duplicate_merge_candidate_check_on;
+                RaiseMenuClick(second.Items.OfType<MenuItem>().Single(item => Equals(item.Header, checkOn)));
+                Assert.IsTrue(isSelected(rowB), "開いた時点の選択行の単位をオンにします。");
+                Assert.IsFalse(isSelected(rowA), "開いた後に選んだ行の単位は変えません。");
+
+                // 終了要求の受理時に、開いている候補一覧のメニューを閉じる。受理では閉じる処理が取り消され、ウィンドウは残る。
+                Assert.IsTrue(second.IsOpen, "前提：終了要求の前はメニューが開いています。");
+                window.Close();
+                Assert.IsFalse(second.IsOpen, "終了要求の受理時にメニューを閉じます。");
+            }
+            finally
+            {
+                if (first != null) { first.IsOpen = false; }
+                if (second != null) { second.IsOpen = false; }
+            }
+        }, dialogService: dialogs, rootFileEnumerator: new FastRootFileEnumerator());
+    }
+
+    /// <summary>表の指定行のSELECTセルを、実の入力（ヒット判定とマウスの右ボタン押下）で右クリックし、開いた行メニューのインスタンスを返します。</summary>
+    private static ContextMenu RightClickCandidateRow(MainWindow window, CustomTableView table, int rowIndex)
+    {
+        CustomTableHitTestResult hit = HitCell(table, rowIndex, "Select", out Point point);
+        Assert.IsTrue(table.HandleCellMouseDown(hit, MouseButton.Right, ModifierKeys.None, 1, point));
+        ContextMenu menu = window.LastOpenedTableContextMenu ?? throw new AssertFailedException("行メニューが開きません。");
+        Assert.IsTrue(menu.IsOpen, "行メニューが開いています。");
+        Assert.AreSame(table, menu.PlacementTarget);
+        Assert.AreEqual(System.Windows.Controls.Primitives.PlacementMode.MousePoint, menu.Placement, "マウスからの要求はカーソル位置に出します。");
+        return menu;
     }
 
     /// <summary>
@@ -710,7 +796,6 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             var table = (CustomTableView)window.FindName("customTableDuplicateCandidates");
             var summary = (TextBlock)window.FindName("duplicateCandidateSummaryText");
             var quickCompare = (CheckBox)window.FindName("duplicateCandidateQuickCompareCheckBox");
-            var menu = (ContextMenu)window.FindResource("duplicateCandidateContextMenu");
             DuplicateMergeCandidateListOwner candidates = viewModel.DuplicateMergeCandidateList;
             SelectCandidateListAndAwaitView(viewModel, navigation, RealizeCandidateListNode(root));
             DuplicateMergeCandidateRow[] rows = [.. candidates.RowSet];
@@ -735,6 +820,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
 
             // 右クリックメニューの「検査結果の詳細をコピー」は、未確認のグループを選ぶと診断がなく、クリップボードを変えず案内を一件だけ出す（接続の確認）。
             table.SelectRowsByPredicate(row => row is DuplicateMergeCandidateRow { Index: 0 });
+            ContextMenu menu = OpenCandidateMenuByKeyboard(window, table);
             MenuItem copyDetails = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, Resources.Duplicate_merge_candidate_copy_details));
             AwaitHandler(() => RaiseMenuClick(copyDetails), "copy-details-without-diagnostics");
             Assert.AreEqual(messagesBefore + 1, dialogs.Messages.Count, "案内は一件です。");
@@ -780,9 +866,11 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             // 右クリックメニュー：衝突を解消してグループ1だけを再確認する。SELECTの状態によらず対象になり、安全になってもSELECTはオフのまま操作できる。
             File.WriteAllBytes(Path.Combine(rows[3].Path, "x.bin"), [1, 2, 3, 4]);
             table.SelectRowsByPredicate(row => row is DuplicateMergeCandidateRow { Index: 2 });
+            menu = OpenCandidateMenuByKeyboard(window, table);
             MenuItem verifyGroup = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, Resources.Duplicate_merge_candidate_verify_group));
             messagesBefore = dialogs.Messages.Count;
             AwaitHandler(() => RaiseMenuClick(verifyGroup), "verify-menu");
+            menu.IsOpen = false;
             Assert.AreEqual(Resources.Duplicate_merge_candidate_status_safe, rows[2].StatusText);
             Assert.IsFalse(rows[2].State.IsSelected, "再確認で安全になっても、SELECTはオフのままです。");
             Assert.IsTrue(rows[2].State.CanSelect, "再確認の後も操作できる状態です。");
@@ -1199,6 +1287,19 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
         Assert.AreEqual(rowIndex, hit.RowIndex);
         Assert.AreEqual(columnId, hit.Column.Id);
         return hit;
+    }
+
+    /// <summary>
+    /// 表の実入力（Appsキー）で行メニューを開き、開いた実際のインスタンスを返します。表の選択は変えません。
+    /// 行メニューは要求ごとに新しいインスタンスで開き、項目は開いた時点の選択行に作用するため、資源から取り出したインスタンスでは操作しません。
+    /// </summary>
+    private static ContextMenu OpenCandidateMenuByKeyboard(MainWindow window, CustomTableView table)
+    {
+        Assert.IsTrue(table.HandleKeyDown(Key.Apps, ModifierKeys.None));
+        ContextMenu menu = window.LastOpenedTableContextMenu ?? throw new AssertFailedException("行メニューが開きません。");
+        Assert.IsTrue(menu.IsOpen, "行メニューが開いています。");
+        Assert.AreSame(table, menu.PlacementTarget);
+        return menu;
     }
 
     private static void RaiseSpace(CustomTableView table)

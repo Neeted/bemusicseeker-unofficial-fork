@@ -75,9 +75,8 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             }
             tsvBefore = readTsv() ?? throw new AssertFailedException("選択行に診断のTSVが必要です。");
             StringAssert.Contains(tsvBefore, "\ta\t");
-            string menuKey = audio ? "audioDuplicateCandidateContextMenu" : "duplicateCandidateContextMenu";
             string itemId = audio ? "ShowAudioDuplicateInspectionDetails" : "ShowDuplicateInspectionDetails";
-            var menu = (ContextMenu)window.FindResource(menuKey);
+            ContextMenu menu = OpenCandidateMenuByKeyboard(window, table);
             MenuItem open = menu.Items.OfType<MenuItem>().Single(item => AutomationProperties.GetAutomationId(item) == itemId);
             Assert.IsTrue(menu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, Resources.Duplicate_merge_candidate_copy_details)));
 
@@ -86,6 +85,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             try
             {
                 AwaitHandler(() => RaiseMenuClick(open), "material detail menu");
+                menu.IsOpen = false;
                 DuplicateAudioInspectionWindow detail = window.AudioInspectionWindows.ActiveWindow ?? throw new AssertFailedException("詳細窓が開きません。");
                 try
                 {

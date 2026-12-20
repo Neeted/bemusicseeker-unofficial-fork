@@ -356,7 +356,7 @@
           </ItemsControl.ItemContainerStyle>
         </MenuItem>
       </ContextMenu>
-      <ContextMenu x:Key="audioDuplicateCandidateContextMenu" HasDropShadow="True">
+      <ContextMenu x:Key="audioDuplicateCandidateContextMenu" x:Shared="False" HasDropShadow="True">
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_check_on, Mode=OneWay}" Click="audioDuplicateCandidateContextMenuCheckOnClick" />
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_check_off, Mode=OneWay}" Click="audioDuplicateCandidateContextMenuCheckOffClick" />
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Audio_duplicate_candidate_verify_folder, Mode=OneWay}" Click="audioDuplicateCandidateContextMenuVerifyClick" />
@@ -506,7 +506,7 @@
         <Separator />
         <MenuItem Style="{StaticResource stylePlaylistSummaryContextMenuLeftAlignment}" StaysOpenOnClick="False" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Init_column_setting, Mode=OneWay}" Click="playlistSummaryInitializeColumnSetting" />
       </ContextMenu>
-      <ContextMenu x:Key="playlistSummaryContextMenu" HasDropShadow="True">
+      <ContextMenu x:Key="playlistSummaryContextMenu" x:Shared="False" HasDropShadow="True">
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Reload, Mode=OneWay}" Click="playlistSummaryContextMenuResyncClick" />
         <MenuItem Name="playlistSummaryContextMenuOpenPage" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Open_page, Mode=OneWay}" Click="playlistSummaryContextMenuOpenPageClick" />
         <MenuItem Name="playlistSummaryContextMenuOpenLampViewer" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Open_lamp_viewer, Mode=OneWay}" Click="playlistSummaryContextMenuOpenLampViewerClick" />
@@ -521,7 +521,7 @@
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Property, Mode=OneWay}" Click="playlistSummaryContextMenuOpenPropertyClick" />
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Remove_playlist, Mode=OneWay}" Click="playlistSummaryContextMenuRemoveClick" />
       </ContextMenu>
-      <ContextMenu x:Key="duplicateCandidateContextMenu" HasDropShadow="True">
+      <ContextMenu x:Key="duplicateCandidateContextMenu" x:Shared="False" HasDropShadow="True">
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_check_on, Mode=OneWay}" Click="duplicateCandidateContextMenuCheckOnClick" />
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_check_off, Mode=OneWay}" Click="duplicateCandidateContextMenuCheckOffClick" />
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_verify_group, Mode=OneWay}" Click="duplicateCandidateContextMenuVerifyClick" />

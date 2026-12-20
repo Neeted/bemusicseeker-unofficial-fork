@@ -5,7 +5,6 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.ViewModels;
@@ -139,26 +138,41 @@ public partial class MainWindow
         {
             return;
         }
-        CloseContextMenuIfOpen(contextMenu);
-        contextMenu.PlacementTarget = customTableDuplicateCandidates;
-        contextMenu.Placement = e.OpenAtMousePosition ? PlacementMode.MousePoint : PlacementMode.Bottom;
-        contextMenu.IsOpen = true;
+        OpenCustomTableContextMenu(contextMenu, customTableDuplicateCandidates, e.OpenAtMousePosition,
+            new CandidateRowsContextMenuContext<DuplicateMergeCandidateRow>(e.Row, e.RowIndex, [.. GetSelectedDuplicateCandidateRows()]));
     }
+
+    /// <summary>
+    /// 候補一覧の行メニューの対象です。メニューを開いた時点の選択行を持ち、メニューの項目はクリック時点の表の選択ではなくこれに作用します。
+    /// 統合候補一覧と整理候補一覧が共用します。
+    /// </summary>
+    private sealed class CandidateRowsContextMenuContext<TRow>(object row, int rowIndex, TRow[] selectedRows)
+        : CustomTableContextMenuContext(row, rowIndex)
+    {
+        internal IReadOnlyList<TRow> SelectedRows { get; } = Array.AsReadOnly(selectedRows);
+    }
+
+    /// <summary>メニューの項目から、そのメニューを開いた時点の選択行を返します。候補一覧の行メニュー以外の項目では空です。</summary>
+    private static IReadOnlyList<TRow> GetContextMenuCandidateRows<TRow>(object menuItem)
+        => GetOwningContextMenu(menuItem)?.Tag is CandidateRowsContextMenuContext<TRow> context ? context.SelectedRows : [];
 
     private IEnumerable<DuplicateMergeCandidateRow> GetSelectedDuplicateCandidateRows()
         => customTableDuplicateCandidates.GetSelectedRowsSnapshot().OfType<DuplicateMergeCandidateRow>();
 
+    private static IReadOnlyList<DuplicateMergeCandidateRow> GetDuplicateCandidateMenuRows(object menuItem)
+        => GetContextMenuCandidateRows<DuplicateMergeCandidateRow>(menuItem);
+
     private void duplicateCandidateContextMenuCheckOnClick(object sender, RoutedEventArgs e)
-        => DuplicateCandidateList?.SetSelectOfRows(GetSelectedDuplicateCandidateRows(), selected: true);
+        => DuplicateCandidateList?.SetSelectOfRows(GetDuplicateCandidateMenuRows(sender), selected: true);
 
     private void duplicateCandidateContextMenuCheckOffClick(object sender, RoutedEventArgs e)
-        => DuplicateCandidateList?.SetSelectOfRows(GetSelectedDuplicateCandidateRows(), selected: false);
+        => DuplicateCandidateList?.SetSelectOfRows(GetDuplicateCandidateMenuRows(sender), selected: false);
 
     private async void duplicateCandidateContextMenuOpenExplorerClick(object sender, RoutedEventArgs e)
     {
         try
         {
-            DuplicateCandidateList?.OpenInExplorer(GetSelectedDuplicateCandidateRows());
+            DuplicateCandidateList?.OpenInExplorer(GetDuplicateCandidateMenuRows(sender));
         }
         catch (Exception exception)
         {
@@ -176,7 +190,7 @@ public partial class MainWindow
         }
         try
         {
-            await workflow.VerifyGroupsOfRowsAsync(GetSelectedDuplicateCandidateRows(), this);
+            await workflow.VerifyGroupsOfRowsAsync(GetDuplicateCandidateMenuRows(sender), this);
         }
         catch (Exception exception)
         {
@@ -196,7 +210,7 @@ public partial class MainWindow
         }
         try
         {
-            await CopyInspectionDetailsAsync(list.BuildInspectionDetailsTsv(GetSelectedDuplicateCandidateRows()), customTableDuplicateCandidates);
+            await CopyInspectionDetailsAsync(list.BuildInspectionDetailsTsv(GetDuplicateCandidateMenuRows(sender)), customTableDuplicateCandidates);
         }
         catch (Exception exception)
         {
