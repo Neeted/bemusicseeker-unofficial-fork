@@ -15,6 +15,7 @@
   3. それでも足りないとき（最小の大きさで「検査の詳細」を開いた場合など）だけ、ウィンドウ全体をスクロールします。全体をスクロールした状態で内容が減ると、スクロール位置の補正で表の画面上の位置が変わることがあります。
 - ウィンドウは「検査の詳細」を閉じた状態で全体をスクロールせずに表示できる高さで開き、開くモニターの作業領域を超えません。大きさは保存しません。
 - 上段は最初の行も含め、選んだ組の実ファイルを自動で準備します。同じグループ内の行を選び直すと、上段の診断をすぐに切り替え、古い素材の音と波形を外します。下段の譜面選択・合成・試聴は維持し、曲の準備や試聴が終わったら最後に選んだ素材だけを読み込みます。曲の試聴中に上段でA/Bを選ぶ操作は選択だけを変えます。上段の再生で選んだ素材の側へ切り替えます。別の行から戻るか、音声の比較を開き直すと再度読み込みます。検査時の判定はそのまま表示し、現在のサイズが検査時と異なれば再確認の目安を示します。
+- 表示中のウィンドウは、表示言語の変更に同じウィンドウのまま追従します。素材の判定・検査の詳細・要約、「検査結果」の判定・理由・品質の目安と診断なしの案内、譜面の比較の要約と案内、波形の案内、試聴欄の失敗・競合の案内を現在の言語で表示し直します。言語の変更だけでは、検査・素材の読込み・譜面の合成・試聴をやり直さず、選択・再生位置・表の並び順を変えません。文言で並べた列は、次に並べ替えるまで元の順を保ちます。
 
 ## 素材と譜面に共通する再生と波形
 
@@ -42,7 +43,7 @@
 | 境界 | 実装 | 確認 |
 | --- | --- | --- |
 | 選択行・診断の捕捉と非モーダル表示 | `MainWindow.AudioInspection`、両候補一覧の `CaptureInspectionDetails`、`DuplicateAudioInspectionWindowManager` | `AudioInspectionMenuUsesSelectedRowsWithoutChangingTsv`。テーマ・配置・波形の見た目は作業時の画面外目視。 |
-| 表の位置・詳細のコピー、素材と譜面の独立したA/B、再生と準備の操作 | `DuplicateAudioInspectionWindow`、`DuplicateAudioDeck`、`DuplicateAudioWaveSurface`、`ViewportFillStackPanel` | `DuplicateAudioPreviewWindowsTests`（Windows）。素材変更・読込み前後の表の位置、実PCMによる再生・切替・停止・終端、進捗中の取消、失効後の出力、完成後の再利用を確認する。`MouseSeekPausesWhileDraggingAndResumesFromTheReleasedPosition` はシークの値の変更・ドラッグ中の一時停止・離した位置からの一回の再開・範囲外での見送り、`SectionsShrinkInOrderWithoutOverlappingWhenTheWindowIsLowered` は段の位置で重なりがないことと表の4行を確かめ、十分な高さでの下段の伸長、表・下段の内側・全体の順に縮むこと、固定部が内側のスクロールで動かないこと、最小の高さでも内側の表示域が残り採用元の最後の行へ届くことを確認する。初期の高さ、再生記号の書体、波形の線と描画順は作業時の画面外描画で確認する。 |
+| 表の位置・詳細のコピー、素材と譜面の独立したA/B、再生と準備の操作 | `DuplicateAudioInspectionWindow`、`DuplicateAudioDeck`、`DuplicateAudioWaveSurface`、`ViewportFillStackPanel` | `DuplicateAudioPreviewWindowsTests`（Windows）。素材変更・読込み前後の表の位置、実PCMによる再生・切替・停止・終端、進捗中の取消、失効後の出力、完成後の再利用を確認する。`MouseSeekPausesWhileDraggingAndResumesFromTheReleasedPosition` はシークの値の変更・ドラッグ中の一時停止・離した位置からの一回の再開・範囲外での見送り、`SectionsShrinkInOrderWithoutOverlappingWhenTheWindowIsLowered` は段の位置で重なりがないことと表の4行を確かめ、十分な高さでの下段の伸長、表・下段の内側・全体の順に縮むこと、固定部が内側のスクロールで動かないこと、最小の高さでも内側の表示域が残り採用元の最後の行へ届くことを確認する。`LanguageChangeRelocalizesTheOpenWindowWithoutRedoingWorkOrReordering` は英語・仏語・英語の切替で、実体化済みの表のセル・素材の判定・検査の詳細・上下の要約・配置の案内・診断なしの案内・波形の案内・試聴欄の競合の案内が現在の言語になること、素材・曲・出力・選択・再生・行の順が変わらないこと、理由の列は次の並べ替えで現在の言語の文言を使うこと、閉じた窓を書き換えないことを確認する。初期の高さ、再生記号の書体、波形の線と描画順は作業時の画面外描画で確認する。 |
 | 同じ位置の波形・残差、仮想の資源配置 | `DuplicateAudioWaveforms`、`DuplicateAudioPreviewPlacement`、`BmsLibraryPackageInstallService`、`DuplicateAudioCollisionCleaner` | `DuplicateAudioPreviewContractTests`（Core）、曲PCMと実整理の照合は `DuplicateAudioPreviewWindowsTests`、ジャンクションは `DuplicateAudioPreviewJunctionTests`（Compatibility）。 |
 | 実復号・正規化前の合成・試聴終了時の失効 | `DuplicateAudioPreview`、`PreparedBmsSong`、`BMSAutoPlayWriter.RenderRawPcm` | `DuplicateAudioPreviewWindowsTests` と既存の `BMSAutoPlayWriterTests`（Windows）。 |
 | 一時PCMの保存先と容量 | `DuplicateAudioTemporaryWorkspace` | `DuplicateAudioPreviewContractTests`（Core）、`DuplicateAudioPreviewWindowsTests`（Windows）、`DuplicateAudioPreviewJunctionTests`（Compatibility）。 |

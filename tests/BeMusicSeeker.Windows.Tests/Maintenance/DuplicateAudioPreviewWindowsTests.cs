@@ -14,6 +14,7 @@ using BeMusicSeeker.Runtime;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Wpf;
+using BeMusicSeeker.ViewModels;
 using BeMusicSeeker.Views;
 using Ribbit.Media;
 using Ribbit.Media.Audio;
@@ -2440,6 +2441,216 @@ public sealed class DuplicateAudioPreviewWindowsTests
         {
             session.RemoveAllAsync().GetAwaiter().GetResult();
             BassAudioRuntime.Shutdown();
+        }
+    }
+
+    /// <summary>
+    /// 表示中の窓は表示言語の変更に同じ窓のまま追従する。素材の判定・検査の詳細・要約、表の判定・理由・品質の目安、診断なしの案内、
+    /// 譜面の要約と配置の案内、波形の案内、試聴欄の競合の案内が現在の言語になり、読込み・合成・試聴・選択・行の順は変わらない。
+    /// 文言で並べた列は言語の変更では並べ直さず、次の並べ替えで現在の言語の文言を使う。閉じた窓は言語の変更で書き換えない。
+    /// </summary>
+    /// <remarks>
+    /// 実体化済みのセルと実コントロールの文字列を観測し、テーマ変更・行の差し替え・選択のやり直しによる偶然の再表示に頼らない。
+    /// 理由の2語は英語と仏語で文字順が逆になるため、旧言語の文言で並べ直す誤りと、即座に並べ直す誤りを区別できる。
+    /// </remarks>
+    [TestMethod]
+    public void LanguageChangeRelocalizesTheOpenWindowWithoutRedoingWorkOrReordering()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string folder = workspace.GetPath("group"), placed = workspace.GetPath("placed");
+        // 復号済みOGGと同じPCMのWAVにして、上段・下段とも残差を要約に出す。
+        DuplicateMergeAudioReader.EnsureRuntime();
+        DecodedAudio decoded = VorbisDecoder.Decode(OggFixture);
+        WriteWave(Path.Combine(folder, "alpha.wav"), decoded.SampleRate, decoded.ChannelCount, decoded.Samples.ToArray());
+        File.Copy(OggFixture, Path.Combine(folder, "alpha.ogg"));
+        string chart = Path.Combine(folder, "first.bms");
+        File.WriteAllText(chart, "#PLAYER 1\n#TITLE first\n#BPM 120\n#WAV01 alpha.wav\n#00101:01\n");
+        AudioDuplicateFolderInspection inspection = new AudioDuplicateFolderInspector().Inspect(new AudioDuplicateInspectionRequest(folder, null));
+        DuplicateAudioInspectionTarget playable = new("group", folder, [], [BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(chart))],
+            inspection.CollisionNames, inspection.PairDiagnostics, true);
+        // 試聴できない候補は検査済みの診断だけを受け取るため、文言の役割が分かる診断を直接与える。
+        DuplicateAudioInspectionTarget unplaced = new("placed", placed, [], [], ["channels", "volume"],
+            [Synthetic("channels", DuplicateMergeAudioPairReason.ChannelCountMismatch), Synthetic("volume", DuplicateMergeAudioPairReason.Volume)], false);
+        DuplicateAudioInspectionTarget empty = new("empty", workspace.GetPath("empty"), [], [], [], [], true);
+        PlayerSettingsSnapshot settings = new SettingsPlayerSettingsGateway(static () => new Settings()).CaptureSnapshot();
+        bool ordinaryPlaying = false;
+        int outputs = 0;
+        try
+        {
+            TestUiDispatcherHost.RunWindowTest(scope =>
+            {
+                string previous = Resources.Culture?.Name ?? "ja-JP";
+                ResourceService.Current.ChangeCulture("en-US");
+                var window = new DuplicateAudioInspectionWindow(new DuplicateAudioPreview(new ChartFileOperationSynchronizer()),
+                    () => (settings, false, false), () => ordinaryPlaying, (PlayerSettingsSnapshot _, out BassAudioSession session) =>
+                    {
+                        outputs++;
+                        OpenNullOutput(settings, out session);
+                    });
+                bool open = true;
+                scope.ShowAndWaitForContentRendered(window);
+                try
+                {
+                    var pairs = (DataGrid)window.FindName("pairs");
+                    var resultColumn = (DataGridColumn)window.FindName("resultColumn");
+                    var reasonColumn = (DataGridColumn)window.FindName("reasonColumn");
+                    var hintColumn = (DataGridColumn)window.FindName("hintColumn");
+                    var itemColumn = (DataGridColumn)window.FindName("itemColumn");
+                    var measurement = (DataGrid)window.FindName("measurementGrid");
+                    var details = (Expander)window.FindName("inspectionDetails");
+                    var charts = (ListBox)window.FindName("charts");
+                    var materialResult = (TextBox)window.FindName("materialResult");
+                    var materialDetails = (TextBox)window.FindName("materialDetails");
+                    var materialSummary = (TextBox)window.FindName("materialSummary");
+                    var songSummary = (TextBox)window.FindName("songSummary");
+                    var noDiagnostics = (TextBox)window.FindName("noDiagnostics");
+                    var material = (DuplicateAudioDeck)window.FindName("materials");
+                    var song = (DuplicateAudioDeck)window.FindName("song");
+                    var songHint = (TextBlock)song.FindName("waveHint");
+
+                    window.ShowTargets([playable, unplaced, empty]);
+                    pairs.SelectedItem = Row("alpha");
+                    details.IsExpanded = true;
+                    Wait(window, "素材の準備");
+                    Click(PlayPause(song));
+                    Wait(window, "譜面の合成と試聴");
+                    Assert.IsTrue(IsPlaying(song));
+                    ordinaryPlaying = true;
+                    Click(PlayPause(material));
+                    ordinaryPlaying = false;
+                    Assert.AreEqual(Resources.AudioInspectionBusy, material.ActionError, "準備: 競合の案内を出す。");
+                    Click(Header(reasonColumn));
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.IsLessThan(Order("volume"), Order("channels"), "英語では理由の昇順で Channel… が先になる。");
+
+                    string[] english =
+                    [
+                        Resources.Duplicate_merge_candidate_audio_result_non_equivalent, Resources.Duplicate_merge_candidate_audio_reason_volume,
+                        Resources.Duplicate_merge_candidate_audio_hint_wav_8bit, Resources.AudioInspectionBusy, Fixed(Resources.AudioInspectionDelta),
+                        Fixed(Resources.AudioInspectionNoDiagnostics), Fixed(Resources.AudioInspectionWaveHint), Fixed(Resources.AudioInspectionLengthStats),
+                        Resources.AudioInspectionDuration, Resources.AudioInspectionPlacement
+                    ];
+                    string materialResultBefore = materialResult.Text;
+                    object selected = pairs.SelectedItem, chosenChart = charts.SelectedItem;
+                    DuplicateAudioPreviewPair? materialPair = material.Pair, songPair = song.Pair;
+                    string[] orderBefore = Names();
+                    int outputsBefore = outputs;
+                    double positionBefore = song.Position;
+
+                    ResourceService.Current.ChangeCulture("fr-FR");
+                    TestUiDispatcherHost.ProcessQueuedBackground();
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+
+                    string[] french =
+                    [
+                        Resources.Duplicate_merge_candidate_audio_result_non_equivalent, Resources.Duplicate_merge_candidate_audio_reason_volume,
+                        Resources.Duplicate_merge_candidate_audio_hint_wav_8bit, Resources.AudioInspectionBusy, Fixed(Resources.AudioInspectionDelta),
+                        Fixed(Resources.AudioInspectionNoDiagnostics), Fixed(Resources.AudioInspectionWaveHint), Fixed(Resources.AudioInspectionLengthStats),
+                        Resources.AudioInspectionDuration, Resources.AudioInspectionPlacement
+                    ];
+                    for (int index = 0; index < english.Length; index++)
+                    {
+                        Assert.AreNotEqual(english[index], french[index], $"前提: 役割 {index} の文言が英仏で異なる。");
+                    }
+                    // 表のセルが最初に検出する不具合のため、先に表明する。
+                    AssertCurrent(Cell(resultColumn, "volume"), 0, "表の判定");
+                    AssertCurrent(Cell(reasonColumn, "volume"), 1, "表の理由");
+                    AssertCurrent(Cell(hintColumn, "volume"), 2, "表の品質の目安");
+                    Assert.AreEqual(Cell(resultColumn, "alpha"), materialResult.Text, "素材の判定は選択行の判定と同じ現在の文言。");
+                    Assert.AreNotEqual(materialResultBefore, materialResult.Text, "素材の判定を現在の言語にする。");
+                    AssertCurrent(material.ActionError, 3, "試聴欄の競合の案内");
+                    AssertCurrent(materialSummary.Text, 4, "上段の要約");
+                    AssertCurrent(songSummary.Text, 4, "下段の要約");
+                    AssertCurrent(noDiagnostics.Text, 5, "診断なしの案内");
+                    AssertCurrent(songHint.Text, 6, "波形の案内");
+                    AssertCurrent(materialDetails.Text, 7, "検査の詳細の統計");
+                    AssertCurrent(((TextBlock)itemColumn.GetCellContent(measurement.Items[0])).Text, 8, "検査の詳細の項目名");
+
+                    Assert.AreSame(selected, pairs.SelectedItem, "選択行を保つ。");
+                    Assert.AreSame(chosenChart, charts.SelectedItem, "譜面の選択を保つ。");
+                    Assert.AreSame(materialPair, material.Pair, "素材を読み直さない。");
+                    Assert.AreSame(songPair, song.Pair, "譜面を合成し直さない。");
+                    Assert.AreEqual(outputsBefore, outputs, "出力を開き直さない。");
+                    Assert.IsTrue(IsPlaying(song), "試聴を続ける。");
+                    Assert.IsGreaterThanOrEqualTo(positionBefore, song.Position, "再生位置を先頭へ戻さない。");
+                    Assert.IsTrue(details.IsExpanded);
+                    CollectionAssert.AreEqual(orderBefore, Names(), "言語の変更だけでは並べ直さない。");
+
+                    Click(Header(reasonColumn));
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.IsLessThan(Order("volume"), Order("channels"), "次の降順は仏語の文言（Nombre… > Différence…）で並べる。");
+
+                    pairs.SelectedItem = Row("channels");
+                    Wait(window, "試聴できない候補の素材");
+                    AssertCurrent(songSummary.Text, 9, "配置の案内");
+                    ResourceService.Current.ChangeCulture("en-US");
+                    TestUiDispatcherHost.ProcessQueuedBackground();
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.AreEqual(english[9], songSummary.Text, "英語へ戻すと配置の案内も英語になる。");
+                    Assert.AreEqual(english[0], Cell(resultColumn, "channels").TrimStart('!', ' '), "英語へ戻すと表の判定も英語になる。");
+
+                    window.Close();
+                    open = false;
+                    Wait(window, "窓の終了");
+                    string closedResult = materialResult.Text, closedNoDiagnostics = noDiagnostics.Text;
+                    ResourceService.Current.ChangeCulture("fr-FR");
+                    TestUiDispatcherHost.ProcessQueuedBackground();
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.AreEqual(closedResult, materialResult.Text, "閉じた窓は書き換えない。");
+                    Assert.AreEqual(closedNoDiagnostics, noDiagnostics.Text, "閉じた窓は書き換えない。");
+
+                    void AssertCurrent(string actual, int role, string label)
+                    {
+                        StringAssert.Contains(actual, french[role], label + "は現在の言語。");
+                        Assert.IsFalse(actual.Contains(english[role], StringComparison.Ordinal), label + "に旧言語の文言を残さない。");
+                    }
+
+                    DuplicateAudioInspectionWindow.PairRow Row(string name)
+                        => pairs.Items.Cast<DuplicateAudioInspectionWindow.PairRow>().Single(row => row.Name == name);
+
+                    string[] Names() => pairs.Items.Cast<DuplicateAudioInspectionWindow.PairRow>().Select(row => row.Name).ToArray();
+
+                    int Order(string name) => Array.IndexOf(Names(), name);
+
+                    string Cell(DataGridColumn column, string name)
+                    {
+                        pairs.ScrollIntoView(Row(name));
+                        TestUiDispatcherHost.ProcessQueuedPresentation();
+                        return ((TextBlock)(column.GetCellContent(Row(name)) ?? throw new AssertFailedException(name + " のセルが未実体化"))).Text;
+                    }
+
+                    DataGridColumnHeader Header(DataGridColumn column)
+                        => Descendants<DataGridColumnHeader>(pairs).Single(header => header.Column == column);
+                }
+                finally
+                {
+                    if (open)
+                    {
+                        window.Close();
+                        Wait(window, "窓の終了");
+                    }
+                    ResourceService.Current.ChangeCulture(previous);
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                }
+            });
+        }
+        finally { BassAudioRuntime.Shutdown(); }
+
+        DuplicateMergeAudioPairDiagnostic Synthetic(string name, DuplicateMergeAudioPairReason reason) => new(name, placed, name + ".wav", placed, name + ".ogg",
+            new(DuplicateMergeAudioPairResult.NonEquivalent, reason, DuplicateMergeAudioQualityHints.Wav8Bit,
+                new(1, 8, 22050, 2, 22050, 44144), new(44100, 2, 44100, 20000), null, null, null));
+
+        // 書式文字列の最初の引数より前の固定部分。引数の値に依存せずに文言の役割を判定する。
+        static string Fixed(string format) => format[..format.IndexOf('{', StringComparison.Ordinal)].Trim();
+
+        static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
+        {
+            for (int index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(root, index);
+                if (child is T found) { yield return found; }
+                foreach (T nested in Descendants<T>(child)) { yield return nested; }
+            }
         }
     }
 

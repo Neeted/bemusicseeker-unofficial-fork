@@ -39,6 +39,10 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
     private bool updatingRows;
     private bool closed;
     private SeekPause? seekPause;
+    private IReadOnlyList<PairRow> rows = [];
+    private int targetsWithoutDiagnostics;
+
+    private static readonly Func<string> BusyMessage = () => Strings.AudioInspectionBusy;
 
     /// <summary>マウスでのシークで一時停止した試聴。後続の受付が入ると失効し、その試聴は再開しません。</summary>
     private sealed class SeekPause(DuplicateAudioDeck deck, CancellationTokenSource request, DuplicateAudioPreviewPair? pair, bool sideB)
@@ -71,6 +75,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         Header(itemColumn, nameof(Strings.AudioInspectionItem));
         ConnectDeck(materials);
         ConnectDeck(song);
+        ResourceService.Current.PropertyChanged += ResourcesChanged;
     }
 
     /// <summary>閉鎖後も音声終了と取消済みの実作業の回収を表すTaskです。</summary>
@@ -82,22 +87,49 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         updatingRows = true;
         try
         {
-            PairRow[] rows = targets.SelectMany((target, index) => target.Diagnostics.Select(pair => new PairRow(target, pair, index)))
+            PairRow[] shown = targets.SelectMany((target, index) => target.Diagnostics.Select(pair => new PairRow(target, pair, index)))
                 .OrderBy(row => row.Priority)
                 .ThenBy(row => row.GroupIndex)
                 .ThenBy(row => row.Name, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(row => row.Pair.WavPath, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(row => row.Pair.OggPath, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
-            pairs.ItemsSource = rows;
+            rows = shown;
+            pairs.ItemsSource = shown;
             resultColumn.SortDirection = ListSortDirection.Ascending;
-            pairs.SelectedIndex = rows.Length == 0 ? -1 : 0;
-            int empty = targets.Count(target => target.Diagnostics.Count == 0);
-            noDiagnostics.Text = Format(Strings.AudioInspectionNoDiagnostics, empty);
-            noDiagnostics.Visibility = empty > 0 ? Visibility.Visible : Visibility.Collapsed;
+            pairs.SelectedIndex = shown.Length == 0 ? -1 : 0;
+            targetsWithoutDiagnostics = targets.Count(target => target.Diagnostics.Count == 0);
+            UpdateNoDiagnostics();
+            noDiagnostics.Visibility = targetsWithoutDiagnostics > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         finally { updatingRows = false; }
         SelectPair();
+    }
+
+    private void UpdateNoDiagnostics() => noDiagnostics.Text = Format(Strings.AudioInspectionNoDiagnostics, targetsWithoutDiagnostics);
+
+    private void ResourcesChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (!string.IsNullOrEmpty(args.PropertyName) && args.PropertyName != nameof(ResourceService.Resources)) { return; }
+        if (Dispatcher.CheckAccess()) { RefreshLanguage(); }
+        else { Dispatcher.BeginInvoke(new Action(RefreshLanguage)); }
+    }
+
+    /// <summary>
+    /// コードで組み立てた文言を、保持している検査結果と準備結果から現在の表示言語で作り直します。
+    /// 検査・読込み・合成・試聴の受付は発行せず、選択・再生位置・表の並び順も変えません。
+    /// </summary>
+    private void RefreshLanguage()
+    {
+        if (closed) { return; }
+        // 行を差し替えると選択とスクロールを失い、文言の列で並べた順も即座に変わるため、行の変更通知だけで更新します。
+        foreach (PairRow row in rows) { row.NotifyLanguageChanged(); }
+        UpdateNoDiagnostics();
+        if (pairs.SelectedItem is PairRow selected) { ShowDiagnostic(selected); }
+        UpdateMaterialSummary();
+        UpdateSongSummary();
+        materials.RefreshLanguage();
+        song.RefreshLanguage();
     }
 
     private static void Header(DataGridColumn column, string name) => BindingOperations.SetBinding(column, DataGridColumn.HeaderProperty,
@@ -184,9 +216,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         }
 
         materialTitle.Text = row.Name;
-        materialResult.Text = row.Result;
-        materialResult.SetResourceReference(Control.ForegroundProperty, row.IsNonEquivalent ? "App.WarningTextBrush" : "App.TextBrush");
-        ShowMeasurement(row.Pair);
+        ShowDiagnostic(row);
         bool sameGroup = ReferenceEquals(activeGroup, row.Target);
         if (!sameGroup)
         {
@@ -201,7 +231,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
             ResetChart();
         }
         materials.ShowPair(null);
-        materialSummary.Text = string.Empty;
+        UpdateMaterialSummary();
         materialToLoad = row;
         if (sameGroup && (preparingChart || pendingListening == song || current == null && listening == song))
         {
@@ -210,6 +240,20 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         }
         else { Queue(materials); }
     }
+
+    private void ShowDiagnostic(PairRow row)
+    {
+        materialResult.Text = row.Result;
+        materialResult.SetResourceReference(Control.ForegroundProperty, row.IsNonEquivalent ? "App.WarningTextBrush" : "App.TextBrush");
+        ShowMeasurement(row.Pair);
+    }
+
+    /// <summary>上段の要約を、上段に表示中の準備結果から作ります。未準備なら空にします。</summary>
+    private void UpdateMaterialSummary() => materialSummary.Text = materials.Pair is { } pair ? Describe(pair) : string.Empty;
+
+    /// <summary>下段の要約を、下段に表示中の準備結果から作ります。未準備で試聴できないグループなら配置の案内を示します。</summary>
+    private void UpdateSongSummary() => songSummary.Text = song.Pair is { } pair ? Describe(pair)
+        : activeGroup is { CanPreview: false } ? Strings.AudioInspectionPlacement : string.Empty;
 
     private sealed record MeasurementRow(string Label, string Wav, string Ogg);
 
@@ -248,7 +292,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         DuplicateAudioPreviewPair result = await Task.Run(() => maker.ReadPair(row.Pair, quality, token), token);
         token.ThrowIfCancellationRequested();
         materials.ShowPair(result);
-        materialSummary.Text = Describe(result);
+        UpdateMaterialSummary();
     }
 
     private void ChartChanged(object sender, SelectionChangedEventArgs args)
@@ -269,7 +313,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
     private void ResetChart()
     {
         SetEmptySong();
-        songSummary.Text = activeGroup is { CanPreview: false } ? Strings.AudioInspectionPlacement : string.Empty;
+        UpdateSongSummary();
         changedSources.Visibility = Visibility.Collapsed;
         sourceText.Text = string.Empty;
     }
@@ -282,7 +326,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         if (!CaptureListeningPosition(materials)) { return; }
         (PlayerSettingsSnapshot Player, bool Smart, bool KeepProtected) settings = captureSettings();
         SetEmptySong();
-        songSummary.Text = string.Empty;
+        UpdateSongSummary();
         changedSources.Visibility = Visibility.Collapsed;
         sourceText.Text = string.Empty;
         chartProgress.IsIndeterminate = true;
@@ -318,7 +362,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
             {
                 if (!adopted) { await Task.Run(result.Dispose); }
             }
-            songSummary.Text = Describe(result);
+            UpdateSongSummary();
             if (result.A is { Audio: not null, UsedPaths: { } left } && result.B is { Audio: not null, UsedPaths: { } right })
             {
                 IEnumerable<string> changes = left.OrderBy(item => item.Key)
@@ -341,7 +385,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         }
         if (deck == materials && materialToLoad != null)
         {
-            if (ordinaryPlaying()) { deck.SetActionError(Strings.AudioInspectionBusy); return; }
+            if (ordinaryPlaying()) { deck.SetActionError(BusyMessage); return; }
             CaptureSongPositionBeforeSwitch();
             Queue(materials, playAfterPreparation: sideB);
             return;
@@ -357,7 +401,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         }
         if (ordinaryPlaying())
         {
-            deck.SetActionError(Strings.AudioInspectionBusy);
+            deck.SetActionError(BusyMessage);
             return;
         }
         if (listening == deck) { deck.SetPosition(start); }
@@ -441,7 +485,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
             {
                 Queue(deck, _ =>
                 {
-                    if (failure is not TemporaryPcmReadException) { deck.SetActionError(DescribeFailure(failure, preparing: false)); }
+                    if (failure is not TemporaryPcmReadException) { deck.SetActionError(FailureMessage(failure, preparing: false)); }
                     return Task.CompletedTask;
                 });
             }
@@ -456,7 +500,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         if (ReferenceEquals(remaining, currentPair)) { return; }
         song.ShowPair(remaining, song.Position);
         song.Refresh(listening == song && remaining.GetSide(listeningB).Audio != null, current != null);
-        songSummary.Text = Describe(remaining);
+        UpdateSongSummary();
     }
 
     private bool NeedsChartPreparation => activeGroup?.CanPreview == true && charts.SelectedItem != null
@@ -491,7 +535,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
                 listening = null;
                 if (!await TryStageAsync(deck, () => RetryOutputReleaseAsync(retryTemporary: kind == RequestKind.PrepareChart))) { return; }
             }
-            deck.SetActionError(string.Empty);
+            deck.ClearActionError();
             if (action != null)
             {
                 bool preparing = kind == RequestKind.PrepareChart;
@@ -536,7 +580,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         {
             // 片側欠落で画面の選択が補正されても、再生するのは操作時に指定された側だけ。
             if (playAfterPreparation is not bool sideB || owner.Pair?.GetSide(sideB).Audio is not { FrameCount: > 0 } pcm) { return; }
-            if (ordinaryPlaying()) { owner.SetActionError(Strings.AudioInspectionBusy); return; }
+            if (ordinaryPlaying()) { owner.SetActionError(BusyMessage); return; }
             Refresh();
             await TryStageAsync(owner, () => PlayOutputAsync(owner, sideB, pcm, captureSettings().Player,
                 owner.Position, owner.GetGain(sideB), token));
@@ -558,7 +602,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
                     InvalidateUnreadableSong(failure);
                     if (!token.IsCancellationRequested && failure is not TemporaryPcmReadException)
                     {
-                        owner.SetActionError(DescribeFailure(failure, preparing));
+                        owner.SetActionError(FailureMessage(failure, preparing));
                     }
                 }
                 if (failure is not DuplicateAudioPreviewException || failure.InnerException != null)
@@ -608,6 +652,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
     protected override void OnClosed(EventArgs args)
     {
         closed = true;
+        ResourceService.Current.PropertyChanged -= ResourcesChanged;
         clock.Stop();
         clock.Tick -= Tick;
         current?.Cancel();
@@ -700,9 +745,17 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         return string.Join(Environment.NewLine, lines);
     }
 
-    private static string DescribeFailure(Exception failure, bool preparing) => failure is DuplicateAudioPreviewException known
-        ? DescribeFailure(known.Reason, known.Detail)
-        : preparing ? Strings.AudioInspectionPrepareFailed : Strings.AudioInspectionPlaybackFailed;
+    /// <summary>失敗の種類と対象パスだけを捕捉し、表示言語の変更後も現在の言語で文言を作る関数を返します。</summary>
+    private static Func<string> FailureMessage(Exception failure, bool preparing)
+    {
+        if (failure is DuplicateAudioPreviewException known)
+        {
+            DuplicateAudioPreviewFailure reason = known.Reason;
+            string? detail = known.Detail;
+            return () => DescribeFailure(reason, detail);
+        }
+        return preparing ? () => Strings.AudioInspectionPrepareFailed : () => Strings.AudioInspectionPlaybackFailed;
+    }
 
     private static string DescribeFailure(DuplicateAudioPreviewFailure reason, string? path) => (reason switch
     {
@@ -727,8 +780,20 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         public string FileName => System.IO.Path.GetFileName(Chart.Path);
     }
 
-    internal sealed record PairRow(DuplicateAudioInspectionTarget Target, DuplicateMergeAudioPairDiagnostic Pair, int GroupIndex)
+    /// <summary>検査結果の一行です。表示言語の変更では行を差し替えず、文言の列だけ変更を通知します。</summary>
+    internal sealed class PairRow(DuplicateAudioInspectionTarget target, DuplicateMergeAudioPairDiagnostic pair, int groupIndex)
+        : INotifyPropertyChanged
     {
+        private static readonly PropertyChangedEventArgs ResultChanged = new(nameof(Result));
+        private static readonly PropertyChangedEventArgs ReasonChanged = new(nameof(Reason));
+        private static readonly PropertyChangedEventArgs HintChanged = new(nameof(Hint));
+
+        /// <inheritdoc />
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        public DuplicateAudioInspectionTarget Target { get; } = target;
+        public DuplicateMergeAudioPairDiagnostic Pair { get; } = pair;
+        public int GroupIndex { get; } = groupIndex;
         public string Name => Pair.Name;
         public string Folder => Target.Folder;
         public string FolderName => FolderLabel(Folder);
@@ -750,5 +815,12 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         public string Reason => DuplicateMergeAudioDiagnosticPresentation.ReasonName(Pair.Measurement.Reason);
         public string Hint => DuplicateMergeAudioDiagnosticPresentation.FormatHints(Pair.Measurement.Hints);
 
+        /// <summary>表示言語の変更後に、現在の言語で作る文言の列を表示し直させます。</summary>
+        internal void NotifyLanguageChanged()
+        {
+            PropertyChanged?.Invoke(this, ResultChanged);
+            PropertyChanged?.Invoke(this, ReasonChanged);
+            PropertyChanged?.Invoke(this, HintChanged);
+        }
     }
 }

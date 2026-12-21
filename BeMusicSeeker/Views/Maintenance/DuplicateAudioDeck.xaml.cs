@@ -32,6 +32,7 @@ public partial class DuplicateAudioDeck : UserControl
     private bool canPrepareForPlayback;
     private bool preparing;
     private bool seekDragging;
+    private Func<string>? actionErrorMessage;
 
     /// <summary>共通の波形切替と再生位置を一つの比較面に接続します。</summary>
     public DuplicateAudioDeck()
@@ -122,13 +123,34 @@ public partial class DuplicateAudioDeck : UserControl
         UpdateCursor();
     }
 
-    /// <summary>直近の操作に限る失敗を、成立済みの比較とは別にこの試聴欄に表示します。</summary>
-    internal void SetActionError(string message) => SetValue(ActionErrorPropertyKey, message);
+    /// <summary>
+    /// 直近の操作に限る失敗を、成立済みの比較とは別にこの試聴欄に表示します。
+    /// 表示言語の変更で作り直せるよう、文言ではなく現在の言語で文言を作る関数を保持します。
+    /// </summary>
+    internal void SetActionError(Func<string> message)
+    {
+        actionErrorMessage = message;
+        SetValue(ActionErrorPropertyKey, message());
+    }
+
+    /// <summary>試聴欄の操作エラーを消します。</summary>
+    internal void ClearActionError()
+    {
+        actionErrorMessage = null;
+        SetValue(ActionErrorPropertyKey, string.Empty);
+    }
+
+    /// <summary>操作エラーと波形の案内を現在の表示言語で作り直します。比較・位置・選択は変えません。</summary>
+    internal void RefreshLanguage()
+    {
+        if (actionErrorMessage != null) { SetValue(ActionErrorPropertyKey, actionErrorMessage()); }
+        UpdateWaveHint();
+    }
 
     internal void ShowPair(DuplicateAudioPreviewPair? pair, double position = 0)
     {
         Pair = pair;
-        SetActionError(string.Empty);
+        ClearActionError();
         bool hasA = pair?.A.Audio?.FrameCount > 0;
         bool hasB = pair?.B.Audio?.FrameCount > 0;
         if (hasA != hasB) { SideB = hasB; }
@@ -249,6 +271,11 @@ public partial class DuplicateAudioDeck : UserControl
         wave.SetPlot(Pair?.Waves, mode);
         wave.SetPosition(Position);
         ToolTipService.SetIsEnabled(waveBox, Pair != null);
+        UpdateWaveHint();
+    }
+
+    private void UpdateWaveHint()
+    {
         if (Pair?.Waves is not { } waves) { waveHint.Text = string.Empty; return; }
         string hint = string.Format(CultureInfo.CurrentCulture, Strings.AudioInspectionWaveHint, waves.Scale);
         if (waves.Difference == null) { hint += " " + Strings.AudioInspectionUnavailable; }
