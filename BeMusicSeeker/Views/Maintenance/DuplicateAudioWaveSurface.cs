@@ -15,6 +15,7 @@ public sealed class DuplicateAudioWaveSurface : FrameworkElement
 {
     private DuplicateAudioWaveforms? data;
     private int mode;
+    private int selectedSide;
     private double fraction;
     private Size geometrySize;
     private List<(Geometry Shape, int Color)>? geometry;
@@ -55,6 +56,15 @@ public sealed class DuplicateAudioWaveSurface : FrameworkElement
         InvalidateVisual();
     }
 
+    /// <summary>波形のモードや図形を変えず、選択中の試聴側に強調を移します。</summary>
+    internal void SetSide(bool sideB)
+    {
+        int side = sideB ? 1 : 0;
+        if (selectedSide == side) { return; }
+        selectedSide = side;
+        InvalidateVisual();
+    }
+
     /// <inheritdoc />
     protected override void OnRender(DrawingContext drawingContext)
     {
@@ -72,22 +82,44 @@ public sealed class DuplicateAudioWaveSurface : FrameworkElement
         {
             foreach ((Geometry path, int color) in geometry)
             {
-                drawingContext.DrawGeometry(null, new Pen(colors[color], color == 3 ? 0.65 : 1.05), path);
+                double thickness = color == selectedSide ? 1.75 : color == 3 ? 0.65 : 1.05;
+                drawingContext.DrawGeometry(null, new Pen(colors[color], thickness), path);
             }
         }
-        foreach ((double x, double y, string label) in labels)
-        {
-            var word = new FormattedText(label, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-                new Typeface("Segoe UI"), 10, text, VisualTreeHelper.GetDpi(this).PixelsPerDip);
-            drawingContext.DrawText(word, new Point(x, y));
-        }
+        foreach ((double x, double y, string label) in labels) { DrawLabel(drawingContext, label, x, y, text); }
         var cursor = new Pen(text, 1) { DashStyle = DashStyles.Dash };
         double plotWidth = mode == 0 ? size.Width / 2 : size.Width;
+        if (mode == 2)
+        {
+            DrawLabel(drawingContext, "B − A", 26, 0, text);
+            DrawLabel(drawingContext, selectedSide == 0 ? "● A" : "● B", 62, 0, colors[selectedSide], selected: true);
+        }
+        else
+        {
+            DrawCaption(drawingContext, 0, 26, text);
+            DrawCaption(drawingContext, 1, mode == 0 ? plotWidth + 26 : 100, text);
+        }
         for (int pane = 0; pane < (mode == 0 ? 2 : 1); pane++)
         {
             double x = plotWidth * pane + 26 + Math.Max(0, plotWidth - 33) * fraction;
             drawingContext.DrawLine(cursor, new Point(x, 12), new Point(x, size.Height - 13));
         }
+    }
+
+    private void DrawCaption(DrawingContext draw, int side, double x, Brush brush)
+    {
+        bool selected = side == selectedSide;
+        string title = side == 0 ? "A · WAV" : "B · OGG";
+        DrawLabel(draw, (selected ? "● " : "") + title, x, 0, brush, selected);
+    }
+
+    private void DrawLabel(DrawingContext draw, string caption, double x, double y, Brush brush, bool selected = false)
+    {
+        var typeface = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal,
+            selected ? FontWeights.Bold : FontWeights.Normal, FontStretches.Normal);
+        var word = new FormattedText(caption, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+            typeface, 10, brush, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        draw.DrawText(word, new Point(x, y));
     }
 
     private void BuildGeometry(Size size)
@@ -102,21 +134,19 @@ public sealed class DuplicateAudioWaveSurface : FrameworkElement
         {
             double width = size.Width / 2;
             int lanes = Math.Max(waves.A?.Layout.ChannelCount ?? 0, waves.B?.Layout.ChannelCount ?? 0);
-            MakePane(0, width, [(waves.A, 0)], "A · WAV", waves, lanes);
-            MakePane(width, width, [(waves.B, 1)], "B · OGG", waves, lanes);
+            MakePane(0, width, [(waves.A, 0)], waves, lanes);
+            MakePane(width, width, [(waves.B, 1)], waves, lanes);
         }
         else
         {
-            MakePane(0, size.Width, mode == 1 ? [(waves.A, 0), (waves.B, 1)] : [(waves.Difference, 2)],
-                mode == 1 ? "A · WAV / B · OGG" : "B − A", waves);
+            MakePane(0, size.Width, mode == 1 ? [(waves.A, 0), (waves.B, 1)] : [(waves.Difference, 2)], waves);
         }
     }
 
     private void MakePane(double pane, double width, (DuplicateAudioEnvelope? Envelope, int Color)[] series,
-        string caption, DuplicateAudioWaveforms waves, int sharedLaneCount = 0)
+        DuplicateAudioWaveforms waves, int sharedLaneCount = 0)
     {
         double left = pane + 26, plotWidth = Math.Max(0, width - 33), height = RenderSize.Height;
-        labels.Add((left, 0, caption));
         labels.Add((left, height - 13, "0"));
         labels.Add((Math.Max(left, left + plotWidth - 38), height - 13, waves.Duration.ToString("0.##", CultureInfo.CurrentCulture) + " s"));
         AudioSpeakerPosition[] lanes = [.. series.Where(item => item.Envelope != null)

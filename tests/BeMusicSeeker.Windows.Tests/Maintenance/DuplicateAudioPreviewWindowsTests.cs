@@ -1,7 +1,9 @@
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.Utils;
@@ -57,6 +59,58 @@ public sealed class DuplicateAudioPreviewWindowsTests
             Assert.IsNull(pair.Waves.Difference);
             Assert.AreEqual(DuplicateMergeAudioPairResult.NonEquivalent, diagnostic.Measurement.Result);
             Assert.IsNull(BassAudioPlayer.ActiveSession);
+        }
+        finally { BassAudioRuntime.Shutdown(); }
+    }
+
+    /// <summary>正の長さで等長のWAVとOGGが同一のPCMに復号されるとき、素材と曲の要約は残差ゼロを −∞ dBFS と表示する。</summary>
+    /// <remarks>復号済みOGGと同じサンプルをfloat32 WAVで保存し、実窓で素材読込みと曲合成を通して表示を確認する。</remarks>
+    [TestMethod]
+    public void EqualMaterialAndChartShowZeroResidualInTheirSummaries()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string folder = workspace.GetPath("equal");
+        try
+        {
+            DuplicateMergeAudioReader.EnsureRuntime();
+            DecodedAudio decoded = VorbisDecoder.Decode(OggFixture);
+            WriteWave(Path.Combine(folder, "same.wav"), decoded.SampleRate, decoded.ChannelCount, decoded.Samples.ToArray());
+            File.Copy(OggFixture, Path.Combine(folder, "same.ogg"));
+            string chart = Path.Combine(folder, "same.bms");
+            File.WriteAllText(chart, "#PLAYER 1\n#TITLE same\n#BPM 120\n#WAV01 same.wav\n#00101:01\n");
+            AudioDuplicateFolderInspection inspection = new AudioDuplicateFolderInspector().Inspect(new AudioDuplicateInspectionRequest(folder, null));
+            var target = new DuplicateAudioInspectionTarget("same", folder, [],
+                [BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(chart))],
+                inspection.CollisionNames, inspection.PairDiagnostics, true);
+            string zeroResidual = string.Format(Resources.AudioInspectionDelta, "−∞");
+            TestUiDispatcherHost.RunWindowTest(scope =>
+            {
+                DuplicateAudioInspectionWindow window = CreateNullOutputWindow();
+                scope.ShowAndWaitForContentRendered(window);
+                try
+                {
+                    window.ShowTargets([target]);
+                    Wait(window, "同じPCMの素材を準備");
+                    AssertZeroResidual((DuplicateAudioDeck)window.FindName("materials"), (TextBox)window.FindName("materialSummary"));
+                    var song = (DuplicateAudioDeck)window.FindName("song");
+                    Click(PlayPause(song));
+                    Wait(window, "保持形式だけが異なる曲の準備");
+                    AssertZeroResidual(song, (TextBox)window.FindName("songSummary"));
+                }
+                finally
+                {
+                    window.Close();
+                    Wait(window, "残差表示後の詳細窓と音声の回収");
+                }
+            });
+
+            void AssertZeroResidual(DuplicateAudioDeck deck, TextBox summary)
+            {
+                DuplicateAudioPreviewPair pair = deck.Pair ?? throw new AssertFailedException("比較結果が必要です。");
+                Assert.IsTrue(pair.Waves.Duration > 0);
+                Assert.IsTrue(pair.Waves.Residual is { Rms: 0, SameLength: true, Resampled: false });
+                StringAssert.Contains(summary.Text, zeroResidual);
+            }
         }
         finally { BassAudioRuntime.Shutdown(); }
     }
@@ -150,10 +204,10 @@ public sealed class DuplicateAudioPreviewWindowsTests
                 {
                     window.ShowTargets([target]);
                     Wait(window, "素材を準備");
-                    Click((Button)window.FindName("prepareChart"));
-                    Wait(window, "消失後の2通りを準備");
                     var deck = (DuplicateAudioDeck)window.FindName("song");
-                    Assert.IsTrue(((Button)deck.FindName("playA")).IsEnabled && ((Button)deck.FindName("playB")).IsEnabled);
+                    Click(PlayPause(deck));
+                    Wait(window, "消失後の2通りを準備して再生");
+                    Assert.IsTrue(IsPlaying(deck) && Side(deck, false).IsEnabled && Side(deck, true).IsEnabled);
                     Assert.IsNotNull(deck.Pair?.Waves.Difference);
                     CollectionAssert.AreEqual(expectedA, Samples(deck.Pair.A));
                     CollectionAssert.AreEqual(expectedB, Samples(deck.Pair.B));
@@ -746,7 +800,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CreateHardLinkW(string link, string target, IntPtr securityAttributes);
 
-    /// <summary>タイマー前の自然終端でも素材は先頭へ、曲は末尾へ位置を確定してから次のデッキを鳴らす。再生中の一時停止や範囲外の切替、明示したシーク位置は巻き戻さない。</summary>
+    /// <summary>どちらのデッキもタイマー前の自然終端で先頭へ戻す。一時停止・範囲外の切替・明示シークでは位置を巻き戻さない。</summary>
     /// <remarks>実デッキのボタンと無音出力を使い、短い側の末尾を消費した同じDispatcherターンで次の操作を渡す。</remarks>
     [TestMethod]
     public void MaterialEndRewindsTheSharedCursorWithoutChangingPauseOrOutOfRangeSwitch()
@@ -776,36 +830,38 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     Wait(window, "最初に選ばれた素材の準備");
                     var deck = (DuplicateAudioDeck)window.FindName("materials");
                     var seek = (Slider)deck.FindName("seek");
-                    var playA = (Button)deck.FindName("playA");
-                    var playB = (Button)deck.FindName("playB");
-                    var pause = (Button)deck.FindName("pause");
+                    ToggleButton playPause = PlayPause(deck);
+                    Assert.IsTrue(Side(deck, false).IsChecked == true);
                     seek.Value = .25;
-                    Click(playA);
+                    Click(playPause);
                     Wait(window, "素材Aの途中から開始");
                     ClaimMarker(-.25f, .5f);
-                    Click(pause);
+                    Click(playPause);
                     Wait(window, "手動一時停止");
                     Assert.AreEqual(.25 + MarkerFrames / 48000d, deck.Position, .002);
 
                     seek.Value = .5;
-                    Click(playA);
+                    Click(playPause);
                     Wait(window, "長い素材Aを再生");
-                    Click(playB);
-                    Wait(window, "短い素材の範囲外");
+                    Assert.IsFalse(Side(deck, true).IsEnabled, "短い素材は範囲外なので切り替えられない。");
                     Assert.AreEqual(.5, deck.Position, .001);
-                    Assert.IsTrue(pause.IsEnabled);
+                    Assert.IsTrue(IsPlaying(deck) && Side(deck, false).IsChecked == true);
                     Assert.IsFalse(((TextBox)deck.FindName("actionError")).IsVisible);
                     ClaimMarker(-.25f, .5f);
 
                     double nearEnd = DuplicateAudioWaveforms.Seconds(deck.Pair!.B.Audio) - .025;
                     ReachEndBeforeTick();
-                    ReplayFromHead("タイマー処理前に他方を選んだ再試聴");
+                    Click(Side(deck, false));
+                    Wait(window, "タイマー処理前に他方へ切替");
+                    Assert.AreEqual(0d, deck.Position);
+                    ClaimMarker(.375f, -.125f);
 
                     ReachEndBeforeTick();
-                    Click(pause);
+                    Click(playPause);
                     Wait(window, "自然終端直後の一時停止");
-                    Assert.IsFalse(pause.IsEnabled);
+                    Assert.IsFalse(IsPlaying(deck));
                     Assert.AreEqual(0d, deck.Position);
+                    Click(Side(deck, false));
                     ReplayFromHead("終端直後の一時停止を経た素材");
 
                     var song = (DuplicateAudioDeck)window.FindName("song");
@@ -813,45 +869,55 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     DuplicateAudioPreviewSide side = deck.Pair.A;
                     song.ShowPair(new(side, side, DuplicateAudioWaveforms.CreatePcm(side.Audio, side.Audio, CancellationToken.None)), .25);
                     ReachEndBeforeTick();
-                    Click((Button)song.FindName("playA"));
+                    Click(PlayPause(song));
                     Wait(window, "素材終端直後に準備済みの曲を試聴");
-                    Assert.IsTrue(((Button)song.FindName("pause")).IsEnabled && !pause.IsEnabled);
+                    Assert.IsTrue(IsPlaying(song) && !IsPlaying(deck));
                     ClaimMarker(-.25f, .5f);
                     Assert.AreEqual(0d, deck.Position);
                     double songEnd = DuplicateAudioWaveforms.Seconds(side.Audio);
                     ((Slider)song.FindName("seek")).Value = songEnd - .025;
                     ConsumeShortRemainder();
-                    Assert.IsTrue(((Button)song.FindName("pause")).IsEnabled, "曲の終端をタイマーはまだ処理していない。");
+                    Assert.IsTrue(IsPlaying(song), "曲の終端をタイマーはまだ処理していない。");
+                    Click(Side(deck, false));
                     ReplayFromHead("タイマー処理前の曲終端から素材へ切替");
-                    Assert.AreEqual(songEnd, song.Position, "曲の位置は素材へ切り替える直前に末尾へ確定する。");
+                    Assert.AreEqual(0d, song.Position, "曲の位置は素材へ切り替える直前に先頭へ戻る。");
 
                     ReachEndBeforeTick();
-                    seek.Value = .25;
+                    seek.Value = .5;
                     Wait(window, "自然終端直後の明示シーク");
-                    Assert.AreEqual(.25, deck.Position);
-                    Click(playA);
+                    Assert.AreEqual(.5, deck.Position);
+                    Assert.IsFalse(playPause.IsEnabled, "短い側を選んだまま範囲外へシークすると再生できない。");
+                    Click(Side(deck, false));
+                    Assert.IsFalse(IsPlaying(deck));
+                    Click(playPause);
                     Wait(window, "明示した時刻からの試聴");
                     ClaimMarker(-.25f, .5f);
 
                     seek.Value = nearEnd;
-                    Click(playB);
+                    Click(Side(deck, true));
                     Wait(window, "短い素材の終端をタイマーで処理");
                     FinishShortRemainder(window, deck);
                     Assert.AreEqual(0d, deck.Position);
+                    Click(Side(deck, false));
                     ReplayFromHead("タイマーが終端を処理した後の素材");
 
                     void ReachEndBeforeTick()
                     {
                         seek.Value = nearEnd;
-                        Click(playB);
+                        if (!IsPlaying(deck))
+                        {
+                            Click(Side(deck, true));
+                            Click(playPause);
+                        }
+                        else { Click(Side(deck, true)); }
                         Wait(window, "同じ位置から短い素材へ切替");
                         ConsumeShortRemainder();
-                        Assert.IsTrue(pause.IsEnabled, "窓はまだタイマーで自然終端を処理していない。");
+                        Assert.IsTrue(IsPlaying(deck), "窓はまだタイマーで自然終端を処理していない。");
                     }
 
                     void ReplayFromHead(string stage)
                     {
-                        Click(playA);
+                        Click(playPause);
                         Wait(window, stage);
                         Assert.AreEqual(0d, deck.Position);
                         ClaimMarker(.375f, -.125f);
@@ -894,32 +960,35 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     var deck = (DuplicateAudioDeck)window.FindName("song");
                     var level = (CheckBox)deck.FindName("level");
                     var seek = (Slider)deck.FindName("seek");
-                    var playA = (Button)deck.FindName("playA");
-                    var playB = (Button)deck.FindName("playB");
-                    var pause = (Button)deck.FindName("pause");
+                    ToggleButton playPause = PlayPause(deck);
+                    RadioButton sideA = Side(deck, false);
+                    RadioButton sideB = Side(deck, true);
                     deck.ShowPair(pair);
                     Assert.IsTrue(level.IsVisible && level.IsEnabled && level.IsChecked == false);
 
                     seek.Value = .625;
-                    Click(playA);
+                    Click(playPause);
                     Wait(window, "曲Aを途中から開始");
                     ClaimA();
-                    Click(playB);
+                    Click(sideB);
                     Wait(window, "同じ時刻の曲Bへ切替");
                     ClaimB();
                     Assert.AreEqual(1, opens);
-                    Click(pause);
+                    Click(playPause);
                     Wait(window, "曲Bの実出力時計から一時停止位置を確定");
                     Assert.AreEqual(.625 + 2 * MarkerFrames / 48000d, deck.Position, .002);
 
-                    Click(playB);
+                    Click(sideA);
+                    Click(sideB);
+                    Assert.IsNull(BassAudioPlayer.ActiveSession, "一時停止中の側変更では再生しない。");
+                    Click(playPause);
                     Wait(window, "一時停止位置から曲Bを再開");
                     level.IsChecked = true;
                     ClaimB(match);
-                    Click(playA);
+                    Click(sideA);
                     Wait(window, "音量合わせを有効にして小さい側へ切替");
                     ClaimA();
-                    Click(playB);
+                    Click(sideB);
                     Wait(window, "音量合わせを有効にして大きい側へ切替");
                     ClaimB(match);
                     level.IsChecked = false;
@@ -928,6 +997,15 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     int bucket = (int)(.625 * DuplicateAudioEnvelope.BucketCount);
                     Assert.AreEqual(leftB, shown.B!.Buckets[0, bucket].Low, 1e-6);
                     Assert.AreEqual(leftB - leftA, shown.Difference!.Buckets[0, bucket].Low, 1e-6);
+                    var difference = (RadioButton)deck.FindName("difference");
+                    Click(difference);
+                    Assert.IsTrue(difference.IsChecked == true && sideB.IsChecked == true && IsPlaying(deck));
+                    Click(sideA);
+                    Wait(window, "差分を表示したまま再生側だけ変更");
+                    Assert.IsTrue(difference.IsChecked == true && sideA.IsChecked == true && IsPlaying(deck));
+                    ClaimA();
+                    Click(sideB);
+                    Wait(window, "元の再生側へ戻す");
                     Assert.AreEqual(2, opens, "一時停止後の複数回の切替でも、再開した一つの出力だけを使う。");
                     bool admitted = BassAudioRuntime.TryEnterAudioRequest(out IDisposable unavailable);
                     unavailable?.Dispose();
@@ -938,11 +1016,11 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     ClaimB(match);
                     deck.ShowPair(pair);
                     Assert.IsFalse(level.IsChecked);
-                    Click(playB);
+                    Click(playPause);
                     Wait(window, "再表示した曲の終端を確認するため開始");
                     seek.Value = .99;
                     FinishShortRemainder(window, deck);
-                    Assert.AreEqual(1d, deck.Position, "曲が自然に終わったらその側の末尾に止まる。");
+                    Assert.AreEqual(0d, deck.Position, "曲が自然に終わったら先頭へ戻る。");
                     Assert.IsNull(BassAudioPlayer.ActiveSession);
                     Assert.IsTrue(BassAudioRuntime.TryEnterAudioRequest(out IDisposable available));
                     available.Dispose();
@@ -973,7 +1051,8 @@ public sealed class DuplicateAudioPreviewWindowsTests
         }
     }
 
-    /// <summary>同じグループ内で素材を選び直しても、選択譜面の再生は先頭に戻らず次の音に進む。曲の末尾または明示試聴で最新素材へ移り、別グループでは旧曲を解放する。</summary>
+    /// <summary>同じグループで素材を選んでも曲は継続し、最新素材だけを曲の終端後か明示再生で準備する。別グループを選ぶと曲を解放し、双方の選択側を個別に保つ。</summary>
+    /// <remarks>実窓の選択とNull出力のPCMを照合し、素材の選択・停止が別デッキの音声に干渉しないことを確認する。</remarks>
     [TestMethod]
     public void SelectingMaterialsWithinPlayingGroupKeepsSongAndLoadsOnlyTheCurrentPair()
     {
@@ -999,20 +1078,23 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     var charts = (ListBox)window.FindName("charts");
                     var song = (DuplicateAudioDeck)window.FindName("song");
                     var material = (DuplicateAudioDeck)window.FindName("materials");
-                    var playMaterial = (Button)material.FindName("playA");
+                    ToggleButton playMaterial = PlayPause(material);
                     var seek = (Slider)song.FindName("seek");
                     charts.SelectedIndex = 1;
                     object chosen = charts.SelectedItem;
-                    Click((Button)window.FindName("prepareChart"));
-                    Wait(window, "2番目の元譜面で両版を準備");
+                    Assert.IsNull(song.Pair, "譜面選択だけでは合成しない。");
+                    Click(PlayPause(song));
+                    Wait(window, "2番目の元譜面で両版を準備して再生");
                     DuplicateAudioPreviewPair rendered = song.Pair ?? throw new AssertFailedException("曲が未準備");
                     double songEnd = DuplicateAudioWaveforms.Seconds(rendered.A.Audio);
                     Assert.IsLessThan(DuplicateAudioWaveforms.Seconds(rendered.B.Audio), songEnd, "試聴するAの方が短い。");
-                    StartSong();
+                    seek.Value = 2.025;
                     ClaimMarker(.125, -.125);
                     Select("beta");
                     Assert.IsNull(material.Pair, "旧素材の音と波形は選択と同時に取り下げる。");
-                    Assert.IsTrue(((Button)song.FindName("pause")).IsEnabled, "同じグループで素材を選んでも曲は続く。");
+                    Assert.IsTrue(IsPlaying(song), "同じグループで素材を選んでも曲は続く。");
+                    Click(Side(material, true));
+                    Assert.IsTrue(IsPlaying(song) && !IsPlaying(material), "素材側を変更するだけでは曲から切り替えない。");
                     ClaimMarker(.25, -.25);
                     Select("gamma");
                     Assert.AreSame(chosen, charts.SelectedItem);
@@ -1021,30 +1103,45 @@ public sealed class DuplicateAudioPreviewWindowsTests
 
                     seek.Value = songEnd - .025;
                     FinishShortRemainder(window, song);
-                    Assert.AreEqual(songEnd, song.Position, "長い方の末尾や最後の描画位置ではなく、鳴り終わった側の末尾。");
+                    Assert.AreEqual(0d, song.Position);
                     Assert.AreEqual(-.375f, material.Pair?.A.Audio?.Memory?.GetSample(0), "自然終端後は最後に選んだ素材だけを自動で準備する。");
                     Assert.IsTrue(playMaterial.IsEnabled);
+                    Assert.IsTrue(material.SideB);
+                    Assert.IsFalse(song.SideB);
                     Assert.IsNull(BassAudioPlayer.ActiveSession, "行の選択だけでは素材を自動再生しない。");
 
                     StartSong();
                     Select("beta");
-                    Assert.IsTrue(playMaterial.IsEnabled && ((Button)material.FindName("playB")).IsEnabled);
+                    Assert.IsTrue(playMaterial.IsEnabled && Side(material, true).IsEnabled);
+                    Click(Side(material, false));
+                    Assert.IsTrue(IsPlaying(song) && !IsPlaying(material));
                     Click(playMaterial);
                     Wait(window, "曲の途中で明示した素材Aの試聴");
-                    Assert.IsTrue(((Button)material.FindName("pause")).IsEnabled);
+                    Assert.IsTrue(IsPlaying(material));
+                    ClaimMarker(.625, -.625);
+                    Click(Stop(song));
+                    Wait(window, "試聴中の素材と別のデッキを停止");
+                    Assert.AreEqual(0d, song.Position);
+                    Assert.IsTrue(IsPlaying(material));
                     ClaimMarker(.625, -.625);
 
-                    StartSong();
+                    Click(Side(song, true));
+                    Assert.IsFalse(material.SideB);
+                    Assert.IsTrue(IsPlaying(material));
+                    Click(PlayPause(song));
+                    Wait(window, "曲Bへ切替");
                     Select("other");
                     Wait(window, "別グループへの切替");
                     Assert.IsNull(song.Pair);
                     Assert.AreNotSame(chosen, charts.SelectedItem);
                     Assert.IsNull(BassAudioPlayer.ActiveSession);
                     Assert.AreEqual(.5f, material.Pair?.A.Audio?.Memory?.GetSample(0));
+                    Assert.IsTrue(song.SideB);
+                    Assert.IsFalse(material.SideB);
                     void StartSong()
                     {
                         seek.Value = 2.025;
-                        Click((Button)song.FindName("playA"));
+                        Click(PlayPause(song));
                         Wait(window, "選択譜面のマーカーから試聴");
                     }
                     void Select(string name)
@@ -1100,37 +1197,52 @@ public sealed class DuplicateAudioPreviewWindowsTests
             (PlayerSettingsSnapshot _, out BassAudioSession session) =>
             {
                 opened?.Invoke();
-                BassAudioWriter.InitializeOwnedSession(out session, SampleRate.SAMPLE_RATE_48000Hz, AudioResamplingQuality.Default, NullOutputProcessing.Raw, 1f);
+                OpenNullOutput(settings, out session);
             });
     }
+
+    private static void OpenNullOutput(PlayerSettingsSnapshot _, out BassAudioSession session)
+        => BassAudioWriter.InitializeOwnedSession(out session, SampleRate.SAMPLE_RATE_48000Hz, AudioResamplingQuality.Default, NullOutputProcessing.Raw, 1f);
 
     private static void FinishShortRemainder(DuplicateAudioInspectionWindow window, DuplicateAudioDeck deck)
         => WaitForPlaybackStop(window, deck, ConsumeShortRemainder, "自然終端");
 
     private static void WaitForPlaybackStop(DuplicateAudioInspectionWindow window, DuplicateAudioDeck deck, Action trigger, string stage)
     {
-        var pause = (Button)deck.FindName("pause");
-        Assert.IsTrue(pause.IsEnabled);
+        ToggleButton playPause = PlayPause(deck);
+        Assert.IsTrue(playPause.IsChecked == true);
         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void OnPauseChanged(object sender, DependencyPropertyChangedEventArgs args)
-        {
-            if (!pause.IsEnabled) { stopped.TrySetResult(); }
-        }
-        pause.IsEnabledChanged += OnPauseChanged;
+        void OnUnchecked(object sender, RoutedEventArgs args) => stopped.TrySetResult();
+        playPause.Unchecked += OnUnchecked;
         try
         {
             trigger();
             TestUiDispatcherHost.AwaitPresentationOnDispatcher(stopped.Task, stage);
             Wait(window, stage + "の音声解放");
         }
-        finally { pause.IsEnabledChanged -= OnPauseChanged; }
+        finally { playPause.Unchecked -= OnUnchecked; }
     }
 
     // 残りが0.1秒未満の音を実ミキサーで終端まで進める。Dispatcherはここでは消化しない。
     private static void ConsumeShortRemainder()
         => BassAudioWriter.CreatePcmRenderer().ReadFrames(new float[9600], 0, 4800);
 
-    private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    private static RadioButton Side(DuplicateAudioDeck deck, bool sideB) => (RadioButton)deck.FindName(sideB ? "sideB" : "sideA");
+
+    private static ToggleButton PlayPause(DuplicateAudioDeck deck) => (ToggleButton)deck.FindName("playPause");
+
+    private static Button Stop(DuplicateAudioDeck deck) => (Button)deck.FindName("stop");
+
+    private static bool IsPlaying(DuplicateAudioDeck deck) => PlayPause(deck).IsChecked == true;
+
+    // タイマーに割り込ませず、チェック更新も含むWPFのクリックを同じDispatcherターンで処理する。
+    private static void Click(ButtonBase button)
+    {
+        Assert.IsTrue(button.IsEnabled, $"{button.Name} を操作できること。");
+        MethodInfo handler = typeof(ButtonBase).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new AssertFailedException("WPFのクリック経路が見つからない。");
+        handler.Invoke(button, BindingFlags.DoNotWrapExceptions, binder: null, parameters: null, culture: null);
+    }
 
     private static void Wait(DuplicateAudioInspectionWindow window, string stage)
         => TestUiDispatcherHost.AwaitTaskOnDispatcher(window.WorkCompletion, stage);
@@ -1321,18 +1433,17 @@ public sealed class DuplicateAudioPreviewWindowsTests
         {
             TestUiDispatcherHost.RunWindowTest(scope =>
             {
-                var window = new DuplicateAudioInspectionWindow(maker, () => (settings, false, false), static () => false);
+                var window = new DuplicateAudioInspectionWindow(maker, () => (settings, false, false), static () => false, OpenNullOutput);
                 scope.ShowAndWaitForContentRendered(window);
                 window.ShowTargets([target]);
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(window.WorkCompletion, "素材の準備");
-                var prepare = (Button)window.FindName("prepareChart");
                 var charts = (ListBox)window.FindName("charts");
                 var deck = (DuplicateAudioDeck)window.FindName("song");
 
                 string Prepare()
                 {
-                    prepare.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    TestUiDispatcherHost.AwaitTaskOnDispatcher(window.WorkCompletion, "選択譜面の曲の準備");
+                    Click(PlayPause(deck));
+                    Wait(window, "選択譜面の曲の準備と再生");
                     string path = deck.Pair?.A.Audio?.File?.Path ?? throw new AssertFailedException("ファイル出力の未採用");
                     Assert.IsTrue(File.Exists(path));
                     return Path.GetDirectoryName(path)!;
@@ -1356,7 +1467,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
         }
     }
 
-    /// <summary>試聴開始時の同じ長さの別PCM・長さの変更や、途中の短読で該当側と曲の比較を取り下げる。同じ曲の健全な側へ切替中の短読なら、その側を音量合わせなしで開始する。機器の失敗や別のPCMの通知は曲の失敗にしない。</summary>
+    /// <summary>試聴開始時の同じ長さの別PCM・長さの変更や、途中の短読で該当側と曲の比較を取り下げる。健全側への切替直前と切替中の短読では、実位置を引き継いで音量合わせなしで鳴らす。機器の失敗や別のPCMの通知は曲の失敗にしない。</summary>
     /// <remarks>非アクティブの詳細窓で短読発生直後にボタンを押し、タイマーを待たない操作と、無音出力で健全な側を試聴できることを確認する。</remarks>
     [TestMethod]
     [DataRow("start")]
@@ -1365,22 +1476,26 @@ public sealed class DuplicateAudioPreviewWindowsTests
     [DataRow("material")]
     [DataRow("selectPair")]
     [DataRow("switchSongSide")]
+    [DataRow("switchAfterShortRead")]
     public void PlaybackReadFailureWithdrawsOnlyTheAffectedSongSide(string action)
     {
         bool replacedBeforePlayback = action == "replaced";
         bool duringPlayback = action != "start" && !replacedBeforePlayback;
-        bool switchSongSide = action == "switchSongSide";
+        bool switchAfterShortRead = action == "switchAfterShortRead";
+        bool switchSongSide = action == "switchSongSide" || switchAfterShortRead;
+        const double start = 2.125;
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         var session = new TemporaryDirectorySession(workspace.GetPath("managed"));
         (DuplicateAudioInspectionTarget target, string chart) = CreateSpillFixture(workspace);
         if (switchSongSide)
         {
-            // 失うBよりも音の大きいAで、音量合わせと共通クリップ保護の両方を区別する。
+            // 失うBよりも音の大きいAで、時刻と音量合わせと共通クリップ保護を区別する。
             float[] marker = new float[48000 * 2];
             for (int i = 0; i < marker.Length; i += 2)
             {
-                marker[i] = 1.5f;
-                marker[i + 1] = -.375f;
+                bool afterMarker = i >= 48000 * 2 / 10;
+                marker[i] = afterMarker ? 1.5f : -.75f;
+                marker[i + 1] = afterMarker ? -.375f : .25f;
             }
             WriteWave(Path.Combine(target.Folder, "test.wav"), 48000, 2, marker);
         }
@@ -1406,7 +1521,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
         {
             TestUiDispatcherHost.RunWindowTest(scope =>
             {
-                bool deviceUnavailable = action == "start";
+                bool deviceUnavailable = false;
                 (string Path, byte[] Bytes)? replacement = null;
                 Action? beforeSwitch = null;
                 var window = new DuplicateAudioInspectionWindow(maker, () =>
@@ -1417,18 +1532,20 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     (PlayerSettingsSnapshot _, out BassAudioSession owned) =>
                     {
                         if (deviceUnavailable) { throw new IOException("Output unavailable"); }
-                        BassAudioWriter.InitializeOwnedSession(out owned, SampleRate.SAMPLE_RATE_48000Hz, AudioResamplingQuality.Default, NullOutputProcessing.Raw, 1f);
+                        OpenNullOutput(settings, out owned);
                     });
                 scope.ShowAndWaitForContentRendered(window);
                 try
                 {
                     window.ShowTargets([target]);
                     Wait("素材");
-                    Click((Button)window.FindName("prepareChart"));
-                    Wait("曲");
                     var deck = (DuplicateAudioDeck)window.FindName("song");
                     var material = (DuplicateAudioDeck)window.FindName("materials");
                     var summary = (TextBox)window.FindName("songSummary");
+                    Click(PlayPause(deck));
+                    Wait("曲の準備と初回再生");
+                    Click(PlayPause(deck));
+                    Wait("完成した両側を残して一時停止");
                     DuplicateAudioPreviewPair pair = deck.Pair ?? throw new AssertFailedException("曲が未準備");
                     // 曲同士の切替では小さい方を失う。他の切替では短い側の包絡線が元の秒軸に残ることを確かめる。
                     bool failB = switchSongSide || !duringPlayback || pair.B.Audio!.FrameCount > pair.A.Audio!.FrameCount;
@@ -1436,13 +1553,13 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     DuplicateAudioPreviewPair unaffected = pair.WithoutUnreadableFile(new FloatPcmFile(failed.Path, failed.Format));
                     Assert.IsNotNull(unaffected.GetSide(failB).Audio, "同じパスでも前の準備のファイルIDは現在の曲ではない。");
                     Assert.AreEqual(pair.Waves.Residual, unaffected.Waves.Residual);
-                    var brokenButton = (Button)deck.FindName(failB ? "playB" : "playA");
-                    var goodButton = (Button)deck.FindName(failB ? "playA" : "playB");
-                    var pause = (Button)deck.FindName("pause");
+                    RadioButton brokenButton = Side(deck, failB);
+                    RadioButton goodButton = Side(deck, !failB);
+                    ToggleButton playPause = PlayPause(deck);
                     DuplicateAudioEnvelope? healthyWave = failB ? pair.Waves.A : pair.Waves.B;
                     Assert.IsNotNull(healthyWave);
                     var level = (CheckBox)deck.FindName("level");
-                    deck.SetPosition(switchSongSide ? 2.125 : 0.125);
+                    deck.SetPosition(switchSongSide ? start : 0.125);
                     if (duringPlayback)
                     {
                         if (!switchSongSide) { Assert.IsTrue(healthyWave.DurationFraction < 1); }
@@ -1467,9 +1584,19 @@ public sealed class DuplicateAudioPreviewWindowsTests
                             level.IsChecked = true;
                         }
                         Click(brokenButton);
+                        Click(playPause);
                         Wait("短読前の試聴");
-                        Assert.IsTrue(pause.IsEnabled);
-                        if (switchSongSide)
+                        Assert.IsTrue(IsPlaying(deck));
+                        if (switchAfterShortRead)
+                        {
+                            BassAudioWriter.CreatePcmRenderer().ReadFramesExactly(new float[MarkerFrames * 2], 0, MarkerFrames);
+                            InjectShortRead();
+                            Assert.AreEqual(1, Volatile.Read(ref shortRead));
+                            Assert.AreSame(pair, deck.Pair, "短読を起こしたターンのまま、画面の失効処理に先行して側を選ぶ。");
+                            Assert.IsTrue(IsPlaying(deck) && brokenButton.IsChecked == true);
+                            Click(goodButton);
+                        }
+                        else if (switchSongSide)
                         {
                             // 曲Aの時刻と音量を捕捉した後、音声の切替前に、旧側Bの実ファイルに途中のEOFを返させる。
                             beforeSwitch = InjectShortRead;
@@ -1482,11 +1609,11 @@ public sealed class DuplicateAudioPreviewWindowsTests
                             switch (action)
                             {
                                 case "pause":
-                                    Click(pause);
+                                    Click(playPause);
                                     Assert.IsNull(deck.Pair!.GetSide(failB).Audio, "停止の非同期回収前に実ファイルの失効を表示する。");
                                     break;
                                 case "material":
-                                    var materialPlay = (Button)material.FindName("playA");
+                                    ToggleButton materialPlay = PlayPause(material);
                                     Assert.IsTrue(materialPlay.IsEnabled);
                                     Click(materialPlay);
                                     break;
@@ -1527,7 +1654,9 @@ public sealed class DuplicateAudioPreviewWindowsTests
                             Assert.IsTrue(pair.Waves.Residual?.Rms > 0);
                             string comparison = summary.Text;
                             Assert.IsFalse(string.IsNullOrWhiteSpace(comparison));
+                            deviceUnavailable = true;
                             Click(brokenButton);
+                            Click(playPause);
                             Wait("機器の開始失敗");
                             var error = (TextBox)deck.FindName("actionError");
                             Assert.IsTrue(error.IsVisible);
@@ -1540,6 +1669,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
                             writer.SetLength(writer.Length - 8);
                         }
                         Click(brokenButton);
+                        Click(playPause);
                     }
                     Wait("失敗側の実終端");
                     DuplicateAudioPreviewPair remaining = deck.Pair!;
@@ -1554,18 +1684,28 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     Assert.AreEqual(healthyWave.DurationFraction, survivingWave.DurationFraction);
                     CollectionAssert.AreEqual(healthyWave.Buckets, survivingWave.Buckets);
                     Assert.IsFalse(brokenButton.IsEnabled);
-                    Assert.IsTrue(goodButton.IsEnabled);
+                    Assert.IsTrue(goodButton.IsEnabled && goodButton.IsChecked == true);
                     StringAssert.Contains(summary.Text, Resources.AudioInspectionTemporary);
                     Assert.IsFalse(((TextBox)deck.FindName("actionError")).IsVisible, "一時PCMの失敗は該当側の結果だけで知らせる。");
                     if (switchSongSide)
                     {
-                        Assert.IsTrue(pause.IsEnabled);
+                        Assert.IsTrue(IsPlaying(deck));
                         Assert.IsTrue(!level.IsEnabled && level.IsChecked == false);
                         ClaimMarker(.98, -.245);
+                        using (var read = new FileStream(failed.Path, FileMode.Open, FileAccess.Read, FileShare.None))
+                        {
+                            Assert.AreEqual(failed.Format.ByteCount, read.Length);
+                        }
+                        Click(playPause);
+                        Wait("健全側の一時停止位置と出力の解放");
+                        // 短読を起こしたブロックでミキサーが返す無音は、旧側の再生位置に含まれない。
+                        int playedFrames = switchAfterShortRead ? 2 * MarkerFrames : MarkerFrames;
+                        Assert.AreEqual(start + playedFrames / 48000d, deck.Position, .002);
+                        Assert.IsNull(BassAudioPlayer.ActiveSession);
                     }
                     else if (action == "material")
                     {
-                        Assert.IsTrue(((Button)material.FindName("pause")).IsEnabled);
+                        Assert.IsTrue(IsPlaying(material));
                         float[] materialSamples = new float[2048];
                         BassAudioWriter.CreatePcmRenderer().ReadFramesExactly(materialSamples, 0, materialSamples.Length / 2);
                         Assert.IsTrue(materialSamples.Any(sample => Math.Abs(sample) > .001f), "切替先は曲の短読に巻き込まれず実際に試聴できる。");
@@ -1576,15 +1716,16 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     {
                         Assert.AreEqual(DuplicateAudioPreviewFailure.MissingResource, material.Pair.B.Failure);
                         Assert.AreEqual(otherOgg, material.Pair.B.Detail);
-                        Assert.IsTrue(((Button)material.FindName("playA")).IsEnabled, "別行を選ぶだけで残った側を準備する。");
+                        Assert.IsTrue(PlayPause(material).IsEnabled && Side(material, false).IsChecked == true && !Side(material, true).IsEnabled,
+                            "別行を選ぶだけで残った側を準備する。");
                     }
 
                     if (!switchSongSide)
                     {
                         deck.SetPosition(2);
-                        Click(goodButton);
+                        Click(playPause);
                         Wait("残った完成音での試聴");
-                        Assert.IsTrue(pause.IsEnabled);
+                        Assert.IsTrue(IsPlaying(deck));
                         float[] samples = new float[48000];
                         AudioPcmReadResult played = BassAudioWriter.CreatePcmRenderer().ReadFrames(samples, 0, samples.Length / 2);
                         Assert.IsTrue(played.FramesRead > 0 && samples.Any(sample => Math.Abs(sample) > .001f));
@@ -1600,7 +1741,6 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     CollectionAssert.AreEqual(foreign.Bytes, File.ReadAllBytes(foreign.Path), "詳細窓の回収は同じ名前の別物を削除しない。");
                 }
                 void Wait(string stage) => TestUiDispatcherHost.AwaitTaskOnDispatcher(window.WorkCompletion, stage);
-                static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             });
         }
         finally
@@ -1610,7 +1750,8 @@ public sealed class DuplicateAudioPreviewWindowsTests
         }
     }
 
-    /// <summary>進捗と取消は曲の準備中だけ。競合と準備失敗を区別し、同じグループで別の素材を選んでも元の譜面の合成を終えられる。</summary>
+    /// <summary>曲の初回再生は両版が完成するまで開始せず、停止で準備を取り消せる。競合と準備失敗を区別し、同じグループで素材を選び直しても元の譜面を鳴らす。停止後は完成PCMを再利用する。</summary>
+    /// <remarks>実窓で一時PCMの確保を止め、進捗、側の固定、出力の開始前後、停止と再利用を観測する。</remarks>
     [TestMethod]
     public void ChartPreparationProgressEndsAtCancellationFailureAndSuccess()
     {
@@ -1647,29 +1788,41 @@ public sealed class DuplicateAudioPreviewWindowsTests
             TestUiDispatcherHost.RunWindowTest(scope =>
             {
                 bool otherIsPlaying = false;
-                var window = new DuplicateAudioInspectionWindow(maker, () => (settings, false, false), () => otherIsPlaying);
+                int outputOpens = 0;
+                var window = new DuplicateAudioInspectionWindow(maker, () => (settings, false, false), () => otherIsPlaying,
+                    (PlayerSettingsSnapshot player, out BassAudioSession output) =>
+                    {
+                        Interlocked.Increment(ref outputOpens);
+                        OpenNullOutput(player, out output);
+                    });
                 scope.ShowAndWaitForContentRendered(window);
                 try
                 {
-                    var prepare = (Button)window.FindName("prepareChart");
-                    var cancel = (Button)window.FindName("cancelWork");
                     var progress = (ProgressBar)window.FindName("chartProgress");
                     var song = (DuplicateAudioDeck)window.FindName("song");
+                    ToggleButton playPause = PlayPause(song);
+                    Button stop = Stop(song);
                     var error = (TextBox)song.FindName("actionError");
                     window.ShowTargets([target]);
-                    Assert.IsFalse(progress.IsVisible || cancel.IsVisible);
+                    Assert.IsFalse(progress.IsVisible);
                     Wait(window, "素材準備");
-                    Click(prepare);
+                    Assert.IsNull(song.Pair);
+                    Assert.AreEqual(0, Volatile.Read(ref capacityChecks));
+                    Click(Side(song, true));
+                    Assert.AreEqual(0, Volatile.Read(ref outputOpens), "側を選ぶだけでは準備を開始しない。");
+                    Click(playPause);
                     TestUiDispatcherHost.AwaitPresentationOnDispatcher(preparing.Task, "実際の曲準備が2版目に入る");
-                    Assert.IsTrue(progress.IsVisible && cancel.IsVisible && cancel.IsEnabled);
-                    Click(cancel);
+                    AssertPreparing();
+                    Click(stop);
                     release.Set();
                     AssertIdle("曲の取消");
                     Assert.IsNull(song.Pair);
                     Assert.IsFalse(error.IsVisible);
+                    Assert.IsNull(BassAudioPlayer.ActiveSession);
+                    Assert.AreEqual(0, Volatile.Read(ref outputOpens), "取消した準備の音声は開始しない。");
 
                     otherIsPlaying = true;
-                    Click(prepare);
+                    Click(playPause);
                     AssertIdle("競合による曲準備の失敗");
                     Assert.IsNull(song.Pair);
                     Assert.IsTrue(error.IsVisible);
@@ -1677,7 +1830,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
 
                     otherIsPlaying = false;
                     preparationUnavailable = true;
-                    Click(prepare);
+                    Click(playPause);
                     AssertIdle("曲の準備中の入出力エラー");
                     Assert.IsNull(song.Pair);
                     Assert.IsTrue(error.IsVisible);
@@ -1688,27 +1841,56 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     release.Reset();
                     preparing = new(TaskCreationOptions.RunContinuationsAsynchronously);
                     Interlocked.Exchange(ref capacityChecks, 0);
-                    Click(prepare);
+                    Click(playPause);
                     TestUiDispatcherHost.AwaitPresentationOnDispatcher(preparing.Task, "再準備中の実合成");
                     var materials = (DuplicateAudioDeck)window.FindName("materials");
                     ((DataGrid)window.FindName("pairs")).SelectedIndex = 1;
                     StringAssert.Contains(((TextBox)window.FindName("materialTitle")).Text, "zzz");
                     Assert.IsNull(materials.Pair);
-                    Assert.IsTrue(progress.IsVisible && cancel.IsEnabled);
-                    Assert.IsFalse(((Button)materials.FindName("playA")).IsEnabled);
+                    AssertPreparing();
+                    Assert.IsFalse(PlayPause(materials).IsEnabled);
                     release.Set();
                     AssertIdle("素材選択後の再準備の成功");
                     Assert.IsNotNull(song.Pair?.Waves.Residual);
                     Assert.AreEqual(Path.Combine(target.Folder, "test.wav"), song.Pair.A.UsedPaths?.Values.Single());
-                    Assert.IsNotNull(materials.Pair?.A.Audio);
                     Assert.IsFalse(error.IsVisible);
+                    Assert.IsTrue(IsPlaying(song) && song.SideB);
+                    Assert.AreEqual(1, Volatile.Read(ref outputOpens));
+                    Assert.IsNull(materials.Pair, "曲の再生中は最新素材の準備を保留する。");
+                    ((Slider)song.FindName("seek")).Value = 2;
+                    DuplicateAudioPreviewPair prepared = song.Pair;
+                    int completedChecks = Volatile.Read(ref capacityChecks);
+                    Click(stop);
+                    AssertIdle("再生を停止");
+                    Assert.AreEqual(0d, song.Position);
+                    Assert.IsNull(BassAudioPlayer.ActiveSession);
+                    Assert.AreSame(prepared, song.Pair);
+                    Assert.IsNotNull(materials.Pair?.A.Audio);
+                    Click(playPause);
+                    AssertIdle("完成PCMを再利用して先頭から曲Bを再生");
+                    Assert.IsTrue(IsPlaying(song) && song.SideB);
+                    Assert.AreEqual(0d, song.Position);
+                    Assert.AreEqual(2, Volatile.Read(ref outputOpens));
+                    Assert.AreEqual(completedChecks, Volatile.Read(ref capacityChecks));
+
+                    void AssertPreparing()
+                    {
+                        TestUiDispatcherHost.ProcessQueuedBackground();
+                        Assert.IsTrue(progress.IsVisible && stop.IsEnabled);
+                        Assert.IsFalse(progress.IsIndeterminate);
+                        Assert.IsTrue(progress.Value >= .5 && progress.Value < 1, "進捗は2版目の準備位置を示す。");
+                        Assert.IsFalse(playPause.IsEnabled || Side(song, false).IsEnabled || Side(song, true).IsEnabled);
+                        Assert.IsTrue(song.SideB);
+                        Assert.IsFalse(IsPlaying(song));
+                        Assert.AreEqual(0, Volatile.Read(ref outputOpens));
+                    }
 
                     void AssertIdle(string operation)
                     {
                         Wait(window, operation);
                         TestUiDispatcherHost.ProcessQueuedBackground();
-                        Assert.IsFalse(progress.IsVisible || cancel.IsVisible);
-                        Assert.IsTrue(prepare.IsEnabled);
+                        Assert.IsFalse(progress.IsVisible);
+                        Assert.IsTrue(playPause.IsEnabled);
                     }
                 }
                 finally
@@ -1716,6 +1898,211 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     release.Set();
                     window.Close();
                     Wait(window, "取消・成功を通した曲試聴の回収");
+                }
+            });
+        }
+        finally
+        {
+            session.RemoveAllAsync().GetAwaiter().GetResult();
+            BassAudioRuntime.Shutdown();
+        }
+    }
+
+    /// <summary>初回再生で要求したBの合成だけが容量不足になった場合、選択は読めるAへ移る。Aが鳴るのは次の明示再生からで、完成PCMを再利用する。</summary>
+    /// <remarks>実窓とNull出力で、容量不足後の選択表示、出力初期化の有無、次の再生で流れるPCMを観測する。</remarks>
+    [TestMethod]
+    public void FirstChartPlayDoesNotFallBackToTheAvailableSide()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var session = new TemporaryDirectorySession(workspace.GetPath("managed"));
+        (DuplicateAudioInspectionTarget target, string chart) = CreateSpillFixture(workspace);
+        float[] marker = new float[96000];
+        for (int sample = 0; sample < marker.Length; sample += 2)
+        {
+            marker[sample] = .25f;
+            marker[sample + 1] = -.25f;
+        }
+        WriteWave(Path.Combine(target.Folder, "test.wav"), 48000, 2, marker);
+        AudioDuplicateFolderInspection inspection = new AudioDuplicateFolderInspector().Inspect(new AudioDuplicateInspectionRequest(target.Folder, null));
+        target = target with
+        {
+            Diagnostics = inspection.PairDiagnostics,
+            Charts = [BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(chart))]
+        };
+        int capacityChecks = 0;
+        var maker = new DuplicateAudioPreview(new ChartFileOperationSynchronizer(), 512 * 1024, (_, storage) =>
+            new(() => session.Get("comparison"), session.IsManagedPath,
+                _ => Interlocked.Increment(ref capacityChecks) == 1 ? ulong.MaxValue : 0, storage: storage));
+        PlayerSettingsSnapshot settings = new SettingsPlayerSettingsGateway(static () => new Settings()).CaptureSnapshot();
+        try
+        {
+            TestUiDispatcherHost.RunWindowTest(scope =>
+            {
+                int outputOpens = 0;
+                var window = new DuplicateAudioInspectionWindow(maker, () => (settings, false, false), static () => false,
+                    (PlayerSettingsSnapshot player, out BassAudioSession output) =>
+                    {
+                        Interlocked.Increment(ref outputOpens);
+                        OpenNullOutput(player, out output);
+                    });
+                scope.ShowAndWaitForContentRendered(window);
+                try
+                {
+                    window.ShowTargets([target]);
+                    Wait(window, "素材の準備");
+                    var song = (DuplicateAudioDeck)window.FindName("song");
+                    Click(Side(song, true));
+                    Click(PlayPause(song));
+                    Wait(window, "Bを要求した初回準備の終端");
+                    DuplicateAudioPreviewPair partial = song.Pair ?? throw new AssertFailedException("読めるAの完成PCMが必要です。");
+                    Assert.IsTrue(File.Exists(partial.A.Audio?.File?.Path));
+                    Assert.IsNull(partial.B.Audio);
+                    Assert.AreEqual(DuplicateAudioPreviewFailure.TemporaryUnavailable, partial.B.Failure);
+                    Assert.IsTrue(Side(song, false).IsChecked == true && !Side(song, true).IsEnabled);
+                    Assert.IsFalse(IsPlaying(song));
+                    Assert.IsNull(BassAudioPlayer.ActiveSession);
+                    Assert.AreEqual(0, Volatile.Read(ref outputOpens));
+                    Assert.AreEqual(2, Volatile.Read(ref capacityChecks));
+
+                    Click(PlayPause(song));
+                    Wait(window, "次の明示操作でAを再生");
+                    Assert.IsTrue(IsPlaying(song));
+                    Assert.AreEqual(1, Volatile.Read(ref outputOpens));
+                    Assert.AreEqual(2, Volatile.Read(ref capacityChecks));
+                    Assert.AreSame(partial, song.Pair);
+                    ((Slider)song.FindName("seek")).Value = 2.125;
+                    ClaimMarker(.25, -.25);
+                }
+                finally
+                {
+                    window.Close();
+                    Wait(window, "完成PCMと試聴出力の回収");
+                }
+            });
+        }
+        finally
+        {
+            session.RemoveAllAsync().GetAwaiter().GetResult();
+            BassAudioRuntime.Shutdown();
+        }
+    }
+
+    /// <summary>素材名と警告の長さ、読み込み中の表示、詳細欄の内容が変わっても検査結果の表は画面上で動かない。展開した検査値とフルパスを選択してコピーできる。</summary>
+    /// <remarks>実窓の配置確定後に同じ座標系で表の位置を比較する。曲の合成を待ち合わせ、読み込み前と欠落警告の反映後を区別する。</remarks>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void InspectionTableKeepsItsPositionAsMaterialDiagnosisChanges(bool expanded)
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var session = new TemporaryDirectorySession(workspace.GetPath("managed"));
+        (DuplicateAudioInspectionTarget target, string chart) = CreateSpillFixture(workspace);
+        string longName = string.Join(' ', Enumerable.Repeat("z素材の長い名前", 15));
+        string wav = Path.Combine(target.Folder, longName + ".wav");
+        string ogg = Path.Combine(target.Folder, longName + ".ogg");
+        WriteWave(wav, 32000, 1, Noise(2048, seed: 7));
+        File.Copy(OggFixture, ogg);
+        AudioDuplicateFolderInspection inspection = new AudioDuplicateFolderInspector().Inspect(new AudioDuplicateInspectionRequest(target.Folder, null));
+        File.Delete(ogg);
+        target = target with
+        {
+            Diagnostics = inspection.PairDiagnostics,
+            Charts = [BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(chart))]
+        };
+        using var release = new ManualResetEventSlim();
+        var reachedPreparation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var maker = new DuplicateAudioPreview(new ChartFileOperationSynchronizer(), 512 * 1024, (_, storage) =>
+            new(() => session.Get("comparison"), session.IsManagedPath, _ =>
+            {
+                reachedPreparation.TrySetResult();
+                if (!release.Wait(TimeSpan.FromSeconds(20))) { throw new TimeoutException("配置確認中の曲準備待ち"); }
+                return ulong.MaxValue;
+            }, storage: storage));
+        PlayerSettingsSnapshot settings = new SettingsPlayerSettingsGateway(static () => new Settings()).CaptureSnapshot();
+        try
+        {
+            TestUiDispatcherHost.RunWindowTest(scope =>
+            {
+                var window = new DuplicateAudioInspectionWindow(maker, () => (settings, false, false), static () => false, OpenNullOutput);
+                window.Width = window.MinWidth;
+                window.Height = window.MinHeight;
+                scope.ShowAndWaitForContentRendered(window);
+                try
+                {
+                    var pairs = (DataGrid)window.FindName("pairs");
+                    var details = (Expander)window.FindName("inspectionDetails");
+                    var title = (TextBox)window.FindName("materialTitle");
+                    var summary = (TextBox)window.FindName("materialSummary");
+                    var measurement = (DataGrid)window.FindName("measurementGrid");
+                    var paths = (TextBox)window.FindName("materialPaths");
+                    var material = (DuplicateAudioDeck)window.FindName("materials");
+                    var song = (DuplicateAudioDeck)window.FindName("song");
+                    window.ShowTargets([target]);
+                    pairs.SelectedItem = FindRow("test");
+                    details.IsExpanded = expanded;
+                    Wait(window, "短い素材の準備");
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    pairs.BringIntoView();
+                    Point before = TableOrigin();
+                    StringAssert.Contains(title.Text, "test");
+                    string firstPaths = paths.Text;
+                    Assert.IsNotNull(material.Pair?.B.Audio);
+                    Click(Side(material, true));
+                    Click(PlayPause(song));
+                    TestUiDispatcherHost.AwaitPresentationOnDispatcher(reachedPreparation.Task, "曲合成が確保に到達");
+
+                    pairs.SelectedItem = FindRow(longName);
+                    AssertTableOrigin(before, "長い素材名や準備中の表示で表が移動しない。");
+                    StringAssert.Contains(title.Text, longName);
+                    Assert.IsNull(material.Pair);
+                    Assert.AreNotEqual(firstPaths, paths.Text);
+                    StringAssert.Contains(paths.Text, wav);
+                    StringAssert.Contains(paths.Text, ogg);
+                    if (expanded)
+                    {
+                        Assert.IsTrue(measurement.IsVisible && measurement.IsReadOnly && measurement.Items.Count > 0);
+                        measurement.SelectAllCells();
+                        Assert.IsTrue(System.Windows.Input.ApplicationCommands.Copy.CanExecute(null, measurement));
+                        Assert.IsTrue(paths.IsVisible && paths.IsReadOnly);
+                        paths.Select(paths.Text.IndexOf(ogg, StringComparison.Ordinal), ogg.Length);
+                        Assert.AreEqual(ogg, paths.SelectedText);
+                        Assert.IsTrue(System.Windows.Input.ApplicationCommands.Copy.CanExecute(null, paths));
+                    }
+
+                    Click(Stop(song));
+                    release.Set();
+                    Wait(window, "最新素材の欠落警告を反映");
+                    AssertTableOrigin(before, "欠落警告を表示しても表が移動しない。");
+                    Assert.AreEqual(expanded, details.IsExpanded);
+                    Assert.AreEqual(DuplicateAudioPreviewFailure.MissingResource, material.Pair?.B.Failure);
+                    Assert.IsTrue(Side(material, false).IsChecked == true && !Side(material, true).IsEnabled);
+                    StringAssert.Contains(summary.Text, ogg);
+                    Assert.IsNull(BassAudioPlayer.ActiveSession);
+
+                    DuplicateAudioInspectionWindow.PairRow FindRow(string name)
+                        => pairs.Items.Cast<DuplicateAudioInspectionWindow.PairRow>().Single(row => row.Name == name);
+
+                    void AssertTableOrigin(Point expected, string message)
+                    {
+                        Point current = TableOrigin();
+                        Assert.AreEqual(expected.X, current.X, .5, message);
+                        Assert.AreEqual(expected.Y, current.Y, .5, message);
+                    }
+
+                    Point TableOrigin()
+                    {
+                        TestUiDispatcherHost.ProcessQueuedPresentation();
+                        Assert.IsTrue(pairs.IsVisible && pairs.ActualHeight > 0);
+                        Point origin = pairs.TransformToAncestor(window).Transform(new Point());
+                        Assert.IsTrue(origin.Y >= 0 && origin.Y < window.ActualHeight);
+                        return origin;
+                    }
+                }
+                finally
+                {
+                    release.Set();
+                    window.Close();
+                    Wait(window, "詳細窓の終了と資源解放");
                 }
             });
         }
@@ -1762,15 +2149,12 @@ public sealed class DuplicateAudioPreviewWindowsTests
                 {
                     DuplicateAudioInspectionWindow window = Open();
                     var deck = (DuplicateAudioDeck)window.FindName("song");
-                    var prepare = (Button)window.FindName("prepareChart");
-                    Click(prepare);
-                    Wait(window.WorkCompletion, "最初の曲の準備");
+                    Click(PlayPause(deck));
+                    Wait(window.WorkCompletion, "最初の曲の準備と再生");
                     string playedFile = deck.Pair?.A.Audio?.File?.Path ?? throw new AssertFailedException("試聴用一時PCMが必要です。");
                     string unplayedFile = deck.Pair?.B.Audio?.File?.Path ?? throw new AssertFailedException("反対側の一時PCMが必要です。");
                     string retiredFolder = Path.GetDirectoryName(playedFile) ?? throw new AssertFailedException("管理領域が必要です。");
-                    Click((Button)deck.FindName("playA"));
-                    Wait(window.WorkCompletion, "旧PCMの試聴");
-                    Assert.IsTrue(((Button)deck.FindName("pause")).IsEnabled);
+                    Assert.IsTrue(IsPlaying(deck));
                     Assert.IsNotNull(BassAudioPlayer.ActiveSession);
 
                     using (var otherReader = new FileStream(playedFile, FileMode.Open, FileAccess.Read, FileShare.Read))
@@ -1791,7 +2175,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     }
                     else
                     {
-                        Click(prepare);
+                        Click(PlayPause(deck));
                         Wait(window.WorkCompletion, "次の譜面を準備");
                         Assert.IsFalse(Directory.Exists(retiredFolder));
                         Assert.IsTrue(File.Exists(deck.Pair?.A.Audio?.File?.Path));
@@ -1821,7 +2205,6 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     return shown;
                 }
 
-                static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 static void Wait(Task task, string stage) => TestUiDispatcherHost.AwaitTaskOnDispatcher(task, stage);
             });
         }
@@ -1864,7 +2247,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     WaitTask(Open(), "最初の窓の表示");
                     DuplicateAudioInspectionWindow first = manager.ActiveWindow ?? throw new AssertFailedException("窓が未表示");
                     Wait(first, "素材の準備");
-                    Click((Button)((DuplicateAudioDeck)first.FindName("materials")).FindName("playA"));
+                    Click(PlayPause((DuplicateAudioDeck)first.FindName("materials")));
                     TestUiDispatcherHost.AwaitPresentationOnDispatcher(playing.Task, "旧窓がNull出力を所有");
                     redisplay = Open();
                     TestUiDispatcherHost.AwaitPresentationOnDispatcher(retrying.Task, "再表示が旧PCMの削除を再試行");

@@ -54,6 +54,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         Header(reasonColumn, nameof(Strings.AudioInspectionReason));
         Header(hintColumn, nameof(Strings.AudioInspectionHint));
         Header(groupColumn, nameof(Strings.AudioInspectionGroup));
+        Header(itemColumn, nameof(Strings.AudioInspectionItem));
         ConnectDeck(materials);
         ConnectDeck(song);
     }
@@ -90,7 +91,16 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
 
     private void ConnectDeck(DuplicateAudioDeck deck)
     {
-        deck.PlayRequested += useB => StartListening(deck, useB);
+        deck.PlayRequested += useB =>
+        {
+            StartListening(deck, useB);
+            Refresh();
+        };
+        deck.StopRequested += () =>
+        {
+            deck.SetPosition(0);
+            if (listening == deck || deck == song && preparingChart) { Queue(deck); }
+        };
         deck.PauseRequested += () =>
         {
             if (!CaptureListeningPosition(deck)) { return; }
@@ -112,8 +122,8 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
             {
                 HandleClock(deck, () =>
                 {
-                    // 終わった素材の時計ではなく、今指定された位置を次の開始点にする。
-                    if (deck == materials && output.Ended) { Queue(deck); }
+                    // 終わった音声の時計ではなく、今指定された位置を次の開始点にする。
+                    if (output.ReadClock().Ended) { Queue(deck); }
                     else { output.Seek(value); }
                 });
             }
@@ -130,7 +140,8 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         if (closed) { return; }
         if (pairs.SelectedItem is not PairRow row)
         {
-            materialTitle.Text = materialDetails.Text = materialSummary.Text = string.Empty;
+            materialTitle.Text = materialResult.Text = materialDetails.Text = materialPaths.Text = materialSummary.Text = string.Empty;
+            measurementGrid.ItemsSource = null;
             materials.ShowPair(null);
             materialToLoad = null;
             activeGroup = null;
@@ -142,9 +153,10 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
             return;
         }
 
-        materialTitle.Text = row.Name + "    " + row.Result;
-        materialTitle.SetResourceReference(Control.ForegroundProperty, row.IsNonEquivalent ? "App.WarningTextBrush" : "App.TextBrush");
-        materialDetails.Text = DescribeMeasurement(row.Pair);
+        materialTitle.Text = row.Name;
+        materialResult.Text = row.Result;
+        materialResult.SetResourceReference(Control.ForegroundProperty, row.IsNonEquivalent ? "App.WarningTextBrush" : "App.TextBrush");
+        ShowMeasurement(row.Pair);
         bool sameGroup = ReferenceEquals(activeGroup, row.Target);
         if (!sameGroup)
         {
@@ -169,18 +181,34 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         else { Queue(materials); }
     }
 
-    private static string DescribeMeasurement(DuplicateMergeAudioPairDiagnostic pair)
+    private sealed record MeasurementRow(string Label, string Wav, string Ogg);
+
+    private void ShowMeasurement(DuplicateMergeAudioPairDiagnostic pair)
     {
         DuplicateMergeAudioPairMeasurement m = pair.Measurement;
         DuplicateMergeAudioComparison? c = m.Comparison;
-        string wavFormat = m.Wav.FormatTag == null ? DuplicateMergeAudioDiagnosticPresentation.MissingValue : DuplicateMergeAudioDiagnosticPresentation.FormatWavFormat(m.Wav.FormatTag);
-        return string.Join(Environment.NewLine, "WAV · " + pair.WavPath,
-            $"{wavFormat} · {FormatNumber(m.Wav.BitsPerSample)} bit · {FormatNumber(m.Wav.SampleRate)} Hz · {FormatNumber(m.Wav.Channels)} ch · {FormatNumber(m.Wav.Seconds)} s · {FormatNumber(m.Wav.Frames)} frames · {FormatNumber(m.Wav.FileBytes)} B",
-            "OGG · " + pair.OggPath,
-            $"{FormatNumber(m.Ogg.SampleRate)} Hz · {FormatNumber(m.Ogg.Channels)} ch · {FormatNumber(m.Ogg.Seconds)} s · {FormatNumber(m.Ogg.Frames)} frames · {FormatNumber(m.Ogg.FileBytes)} B · {FormatNumber(m.Ogg.AverageKbps)} kbps",
-            $"FRAME_DIFF {FormatNumber(m.FrameDifference)}   EXCESS_SILENT {(m.ExcessSilent?.ToString().ToUpperInvariant() ?? DuplicateMergeAudioDiagnosticPresentation.MissingValue)}",
-            $"CORRELATION {FormatNumber(c?.Correlation)}   VOLUME_DB {FormatNumber(c?.VolumeDb)}   LOW_VOLUME_DB {FormatNumber(c?.LowVolumeDb)}",
-            $"LOW_ERROR_1K {FormatNumber(c?.LowErrorRatio1k)}   LOW_ERROR_4K {FormatNumber(c?.LowErrorRatio4k)}   SEGMENT_MIN_DB {FormatNumber(c?.SegmentMinDb)}");
+        string missing = DuplicateMergeAudioDiagnosticPresentation.MissingValue;
+        string wavFormat = m.Wav.FormatTag == null ? missing : DuplicateMergeAudioDiagnosticPresentation.FormatWavFormat(m.Wav.FormatTag);
+        measurementGrid.ItemsSource = new MeasurementRow[]
+        {
+            new(Strings.AudioInspectionDuration, Value(m.Wav.Seconds, " s"), Value(m.Ogg.Seconds, " s")),
+            new(Strings.AudioInspectionRate, Value(m.Wav.SampleRate, " Hz"), Value(m.Ogg.SampleRate, " Hz")),
+            new(Strings.AudioInspectionChannels, Value(m.Wav.Channels), Value(m.Ogg.Channels)),
+            new(Strings.AudioInspectionSize, Value(m.Wav.FileBytes, " B"), Value(m.Ogg.FileBytes, " B")),
+            new(Strings.AudioInspectionFrames, Value(m.Wav.Frames), Value(m.Ogg.Frames)),
+            new(Strings.AudioInspectionFormat, wavFormat, "OGG"),
+            new(Strings.AudioInspectionBitDepth, Value(m.Wav.BitsPerSample, " bit"), missing),
+            new(Strings.AudioInspectionBitrate, missing, Value(m.Ogg.AverageKbps, " kbps"))
+        };
+        materialPaths.Text = "WAV · " + pair.WavPath + Environment.NewLine + "OGG · " + pair.OggPath;
+        materialDetails.Text = string.Join(Environment.NewLine,
+            Format(Strings.AudioInspectionLengthStats, Value(m.FrameDifference),
+                m.ExcessSilent switch { true => Strings.DialogButtonYes, false => Strings.DialogButtonNo, null => missing }),
+            Format(Strings.AudioInspectionLevelStats, Value(c?.Correlation), Value(c?.VolumeDb, " dB"), Value(c?.LowVolumeDb, " dB")),
+            Format(Strings.AudioInspectionErrorStats, Value(c?.LowErrorRatio1k), Value(c?.LowErrorRatio4k), Value(c?.SegmentMinDb, " dB")));
+
+        string Value(double? number, string unit = "") => number is double value
+            ? value.ToString("#,0.###", CultureInfo.CurrentCulture) + unit : missing;
     }
 
     private async Task ReadMaterialAsync(PairRow row, CancellationToken token)
@@ -211,7 +239,6 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
     private void ResetChart()
     {
         SetEmptySong();
-        chartTitle.Text = (charts.SelectedItem as ChartRow)?.Title ?? string.Empty;
         songSummary.Text = activeGroup is { CanPreview: false } ? Strings.AudioInspectionPlacement : string.Empty;
         changedSources.Visibility = Visibility.Collapsed;
         sourceText.Text = string.Empty;
@@ -219,7 +246,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
 
     private bool preparingChart;
 
-    private void PrepareChart(object sender, RoutedEventArgs args)
+    private void PrepareChart(bool sideB)
     {
         if (activeGroup is not { CanPreview: true } group || charts.SelectedItem is not ChartRow chart) { return; }
         if (!CaptureListeningPosition(materials)) { return; }
@@ -271,24 +298,33 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
                 sourceText.Text = string.Join(Environment.NewLine, changes);
                 changedSources.Visibility = sourceText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             }
-        }, RequestKind.PrepareChart);
+        }, RequestKind.PrepareChart, sideB);
     }
 
     private void StartListening(DuplicateAudioDeck deck, bool sideB)
     {
+        if (current != null) { return; }
+        if (deck == song && NeedsChartPreparation)
+        {
+            PrepareChart(sideB);
+            return;
+        }
         if (deck == materials && materialToLoad != null)
         {
-            if (current != null) { return; }
             if (ordinaryPlaying()) { deck.SetActionError(Strings.AudioInspectionBusy); return; }
-            CaptureSongEndBeforeSwitch();
-            Queue(materials, playMaterialSide: sideB);
+            CaptureSongPositionBeforeSwitch();
+            Queue(materials, playAfterPreparation: sideB);
             return;
         }
         if (deck.Pair is not { } pair || pair.GetSide(sideB).Audio is not { FrameCount: > 0 } pcm) { return; }
         double start = deck.Position;
-        if (listening == deck && !HandleClock(deck, () => start = ReadListeningClock(deck).Position)) { return; }
-        // 切替先の範囲外なら、共通位置と現在の音には触れません。
-        if (start >= DuplicateAudioWaveforms.Seconds(pcm)) { return; }
+        if (listening == deck && !HandleClock(deck, () => start = ReadListeningClock(switchingSide: listeningB != sideB).Position)) { return; }
+        // 時計の更新間隔中に短い側の末尾を過ぎた場合も、現在の音を維持します。
+        if (start >= DuplicateAudioWaveforms.Seconds(pcm))
+        {
+            if (listening == deck) { deck.SetPosition(start); }
+            return;
+        }
         if (ordinaryPlaying())
         {
             deck.SetActionError(Strings.AudioInspectionBusy);
@@ -296,7 +332,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         }
         if (listening == deck) { deck.SetPosition(start); }
         else if (deck == song && !CaptureListeningPosition(materials)) { return; }
-        else if (deck == materials) { CaptureSongEndBeforeSwitch(); }
+        else if (deck == materials) { CaptureSongPositionBeforeSwitch(); }
         float gain = deck.GetGain(sideB);
         (FloatPcmFile File, float Gain)? gainWithoutCompanion =
             deck == song && listening == deck && listeningB != sideB && pair.GetSide(!sideB).Audio?.File is { } companion
@@ -305,15 +341,10 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         Queue(deck, token => PlayOutputAsync(deck, sideB, pcm, settings, start, gain, token, gainWithoutCompanion), RequestKind.Play);
     }
 
-    private void CaptureSongEndBeforeSwitch()
+    private void CaptureSongPositionBeforeSwitch()
     {
         if (listening != song) { return; }
-        // タイマーより先に素材へ切り替えたときも、すでに終わった曲だけは末尾に確定します。
-        HandleClock(song, () =>
-        {
-            (double position, bool ended) = ReadListeningClock(song);
-            if (ended) { song.SetPosition(position); }
-        }, replacingOutput: true);
+        HandleClock(song, () => song.SetPosition(ReadListeningClock().Position), replacingOutput: true);
     }
 
     private async Task PlayOutputAsync(DuplicateAudioDeck deck, bool sideB, DuplicateAudioPreviewPcm pcm, PlayerSettingsSnapshot settings,
@@ -329,6 +360,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         }
         listening = deck;
         listeningB = sideB;
+        deck.SideB = sideB;
         clock.Start();
     }
 
@@ -337,22 +369,20 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         if (listening is not { } deck || current != null) { return; }
         HandleClock(deck, () =>
         {
-            (double position, bool ended) = ReadListeningClock(deck);
+            (double position, bool ended) = ReadListeningClock();
             deck.SetPosition(position);
             if (ended) { Queue(deck); }
         });
     }
 
-    // 操作とタイマーのどちらが先でも、素材の自然終端は先頭、曲の自然終端はその側の末尾とする。
-    private (double Position, bool Ended) ReadListeningClock(DuplicateAudioDeck deck)
+    private (double Position, bool Ended) ReadListeningClock(bool switchingSide = false)
     {
-        double position = output.Position;
-        if (!output.Ended) { return (position, false); }
-        return (deck == materials ? 0 : DuplicateAudioWaveforms.Seconds(deck.Pair?.GetSide(listeningB).Audio), true);
+        (double Position, bool Ended) reading = output.ReadClock(switchingSide);
+        return reading.Ended ? (0, true) : reading;
     }
 
     private bool CaptureListeningPosition(DuplicateAudioDeck deck)
-        => listening != deck || HandleClock(deck, () => deck.SetPosition(ReadListeningClock(deck).Position));
+        => listening != deck || HandleClock(deck, () => deck.SetPosition(ReadListeningClock().Position));
 
     private bool HandleClock(DuplicateAudioDeck deck, Action read, bool replacingOutput = false)
     {
@@ -390,15 +420,13 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         songSummary.Text = Describe(remaining);
     }
 
-    private void CancelWork(object sender, RoutedEventArgs args)
-    {
-        if (preparingChart) { Queue(song); }
-    }
+    private bool NeedsChartPreparation => activeGroup?.CanPreview == true && charts.SelectedItem != null
+        && song.Pair?.A.Audio is not { FrameCount: > 0 } && song.Pair?.B.Audio is not { FrameCount: > 0 };
 
     private enum RequestKind { Stop, PrepareChart, Play }
 
     private void Queue(DuplicateAudioDeck deck, Func<CancellationToken, Task>? action = null, RequestKind kind = RequestKind.Stop,
-        bool? playMaterialSide = null)
+        bool? playAfterPreparation = null)
     {
         if (closed) { return; }
         current?.Cancel();
@@ -408,11 +436,11 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         pendingListening = kind == RequestKind.Play ? deck : null;
         clock.Stop();
         Refresh();
-        work = RunAsync(work, request, action, deck, kind, playMaterialSide);
+        work = RunAsync(work, request, action, deck, kind, playAfterPreparation);
     }
 
     private async Task RunAsync(Task prior, CancellationTokenSource request, Func<CancellationToken, Task>? action,
-        DuplicateAudioDeck deck, RequestKind kind, bool? playMaterialSide)
+        DuplicateAudioDeck deck, RequestKind kind, bool? playAfterPreparation)
     {
         CancellationToken token = request.Token;
         try
@@ -424,7 +452,17 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
                 if (!await TryStageAsync(deck, () => RetryOutputReleaseAsync(retryTemporary: kind == RequestKind.PrepareChart))) { return; }
             }
             deck.SetActionError(string.Empty);
-            if (action != null) { await TryStageAsync(deck, () => action(token), preparing: kind == RequestKind.PrepareChart); }
+            if (action != null)
+            {
+                bool preparing = kind == RequestKind.PrepareChart;
+                bool succeeded = await TryStageAsync(deck, () => action(token), preparing);
+                if (preparing && succeeded)
+                {
+                    preparingChart = false;
+                    pendingListening = song;
+                    await PlayPreparedAsync(song);
+                }
+            }
             if (token.IsCancellationRequested || listening != null || output.HoldsAudio || materialToLoad is not { } row) { return; }
 
             // この受付の実終端までに残った最新素材を一度だけ読む。閉鎖・選び直しは同じ取消で失効する。
@@ -432,13 +470,9 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
             preparingChart = false;
             pendingListening = null;
             Refresh();
-            if (await TryStageAsync(materials, () => ReadMaterialAsync(row, token), preparing: true) && playMaterialSide is bool sideB
-                && materials.Pair?.GetSide(sideB).Audio is { FrameCount: > 0 } pcm)
+            if (await TryStageAsync(materials, () => ReadMaterialAsync(row, token), preparing: true) && deck == materials)
             {
-                if (ordinaryPlaying()) { materials.SetActionError(Strings.AudioInspectionBusy); return; }
-                Refresh();
-                await TryStageAsync(materials, () => PlayOutputAsync(materials, sideB, pcm, captureSettings().Player,
-                    materials.Position, materials.GetGain(sideB), token));
+                await PlayPreparedAsync(materials);
             }
         }
         finally
@@ -451,6 +485,16 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
                 if (!closed) { Refresh(); }
             }
             request.Dispose();
+        }
+
+        async Task PlayPreparedAsync(DuplicateAudioDeck owner)
+        {
+            // 片側欠落で画面の選択が補正されても、再生するのは操作時に指定された側だけ。
+            if (playAfterPreparation is not bool sideB || owner.Pair?.GetSide(sideB).Audio is not { FrameCount: > 0 } pcm) { return; }
+            if (ordinaryPlaying()) { owner.SetActionError(Strings.AudioInspectionBusy); return; }
+            Refresh();
+            await TryStageAsync(owner, () => PlayOutputAsync(owner, sideB, pcm, captureSettings().Player,
+                owner.Position, owner.GetGain(sideB), token));
         }
 
         async Task<bool> TryStageAsync(DuplicateAudioDeck owner, Func<Task> stage, bool preparing = false)
@@ -484,10 +528,9 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
     private void Refresh()
     {
         bool busy = current != null;
-        prepareChart.IsEnabled = !busy && activeGroup?.CanPreview == true && charts.SelectedItem != null;
         chartWork.Visibility = preparingChart ? Visibility.Visible : Visibility.Collapsed;
         materials.Refresh(listening == materials, busy, canPrepareForPlayback: materialToLoad != null);
-        song.Refresh(listening == song, busy);
+        song.Refresh(listening == song, busy, NeedsChartPreparation, preparingChart);
     }
 
     private void WindowKeyDown(object sender, KeyEventArgs args)
@@ -584,10 +627,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         if (pair.A.SizeChanged || pair.B.SizeChanged) { lines.Add(Strings.AudioInspectionChanged); }
         if (pair.Waves.Residual is { } residual)
         {
-            if (residual.Rms > 0 || !residual.SameLength || residual.Resampled)
-            {
-                lines.Add(Format(Strings.AudioInspectionDelta, Db(residual.Rms)));
-            }
+            lines.Add(Format(Strings.AudioInspectionDelta, Db(residual.Rms)));
             if (!residual.SameLength)
             {
                 string tail = Format(Strings.AudioInspectionTail, Math.Abs(DuplicateAudioWaveforms.Seconds(pair.A.Audio)

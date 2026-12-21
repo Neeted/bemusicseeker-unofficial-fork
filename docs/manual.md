@@ -95,6 +95,7 @@ This manual explains BeMusicSeeker Unofficial Fork, from registering your librar
     - [Duplicate File Check](#duplicate-file-check)
     - [Split Placement Check](#split-placement-check)
     - [Duplicate Audio Check](#duplicate-audio-check)
+    - [Compare WAV and OGG](#compare-wav-and-ogg)
     - [Resource Shortage Check](#resource-shortage-check)
 - [Play Log](#play-log)
     - [Displayed History](#displayed-history)
@@ -1683,10 +1684,6 @@ When some names were not judged equivalent, the `STATUS` tooltip shows the count
 | `OGG sample rate is lower than WAV` | The sampling rate of the OGG is lower than that of the WAV. |
 | `Only the WAV is mono`, `Only the OGG is mono` | Only one of the files is mono. |
 
-Choose `View inspection details` to compare WAV and OGG in a separate window. Non-equivalent pairs appear first, and the selected pair loads automatically. Switch between A and B to listen from the same position. When either file finishes playing, the shared position returns to the start. You can show the waves side by side, overlay them, or see the difference.
-
-Select an original chart below and choose `Prepare both versions` to hear and compare the chart after keeping WAV or OGG. You can follow the progress or cancel while the two versions are being prepared. Selecting another pair in the same group keeps the chart playing. The last pair you select loads when the chart finishes. To hear it sooner, use A or B in the upper panel. For both audio pairs and charts, turn on `Match listening levels` to reduce the louder side during playback without changing the waveforms or comparison results. Longer renders use the temporary folder and are removed when you switch charts or close the window. If there is not enough space to prepare both versions, the whole-song comparison is unavailable. Comparing the chart does not change audio-pair results or cleanup decisions. Split placement and duplicate audio use the same window.
-
 Choosing `Copy inspection details` from the context menu copies the inspection result of every WAV and OGG pair in the groups of the selected rows to the clipboard. The text is tab-separated with a header on the first line, so you can paste it straight into a spreadsheet. Every pair is included, including pairs judged equivalent.
 
 | Columns | Description |
@@ -1742,7 +1739,7 @@ Other operations are as follows.
 - Clicking a column header sorts by group. Rows inside a group are always in path order.
 - When you register folders with `Preferred destinations...` and confirm, for every group, a folder that is the same as or under one of them becomes `KEEP` when it is the only such folder in its group. The registered folders are kept until you close the application.
 - Double-clicking a row moves to that folder in the duplicate-file-check tree.
-- From the context menu, you can `Check`, `Uncheck`, `Verify this group`, `View inspection details`, or `Copy inspection details` for the groups of the selected rows, and `Open in Explorer` for the folders. The `Space` key also toggles the check mark. Clicking a `SELECT` or `STATUS` cell selects every row of that group.
+- From the context menu, you can `Check`, `Uncheck`, `Verify this group`, [`Audio comparison`](#compare-wav-and-ogg), or `Copy inspection details` for the groups of the selected rows, and `Open in Explorer` for the folders. The `Space` key also toggles the check mark. Clicking a `SELECT` or `STATUS` cell selects every row of that group.
 
 ### Split Placement Check
 
@@ -1803,7 +1800,7 @@ When the library changes, for example by deleting or moving charts or by install
 
 #### Organize Audio from Cleanup Candidates
 
-Selecting `Cleanup candidates` at the top of the tree lists the folders that were found, one per row. The search and exclude boxes and the check marks work the same way as in [Organize Multiple Groups from Merge Candidates](#organize-multiple-groups-from-merge-candidates) for duplicate file check. From the context menu, you can `Check`, `Uncheck`, `Check this folder`, `View inspection details`, or `Copy inspection details` for the selected rows, and `Open in Explorer` for the folders. Double-clicking a row moves to that folder in the tree. There is no `KEEP` column because folders are not merged.
+Selecting `Cleanup candidates` at the top of the tree lists the folders that were found, one per row. The search and exclude boxes and the check marks work the same way as in [Organize Multiple Groups from Merge Candidates](#organize-multiple-groups-from-merge-candidates) for duplicate file check. From the context menu, you can `Check`, `Uncheck`, `Check this folder`, [`Audio comparison`](#compare-wav-and-ogg), or `Copy inspection details` for the selected rows, and `Open in Explorer` for the folders. Double-clicking a row moves to that folder in the tree. There is no `KEEP` column because folders are not merged.
 
 | Column | Description |
 | --- | --- |
@@ -1837,6 +1834,16 @@ The reasons for not being judged equivalent, the quality hints, and the columns 
 Folders are unchecked when their check finishes. If you press `Organize selected folders` while a folder whose `STATUS` is `Unchecked` is checked, a message asks you to check it first and nothing is organized. Folders that have been organized disappear from the list.
 
 The check marks, check results, the conditions in the search and exclude boxes, and the values of `Collision cleanup` and `Delete` are kept separately from the merge candidates lists of duplicate file check and split placement check. The values of `Collision cleanup` and `Delete` are kept until you close the application, and `Delete` returns to `Delete permanently` each time the application starts.
+
+### Compare WAV and OGG
+
+After running a check in Duplicate File Check, Split Placement Check, or Duplicate Audio Check, choose `Audio comparison` from the context menu of a candidate row. The `Inspection results` table in the middle lists non-equivalent pairs first. Select a pair to load its audio and waveforms under `Sample comparison`. Expand `Inspection details` to view and copy file properties, inspection measurements, and full paths for WAV and OGG.
+
+To listen to a sample, select `A: WAV` or `B: OGG` and press `Play` (▶). While audio is playing, switch between A and B to hear the other side from the same position. Press the play button again to pause and hold the position. Press `Stop` (■) or let playback finish to return to the start. Choose `Side by side`, `Overlay`, or `Difference` to change the waveform display. To hear both sides at a similar level, turn on `Match volume`. This changes only the playback volume.
+
+In `Chart comparison` below the table, you can hear what the whole chart would sound like after keeping WAV or OGG. Select a chart, choose `A: Keep WAV` or `B: Keep OGG`, and press `Play`. The first time, both versions are prepared and the selected side starts playing. You can follow the progress and press `Stop` to cancel. Once prepared, the same chart is ready to play again after stopping. Preparing a long chart requires free space in the temporary folder.
+
+Selecting another sample in the same group keeps the chart playing. When the chart finishes, the last sample you selected loads. To hear the sample sooner, choose A or B under `Sample comparison` and press `Play`. Using this window leaves the original files and inspection results intact.
 
 ### Resource Shortage Check
 

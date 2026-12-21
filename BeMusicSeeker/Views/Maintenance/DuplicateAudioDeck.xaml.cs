@@ -13,10 +13,22 @@ namespace BeMusicSeeker.Views;
 /// <summary>上段の素材と下段の曲で同じ操作を使うA/B再生・波形部品です。</summary>
 public partial class DuplicateAudioDeck : UserControl
 {
+    private static readonly DependencyPropertyKey ActionErrorPropertyKey =
+        DependencyProperty.RegisterReadOnly(nameof(ActionError), typeof(string), typeof(DuplicateAudioDeck),
+            new PropertyMetadata(string.Empty));
+
+    /// <summary><see cref="ActionError"/> を試聴欄と窓の要約にバインドするための依存関係プロパティです。</summary>
+    public static readonly DependencyProperty ActionErrorProperty = ActionErrorPropertyKey.DependencyProperty;
+
     private int mode;
     private bool applyingPosition;
     private bool resettingLevel;
+    private bool applyingSide;
     private bool isChart;
+    private bool playing;
+    private bool busy;
+    private bool canPrepareForPlayback;
+    private bool preparing;
 
     /// <summary>共通の波形切替と再生位置を一つの比較面に接続します。</summary>
     public DuplicateAudioDeck()
@@ -30,22 +42,33 @@ public partial class DuplicateAudioDeck : UserControl
         level.Unchecked += LevelChanged;
         seek.ValueChanged += (_, _) =>
         {
-            if (!applyingPosition) { PositionChanged?.Invoke(seek.Value); }
+            if (applyingPosition) { return; }
+            PositionChanged?.Invoke(seek.Value);
             UpdateCursor();
         };
-        playA.Click += (_, _) => PlayRequested?.Invoke(false);
-        playB.Click += (_, _) => PlayRequested?.Invoke(true);
-        pause.Click += (_, _) => PauseRequested?.Invoke();
+        sideA.IsChecked = true;
+        sideA.Checked += (_, _) => ChangeSide(false);
+        sideB.Checked += (_, _) => ChangeSide(true);
+        playPause.Click += (_, _) =>
+        {
+            playPause.IsChecked = playing;
+            if (playing) { PauseRequested?.Invoke(); }
+            else { PlayRequested?.Invoke(SideB); }
+        };
+        stop.Click += (_, _) => StopRequested?.Invoke();
         SetChartMode(false);
         ShowPair(null);
     }
 
-    /// <summary>再生ボタンを仮想整理した曲用の表示へ切り替えます。</summary>
+    /// <summary>再生側の選択肢を仮想整理した曲用の表示へ切り替えます。</summary>
     public bool ChartMode
     {
         get => isChart;
         set => SetChartMode(value);
     }
+
+    /// <summary>試聴欄に表示する操作エラーです。空なら窓の要約を表示できます。</summary>
+    public string ActionError => (string)GetValue(ActionErrorProperty);
 
     /// <summary>比較の再生位置（両側で共通の秒）です。</summary>
     internal double Position => seek.Value;
@@ -53,8 +76,26 @@ public partial class DuplicateAudioDeck : UserControl
     /// <summary>現在表示する準備結果。</summary>
     internal DuplicateAudioPreviewPair? Pair { get; private set; }
 
+    /// <summary>選択した再生側。設定時は再生要求を通知せずに選択表示を同期します。</summary>
+    internal bool SideB
+    {
+        get => sideB.IsChecked == true;
+        set
+        {
+            applyingSide = true;
+            try { (value ? sideB : sideA).IsChecked = true; }
+            finally { applyingSide = false; }
+            wave.SetSide(value);
+            UpdateTransport();
+        }
+    }
+
+    /// <summary>選択側の再生と、再生中の側の切替を要求します。</summary>
     internal event Action<bool>? PlayRequested;
+    /// <summary>現在の再生位置を保って一時停止を要求します。</summary>
     internal event Action? PauseRequested;
+    /// <summary>先頭へ戻す停止操作、または曲の準備の取消を要求します。</summary>
+    internal event Action? StopRequested;
     internal event Action<double>? PositionChanged;
     internal event Action? ListeningGainChanged;
 
@@ -75,12 +116,15 @@ public partial class DuplicateAudioDeck : UserControl
     }
 
     /// <summary>直近の操作に限る失敗を、成立済みの比較とは別にこの試聴欄に表示します。</summary>
-    internal void SetActionError(string message) => actionError.Text = message;
+    internal void SetActionError(string message) => SetValue(ActionErrorPropertyKey, message);
 
     internal void ShowPair(DuplicateAudioPreviewPair? pair, double position = 0)
     {
         Pair = pair;
         SetActionError(string.Empty);
+        bool hasA = pair?.A.Audio?.FrameCount > 0;
+        bool hasB = pair?.B.Audio?.FrameCount > 0;
+        if (hasA != hasB) { SideB = hasB; }
         if (pair == null || mode == 2 && pair.Waves.Difference == null || mode == 1 && (pair.Waves.A == null || pair.Waves.B == null))
         {
             separate.IsChecked = true;
@@ -97,16 +141,48 @@ public partial class DuplicateAudioDeck : UserControl
         Refresh(playing: false, busy: false);
     }
 
-    /// <summary>試聴・比較の操作を更新します。素材の準備を曲の終了まで待っているときは、A/Bボタンから先に読み込んで試聴できます。</summary>
-    internal void Refresh(bool playing, bool busy, bool canPrepareForPlayback = false)
+    /// <summary>再生状態を表示し、選択側の位置と処理中の操作制限を操作部品に反映します。</summary>
+    internal void Refresh(bool playing, bool busy, bool canPrepareForPlayback = false, bool preparing = false)
     {
-        playA.IsEnabled = !busy && (canPrepareForPlayback || Pair?.A.Audio?.FrameCount > 0);
-        playB.IsEnabled = !busy && (canPrepareForPlayback || Pair?.B.Audio?.FrameCount > 0);
-        pause.IsEnabled = !busy && playing;
+        this.playing = playing;
+        this.busy = busy;
+        this.canPrepareForPlayback = canPrepareForPlayback;
+        this.preparing = preparing;
+        playPause.IsChecked = playing;
+        UpdateTransport();
         seek.IsEnabled = !busy && Pair?.Waves.Duration > 0;
         overlay.IsEnabled = Pair?.Waves is { A: not null, B: not null };
         difference.IsEnabled = Pair?.Waves.Difference != null;
         level.IsEnabled = !busy && Pair?.Waves.ListeningLevelMatch != null;
+    }
+
+    private void UpdateTransport()
+    {
+        double durationA = DuplicateAudioWaveforms.Seconds(Pair?.A.Audio);
+        double durationB = DuplicateAudioWaveforms.Seconds(Pair?.B.Audio);
+        bool needsPreparation = canPrepareForPlayback && durationA == 0 && durationB == 0;
+        bool inA = Position < durationA;
+        bool inB = Position < durationB;
+        sideA.IsEnabled = !busy && (needsPreparation || inA || !SideB && durationA > 0);
+        sideB.IsEnabled = !busy && (needsPreparation || inB || SideB && durationB > 0);
+        playPause.IsEnabled = !busy && (playing || needsPreparation || (SideB ? inB : inA));
+        stop.IsEnabled = preparing || !busy && (playing || Position > 0);
+    }
+
+    private void ChangeSide(bool requested)
+    {
+        if (applyingSide) { return; }
+        if (playing)
+        {
+            // 再生位置で切り替えられるかは出力側が判定するため、成功までは元の側を表示します。
+            SideB = !requested;
+            PlayRequested?.Invoke(requested);
+        }
+        else
+        {
+            wave.SetSide(requested);
+            UpdateTransport();
+        }
     }
 
     private void LevelChanged(object sender, RoutedEventArgs args)
@@ -117,11 +193,11 @@ public partial class DuplicateAudioDeck : UserControl
     private void SetChartMode(bool value)
     {
         isChart = value;
-        BindButton(playA, value ? nameof(Strings.AudioInspectionKeepA) : nameof(Strings.AudioInspectionListenA));
-        BindButton(playB, value ? nameof(Strings.AudioInspectionKeepB) : nameof(Strings.AudioInspectionListenB));
+        BindButton(sideA, value ? nameof(Strings.AudioInspectionKeepA) : nameof(Strings.AudioInspectionListenA));
+        BindButton(sideB, value ? nameof(Strings.AudioInspectionKeepB) : nameof(Strings.AudioInspectionListenB));
     }
 
-    private static void BindButton(Button button, string name) => button.SetBinding(ContentControl.ContentProperty,
+    private static void BindButton(RadioButton button, string name) => button.SetBinding(ContentControl.ContentProperty,
         new Binding("Resources." + name) { Source = ResourceService.Current, Mode = BindingMode.OneWay });
 
     private void ChangeMode(int next)
@@ -129,6 +205,7 @@ public partial class DuplicateAudioDeck : UserControl
         mode = next;
         wave.SetPlot(Pair?.Waves, mode);
         wave.SetPosition(Position);
+        ToolTipService.SetIsEnabled(waveBox, Pair != null);
         if (Pair?.Waves is not { } waves) { waveHint.Text = string.Empty; return; }
         string hint = string.Format(CultureInfo.CurrentCulture, Strings.AudioInspectionWaveHint, waves.Scale);
         if (waves.Difference == null) { hint += " " + Strings.AudioInspectionUnavailable; }
@@ -140,6 +217,7 @@ public partial class DuplicateAudioDeck : UserControl
     {
         clock.Text = Clock(Position) + " / " + Clock(Pair?.Waves.Duration ?? 0);
         wave.SetPosition(Position);
+        UpdateTransport();
     }
 
     internal static string Clock(double seconds)

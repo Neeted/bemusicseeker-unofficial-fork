@@ -11,21 +11,24 @@
       <ResourceDictionary.MergedDictionaries>
         <ResourceDictionary Source="/BeMusicSeeker;component/Themes/CanonicalDialogStyles.xaml" />
       </ResourceDictionary.MergedDictionaries>
-      <Style TargetType="Button" BasedOn="{StaticResource App.Canonical.DialogActionStyle}" />
       <Style TargetType="Expander" BasedOn="{StaticResource App.Canonical.ExpanderStyle}" />
       <Style TargetType="ScrollBar" BasedOn="{StaticResource App.Canonical.ScrollBarStyle}" />
-      <Style x:Key="OriginCell" TargetType="TextBlock">
+      <!-- 列に入りきらないフォルダ名も、比較で区別できるように末尾を表示します。 -->
+      <DataTemplate x:Key="OriginCellTemplate">
+        <Canvas ClipToBounds="True" Margin="3,0" Height="20">
+          <TextBlock Canvas.Right="0" Canvas.Top="2" Text="{Binding}" />
+        </Canvas>
+      </DataTemplate>
+      <Style x:Key="OriginCell" TargetType="ContentControl">
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="ContentTemplate" Value="{StaticResource OriginCellTemplate}" />
+      </Style>
+      <Style x:Key="InspectionCell" TargetType="TextBlock">
         <Setter Property="TextTrimming" Value="CharacterEllipsis" />
         <Setter Property="Margin" Value="3,1" />
-      </Style>
-      <Style x:Key="WavOrigin" TargetType="TextBlock" BasedOn="{StaticResource OriginCell}">
-        <Setter Property="ToolTip" Value="{Binding WavPath}" />
-      </Style>
-      <Style x:Key="OggOrigin" TargetType="TextBlock" BasedOn="{StaticResource OriginCell}">
-        <Setter Property="ToolTip" Value="{Binding OggPath}" />
-      </Style>
-      <Style x:Key="FolderOrigin" TargetType="TextBlock" BasedOn="{StaticResource OriginCell}">
-        <Setter Property="ToolTip" Value="{Binding Folder}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="ToolTip" Value="{Binding RelativeSource={RelativeSource Self}, Path=Text}" />
       </Style>
       <Style x:Key="SectionHeading" TargetType="TextBlock">
         <Setter Property="FontWeight" Value="SemiBold" />
@@ -40,6 +43,20 @@
           <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed" /></Trigger>
         </Style.Triggers>
       </Style>
+      <Style x:Key="InspectionLine" TargetType="TextBox" BasedOn="{StaticResource InspectionMessage}">
+        <Setter Property="TextWrapping" Value="NoWrap" />
+        <Setter Property="HorizontalScrollBarVisibility" Value="Hidden" />
+        <Setter Property="VerticalScrollBarVisibility" Value="Hidden" />
+        <Setter Property="ToolTipService.ShowDuration" Value="30000" />
+        <Setter Property="ToolTip">
+          <Setter.Value>
+            <ToolTip>
+              <TextBlock MaxWidth="480" TextWrapping="Wrap"
+                Text="{Binding RelativeSource={RelativeSource AncestorType=ToolTip}, Path=PlacementTarget.Text}" />
+            </ToolTip>
+          </Setter.Value>
+        </Setter>
+      </Style>
       <Style x:Key="SectionBox" TargetType="Border">
         <Setter Property="BorderBrush" Value="{DynamicResource App.BorderBrush}" />
         <Setter Property="Background" Value="{DynamicResource App.SurfaceBrush}" />
@@ -47,8 +64,7 @@
         <Setter Property="Padding" Value="10" />
         <Setter Property="Margin" Value="0,0,0,9" />
       </Style>
-      <Style x:Key="ResultCell" TargetType="TextBlock">
-        <Setter Property="Margin" Value="3,1" />
+      <Style x:Key="ResultCell" TargetType="TextBlock" BasedOn="{StaticResource InspectionCell}">
         <Style.Triggers>
           <DataTrigger Binding="{Binding IsNonEquivalent}" Value="True">
             <Setter Property="Foreground" Value="{DynamicResource App.WarningTextBrush}" />
@@ -59,132 +75,202 @@
           </DataTrigger>
         </Style.Triggers>
       </Style>
+      <Style x:Key="InspectionGrid" TargetType="DataGrid">
+        <Setter Property="AutoGenerateColumns" Value="False" />
+        <Setter Property="HeadersVisibility" Value="Column" />
+        <Setter Property="IsReadOnly" Value="True" />
+        <Setter Property="CanUserAddRows" Value="False" />
+        <Setter Property="Background" Value="{DynamicResource App.SurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource App.BorderBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource App.TextBrush}" />
+        <Setter Property="RowBackground" Value="{DynamicResource App.SurfaceBrush}" />
+        <Setter Property="AlternatingRowBackground" Value="{DynamicResource App.BackgroundBrush}" />
+        <Setter Property="GridLinesVisibility" Value="Horizontal" />
+        <Setter Property="HorizontalGridLinesBrush" Value="{DynamicResource App.BorderBrush}" />
+        <Setter Property="ColumnHeaderStyle">
+          <Setter.Value>
+            <Style TargetType="DataGridColumnHeader">
+              <Setter Property="Background" Value="{DynamicResource App.ControlBackgroundBrush}" />
+              <Setter Property="Foreground" Value="{DynamicResource App.TextBrush}" />
+              <Setter Property="Padding" Value="6,3" />
+              <Setter Property="ToolTip" Value="{Binding RelativeSource={RelativeSource Self}, Path=Content}" />
+            </Style>
+          </Setter.Value>
+        </Setter>
+        <Setter Property="RowStyle">
+          <Setter.Value>
+            <Style TargetType="DataGridRow">
+              <Style.Triggers>
+                <Trigger Property="IsSelected" Value="True">
+                  <Setter Property="Background" Value="{DynamicResource App.ControlSelectedBrush}" />
+                  <Setter Property="Foreground" Value="{DynamicResource App.TextBrush}" />
+                </Trigger>
+              </Style.Triggers>
+            </Style>
+          </Setter.Value>
+        </Setter>
+        <Setter Property="CellStyle">
+          <Setter.Value>
+            <Style TargetType="DataGridCell">
+              <Setter Property="BorderThickness" Value="0" />
+              <Style.Triggers>
+                <Trigger Property="IsSelected" Value="True">
+                  <Setter Property="Background" Value="{DynamicResource App.ControlSelectedBrush}" />
+                  <Setter Property="Foreground" Value="{DynamicResource App.TextBrush}" />
+                </Trigger>
+              </Style.Triggers>
+            </Style>
+          </Setter.Value>
+        </Setter>
+      </Style>
     </ResourceDictionary>
   </v:ThemedWindow.Resources>
-  <DockPanel Background="{DynamicResource App.DialogBackgroundBrush}" TextElement.Foreground="{DynamicResource App.TextBrush}">
-    <DockPanel Margin="{StaticResource App.Layout.BodyPadding}">
-    <ScrollViewer Style="{StaticResource App.Canonical.WindowBodyScrollViewerStyle}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-      <StackPanel>
-        <Border Style="{StaticResource SectionBox}">
-          <StackPanel>
-            <TextBlock Style="{StaticResource SectionHeading}"
-              Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionMaterials}" />
-            <TextBox x:Name="materialTitle" Style="{StaticResource InspectionMessage}" FontWeight="SemiBold" Margin="0,0,0,5" />
-            <v:DuplicateAudioDeck x:Name="materials" />
-            <TextBox x:Name="materialSummary" Style="{StaticResource InspectionMessage}" Margin="0,4,0,0" />
-            <Expander Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionRaw}" Margin="0,3,0,0">
-              <TextBox x:Name="materialDetails" Style="{StaticResource InspectionMessage}" />
-            </Expander>
-          </StackPanel>
-        </Border>
-        <Border Style="{StaticResource SectionBox}">
-          <StackPanel>
-            <TextBlock Style="{StaticResource SectionHeading}"
-              Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionPairs}" />
-            <TextBox x:Name="noDiagnostics" Visibility="Collapsed" Style="{StaticResource InspectionMessage}"
-              Foreground="{DynamicResource App.SubtleTextBrush}" />
-            <DataGrid x:Name="pairs" Height="154" AutoGenerateColumns="False" HeadersVisibility="Column"
-                SelectionMode="Single" SelectionUnit="FullRow" IsReadOnly="True" CanUserAddRows="False"
-                EnableRowVirtualization="True" EnableColumnVirtualization="True"
-                Background="{DynamicResource App.SurfaceBrush}" BorderBrush="{DynamicResource App.BorderBrush}"
-                Foreground="{DynamicResource App.TextBrush}" RowBackground="{DynamicResource App.SurfaceBrush}"
-                AlternatingRowBackground="{DynamicResource App.BackgroundBrush}" GridLinesVisibility="Horizontal"
-                HorizontalGridLinesBrush="{DynamicResource App.BorderBrush}" SelectionChanged="PairChanged"
-                AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionPairs}">
-              <DataGrid.ColumnHeaderStyle>
-                <Style TargetType="DataGridColumnHeader">
-                  <Setter Property="Background" Value="{DynamicResource App.ControlBackgroundBrush}" />
-                  <Setter Property="Foreground" Value="{DynamicResource App.TextBrush}" />
-                  <Setter Property="Padding" Value="6,3" />
-                </Style>
-              </DataGrid.ColumnHeaderStyle>
-              <DataGrid.RowStyle>
-                <Style TargetType="DataGridRow">
-                  <Style.Triggers>
-                    <Trigger Property="IsSelected" Value="True">
-                      <Setter Property="Background" Value="{DynamicResource App.ControlSelectedBrush}" />
-                      <Setter Property="Foreground" Value="{DynamicResource App.TextBrush}" />
-                    </Trigger>
-                  </Style.Triggers>
-                </Style>
-              </DataGrid.RowStyle>
-              <DataGrid.CellStyle>
-                <Style TargetType="DataGridCell">
-                  <Setter Property="BorderThickness" Value="0" />
-                  <Style.Triggers>
-                    <Trigger Property="IsSelected" Value="True">
-                      <Setter Property="Background" Value="{DynamicResource App.ControlSelectedBrush}" />
-                      <Setter Property="Foreground" Value="{DynamicResource App.TextBrush}" />
-                    </Trigger>
-                  </Style.Triggers>
-                </Style>
-              </DataGrid.CellStyle>
-              <DataGrid.Columns>
-                <DataGridTextColumn x:Name="resultColumn" Binding="{Binding Result}" ElementStyle="{StaticResource ResultCell}"
-                  SortMemberPath="Priority" Width="Auto" />
-                <DataGridTextColumn x:Name="nameColumn" Binding="{Binding Name}" Width="*" />
-                <DataGridTextColumn x:Name="reasonColumn" Binding="{Binding Reason}" ElementStyle="{StaticResource ResultCell}" Width="Auto" />
-                <DataGridTextColumn x:Name="hintColumn" Binding="{Binding Hint}" Width="Auto" />
-                <DataGridTextColumn Header="WAV" Binding="{Binding WavOrigin}" ElementStyle="{StaticResource WavOrigin}" Width="*" />
-                <DataGridTextColumn Header="OGG" Binding="{Binding OggOrigin}" ElementStyle="{StaticResource OggOrigin}" Width="*" />
-                <DataGridTextColumn x:Name="groupColumn" Binding="{Binding FolderName}" ElementStyle="{StaticResource FolderOrigin}" Width="*" />
-              </DataGrid.Columns>
-            </DataGrid>
-          </StackPanel>
-        </Border>
-        <Border Style="{StaticResource SectionBox}">
-          <StackPanel>
-            <TextBlock Style="{StaticResource SectionHeading}"
-              Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionCharts}" />
-            <Grid>
+  <ScrollViewer Style="{StaticResource App.Canonical.WindowBodyScrollViewerStyle}"
+    Background="{DynamicResource App.DialogBackgroundBrush}" TextElement.Foreground="{DynamicResource App.TextBrush}">
+    <StackPanel>
+      <Border Style="{StaticResource SectionBox}">
+        <StackPanel>
+          <TextBlock Style="{StaticResource SectionHeading}"
+            Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionMaterials}" />
+          <DockPanel Height="24">
+            <TextBox x:Name="materialResult" DockPanel.Dock="Right" Margin="10,0,0,0" MaxWidth="200"
+              Style="{StaticResource InspectionLine}" FontWeight="SemiBold" />
+            <TextBox x:Name="materialTitle" Style="{StaticResource InspectionLine}" FontWeight="SemiBold" />
+          </DockPanel>
+          <v:DuplicateAudioDeck x:Name="materials" />
+          <Grid Height="22">
+            <Grid.Style>
+              <Style TargetType="Grid">
+                <Setter Property="Visibility" Value="Collapsed" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding ActionError, ElementName=materials}" Value="">
+                    <Setter Property="Visibility" Value="Visible" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Grid.Style>
+            <TextBox x:Name="materialSummary" Style="{StaticResource InspectionLine}" AutomationProperties.LiveSetting="Polite" />
+          </Grid>
+          <Expander x:Name="inspectionDetails" Margin="0,3,0,0"
+            Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionRaw}">
+            <Grid Height="174" Margin="0,4,0,0">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="3*" />
+                <ColumnDefinition Width="*" />
               </Grid.ColumnDefinitions>
-              <ListBox x:Name="charts" Margin="0,0,10,0" MaxHeight="268" SelectionChanged="ChartChanged"
-                Style="{StaticResource App.Canonical.ListBoxStyle}" ItemContainerStyle="{StaticResource App.Canonical.ListBoxItemStyle}"
-                Background="{DynamicResource App.BackgroundBrush}" Foreground="{DynamicResource App.TextBrush}"
-                BorderBrush="{DynamicResource App.BorderBrush}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionCharts}">
-                <ListBox.ItemTemplate>
+              <DataGrid x:Name="measurementGrid" Style="{StaticResource InspectionGrid}"
+                ClipboardCopyMode="IncludeHeader" CanUserSortColumns="False"
+                AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionRaw}">
+                <DataGrid.Columns>
+                  <DataGridTextColumn x:Name="itemColumn" Binding="{Binding Label}" ElementStyle="{StaticResource InspectionCell}" Width="*" />
+                  <DataGridTextColumn Header="WAV" Binding="{Binding Wav}" ElementStyle="{StaticResource InspectionCell}" Width="*" />
+                  <DataGridTextColumn Header="OGG" Binding="{Binding Ogg}" ElementStyle="{StaticResource InspectionCell}" Width="*" />
+                </DataGrid.Columns>
+              </DataGrid>
+              <ScrollViewer Grid.Column="1" Margin="10,0,0,0" Style="{StaticResource App.Canonical.ScrollViewerStyle}"
+                VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                  <TextBox Style="{StaticResource InspectionMessage}" Margin="0,0,0,5"
+                    Text="{Binding ElementName=materialSummary, Path=Text, Mode=OneWay}" />
+                  <TextBox x:Name="materialDetails" Style="{StaticResource InspectionMessage}" />
+                  <TextBox x:Name="materialPaths" Style="{StaticResource InspectionMessage}" Margin="0,5,0,0" />
+                </StackPanel>
+              </ScrollViewer>
+            </Grid>
+          </Expander>
+        </StackPanel>
+      </Border>
+      <Border Style="{StaticResource SectionBox}">
+        <StackPanel>
+          <DockPanel Height="26">
+            <TextBlock DockPanel.Dock="Left" Style="{StaticResource SectionHeading}" Margin="0,0,10,0"
+              Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionPairs}" />
+            <TextBox x:Name="noDiagnostics" Visibility="Collapsed" Style="{StaticResource InspectionLine}"
+              Foreground="{DynamicResource App.SubtleTextBrush}" />
+          </DockPanel>
+          <DataGrid x:Name="pairs" Height="214" RowHeight="22" Style="{StaticResource InspectionGrid}"
+            SelectionMode="Single" SelectionUnit="FullRow" EnableRowVirtualization="True" EnableColumnVirtualization="True"
+            SelectionChanged="PairChanged"
+            AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionPairs}">
+            <DataGrid.Columns>
+              <DataGridTextColumn x:Name="resultColumn" Binding="{Binding Result}" ElementStyle="{StaticResource ResultCell}"
+                SortMemberPath="Priority" Width="SizeToHeader" MinWidth="72" />
+              <DataGridTextColumn x:Name="nameColumn" Binding="{Binding Name}" ElementStyle="{StaticResource InspectionCell}" Width="2*" />
+              <DataGridTextColumn x:Name="reasonColumn" Binding="{Binding Reason}" ElementStyle="{StaticResource ResultCell}" Width="2*" />
+              <DataGridTextColumn x:Name="hintColumn" Binding="{Binding Hint}" ElementStyle="{StaticResource InspectionCell}" Width="*" />
+              <DataGridTemplateColumn Header="WAV" SortMemberPath="WavOrigin" ClipboardContentBinding="{Binding WavOrigin}" Width="*">
+                <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate>
-                    <StackPanel ToolTip="{Binding Path}">
-                      <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
-                      <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" />
-                    </StackPanel>
+                    <ContentControl Style="{StaticResource OriginCell}" Content="{Binding WavOrigin}" ToolTip="{Binding WavPath}" />
                   </DataTemplate>
-                </ListBox.ItemTemplate>
-              </ListBox>
-              <StackPanel Grid.Column="1">
-                <DockPanel LastChildFill="True" Margin="0,0,0,5">
-                  <Button DockPanel.Dock="Right" x:Name="prepareChart" Click="PrepareChart" IsEnabled="False"
-                    Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionPrepare}" />
-                  <TextBlock x:Name="chartTitle" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
-                </DockPanel>
-                <DockPanel x:Name="chartWork" Visibility="Collapsed" Margin="0,0,0,5">
-                  <Button x:Name="cancelWork" DockPanel.Dock="Right" Margin="8,0,0,0" Click="CancelWork"
-                    Style="{StaticResource App.Canonical.DialogQuietActionStyle}"
-                    Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Cancel}" />
-                  <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,8,0"
-                    Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionProgress}" />
-                  <ProgressBar x:Name="chartProgress" Height="14" Minimum="0" Maximum="1" Style="{x:Null}"
-                    Background="{DynamicResource App.ControlBackgroundBrush}" Foreground="{DynamicResource App.AccentBrush}"
-                    BorderBrush="{DynamicResource App.BorderBrush}"
-                    AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionProgress}" />
-                </DockPanel>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+              <DataGridTemplateColumn Header="OGG" SortMemberPath="OggOrigin" ClipboardContentBinding="{Binding OggOrigin}" Width="*">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate>
+                    <ContentControl Style="{StaticResource OriginCell}" Content="{Binding OggOrigin}" ToolTip="{Binding OggPath}" />
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+              <DataGridTemplateColumn x:Name="groupColumn" SortMemberPath="FolderName" ClipboardContentBinding="{Binding FolderName}" Width="*">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate>
+                    <ContentControl Style="{StaticResource OriginCell}" Content="{Binding FolderName}" ToolTip="{Binding Folder}" />
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+            </DataGrid.Columns>
+          </DataGrid>
+        </StackPanel>
+      </Border>
+      <Border Style="{StaticResource SectionBox}">
+        <StackPanel>
+          <TextBlock Style="{StaticResource SectionHeading}"
+            Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionCharts}" />
+          <Grid Height="255">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="3*" />
+            </Grid.ColumnDefinitions>
+            <ListBox x:Name="charts" Margin="0,0,10,0" SelectionChanged="ChartChanged"
+              Style="{StaticResource App.Canonical.ListBoxStyle}" ItemContainerStyle="{StaticResource App.Canonical.ListBoxItemStyle}"
+              Background="{DynamicResource App.BackgroundBrush}" Foreground="{DynamicResource App.TextBrush}"
+              BorderBrush="{DynamicResource App.BorderBrush}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+              AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionCharts}">
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel ToolTip="{Binding Path}">
+                    <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <ScrollViewer Grid.Column="1" Style="{StaticResource App.Canonical.ScrollViewerStyle}"
+              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel>
+                <Grid Height="22">
+                  <DockPanel x:Name="chartWork" Visibility="Collapsed" Margin="0,0,0,4">
+                    <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,8,0"
+                      Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionProgress}" />
+                    <ProgressBar x:Name="chartProgress" Height="14" Minimum="0" Maximum="1" Style="{x:Null}"
+                      Background="{DynamicResource App.ControlBackgroundBrush}" Foreground="{DynamicResource App.AccentBrush}"
+                      BorderBrush="{DynamicResource App.BorderBrush}"
+                      AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionProgress}" />
+                  </DockPanel>
+                </Grid>
                 <v:DuplicateAudioDeck x:Name="song" ChartMode="True" />
-                <TextBox x:Name="songSummary" Style="{StaticResource InspectionMessage}" MaxHeight="140" Margin="0,4,0,0" />
+                <TextBox x:Name="songSummary" Style="{StaticResource InspectionMessage}" Margin="0,4,0,0" />
                 <Expander x:Name="changedSources" Visibility="Collapsed"
                   Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionSources}">
-                  <TextBox x:Name="sourceText" Style="{StaticResource InspectionMessage}" MaxHeight="140"
+                  <TextBox x:Name="sourceText" Style="{StaticResource InspectionMessage}"
                     Background="{DynamicResource App.BackgroundBrush}" />
                 </Expander>
               </StackPanel>
-            </Grid>
-          </StackPanel>
-        </Border>
-      </StackPanel>
-    </ScrollViewer>
-    </DockPanel>
-  </DockPanel>
+            </ScrollViewer>
+          </Grid>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
 </v:ThemedWindow>

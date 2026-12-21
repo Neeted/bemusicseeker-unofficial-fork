@@ -617,6 +617,7 @@ hr {
 <li class="toc-level-3"><details open><summary><a href="#duplicate-audio-check">Duplicate Audio Check</a></summary><ul>
 <li class="toc-level-4"><a href="#organize-audio-from-cleanup-candidates">Organize Audio from Cleanup Candidates</a></li>
 </ul></details></li>
+<li class="toc-level-3"><a href="#compare-wav-and-ogg">Compare WAV and OGG</a></li>
 <li class="toc-level-3"><a href="#resource-shortage-check">Resource Shortage Check</a></li>
 </ul></details></li>
 <li class="toc-level-2"><details open><summary><a href="#play-log">Play Log</a></summary><ul>
@@ -800,6 +801,7 @@ hr {
 <li><a href="#duplicate-file-check">Duplicate File Check</a></li>
 <li><a href="#split-placement-check">Split Placement Check</a></li>
 <li><a href="#duplicate-audio-check">Duplicate Audio Check</a></li>
+<li><a href="#compare-wav-and-ogg">Compare WAV and OGG</a></li>
 <li><a href="#resource-shortage-check">Resource Shortage Check</a></li>
 </ul>
 </li>
@@ -2447,6 +2449,14 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <td>Result of the safety check. Hover to see the reasons and the files involved.</td>
 </tr>
 <tr>
+<td><code>CONFLICTS</code></td>
+<td>The number of distinct names with WAV/OGG conflicts, including those judged equivalent. A hyphen (<code>-</code>) indicates an unchecked group, a group that cannot be merged, or a single folder.</td>
+</tr>
+<tr>
+<td><code>EQUIV%</code></td>
+<td>The percentage of conflicting names for which every WAV/OGG pair was judged equivalent. Hover to see the counts of equivalent and non-equivalent names. A hyphen (<code>-</code>) means no percentage is available.</td>
+</tr>
+<tr>
 <td><code>KEEP</code></td>
 <td>The folder to keep. Choose one per group. The default is the folder with the most charts.</td>
 </tr>
@@ -2460,6 +2470,7 @@ For example, a differential chart by itself is typically added to <code>Pending<
 </tr>
 </tbody>
 </table></div>
+<p>Click <code>CONFLICTS</code> or <code>EQUIV%</code> to sort groups by that column. If you skipped the equivalence check, only the conflict count is available. To see the percentage for groups with conflicts, enable <code>Check WAV/OGG collisions for equivalence</code> and verify the groups again. Changing the checkbox alone leaves the last results in place.</p>
 <p>After the stage and reasons, <code>STATUS</code> shows supplementary notes that do not affect the safety rating or whether the group can be organized, all in one pair of parentheses. When there are several, they are separated by commas in the following order, as in <code>Caution: same audio name, different extension (Representative TITLE mismatch, .bmx/.txt collision)</code>. Notes appear whether the stage is <code>Safe</code>, <code>Caution</code>, or <code>Cannot merge</code>.</p>
 <div class="table-scroll"><table>
 <thead>
@@ -2588,7 +2599,7 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <p>When comparing content, same-name files with different sizes are treated as different; files with the same size are read and compared. When content is read, audio files (WAV, OGG, MP3, FLAC) and still images (PNG, BMP, JPG, JPEG) are read in full. Videos up to 192 KiB and other files up to 32 MiB are also read in full. Above those limits, only the beginning, middle, and end are read. <code>.bmx</code>, <code>.pmx</code>, and <code>.txt</code> files are compared in the same way.</p>
 <p><code>Quick check for speed</code> is disabled by default. When you check it, files whose size and modified time are exactly the same are treated as identical without being read, which makes verification faster. The check box tooltip also gives this explanation.</p>
 <div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Content comparison does not guarantee that whole files are identical. Partial comparisons can miss differences outside the sampled regions. While <code>Quick check for speed</code> is enabled, files with different content may be judged identical. Files with the same name, size, and modified time almost always have the same content, but a file whose content has changed through corruption is missed. With old BMS packages, mismatches that appear to be audio files corrupted by a single flipped bit have actually been found, depending on where the files were obtained. Leaving it disabled is recommended when you handle old BMS packages.</p></div>
-<p><code>Check WAV/OGG collisions for equivalence</code> is a check below the search box row. It is disabled by default. When it is enabled and you press <code>Verify selected groups</code>, a same-name WAV and OGG that collide are both read and compared by waveform to judge whether the OGG was converted from the WAV. The files are decoded for the comparison, so verification takes longer. Only names that have just WAV and OGG are judged; a name that includes mp3 or flac is not judged.</p>
+<p><code>Check WAV/OGG collisions for equivalence</code> is a check below the search box row. It is enabled by default. When it is enabled and you press <code>Verify selected groups</code>, a same-name WAV and OGG that collide are both read and compared by waveform to judge whether the OGG was converted from the WAV. The files are decoded for the comparison, so verification takes longer. Only names that have just WAV and OGG are judged; a name that includes mp3 or flac is not judged.</p>
 <p>A name judged equivalent is removed from <code>same audio name, different extension</code>. When every colliding WAV and OGG in a group was judged equivalent, <code>STATUS</code> gets the <code>WAV/OGG equivalent</code> note, and becomes <code>Safe (WAV/OGG equivalent)</code> if nothing else gets in the way. A group that still has even one collision that is not equivalent keeps <code>same audio name, different extension</code>. The <code>STATUS</code> tooltip shows how many names were judged equivalent.</p>
 <p>When some names were not judged equivalent, the <code>STATUS</code> tooltip shows the count for each reason, such as <code>Breakdown: Length differs (comparison stopped) 5, Insufficient correlation 3</code>. When the OGG or the WAV looks like a lower-quality version, it also shows the number of such names, such as <code>Quality hints: OGG has a low bitrate 3</code>.</p>
 <div class="table-scroll"><table>
@@ -2667,8 +2678,6 @@ For example, a differential chart by itself is typically added to <code>Pending<
 </tr>
 </tbody>
 </table></div>
-<p>Choose <code>View inspection details</code> to compare WAV and OGG in a separate window. Non-equivalent pairs appear first, and the selected pair loads automatically. Switch between A and B to listen from the same position. When either file finishes playing, the shared position returns to the start. You can show the waves side by side, overlay them, or see the difference.</p>
-<p>Select an original chart below and choose <code>Prepare both versions</code> to hear and compare the chart after keeping WAV or OGG. You can follow the progress or cancel while the two versions are being prepared. Selecting another pair in the same group keeps the chart playing. The last pair you select loads when the chart finishes. To hear it sooner, use A or B in the upper panel. For both audio pairs and charts, turn on <code>Match listening levels</code> to reduce the louder side during playback without changing the waveforms or comparison results. Longer renders use the temporary folder and are removed when you switch charts or close the window. If there is not enough space to prepare both versions, the whole-song comparison is unavailable. Comparing the chart does not change audio-pair results or cleanup decisions. Split placement and duplicate audio use the same window.</p>
 <p>Choosing <code>Copy inspection details</code> from the context menu copies the inspection result of every WAV and OGG pair in the groups of the selected rows to the clipboard. The text is tab-separated with a header on the first line, so you can paste it straight into a spreadsheet. Every pair is included, including pairs judged equivalent.</p>
 <div class="table-scroll"><table>
 <thead>
@@ -2763,16 +2772,16 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <tbody>
 <tr>
 <td><code>Move to Recycle Bin</code></td>
-<td>The default. Deleted files are moved to the Recycle Bin.</td>
+<td>Deleted files are moved to the Recycle Bin.</td>
 </tr>
 <tr>
 <td><code>Delete permanently</code></td>
-<td>Files are deleted without using the Recycle Bin. This is faster when you organize a large number of audio files.</td>
+<td>The default. Files are deleted without using the Recycle Bin. This can be faster when you organize a large number of audio files.</td>
 </tr>
 </tbody>
 </table></div>
 <div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Files deleted with <code>Delete permanently</code> do not go to the Recycle Bin and cannot be restored. The confirmation dialog also shows a warning. Keep copies of any files you need before organizing.</p></div>
-<p>The values of <code>Check WAV/OGG collisions for equivalence</code>, <code>Collision cleanup</code>, and <code>Delete</code> are kept per list until you close the application. <code>Delete</code> returns to <code>Move to Recycle Bin</code> each time the application starts.</p>
+<p>The values of <code>Check WAV/OGG collisions for equivalence</code>, <code>Collision cleanup</code>, and <code>Delete</code> are kept per list until you close the application. <code>Delete</code> returns to <code>Delete permanently</code> each time the application starts.</p>
 <p><code>Organize selected groups</code> processes the shown, checked groups in order. The confirmation before it runs is shown even when confirmation messages are turned off. For a group with two or more folders, every folder other than <code>KEEP</code> is merged into the <code>KEEP</code> folder. Files are moved and overwritten by the same rules as <a href="#merge-duplicate-folders">Merge Duplicate Folders</a>. Then, for duplicate charts in the same folder, one is kept and the rest are deleted by the method chosen with <code>Delete</code>. For a group with only one folder, only this duplicate-chart cleanup is performed. The chart to keep is chosen in the same way as in <a href="#continuous-cleanup-with-ctrl--g">Continuous Cleanup with <code>Ctrl + G</code></a>.</p>
 <p>A progress dialog is shown during processing, and other operations are unavailable. Pressing <code>Cancel</code> stops after the group being processed is finished. When processing ends, the numbers of completed, partially completed, skipped, failed, and unprocessed groups are shown, together with the numbers of charts and audio files deleted. Up to 20 groups other than completed ones are listed, with the reason for a skip or failure. Verification results of groups that were not affected by the operation are kept. The organized groups are unchecked, even when they remain in the list.</p>
 <p>Other operations are as follows.</p>
@@ -2782,7 +2791,7 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <li>Clicking a column header sorts by group. Rows inside a group are always in path order.</li>
 <li>When you register folders with <code>Preferred destinations...</code> and confirm, for every group, a folder that is the same as or under one of them becomes <code>KEEP</code> when it is the only such folder in its group. The registered folders are kept until you close the application.</li>
 <li>Double-clicking a row moves to that folder in the duplicate-file-check tree.</li>
-<li>From the context menu, you can <code>Check</code>, <code>Uncheck</code>, <code>Verify this group</code>, <code>View inspection details</code>, or <code>Copy inspection details</code> for the groups of the selected rows, and <code>Open in Explorer</code> for the folders. The <code>Space</code> key also toggles the check mark. Clicking a <code>SELECT</code> or <code>STATUS</code> cell selects every row of that group.</li>
+<li>From the context menu, you can <code>Check</code>, <code>Uncheck</code>, <code>Verify this group</code>, <a href="#compare-wav-and-ogg"><code>Audio comparison</code></a>, or <code>Copy inspection details</code> for the groups of the selected rows, and <code>Open in Explorer</code> for the folders. The <code>Space</code> key also toggles the check mark. Clicking a <code>SELECT</code> or <code>STATUS</code> cell selects every row of that group.</li>
 </ul>
 <h3 id="split-placement-check">Split Placement Check</h3>
 <p>This view finds songs whose files are split across several folders and lets you merge those folders together. Duplicate file check finds folders that contain the same chart (charts whose MD5 matches). Split placement check finds folders that share many audio file names even when they have no chart in common. It is useful, for example, when only the additional charts of a song are stored in a separate folder.</p>
@@ -2845,7 +2854,7 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <p>A pair is a WAV and an OGG in the same folder whose names match without the extension. Subfolders of a chart folder are searched too, so <code>sound/kick.wav</code> and <code>sound/kick.ogg</code> count as one pair. mp3 and flac files are not covered and are never changed.</p>
 <p>When the library changes, for example by deleting or moving charts or by installing packages, the result is discarded and the folders disappear from the tree. Click <code>Duplicate audio check</code> again to search again.</p>
 <h4 id="organize-audio-from-cleanup-candidates">Organize Audio from Cleanup Candidates</h4>
-<p>Selecting <code>Cleanup candidates</code> at the top of the tree lists the folders that were found, one per row. The search and exclude boxes and the check marks work the same way as in <a href="#organize-multiple-groups-from-merge-candidates">Organize Multiple Groups from Merge Candidates</a> for duplicate file check. From the context menu, you can <code>Check</code>, <code>Uncheck</code>, <code>Check this folder</code>, <code>View inspection details</code>, or <code>Copy inspection details</code> for the selected rows, and <code>Open in Explorer</code> for the folders. Double-clicking a row moves to that folder in the tree. There is no <code>KEEP</code> column because folders are not merged.</p>
+<p>Selecting <code>Cleanup candidates</code> at the top of the tree lists the folders that were found, one per row. The search and exclude boxes and the check marks work the same way as in <a href="#organize-multiple-groups-from-merge-candidates">Organize Multiple Groups from Merge Candidates</a> for duplicate file check. From the context menu, you can <code>Check</code>, <code>Uncheck</code>, <code>Check this folder</code>, <a href="#compare-wav-and-ogg"><code>Audio comparison</code></a>, or <code>Copy inspection details</code> for the selected rows, and <code>Open in Explorer</code> for the folders. Double-clicking a row moves to that folder in the tree. There is no <code>KEEP</code> column because folders are not merged.</p>
 <div class="table-scroll"><table>
 <thead>
 <tr>
@@ -2868,7 +2877,7 @@ For example, a differential chart by itself is typically added to <code>Pending<
 </tr>
 <tr>
 <td><code>EQUIV%</code></td>
-<td>The percentage of same-name WAV and OGG pairs judged equivalent. Click the heading to sort by percentage. Hover over a value to see the counts of equivalent and non-equivalent pairs and the total. A dash (<code>—</code>) means the folder is unchecked, cannot be organized, or has no conflicting pairs.</td>
+<td>The percentage of same-name WAV and OGG pairs judged equivalent. Click the heading to sort by percentage. Hover over a value to see the counts of equivalent and non-equivalent pairs and the total. A hyphen (<code>-</code>) means the folder is unchecked, cannot be organized, or has no conflicting pairs.</td>
 </tr>
 <tr>
 <td><code>PATH</code>, <code>FOLDER</code></td>
@@ -2880,6 +2889,7 @@ For example, a differential chart by itself is typically added to <code>Pending<
 </tr>
 </tbody>
 </table></div>
+<div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Organizing a folder marked <code>Caution: WAV/OGG not equivalent</code> keeps only one file of each pair, including pairs that were not judged equivalent, so a different sound may be lost. The confirmation dialog shows the number of folders marked as caution, and <code>OK</code> stays disabled until you tick the box to continue. Check the contents before organizing. Equivalence is judged by comparing waveforms, so a different sound that is too similar to tell apart by ear may also be judged equivalent. Files deleted with <code>Delete permanently</code> do not go to the Recycle Bin and cannot be restored.</p></div>
 <p>Organize in the following order.</p>
 <ol>
 <li>Check the folders you want to organize and press <code>Check selected folders</code>. Each same-name WAV and OGG pair is compared by waveform to judge whether the OGG was converted from the WAV. The method and the differences treated as equivalent are the same as for <code>Check WAV/OGG collisions for equivalence</code> in the merge candidates list (see <a href="#organize-multiple-groups-from-merge-candidates">Organize Multiple Groups from Merge Candidates</a>).</li>
@@ -2909,13 +2919,17 @@ For example, a differential chart by itself is typically added to <code>Pending<
 </table></div>
 <ol start="3">
 <li>Choose the format to keep with <code>Collision cleanup</code> (<code>Keep OGG</code> or <code>Keep WAV</code>). The default is <code>Keep OGG</code>.</li>
-<li>Choose how files are deleted with <code>Delete</code> (<code>Move to Recycle Bin</code> or <code>Delete permanently</code>). The default is <code>Move to Recycle Bin</code>.</li>
+<li>Choose how files are deleted with <code>Delete</code> (<code>Move to Recycle Bin</code> or <code>Delete permanently</code>). The default is <code>Delete permanently</code>.</li>
 <li>Check the folders to organize again and press <code>Organize selected folders</code>. When you press <code>OK</code> in the confirmation dialog, the files of the other format are deleted by the chosen method.</li>
 </ol>
 <p>The reasons for not being judged equivalent, the quality hints, and the columns written by <code>Copy inspection details</code> are the same as in the merge candidates list (see <a href="#organize-multiple-groups-from-merge-candidates">Organize Multiple Groups from Merge Candidates</a>). The <code>FOLDER</code> column contains the folder of the row.</p>
 <p>Folders are unchecked when their check finishes. If you press <code>Organize selected folders</code> while a folder whose <code>STATUS</code> is <code>Unchecked</code> is checked, a message asks you to check it first and nothing is organized. Folders that have been organized disappear from the list.</p>
-<div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Organizing a folder marked <code>Caution: WAV/OGG not equivalent</code> keeps only one file of each pair, including pairs that were not judged equivalent, so a different sound may be lost. The confirmation dialog shows the number of folders marked as caution, and <code>OK</code> stays disabled until you tick the box to continue. Check the contents before organizing. Equivalence is judged by comparing waveforms, so a different sound that is too similar to tell apart by ear may also be judged equivalent. Files deleted with <code>Delete permanently</code> do not go to the Recycle Bin and cannot be restored.</p></div>
-<p>The check marks, check results, the conditions in the search and exclude boxes, and the values of <code>Collision cleanup</code> and <code>Delete</code> are kept separately from the merge candidates lists of duplicate file check and split placement check. The values of <code>Collision cleanup</code> and <code>Delete</code> are kept until you close the application, and <code>Delete</code> returns to <code>Move to Recycle Bin</code> each time the application starts.</p>
+<p>The check marks, check results, the conditions in the search and exclude boxes, and the values of <code>Collision cleanup</code> and <code>Delete</code> are kept separately from the merge candidates lists of duplicate file check and split placement check. The values of <code>Collision cleanup</code> and <code>Delete</code> are kept until you close the application, and <code>Delete</code> returns to <code>Delete permanently</code> each time the application starts.</p>
+<h3 id="compare-wav-and-ogg">Compare WAV and OGG</h3>
+<p>After running a check in Duplicate File Check, Split Placement Check, or Duplicate Audio Check, choose <code>Audio comparison</code> from the context menu of a candidate row. The <code>Inspection results</code> table in the middle lists non-equivalent pairs first. Select a pair to load its audio and waveforms under <code>Sample comparison</code>. Expand <code>Inspection details</code> to view and copy file properties, inspection measurements, and full paths for WAV and OGG.</p>
+<p>To listen to a sample, select <code>A: WAV</code> or <code>B: OGG</code> and press <code>Play</code> (▶). While audio is playing, switch between A and B to hear the other side from the same position. Press the play button again to pause and hold the position. Press <code>Stop</code> (■) or let playback finish to return to the start. Choose <code>Side by side</code>, <code>Overlay</code>, or <code>Difference</code> to change the waveform display. To hear both sides at a similar level, turn on <code>Match volume</code>. This changes only the playback volume.</p>
+<p>In <code>Chart comparison</code> below the table, you can hear what the whole chart would sound like after keeping WAV or OGG. Select a chart, choose <code>A: Keep WAV</code> or <code>B: Keep OGG</code>, and press <code>Play</code>. The first time, both versions are prepared and the selected side starts playing. You can follow the progress and press <code>Stop</code> to cancel. Once prepared, the same chart is ready to play again after stopping. Preparing a long chart requires free space in the temporary folder.</p>
+<p>Selecting another sample in the same group keeps the chart playing. When the chart finishes, the last sample you selected loads. To hear the sample sooner, choose A or B under <code>Sample comparison</code> and press <code>Play</code>. Using this window leaves the original files and inspection results intact.</p>
 <h3 id="resource-shortage-check">Resource Shortage Check</h3>
 <p><img alt="Resource Shortage Check" src="img/manual/en/maintenance-resources.png"/></p>
 <p>This view checks missing WAV, BGA, video, image, and similar resources. <code>Resource shortage check</code> in the tree lists charts with any missing resource. Its child <code>Missing audio</code> lists only those whose WAV coverage is below 100%. Neither lists charts added to the ignore list; use <code>Ignore list</code> to see them.</p>

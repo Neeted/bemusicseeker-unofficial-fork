@@ -333,23 +333,22 @@ internal sealed class DuplicateAudioInspectionOutput(DuplicateAudioInspectionOut
     /// <summary>直列の音声操作の終端で、出力か読取り元の解放待ちが残っているかを示します。</summary>
     internal bool HoldsAudio => session != null || player != null || ownership != null;
 
-    /// <summary>現在のPCM内での位置。他の音声の時計は使いません。</summary>
-    internal double Position
+    /// <summary>
+    /// 現在のPCM内の位置と自然終端を取得します。反対側への切替時だけは旧側の短読を自然終端とせず、
+    /// 位置を引き継ぎます。短読の通知と音量補正の解除は <see cref="PlayAsync"/> の旧音声解放時に行います。
+    /// </summary>
+    internal (double Position, bool Ended) ReadClock(bool switchingSide = false)
     {
-        get
+        if (player == null) { return (0, true); }
+        try
         {
-            try { return player?.CurrentTime.TotalSeconds ?? 0; }
-            finally { ThrowIfTemporaryReadFailed(); }
+            double position = player.CurrentTime.TotalSeconds;
+            bool stopped = player.PlayState == PlayState.Stopped;
+            return (position, stopped && player.TemporaryPcmReadFailure == null);
         }
-    }
-
-    /// <summary>再生側のEOFに到達したか。再生がない場合も真です。</summary>
-    internal bool Ended
-    {
-        get
+        finally
         {
-            try { return player == null || player.PlayState == PlayState.Stopped; }
-            finally { ThrowIfTemporaryReadFailed(); }
+            if (!switchingSide) { ThrowIfTemporaryReadFailed(); }
         }
     }
 
@@ -391,6 +390,8 @@ internal sealed class DuplicateAudioInspectionOutput(DuplicateAudioInspectionOut
             {
                 player.CurrentTime = TimeSpan.FromSeconds(position);
                 player.Volume = gain;
+                // 一時PCMを開いてシークする間にも、譜面変更や窓の閉鎖で再生要求が失効します。
+                token.ThrowIfCancellationRequested();
                 player.Play(PlayWith.DEFAULT);
                 await session.WaitForOutputReadyAsync().WaitAsync(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
