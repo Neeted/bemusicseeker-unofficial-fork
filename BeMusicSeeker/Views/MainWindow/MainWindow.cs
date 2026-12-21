@@ -356,8 +356,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
     /// <summary>表の行・見出しの右クリックで最後に開いたメニューです。開いた実際のインスタンスをテストから操作するための読取り口です。</summary>
     internal ContextMenu LastOpenedTableContextMenu => _lastOpenedContextMenu;
 
-    private PlayHistoryDateSearchTerm playHistoryDateSearchSnapshot;
-
     // NOTE:
     // TreeView の仮想化 (Recycling) 有効時は、画面外ノードのコンテナが VisualTree から外れる。
     // そのため「VisualTree を再帰して選択状態を判定する」実装は false negative を起こす。
@@ -2619,24 +2617,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
                 out snapshot);
     }
 
-    private static void ResetPlayHistoryDateSearchMenuItem(ContextMenu contextMenu)
-    {
-        if (contextMenu == null)
-        {
-            return;
-        }
-
-        foreach (Control item in (IEnumerable)contextMenu.Items)
-        {
-            if (item.Name == "playHistoryContextMenuItemAddDateRangeToSearch")
-            {
-                item.Visibility = Visibility.Collapsed;
-                item.IsEnabled = false;
-                break;
-            }
-        }
-    }
-
     private sealed class ConfiguredExternalActionMenuTag
     {
         internal ConfiguredExternalActionMenuTag(ConfiguredExternalActionKind kind, string actionId)
@@ -2894,7 +2874,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }
         else if (row is PlayHistoryRow)
         {
-            ResetPlayHistoryDateSearchMenuItem(TryFindResource("playHistoryContextMenu") as ContextMenu);
             return false;
         }
         else if (!TryResolveTableContextMenuPolicy(row, GetCurrentChartOperationSourceScope(), out usePlaylistMissingContextMenu))
@@ -7342,11 +7321,10 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
             return;
         }
 
-        playHistoryDateSearchSnapshot = null;
         bool hasContextMenuState = TryGetPlayHistoryContextMenuState(row, out PlayHistoryContextMenuState state);
         viewModel.PlayHistory.TryCreateDateSearchSnapshot(
             customTableView?.GetSelectedRowsSnapshot(),
-            out playHistoryDateSearchSnapshot);
+            out PlayHistoryDateSearchTerm dateSearchSnapshot);
 
         CancelRelatedDocumentRequest();
         RightClickActionResolutionInput configuredInput = null;
@@ -7394,26 +7372,22 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
                     }
                     break;
                 case "playHistoryContextMenuItemAddDateRangeToSearch":
-                    item.Visibility = playHistoryDateSearchSnapshot != null ? Visibility.Visible : Visibility.Collapsed;
-                    item.IsEnabled = playHistoryDateSearchSnapshot != null;
+                    // メニューは開くたびに新しく作られるため、開いた時点の期間を項目自身に持たせ、閉じた後の後片付けを不要にします。
+                    item.Tag = dateSearchSnapshot;
+                    item.Visibility = dateSearchSnapshot != null ? Visibility.Visible : Visibility.Collapsed;
+                    item.IsEnabled = dateSearchSnapshot != null;
                     break;
             }
         }
         CollapseRedundantTableContextMenuSeparators(contextMenu);
     }
 
-    private void playHistoryContextMenuClosed(object sender, RoutedEventArgs e)
-    {
-        playHistoryDateSearchSnapshot = null;
-        ResetPlayHistoryDateSearchMenuItem(sender as ContextMenu);
-    }
-
     private void playHistoryContextMenuItemAddDateRangeToSearchClick(object sender, RoutedEventArgs e)
     {
-        if (playHistoryDateSearchSnapshot == null
+        if (sender is not MenuItem { Tag: PlayHistoryDateSearchTerm dateSearchSnapshot }
             || base.DataContext is not MainWindowViewModel viewModel
             || !viewModel.PlayHistory.TryAppendDateSearchSnapshot(
-                playHistoryDateSearchSnapshot,
+                dateSearchSnapshot,
                 viewModel.ChartFilters.KeywordFilter,
                 out string updatedKeywordFilter))
         {
