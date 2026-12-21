@@ -10,6 +10,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.ViewModels;
@@ -37,6 +38,19 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
     private DuplicateAudioInspectionTarget? activeGroup;
     private bool updatingRows;
     private bool closed;
+    private SeekPause? seekPause;
+
+    /// <summary>マウスでのシークで一時停止した試聴。後続の受付が入ると失効し、その試聴は再開しません。</summary>
+    private sealed class SeekPause(DuplicateAudioDeck deck, CancellationTokenSource request, DuplicateAudioPreviewPair? pair, bool sideB)
+    {
+        internal DuplicateAudioDeck Deck { get; } = deck;
+        /// <summary>一時停止として出力を解放する受付。</summary>
+        internal CancellationTokenSource Request { get; } = request;
+        internal DuplicateAudioPreviewPair? Pair { get; } = pair;
+        internal bool SideB { get; } = sideB;
+        /// <summary>解放の完了前にシークを終えたため、受付の終端で再開することを示します。</summary>
+        internal bool ResumeAtEnd { get; set; }
+    }
 
     internal DuplicateAudioInspectionWindow(DuplicateAudioPreview maker,
         Func<(PlayerSettingsSnapshot Player, bool Smart, bool KeepProtected)> captureSettings, Func<bool> ordinaryPlaying,
@@ -112,6 +126,22 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
             {
                 HandleClock(deck, () => output.SetListeningGain(deck.GetGain(listeningB)));
             }
+        };
+        deck.SeekDragStarted += () =>
+        {
+            if (!ReferenceEquals(listening, deck) || current != null) { return; }
+            bool sideB = listeningB;
+            if (!CaptureListeningPosition(deck)) { return; }
+            Queue(deck);
+            if (current is { } request) { seekPause = new(deck, request, deck.Pair, sideB); }
+        };
+        deck.SeekDragCompleted += () =>
+        {
+            if (seekPause is not { } pause || !ReferenceEquals(pause.Deck, deck)) { return; }
+            // 一時停止の解放中に離しても再開を取りこぼさないよう、その受付の終端まで待ちます。
+            if (ReferenceEquals(current, pause.Request)) { pause.ResumeAtEnd = true; return; }
+            seekPause = null;
+            ResumeAfterSeek(pause);
         };
         deck.PositionChanged += value =>
         {
@@ -341,6 +371,15 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         Queue(deck, token => PlayOutputAsync(deck, sideB, pcm, settings, start, gain, token, gainWithoutCompanion), RequestKind.Play);
     }
 
+    /// <summary>ドラッグで一時停止した同じ試聴を、離した位置から再開します。範囲外や失敗後は再開しません。</summary>
+    private void ResumeAfterSeek(SeekPause pause)
+    {
+        DuplicateAudioDeck deck = pause.Deck;
+        if (closed || current != null || listening != null || !ReferenceEquals(deck.Pair, pause.Pair) || deck.ActionError.Length != 0) { return; }
+        StartListening(deck, pause.SideB);
+        Refresh();
+    }
+
     private void CaptureSongPositionBeforeSwitch()
     {
         if (listening != song) { return; }
@@ -430,6 +469,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
     {
         if (closed) { return; }
         current?.Cancel();
+        seekPause = null;
         var request = new CancellationTokenSource();
         current = request;
         preparingChart = kind == RequestKind.PrepareChart;
@@ -482,6 +522,11 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
                 current = null;
                 preparingChart = false;
                 pendingListening = null;
+                if (seekPause is { ResumeAtEnd: true } pause && ReferenceEquals(pause.Request, request))
+                {
+                    seekPause = null;
+                    ResumeAfterSeek(pause);
+                }
                 if (!closed) { Refresh(); }
             }
             request.Dispose();
@@ -540,6 +585,23 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
             args.Handled = true;
             Close();
         }
+    }
+
+    /// <summary>内容に合わせた初期の高さを、ウィンドウを開くモニターの作業領域までに抑えます。</summary>
+    protected override void OnSourceInitialized(EventArgs args)
+    {
+        base.OnSourceInitialized(args);
+        nint handle = new WindowInteropHelper(Owner ?? this).Handle;
+        if (handle == 0) { handle = new WindowInteropHelper(this).Handle; }
+        MaxHeight = MonitorGeometry.WorkArea(handle).Height / MonitorGeometry.DpiScale(handle);
+    }
+
+    /// <summary>初期の高さを内容から決めた後は、利用者が変えた高さを内容の増減で変えないよう固定します。</summary>
+    protected override void OnContentRendered(EventArgs args)
+    {
+        base.OnContentRendered(args);
+        SizeToContent = SizeToContent.Manual;
+        ClearValue(MaxHeightProperty);
     }
 
     /// <inheritdoc />

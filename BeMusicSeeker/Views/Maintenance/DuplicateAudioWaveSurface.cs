@@ -56,7 +56,7 @@ public sealed class DuplicateAudioWaveSurface : FrameworkElement
         InvalidateVisual();
     }
 
-    /// <summary>波形のモードや図形を変えず、選択中の試聴側に強調を移します。</summary>
+    /// <summary>波形のモードや図形を変えず、選択中の試聴側を示す見出しと前面に描く側を移します。</summary>
     internal void SetSide(bool sideB)
     {
         int side = sideB ? 1 : 0;
@@ -80,10 +80,10 @@ public sealed class DuplicateAudioWaveSurface : FrameworkElement
         drawingContext.Pop();
         if (geometry != null)
         {
-            foreach ((Geometry path, int color) in geometry)
+            // 選択側は見出しで示し、線の太さは変えません。重ね合わせでは選択側を最後に描いて前面に出します。
+            foreach ((Geometry path, int color) in geometry.Where(item => item.Color != selectedSide).Concat(geometry.Where(item => item.Color == selectedSide)))
             {
-                double thickness = color == selectedSide ? 1.75 : color == 3 ? 0.65 : 1.05;
-                drawingContext.DrawGeometry(null, new Pen(colors[color], thickness), path);
+                drawingContext.DrawGeometry(null, new Pen(colors[color], color == 3 ? 0.65 : 1.05), path);
             }
         }
         foreach ((double x, double y, string label) in labels) { DrawLabel(drawingContext, label, x, y, text); }

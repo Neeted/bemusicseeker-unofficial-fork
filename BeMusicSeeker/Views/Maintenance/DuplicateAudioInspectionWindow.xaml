@@ -4,7 +4,7 @@
     xmlns:v="clr-namespace:BeMusicSeeker.Views"
     xmlns:vm="clr-namespace:BeMusicSeeker.ViewModels"
     Title="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionTitle}"
-    Width="1030" Height="860" MinWidth="640" MinHeight="480" WindowStartupLocation="CenterOwner"
+    Width="1030" SizeToContent="Height" MinWidth="640" MinHeight="480" WindowStartupLocation="CenterOwner"
     ShowInTaskbar="False" PreviewKeyDown="WindowKeyDown">
   <v:ThemedWindow.Resources>
     <ResourceDictionary>
@@ -125,9 +125,11 @@
       </Style>
     </ResourceDictionary>
   </v:ThemedWindow.Resources>
-  <ScrollViewer Style="{StaticResource App.Canonical.WindowBodyScrollViewerStyle}"
+  <ScrollViewer x:Name="body" Style="{StaticResource App.Canonical.WindowBodyScrollViewerStyle}"
     Background="{DynamicResource App.DialogBackgroundBrush}" TextElement.Foreground="{DynamicResource App.TextBrush}">
-    <StackPanel>
+    <!-- 検査結果の表が残りの高さを受け持ち、上下の枠の内容が増えるとまず表が縮みます。 -->
+    <v:ViewportFillStackPanel PreferredFillHeight="300"
+      ViewportHeight="{Binding ViewportHeight, ElementName=body}">
       <Border Style="{StaticResource SectionBox}">
         <StackPanel>
           <TextBlock Style="{StaticResource SectionHeading}"
@@ -180,15 +182,15 @@
           </Expander>
         </StackPanel>
       </Border>
-      <Border Style="{StaticResource SectionBox}">
-        <StackPanel>
-          <DockPanel Height="26">
+      <Border x:Name="pairsSection" Style="{StaticResource SectionBox}" MinHeight="150" v:ViewportFillStackPanel.IsFill="True">
+        <DockPanel>
+          <DockPanel DockPanel.Dock="Top" Height="26">
             <TextBlock DockPanel.Dock="Left" Style="{StaticResource SectionHeading}" Margin="0,0,10,0"
               Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionPairs}" />
             <TextBox x:Name="noDiagnostics" Visibility="Collapsed" Style="{StaticResource InspectionLine}"
               Foreground="{DynamicResource App.SubtleTextBrush}" />
           </DockPanel>
-          <DataGrid x:Name="pairs" Height="214" RowHeight="22" Style="{StaticResource InspectionGrid}"
+          <DataGrid x:Name="pairs" RowHeight="22" Style="{StaticResource InspectionGrid}"
             SelectionMode="Single" SelectionUnit="FullRow" EnableRowVirtualization="True" EnableColumnVirtualization="True"
             SelectionChanged="PairChanged"
             AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionPairs}">
@@ -221,18 +223,20 @@
               </DataGridTemplateColumn>
             </DataGrid.Columns>
           </DataGrid>
-        </StackPanel>
+        </DockPanel>
       </Border>
       <Border Style="{StaticResource SectionBox}">
         <StackPanel>
           <TextBlock Style="{StaticResource SectionHeading}"
             Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionCharts}" />
-          <Grid Height="255">
+          <Grid>
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="*" />
               <ColumnDefinition Width="3*" />
             </Grid.ColumnDefinitions>
-            <ListBox x:Name="charts" Margin="0,0,10,0" SelectionChanged="ChartChanged"
+            <!-- 一覧は右側の内容の高さに合わせ、項目数で枠を広げません。 -->
+            <ListBox x:Name="charts" Margin="0,0,10,0" SelectionChanged="ChartChanged" VerticalAlignment="Top"
+              Height="{Binding ActualHeight, ElementName=songPanel}"
               Style="{StaticResource App.Canonical.ListBoxStyle}" ItemContainerStyle="{StaticResource App.Canonical.ListBoxItemStyle}"
               Background="{DynamicResource App.BackgroundBrush}" Foreground="{DynamicResource App.TextBrush}"
               BorderBrush="{DynamicResource App.BorderBrush}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -246,31 +250,27 @@
                 </DataTemplate>
               </ListBox.ItemTemplate>
             </ListBox>
-            <ScrollViewer Grid.Column="1" Style="{StaticResource App.Canonical.ScrollViewerStyle}"
-              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-              <StackPanel>
-                <Grid Height="22">
-                  <DockPanel x:Name="chartWork" Visibility="Collapsed" Margin="0,0,0,4">
-                    <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,8,0"
-                      Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionProgress}" />
-                    <ProgressBar x:Name="chartProgress" Height="14" Minimum="0" Maximum="1" Style="{x:Null}"
-                      Background="{DynamicResource App.ControlBackgroundBrush}" Foreground="{DynamicResource App.AccentBrush}"
-                      BorderBrush="{DynamicResource App.BorderBrush}"
-                      AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionProgress}" />
-                  </DockPanel>
-                </Grid>
-                <v:DuplicateAudioDeck x:Name="song" ChartMode="True" />
-                <TextBox x:Name="songSummary" Style="{StaticResource InspectionMessage}" Margin="0,4,0,0" />
-                <Expander x:Name="changedSources" Visibility="Collapsed"
-                  Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionSources}">
-                  <TextBox x:Name="sourceText" Style="{StaticResource InspectionMessage}"
-                    Background="{DynamicResource App.BackgroundBrush}" />
-                </Expander>
-              </StackPanel>
-            </ScrollViewer>
+            <StackPanel x:Name="songPanel" Grid.Column="1" VerticalAlignment="Top">
+              <v:DuplicateAudioDeck x:Name="song" ChartMode="True" />
+              <!-- 準備中だけ、準備後に要約と採用元が出る位置へ進捗を表示します。 -->
+              <DockPanel x:Name="chartWork" Visibility="Collapsed" Height="22" Margin="0,4,0,0">
+                <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,8,0"
+                  Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionProgress}" />
+                <ProgressBar x:Name="chartProgress" Height="14" Minimum="0" Maximum="1" Style="{x:Null}"
+                  Background="{DynamicResource App.ControlBackgroundBrush}" Foreground="{DynamicResource App.AccentBrush}"
+                  BorderBrush="{DynamicResource App.BorderBrush}"
+                  AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionProgress}" />
+              </DockPanel>
+              <TextBox x:Name="songSummary" Style="{StaticResource InspectionMessage}" Margin="0,4,0,0" />
+              <Expander x:Name="changedSources" Visibility="Collapsed"
+                Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionSources}">
+                <TextBox x:Name="sourceText" Style="{StaticResource InspectionMessage}"
+                  Background="{DynamicResource App.BackgroundBrush}" />
+              </Expander>
+            </StackPanel>
           </Grid>
         </StackPanel>
       </Border>
-    </StackPanel>
+    </v:ViewportFillStackPanel>
   </ScrollViewer>
 </v:ThemedWindow>

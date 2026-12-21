@@ -14,7 +14,9 @@
           <ToggleButton.Style>
             <Style TargetType="ToggleButton">
               <Setter Property="MinHeight" Value="24" />
-              <Setter Property="Content" Value="▶" />
+              <Setter Property="FontFamily" Value="{StaticResource App.PlaybackSymbolFontFamily}" />
+              <Setter Property="FontSize" Value="16" />
+              <Setter Property="Content" Value="play" />
               <Setter Property="AutomationProperties.Name"
                 Value="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionPlay}" />
               <Setter Property="ToolTip" Value="{Binding RelativeSource={RelativeSource Self}, Path=(AutomationProperties.Name)}" />
@@ -32,7 +34,7 @@
               </Setter>
               <Style.Triggers>
                 <Trigger Property="IsChecked" Value="True">
-                  <Setter Property="Content" Value="⏸" />
+                  <Setter Property="Content" Value="pause" />
                   <Setter Property="AutomationProperties.Name"
                     Value="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionPause}" />
                 </Trigger>
@@ -49,14 +51,18 @@
             </Style>
           </ToggleButton.Style>
         </ToggleButton>
-        <Button x:Name="stop" Width="36" Margin="0,0,8,0" Content="■"
+        <Button x:Name="stop" Width="36" Margin="0,0,8,0" Content="stop"
           Style="{StaticResource App.Canonical.CompactButtonStyle}"
+          FontFamily="{StaticResource App.PlaybackSymbolFontFamily}" FontSize="16"
           ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionStop}"
           AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionStop}" />
         <TextBlock x:Name="clock" VerticalAlignment="Center" />
       </StackPanel>
     </WrapPanel>
+    <!-- 再生パネルと同じく、クリックはその位置へ移り、押したままの移動中は一時停止します。 -->
     <Slider x:Name="seek" Style="{StaticResource App.Canonical.SliderStyle}" Minimum="0" Maximum="1" SmallChange="0.1" LargeChange="1"
+      IsMoveToPointEnabled="True" MouseMove="SeekMouseMove" PreviewMouseLeftButtonUp="SeekDragEnded"
+      MouseLeave="SeekDragEnded" LostMouseCapture="SeekDragEnded"
       AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionPosition}" />
     <WrapPanel Margin="0,4">
       <StackPanel Orientation="Horizontal" Margin="0,0,8,4">

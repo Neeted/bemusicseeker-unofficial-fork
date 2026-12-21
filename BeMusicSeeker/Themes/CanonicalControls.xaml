@@ -17,6 +17,8 @@
   </Style>
 
   <FontFamily x:Key="App.IconFontFamily">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+  <!-- 再生パネルと音声の比較で共通の再生操作記号。合字（play、pause、stopなど）で描きます。 -->
+  <FontFamily x:Key="App.PlaybackSymbolFontFamily">/BeMusicSeeker;component/Assets/Fonts/#LigatureSymbols</FontFamily>
   <s:String x:Key="App.IconGlyph.Filter">&#xE71C;</s:String>
   <s:String x:Key="App.IconGlyph.Search">&#xE721;</s:String>
   <s:String x:Key="App.IconGlyph.Error">&#xE783;</s:String>

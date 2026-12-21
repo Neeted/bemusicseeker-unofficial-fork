@@ -3,7 +3,9 @@ using System;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
+using System.Windows.Input;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.ViewModels;
 using Strings = BeMusicSeeker.Properties.Resources;
@@ -29,6 +31,7 @@ public partial class DuplicateAudioDeck : UserControl
     private bool busy;
     private bool canPrepareForPlayback;
     private bool preparing;
+    private bool seekDragging;
 
     /// <summary>共通の波形切替と再生位置を一つの比較面に接続します。</summary>
     public DuplicateAudioDeck()
@@ -97,6 +100,10 @@ public partial class DuplicateAudioDeck : UserControl
     /// <summary>先頭へ戻す停止操作、または曲の準備の取消を要求します。</summary>
     internal event Action? StopRequested;
     internal event Action<double>? PositionChanged;
+    /// <summary>マウスでシークを始めたことを通知します。再生中なら一時停止する契機です。</summary>
+    internal event Action? SeekDragStarted;
+    /// <summary>マウスでのシークを終えたことを一回だけ通知します。ドラッグで一時停止した試聴を再開する契機です。</summary>
+    internal event Action? SeekDragCompleted;
     internal event Action? ListeningGainChanged;
 
     internal float GetGain(bool sideB)
@@ -150,10 +157,46 @@ public partial class DuplicateAudioDeck : UserControl
         this.preparing = preparing;
         playPause.IsChecked = playing;
         UpdateTransport();
-        seek.IsEnabled = !busy && Pair?.Waves.Duration > 0;
+        UpdateSeekEnabled();
         overlay.IsEnabled = Pair?.Waves is { A: not null, B: not null };
         difference.IsEnabled = Pair?.Waves.Difference != null;
         level.IsEnabled = !busy && Pair?.Waves.ListeningLevelMatch != null;
+    }
+
+    // ドラッグ中の一時停止で処理中になっても、つまみの捕捉を失わないよう操作を続けさせます。
+    private void UpdateSeekEnabled() => seek.IsEnabled = seekDragging || !busy && Pair?.Waves.Duration > 0;
+
+    private void SeekMouseMove(object sender, MouseEventArgs args)
+    {
+        if (args.LeftButton == MouseButtonState.Pressed) { SeekDragFromPoint(args.GetPosition(seek)); }
+    }
+
+    private void SeekDragEnded(object sender, RoutedEventArgs args) => EndSeekDrag();
+
+    /// <summary>マウスでのシークの一回の移動を反映し、最初の移動でドラッグの開始を通知します。</summary>
+    /// <param name="position">シークのSliderを基準にしたポインター座標。</param>
+    internal void SeekDragFromPoint(Point position)
+    {
+        if (!seek.IsEnabled || seek.Template?.FindName("PART_Track", seek) is not Track track) { return; }
+        if (!seekDragging)
+        {
+            seekDragging = true;
+            // 一時停止前の再生位置を先に確定させてから、ポインターの位置へ移します。
+            SeekDragStarted?.Invoke();
+        }
+        // ValueFromPointは配置済みのつまみ中心を併用するため、連続入力でも同じ値の配置へ揃えます。
+        track.UpdateLayout();
+        double value = track.ValueFromPoint(seek.TranslatePoint(position, track));
+        seek.SetCurrentValue(RangeBase.ValueProperty, Math.Clamp(value, seek.Minimum, seek.Maximum));
+    }
+
+    /// <summary>マウスでのシークの終了を一回だけ通知します。ボタンの解放・領域外・捕捉の喪失が重なっても、二回目以降は無視します。</summary>
+    internal void EndSeekDrag()
+    {
+        if (!seekDragging) { return; }
+        seekDragging = false;
+        UpdateSeekEnabled();
+        SeekDragCompleted?.Invoke();
     }
 
     private void UpdateTransport()

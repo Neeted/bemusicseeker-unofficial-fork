@@ -4,6 +4,8 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.Utils;
@@ -1247,6 +1249,226 @@ public sealed class DuplicateAudioPreviewWindowsTests
     private static void Wait(DuplicateAudioInspectionWindow window, string stage)
         => TestUiDispatcherHost.AwaitTaskOnDispatcher(window.WorkCompletion, stage);
 
+    /// <summary>
+    /// シークの値の変更は再生を続けたまま移り、マウスで押したまま動かす間は一時停止する。離すと、ドラッグで一時停止した試聴だけを
+    /// その位置から一回だけ再開する。解放の完了前に離しても再開を取りこぼさず、範囲外の側は再開しない。
+    /// </summary>
+    /// <remarks>実窓とNull出力で、再生表示・出力の初期化回数・出力PCMの位置を観測する。ポインター座標はシークの実配置から求める。</remarks>
+    [TestMethod]
+    public void MouseSeekPausesWhileDraggingAndResumesFromTheReleasedPosition()
+    {
+        var stereo = AudioChannelLayout.CreateStandard(2);
+        var a = new DuplicateAudioPreviewPcm(new DecodedAudio(48000, stereo, Steps(8, .1f)));
+        var b = new DuplicateAudioPreviewPcm(new DecodedAudio(48000, stereo, Steps(4, -.15f)));
+        var waves = DuplicateAudioWaveforms.CreatePcm(a, b, CancellationToken.None);
+        var pair = new DuplicateAudioPreviewPair(new(a), new(b), waves);
+        try
+        {
+            TestUiDispatcherHost.RunWindowTest(scope =>
+            {
+                int opens = 0;
+                DuplicateAudioInspectionWindow window = CreateNullOutputWindow(() => opens++);
+                scope.ShowAndWaitForContentRendered(window);
+                try
+                {
+                    var deck = (DuplicateAudioDeck)window.FindName("song");
+                    var seek = (Slider)deck.FindName("seek");
+                    ToggleButton playPause = PlayPause(deck);
+                    deck.ShowPair(pair);
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Click(playPause);
+                    Wait(window, "曲Aを先頭から開始");
+
+                    seek.Value = 1.125;
+                    ReleaseMouse(seek);
+                    Wait(window, "動かさずに離す");
+                    Assert.IsTrue(IsPlaying(deck), "位置を移すだけでは一時停止しない。");
+                    Assert.AreEqual(1, opens);
+                    ClaimA(1.125);
+
+                    deck.SeekDragFromPoint(PointAt(seek, .625));
+                    Wait(window, "押したまま動かして一時停止");
+                    Assert.IsFalse(IsPlaying(deck));
+                    Assert.IsNull(BassAudioPlayer.ActiveSession, "ドラッグ中の一時停止も出力を解放する。");
+                    Assert.AreEqual(.625, deck.Position, .01);
+                    deck.SeekDragFromPoint(PointAt(seek, 1.625));
+                    Wait(window, "一時停止したまま位置だけを移す");
+                    Assert.IsFalse(IsPlaying(deck));
+                    Assert.AreEqual(1.625, deck.Position, .01);
+                    Assert.AreEqual(1, opens);
+                    ReleaseMouse(seek);
+                    Wait(window, "離した位置から再開");
+                    Assert.IsTrue(IsPlaying(deck));
+                    Assert.AreEqual(2, opens, "終了の通知が重なっても再開は一回だけ。");
+                    ClaimA(1.625);
+
+                    deck.SeekDragFromPoint(PointAt(seek, .375));
+                    ReleaseMouse(seek);
+                    Wait(window, "解放の完了前に離した一時停止");
+                    Wait(window, "解放の完了後の再開");
+                    Assert.IsTrue(IsPlaying(deck), "解放の完了前に離しても再開する。");
+                    Assert.AreEqual(3, opens);
+                    ClaimA(.375);
+
+                    Click(playPause);
+                    Wait(window, "ボタンで一時停止");
+                    deck.SeekDragFromPoint(PointAt(seek, .875));
+                    ReleaseMouse(seek);
+                    Wait(window, "一時停止中のドラッグ");
+                    Assert.IsFalse(IsPlaying(deck), "ドラッグ前から止まっていれば再開しない。");
+                    Assert.IsNull(BassAudioPlayer.ActiveSession);
+                    Assert.AreEqual(.875, deck.Position, .01);
+
+                    Click(Side(deck, true));
+                    Click(playPause);
+                    Wait(window, "短い曲Bを開始");
+                    Assert.AreEqual(4, opens);
+                    ClaimMarker(Level(4, -.15f, .875) * waves.OutputGain, -Level(4, -.15f, .875) / 2 * waves.OutputGain);
+                    deck.SeekDragFromPoint(PointAt(seek, 1.375));
+                    ReleaseMouse(seek);
+                    Wait(window, "曲Bの範囲外で離す");
+                    Wait(window, "範囲外の再開を見送る");
+                    Assert.IsFalse(IsPlaying(deck), "範囲外の側は再開しない。");
+                    Assert.IsTrue(deck.SideB, "反対側へ自動で切り替えない。");
+                    Assert.IsNull(BassAudioPlayer.ActiveSession);
+                    Assert.AreEqual(4, opens);
+                }
+                finally
+                {
+                    window.Close();
+                    Wait(window, "シーク後の試聴の回収");
+                }
+
+                void ClaimA(double seconds)
+                {
+                    double left = Level(8, .1f, seconds) * waves.OutputGain;
+                    ClaimMarker(left, -left / 2);
+                }
+            });
+        }
+        finally { BassAudioRuntime.Shutdown(); }
+
+        // 0.25秒ごとに左の値を段階的に変え、出力の位置を値で区別できるステレオPCM。
+        static float[] Steps(int count, float step)
+        {
+            float[] samples = new float[count * 12000 * 2];
+            for (int frame = 0; frame < count * 12000; frame++)
+            {
+                float left = step * (frame / 12000 + 1);
+                samples[frame * 2] = left;
+                samples[frame * 2 + 1] = -left / 2;
+            }
+            return samples;
+        }
+
+        static float Level(int count, float step, double seconds) => step * (Math.Min(count - 1, (int)(seconds * 4)) + 1);
+
+        static Point PointAt(Slider seek, double seconds)
+        {
+            var track = (Track)seek.Template.FindName("PART_Track", seek);
+            track.UpdateLayout();
+            double low = 0, high = track.ActualWidth, y = track.ActualHeight / 2;
+            for (int step = 0; step < 40; step++)
+            {
+                double middle = (low + high) / 2;
+                if (track.ValueFromPoint(new Point(middle, y)) < seconds) { low = middle; }
+                else { high = middle; }
+            }
+            return track.TranslatePoint(new Point((low + high) / 2, y), seek);
+        }
+
+        // ボタンの解放と捕捉の喪失を重ねて送り、終了の通知が一回にまとまることも確かめる。
+        static void ReleaseMouse(Slider seek)
+        {
+            seek.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+            {
+                RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent
+            });
+            seek.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = Mouse.LostMouseCaptureEvent });
+        }
+    }
+
+    /// <summary>
+    /// 譜面の比較の枠は要約と採用元の増加に合わせて伸び、内側をスクロールさせない。検査結果の表が先に縮み、最小の高さに達したときだけ
+    /// ウィンドウ全体をスクロールして内容へ届く。
+    /// </summary>
+    /// <remarks>音声は使わず、表示入力を直接与えて実配置を観測する。</remarks>
+    [TestMethod]
+    public void ChartSectionGrowsWithItsContentAndTheTableYieldsTheHeight()
+    {
+        try
+        {
+            TestUiDispatcherHost.RunWindowTest(scope =>
+            {
+                DuplicateAudioInspectionWindow window = CreateNullOutputWindow();
+                window.SizeToContent = SizeToContent.Manual;
+                window.Width = 1030;
+                window.Height = 1000;
+                scope.ShowAndWaitForContentRendered(window);
+                try
+                {
+                    var body = (ScrollViewer)window.FindName("body");
+                    var pairs = (DataGrid)window.FindName("pairs");
+                    var section = (Border)window.FindName("pairsSection");
+                    var charts = (ListBox)window.FindName("charts");
+                    var songPanel = (StackPanel)window.FindName("songPanel");
+                    var summary = (TextBox)window.FindName("songSummary");
+                    var sources = (Expander)window.FindName("changedSources");
+                    var sourceText = (TextBox)window.FindName("sourceText");
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Point tableOrigin = Origin(pairs);
+                    double tableHeight = pairs.ActualHeight;
+                    double songHeight = songPanel.ActualHeight;
+                    Assert.AreEqual(0d, body.ScrollableHeight, "十分な高さでは全体をスクロールしない。");
+                    Assert.AreEqual(songHeight, charts.ActualHeight, .5, "譜面の一覧は右側の内容と同じ高さ。");
+
+                    summary.Text = string.Join(Environment.NewLine, "残差 RMS", "片側だけの末尾", "省略した音源");
+                    sourceText.Text = string.Join(Environment.NewLine, Enumerable.Range(0, 6).Select(index => "A · source" + index));
+                    sources.Visibility = Visibility.Visible;
+                    sources.IsExpanded = true;
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    double grown = songPanel.ActualHeight - songHeight;
+                    Assert.IsTrue(grown > 100, "要約と採用元の分だけ枠が伸びる。");
+                    Assert.AreEqual(tableOrigin.Y, Origin(pairs).Y, .5, "表の上端は動かない。");
+                    Assert.AreEqual(tableHeight - grown, pairs.ActualHeight, 1, "伸びた分だけ表が縮む。");
+                    Assert.AreEqual(songPanel.ActualHeight, charts.ActualHeight, .5, "譜面の一覧も同じだけ伸びる。");
+                    Assert.AreEqual(0d, body.ScrollableHeight);
+                    AssertNoInnerScroll();
+                    Assert.IsTrue(Bottom(sourceText) <= body.ViewportHeight + .5, "採用元の最後の行まで表示する。");
+
+                    window.Height = window.MinHeight;
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.AreEqual(section.MinHeight, section.ActualHeight, .5, "表は最小の高さまで縮む。");
+                    Assert.IsTrue(body.ScrollableHeight > 0, "最小の高さでは全体をスクロールする。");
+                    AssertNoInnerScroll();
+                    body.ScrollToBottom();
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.IsTrue(Bottom(sourceText) <= body.ViewportHeight + .5, "全体のスクロールで最後の行へ届く。");
+
+                    void AssertNoInnerScroll()
+                    {
+                        for (DependencyObject? item = VisualTreeHelper.GetParent(sourceText); item != null && !ReferenceEquals(item, body);
+                            item = VisualTreeHelper.GetParent(item))
+                        {
+                            if (item is ScrollViewer inner) { Assert.AreEqual(0d, inner.ScrollableHeight, "譜面の比較の枠の内側をスクロールさせない。"); }
+                        }
+                    }
+
+                    Point Origin(FrameworkElement element) => element.TransformToAncestor(window).Transform(new Point());
+
+                    double Bottom(FrameworkElement element)
+                        => element.TransformToAncestor(body).Transform(new Point(0, element.ActualHeight)).Y;
+                }
+                finally
+                {
+                    window.Close();
+                    Wait(window, "配置確認の窓の終了");
+                }
+            });
+        }
+        finally { BassAudioRuntime.Shutdown(); }
+    }
+
     /// <summary>1版ずつはRAMに収まるが、合計が超える場合にだけ2版目を保存し、完成PCMの全フレームと差を変えない。</summary>
     [TestMethod]
     public async Task TemporaryChartPcmMatchesMemoryWhenOnlyTheSecondSideSpills()
@@ -1852,6 +2074,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     release.Set();
                     AssertIdle("素材選択後の再準備の成功");
                     Assert.IsNotNull(song.Pair?.Waves.Residual);
+                    Assert.IsTrue(((TextBox)window.FindName("songSummary")).IsVisible, "準備が終わると進捗に代わって要約を表示する。");
                     Assert.AreEqual(Path.Combine(target.Folder, "test.wav"), song.Pair.A.UsedPaths?.Values.Single());
                     Assert.IsFalse(error.IsVisible);
                     Assert.IsTrue(IsPlaying(song) && song.SideB);
@@ -1877,6 +2100,8 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     {
                         TestUiDispatcherHost.ProcessQueuedBackground();
                         Assert.IsTrue(progress.IsVisible && stop.IsEnabled);
+                        Assert.IsFalse(((TextBox)window.FindName("songSummary")).IsVisible, "準備中は要約の位置に進捗だけを表示する。");
+                        Assert.IsFalse(((Expander)window.FindName("changedSources")).IsVisible);
                         Assert.IsFalse(progress.IsIndeterminate);
                         Assert.IsTrue(progress.Value >= .5 && progress.Value < 1, "進捗は2版目の準備位置を示す。");
                         Assert.IsFalse(playPause.IsEnabled || Side(song, false).IsEnabled || Side(song, true).IsEnabled);
@@ -2024,6 +2249,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
             TestUiDispatcherHost.RunWindowTest(scope =>
             {
                 var window = new DuplicateAudioInspectionWindow(maker, () => (settings, false, false), static () => false, OpenNullOutput);
+                window.SizeToContent = SizeToContent.Manual;
                 window.Width = window.MinWidth;
                 window.Height = window.MinHeight;
                 scope.ShowAndWaitForContentRendered(window);
