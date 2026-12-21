@@ -9,7 +9,10 @@
 - 上段の「素材の比較」に、選択した組の素材名と判定、共通の再生・波形操作、要約と折りたたみ式の「検査の詳細」を表示します。詳細では検査時のWAV・OGGの諸元を表で横に並べ、検査値とフルパスも表示します。諸元・測定値が不明な項目は半角の `-` で示し、コピー用TSVの未測定欄は空にします。詳細の諸元・検査値・フルパス、比較の要約、準備・試聴の結果や警告は選んでコピーできます。
 - 中段の「検査結果」は、SELECTの状態にかかわらず、表示中の候補一覧の選択行を対象にします。選択行のグループまたはフォルダごとに一回、検査で記録した全WAV×OGGの組を載せます。初期順は非同等、読取り失敗、同等の順。同順位では元のTSVと同じ順です。非同等は警告色と文字、読取り失敗は別の文言で示します。診断が一件もない対象は新しく検査せず、案内します。
 - 「検査結果」は素材名と判定理由を優先して表示します。長いパスは末尾が残るように省略し、ツールチップに全体を出します。素材の選択・読込み・エラーによって、表の画面上の位置は変わりません。「検査の詳細」を開いたままの場合も同様です。
-- 「検査結果」の表は、上段と下段の枠を除いた残りの高さを使います。下段の要約や採用元が増えると、下段の枠は内側をスクロールさせずに内容に合わせて伸び、その分だけ表が縮みます。表が最小の高さに達したときだけウィンドウ全体をスクロールします。全体をスクロールした状態で下段の内容が減ると、スクロール位置の補正で表の画面上の位置が変わることがあります。
+- 「検査結果」の表は、上段と下段の枠を除いた残りの高さを使います。十分な高さでは、下段の要約や採用元が増えると下段の枠は内側をスクロールさせずに内容に合わせて伸び、その分だけ表が縮みます。高さが足りないときは次の順に縮め、どの段も重ねず消しません。
+  1. 表を、見出しと4行が見える最小の高さまで縮めます。
+  2. 下段のA/B・再生・シーク・表示切替・波形と準備中の進捗は残し、その下の要約と採用元だけを下段の内側でスクロールさせます。内側には約3行の表示域を残します。譜面の一覧はその表示の高さに合わせます。
+  3. それでも足りないとき（最小の大きさで「検査の詳細」を開いた場合など）だけ、ウィンドウ全体をスクロールします。全体をスクロールした状態で内容が減ると、スクロール位置の補正で表の画面上の位置が変わることがあります。
 - ウィンドウは「検査の詳細」を閉じた状態で全体をスクロールせずに表示できる高さで開き、開くモニターの作業領域を超えません。大きさは保存しません。
 - 上段は最初の行も含め、選んだ組の実ファイルを自動で準備します。同じグループ内の行を選び直すと、上段の診断をすぐに切り替え、古い素材の音と波形を外します。下段の譜面選択・合成・試聴は維持し、曲の準備や試聴が終わったら最後に選んだ素材だけを読み込みます。曲の試聴中に上段でA/Bを選ぶ操作は選択だけを変えます。上段の再生で選んだ素材の側へ切り替えます。別の行から戻るか、音声の比較を開き直すと再度読み込みます。検査時の判定はそのまま表示し、現在のサイズが検査時と異なれば再確認の目安を示します。
 
@@ -39,7 +42,7 @@
 | 境界 | 実装 | 確認 |
 | --- | --- | --- |
 | 選択行・診断の捕捉と非モーダル表示 | `MainWindow.AudioInspection`、両候補一覧の `CaptureInspectionDetails`、`DuplicateAudioInspectionWindowManager` | `AudioInspectionMenuUsesSelectedRowsWithoutChangingTsv`。テーマ・配置・波形の見た目は作業時の画面外目視。 |
-| 表の位置・詳細のコピー、素材と譜面の独立したA/B、再生と準備の操作 | `DuplicateAudioInspectionWindow`、`DuplicateAudioDeck`、`DuplicateAudioWaveSurface`、`ViewportFillStackPanel` | `DuplicateAudioPreviewWindowsTests`（Windows）。素材変更・読込み前後の表の位置、実PCMによる再生・切替・停止・終端、進捗中の取消、失効後の出力、完成後の再利用を確認する。`MouseSeekPausesWhileDraggingAndResumesFromTheReleasedPosition` はシークの値の変更・ドラッグ中の一時停止・離した位置からの一回の再開・範囲外での見送り、`ChartSectionGrowsWithItsContentAndTheTableYieldsTheHeight` は下段の伸長と表の縮小・最小時の全体スクロールを確認する。初期の高さ、再生記号の書体、波形の線と描画順は作業時の画面外描画で確認する。 |
+| 表の位置・詳細のコピー、素材と譜面の独立したA/B、再生と準備の操作 | `DuplicateAudioInspectionWindow`、`DuplicateAudioDeck`、`DuplicateAudioWaveSurface`、`ViewportFillStackPanel` | `DuplicateAudioPreviewWindowsTests`（Windows）。素材変更・読込み前後の表の位置、実PCMによる再生・切替・停止・終端、進捗中の取消、失効後の出力、完成後の再利用を確認する。`MouseSeekPausesWhileDraggingAndResumesFromTheReleasedPosition` はシークの値の変更・ドラッグ中の一時停止・離した位置からの一回の再開・範囲外での見送り、`SectionsShrinkInOrderWithoutOverlappingWhenTheWindowIsLowered` は段の位置で重なりがないことと表の4行を確かめ、十分な高さでの下段の伸長、表・下段の内側・全体の順に縮むこと、固定部が内側のスクロールで動かないこと、最小の高さでも内側の表示域が残り採用元の最後の行へ届くことを確認する。初期の高さ、再生記号の書体、波形の線と描画順は作業時の画面外描画で確認する。 |
 | 同じ位置の波形・残差、仮想の資源配置 | `DuplicateAudioWaveforms`、`DuplicateAudioPreviewPlacement`、`BmsLibraryPackageInstallService`、`DuplicateAudioCollisionCleaner` | `DuplicateAudioPreviewContractTests`（Core）、曲PCMと実整理の照合は `DuplicateAudioPreviewWindowsTests`、ジャンクションは `DuplicateAudioPreviewJunctionTests`（Compatibility）。 |
 | 実復号・正規化前の合成・試聴終了時の失効 | `DuplicateAudioPreview`、`PreparedBmsSong`、`BMSAutoPlayWriter.RenderRawPcm` | `DuplicateAudioPreviewWindowsTests` と既存の `BMSAutoPlayWriterTests`（Windows）。 |
 | 一時PCMの保存先と容量 | `DuplicateAudioTemporaryWorkspace` | `DuplicateAudioPreviewContractTests`（Core）、`DuplicateAudioPreviewWindowsTests`（Windows）、`DuplicateAudioPreviewJunctionTests`（Compatibility）。 |

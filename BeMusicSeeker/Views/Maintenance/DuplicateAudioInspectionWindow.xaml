@@ -127,8 +127,11 @@
   </v:ThemedWindow.Resources>
   <ScrollViewer x:Name="body" Style="{StaticResource App.Canonical.WindowBodyScrollViewerStyle}"
     Background="{DynamicResource App.DialogBackgroundBrush}" TextElement.Foreground="{DynamicResource App.TextBrush}">
-    <!-- 検査結果の表が残りの高さを受け持ち、上下の枠の内容が増えるとまず表が縮みます。 -->
-    <v:ViewportFillStackPanel PreferredFillHeight="300"
+    <!--
+      検査結果の表が残りの高さを受け持ち、上下の枠の内容が増えるとまず表が縮みます。表が最小（見出しと4行）に達したら、
+      譜面の比較の要約と採用元を枠の内側でスクロールさせ（約3行は残す）、それでも足りないときだけ全体をスクロールします。
+    -->
+    <v:ViewportFillStackPanel PreferredFillHeight="300" OverflowMinHeight="64"
       ViewportHeight="{Binding ViewportHeight, ElementName=body}">
       <Border Style="{StaticResource SectionBox}">
         <StackPanel>
@@ -182,7 +185,7 @@
           </Expander>
         </StackPanel>
       </Border>
-      <Border x:Name="pairsSection" Style="{StaticResource SectionBox}" MinHeight="150" v:ViewportFillStackPanel.IsFill="True">
+      <Border x:Name="pairsSection" Style="{StaticResource SectionBox}" MinHeight="175" v:ViewportFillStackPanel.IsFill="True">
         <DockPanel>
           <DockPanel DockPanel.Dock="Top" Height="26">
             <TextBlock DockPanel.Dock="Left" Style="{StaticResource SectionHeading}" Margin="0,0,10,0"
@@ -225,16 +228,17 @@
           </DataGrid>
         </DockPanel>
       </Border>
-      <Border Style="{StaticResource SectionBox}">
-        <StackPanel>
-          <TextBlock Style="{StaticResource SectionHeading}"
+      <Border x:Name="chartsSection" Style="{StaticResource SectionBox}"
+        v:ViewportFillStackPanel.Overflow="{Binding ElementName=songDetails}">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" Style="{StaticResource SectionHeading}"
             Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionCharts}" />
           <Grid>
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="*" />
               <ColumnDefinition Width="3*" />
             </Grid.ColumnDefinitions>
-            <!-- 一覧は右側の内容の高さに合わせ、項目数で枠を広げません。 -->
+            <!-- 一覧は右側の表示の高さに合わせ、項目数で枠を広げません。 -->
             <ListBox x:Name="charts" Margin="0,0,10,0" SelectionChanged="ChartChanged" VerticalAlignment="Top"
               Height="{Binding ActualHeight, ElementName=songPanel}"
               Style="{StaticResource App.Canonical.ListBoxStyle}" ItemContainerStyle="{StaticResource App.Canonical.ListBoxItemStyle}"
@@ -250,10 +254,15 @@
                 </DataTemplate>
               </ListBox.ItemTemplate>
             </ListBox>
-            <StackPanel x:Name="songPanel" Grid.Column="1" VerticalAlignment="Top">
+            <Grid x:Name="songPanel" Grid.Column="1" VerticalAlignment="Top">
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+              </Grid.RowDefinitions>
               <v:DuplicateAudioDeck x:Name="song" ChartMode="True" />
-              <!-- 準備中だけ、準備後に要約と採用元が出る位置へ進捗を表示します。 -->
-              <DockPanel x:Name="chartWork" Visibility="Collapsed" Height="22" Margin="0,4,0,0">
+              <!-- 準備中だけ、準備後に要約が出る位置へ進捗を表示します。縮めても隠れないよう固定部に置きます。 -->
+              <DockPanel x:Name="chartWork" Grid.Row="1" Visibility="Collapsed" Height="22" Margin="0,4,0,0">
                 <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,8,0"
                   Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionProgress}" />
                 <ProgressBar x:Name="chartProgress" Height="14" Minimum="0" Maximum="1" Style="{x:Null}"
@@ -261,15 +270,21 @@
                   BorderBrush="{DynamicResource App.BorderBrush}"
                   AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionProgress}" />
               </DockPanel>
-              <TextBox x:Name="songSummary" Style="{StaticResource InspectionMessage}" Margin="0,4,0,0" />
-              <Expander x:Name="changedSources" Visibility="Collapsed"
-                Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionSources}">
-                <TextBox x:Name="sourceText" Style="{StaticResource InspectionMessage}"
-                  Background="{DynamicResource App.BackgroundBrush}" />
-              </Expander>
-            </StackPanel>
+              <!-- 高さが足りないときだけ、要約と採用元をこの内側でスクロールさせます。 -->
+              <ScrollViewer x:Name="songDetails" Grid.Row="2" Style="{StaticResource App.Canonical.ScrollViewerStyle}"
+                VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                  <TextBox x:Name="songSummary" Style="{StaticResource InspectionMessage}" Margin="0,4,0,0" />
+                  <Expander x:Name="changedSources" Visibility="Collapsed"
+                    Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionSources}">
+                    <TextBox x:Name="sourceText" Style="{StaticResource InspectionMessage}"
+                      Background="{DynamicResource App.BackgroundBrush}" />
+                  </Expander>
+                </StackPanel>
+              </ScrollViewer>
+            </Grid>
           </Grid>
-        </StackPanel>
+        </DockPanel>
       </Border>
     </v:ViewportFillStackPanel>
   </ScrollViewer>

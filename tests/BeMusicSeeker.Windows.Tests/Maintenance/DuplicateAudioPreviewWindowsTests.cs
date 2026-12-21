@@ -1389,75 +1389,168 @@ public sealed class DuplicateAudioPreviewWindowsTests
     }
 
     /// <summary>
-    /// 譜面の比較の枠は要約と採用元の増加に合わせて伸び、内側をスクロールさせない。検査結果の表が先に縮み、最小の高さに達したときだけ
-    /// ウィンドウ全体をスクロールして内容へ届く。
+    /// 三つの段はどの高さでも重ならない。高さが足りないときは、表を見出しと4行まで縮め、次に譜面の比較の要約と採用元だけを
+    /// 枠の内側でスクロールさせ、それでも足りないときだけウィンドウ全体をスクロールする。十分な高さでは譜面の比較が内容に合わせて伸びる。
     /// </summary>
-    /// <remarks>音声は使わず、表示入力を直接与えて実配置を観測する。</remarks>
+    /// <remarks>音声は使わず、表示入力を直接与え、段の実際の位置とスクロール量を観測する。高さは十分な高さで測った値から導く。</remarks>
     [TestMethod]
-    public void ChartSectionGrowsWithItsContentAndTheTableYieldsTheHeight()
+    public void SectionsShrinkInOrderWithoutOverlappingWhenTheWindowIsLowered()
     {
         try
         {
             TestUiDispatcherHost.RunWindowTest(scope =>
             {
+                const double Tall = 1000;
                 DuplicateAudioInspectionWindow window = CreateNullOutputWindow();
                 window.SizeToContent = SizeToContent.Manual;
                 window.Width = 1030;
-                window.Height = 1000;
+                window.Height = Tall;
                 scope.ShowAndWaitForContentRendered(window);
                 try
                 {
                     var body = (ScrollViewer)window.FindName("body");
                     var pairs = (DataGrid)window.FindName("pairs");
-                    var section = (Border)window.FindName("pairsSection");
+                    var table = (Border)window.FindName("pairsSection");
+                    var chart = (Border)window.FindName("chartsSection");
                     var charts = (ListBox)window.FindName("charts");
-                    var songPanel = (StackPanel)window.FindName("songPanel");
+                    var details = (ScrollViewer)window.FindName("songDetails");
                     var summary = (TextBox)window.FindName("songSummary");
                     var sources = (Expander)window.FindName("changedSources");
                     var sourceText = (TextBox)window.FindName("sourceText");
+                    var song = (DuplicateAudioDeck)window.FindName("song");
+                    var layout = (Panel)VisualTreeHelper.GetParent(table);
+                    var viewport = (FrameworkElement)VisualTreeHelper.GetParent(layout);
+                    var material = (FrameworkElement)layout.Children[0];
+                    FrameworkElement[] fixedParts = [.. new[] { "sideA", "playPause", "seek", "separate", "waveBox" }
+                        .Select(name => (FrameworkElement)song.FindName(name))];
                     TestUiDispatcherHost.ProcessQueuedPresentation();
-                    Point tableOrigin = Origin(pairs);
-                    double tableHeight = pairs.ActualHeight;
-                    double songHeight = songPanel.ActualHeight;
+                    double tableTop = Top(pairs);
+                    double tableHeight = table.ActualHeight;
+                    double chartHeight = chart.ActualHeight;
+                    AssertStacked("十分な高さ");
                     Assert.AreEqual(0d, body.ScrollableHeight, "十分な高さでは全体をスクロールしない。");
-                    Assert.AreEqual(songHeight, charts.ActualHeight, .5, "譜面の一覧は右側の内容と同じ高さ。");
 
-                    summary.Text = string.Join(Environment.NewLine, "残差 RMS", "片側だけの末尾", "省略した音源");
-                    sourceText.Text = string.Join(Environment.NewLine, Enumerable.Range(0, 6).Select(index => "A · source" + index));
+                    summary.Text = string.Join(Environment.NewLine, "残差 RMS", "片側だけの末尾");
+                    sourceText.Text = string.Join(Environment.NewLine, Enumerable.Range(0, 4).Select(index => "A · source" + index));
                     sources.Visibility = Visibility.Visible;
                     sources.IsExpanded = true;
                     TestUiDispatcherHost.ProcessQueuedPresentation();
-                    double grown = songPanel.ActualHeight - songHeight;
-                    Assert.IsTrue(grown > 100, "要約と採用元の分だけ枠が伸びる。");
-                    Assert.AreEqual(tableOrigin.Y, Origin(pairs).Y, .5, "表の上端は動かない。");
-                    Assert.AreEqual(tableHeight - grown, pairs.ActualHeight, 1, "伸びた分だけ表が縮む。");
-                    Assert.AreEqual(songPanel.ActualHeight, charts.ActualHeight, .5, "譜面の一覧も同じだけ伸びる。");
-                    Assert.AreEqual(0d, body.ScrollableHeight);
-                    AssertNoInnerScroll();
-                    Assert.IsTrue(Bottom(sourceText) <= body.ViewportHeight + .5, "採用元の最後の行まで表示する。");
+                    double grown = chart.ActualHeight - chartHeight;
+                    Assert.IsTrue(grown > 60, "要約と採用元の分だけ譜面の比較が伸びる。");
+                    AssertStacked("十分な高さで内容が増えた");
+                    Assert.AreEqual(tableTop, Top(pairs), 1, "表の上端は動かない。");
+                    Assert.AreEqual(tableHeight - grown, table.ActualHeight, 1, "伸びた分だけ表が縮む。");
+                    AssertNoScroll();
+                    AssertListMatchesDetails();
+                    double materialHeight = material.ActualHeight;
+                    double spare = table.ActualHeight - table.MinHeight;
+                    double cuttable = details.ExtentHeight;
+                    Assert.IsTrue(spare > 40 && cuttable > 60, $"縮める余地を持つ高さから始める（表の余り {spare}、内側へ移せる高さ {cuttable}）。");
 
-                    window.Height = window.MinHeight;
+                    double before = table.ActualHeight;
+                    chartHeight = chart.ActualHeight;
+                    Lower(Tall - spare / 2, "表が縮む範囲");
+                    Assert.AreEqual(before - spare / 2, table.ActualHeight, 1, "最初は表だけが縮む。");
+                    Assert.AreEqual(chartHeight, chart.ActualHeight, 1);
+                    AssertNoScroll();
+
+                    foreach (double part in new[] { .25, .5 })
+                    {
+                        Lower(Tall - spare - cuttable * part, "表が最小の後");
+                        Assert.AreEqual(table.MinHeight, table.ActualHeight, 1, "表は最小の高さを保つ。");
+                        Assert.AreEqual(chartHeight - cuttable * part, chart.ActualHeight, 1, "次に譜面の比較が縮む。");
+                        Assert.AreEqual(0d, body.ScrollableHeight, 1, "内側で吸収できる間は全体をスクロールしない。");
+                        Assert.IsTrue(details.ScrollableHeight > 0 && details.ComputedVerticalScrollBarVisibility == Visibility.Visible,
+                            "要約と採用元を内側でスクロールする。");
+                        AssertFixedPartsVisible();
+                        AssertListMatchesDetails();
+                        double[] fixedTops = [.. fixedParts.Select(Top)];
+                        details.ScrollToBottom();
+                        TestUiDispatcherHost.ProcessQueuedPresentation();
+                        CollectionAssert.AreEqual(fixedTops, fixedParts.Select(Top).ToArray(), "A/Bから波形までは内側のスクロールで動かない。");
+                        Assert.IsTrue(Bottom(sourceText) <= Bottom(details) + .5, "内側のスクロールで採用元の最後の行へ届く。");
+                        details.ScrollToTop();
+                    }
+
+                    ((Expander)window.FindName("inspectionDetails")).IsExpanded = true;
                     TestUiDispatcherHost.ProcessQueuedPresentation();
-                    Assert.AreEqual(section.MinHeight, section.ActualHeight, .5, "表は最小の高さまで縮む。");
-                    Assert.IsTrue(body.ScrollableHeight > 0, "最小の高さでは全体をスクロールする。");
-                    AssertNoInnerScroll();
+                    materialHeight = material.ActualHeight;
+                    Lower(window.MinHeight, "最小の高さで検査の詳細を開いた");
+                    Assert.AreEqual(window.MinHeight, window.ActualHeight, .5);
+                    Assert.AreEqual(table.MinHeight, table.ActualHeight, 1);
+                    Assert.IsTrue(body.ScrollableHeight > 0, "それでも足りないときだけ全体をスクロールする。");
+                    AssertFixedPartsInside();
+                    Assert.IsTrue(details.ActualHeight >= ((ViewportFillStackPanel)layout).OverflowMinHeight - .5 && details.ScrollableHeight > 0,
+                        "全体をスクロールする場合も、要約と採用元の表示域を残して内側でスクロールする。");
+                    details.ScrollToBottom();
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.IsTrue(Bottom(sourceText) <= Bottom(details) + .5, "最小の高さでも採用元の最後の行へ届く。");
+                    details.ScrollToTop();
+                    body.ScrollToTop();
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.IsTrue(Top(material) >= -.5, "全体を先頭へスクロールすると素材の比較の上端が見える。");
                     body.ScrollToBottom();
                     TestUiDispatcherHost.ProcessQueuedPresentation();
-                    Assert.IsTrue(Bottom(sourceText) <= body.ViewportHeight + .5, "全体のスクロールで最後の行へ届く。");
+                    Assert.IsTrue(Bottom(chart) <= viewport.ActualHeight + .5, "全体を末尾へスクロールすると譜面の比較の下端が見える。");
 
-                    void AssertNoInnerScroll()
+                    void Lower(double height, string stage)
                     {
-                        for (DependencyObject? item = VisualTreeHelper.GetParent(sourceText); item != null && !ReferenceEquals(item, body);
-                            item = VisualTreeHelper.GetParent(item))
+                        Assert.IsTrue(height >= window.MinHeight, stage + "の高さはウィンドウの最小以上。");
+                        window.Height = height;
+                        TestUiDispatcherHost.ProcessQueuedPresentation();
+                        AssertStacked(stage);
+                        Assert.AreEqual(materialHeight, material.ActualHeight, 1, "素材の比較は縮めない。");
+                    }
+
+                    // 段の高さだけでは重なりを検出できないため、実際の位置で順序と表の行数を確かめる。
+                    void AssertStacked(string stage)
+                    {
+                        FrameworkElement[] sections = [material, table, chart];
+                        Assert.IsTrue(sections.All(section => section.ActualHeight > 0), stage + "：どの段も消えない。");
+                        for (int index = 1; index < sections.Length; index++)
                         {
-                            if (item is ScrollViewer inner) { Assert.AreEqual(0d, inner.ScrollableHeight, "譜面の比較の枠の内側をスクロールさせない。"); }
+                            Assert.IsTrue(Bottom(sections[index - 1]) <= Top(sections[index]) + .5, stage + "：段が重ならない。");
+                        }
+                        Assert.IsTrue(Bottom(chart) - Top(material) <= body.ExtentHeight + .5, stage + "：全体のスクロールで最後の段へ届く。");
+                        DataGridColumnHeadersPresenter header = FindDescendant<DataGridColumnHeadersPresenter>(pairs)
+                            ?? throw new AssertFailedException("表の列見出しが見つからない。");
+                        Assert.IsTrue(pairs.ActualHeight - header.ActualHeight - pairs.BorderThickness.Top - pairs.BorderThickness.Bottom
+                            >= 4 * pairs.RowHeight - .5, stage + "：表は見出しと4行を表示できる。");
+                    }
+
+                    void AssertNoScroll()
+                    {
+                        Assert.AreEqual(0d, body.ScrollableHeight, "全体をスクロールしない。");
+                        Assert.AreEqual(0d, details.ScrollableHeight, "譜面の比較の内側をスクロールしない。");
+                        Assert.AreNotEqual(Visibility.Visible, details.ComputedVerticalScrollBarVisibility);
+                    }
+
+                    void AssertFixedPartsInside()
+                    {
+                        foreach (FrameworkElement part in fixedParts)
+                        {
+                            Assert.IsTrue(Top(part) >= Top(chart) - .5 && Bottom(part) <= Bottom(chart) + .5, part.Name + " は譜面の比較の中にある。");
                         }
                     }
 
-                    Point Origin(FrameworkElement element) => element.TransformToAncestor(window).Transform(new Point());
+                    void AssertFixedPartsVisible()
+                    {
+                        AssertFixedPartsInside();
+                        foreach (FrameworkElement part in fixedParts)
+                        {
+                            Assert.IsTrue(Top(part) >= -.5 && Bottom(part) <= viewport.ActualHeight + .5, part.Name + " は表示域にある。");
+                        }
+                    }
 
-                    double Bottom(FrameworkElement element)
-                        => element.TransformToAncestor(body).Transform(new Point(0, element.ActualHeight)).Y;
+                    void AssertListMatchesDetails()
+                    {
+                        Assert.AreEqual(Top(song), Top(charts), 1, "譜面の一覧の上端は右側と揃う。");
+                        Assert.AreEqual(Bottom(details), Bottom(charts), 1, "譜面の一覧の下端は右側の表示の下端と揃う。");
+                    }
+
+                    double Top(FrameworkElement element) => element.TransformToAncestor(viewport).Transform(new Point()).Y;
+
+                    double Bottom(FrameworkElement element) => Top(element) + element.ActualHeight;
                 }
                 finally
                 {
@@ -1467,6 +1560,17 @@ public sealed class DuplicateAudioPreviewWindowsTests
             });
         }
         finally { BassAudioRuntime.Shutdown(); }
+
+        static T? FindDescendant<T>(DependencyObject root) where T : DependencyObject
+        {
+            for (int index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(root, index);
+                if (child is T found) { return found; }
+                if (FindDescendant<T>(child) is { } nested) { return nested; }
+            }
+            return null;
+        }
     }
 
     /// <summary>1版ずつはRAMに収まるが、合計が超える場合にだけ2版目を保存し、完成PCMの全フレームと差を変えない。</summary>
