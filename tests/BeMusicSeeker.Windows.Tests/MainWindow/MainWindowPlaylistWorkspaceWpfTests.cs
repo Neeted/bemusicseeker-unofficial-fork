@@ -8846,19 +8846,17 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
     /// <remarks>
     /// 表の変更や並べ替えの要求で保留された再表示は、本番ではshellがBackground優先度で予約した処理などが保留を取り出してから再構築されます。
     /// テストが同期の再構築を直接呼んでも保留と予約は残り、後のPushFrameで予約が走るとキャッシュの行で表示を置き換えます。
-    /// 予約の消化はContextIdleの区切りで本番の抑制ゲートを通して行い、直接のdrainで迂回しません。
+    /// 予約はBackgroundまで消化して本番の抑制ゲートを通し、直接のdrainで迂回しません。
     /// 表明が成り立たない場合は前提の不足として失敗させ、ここで反復・延長しません。
     /// </remarks>
     /// <param name="workspace">対象の作業領域。</param>
     /// <param name="stage">待機の診断に付ける段階名。</param>
     private static void SettlePendingPlaylistSummaryRefresh(PlaylistWorkspaceViewModel workspace, string stage)
     {
-        TestUiDispatcherHost.AwaitTaskOnDispatcher(
-            TestUiDispatcherHost.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle).Task, stage + ".shell-reservation");
+        TestUiDispatcherHost.ProcessQueuedBackground();
         TestUiDispatcherHost.AwaitTaskOnDispatcher(workspace.WaitForPlaylistSummaryDataBuildIdleAsync(), stage + ".summary-build");
-        TestUiDispatcherHost.AwaitTaskOnDispatcher(
-            TestUiDispatcherHost.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle).Task, stage + ".summary-reflect");
-        // ContextIdleの区切りでLoaded以上は処理済みですが、他の注入点と同じ描画済みの状態で表明することを明示します。
+        TestUiDispatcherHost.ProcessQueuedBackground();
+        // Backgroundまでの消化でLoaded以上は処理済みですが、他の注入点と同じ描画済みの状態で表明することを明示します。
         TestUiDispatcherHost.ProcessQueuedPresentation();
         Assert.IsFalse(workspace.HasDeferredPlaylistSummaryRefresh(), stage + ": summaryの再表示要求が保留されていません。");
         Assert.IsTrue(workspace.WaitForPlaylistSummaryDataBuildIdleAsync().IsCompleted, stage + ": summaryの集計buildが終端しています。");

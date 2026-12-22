@@ -39,7 +39,7 @@ public sealed class PlaylistLampViewerViewModelTests
         try
         {
             await session.StartAsync();
-            await dispatcher.InvokeAsync(() => Assert.IsTrue(viewModel.IsAsOfDateSelectionEnabled), DispatcherPriority.ContextIdle).Task;
+            await dispatcher.InvokeAsync(() => Assert.IsTrue(viewModel.IsAsOfDateSelectionEnabled), DispatcherPriority.Background).Task;
             DateTime date = new(2026, 8, 27);
             await dispatcher.InvokeAsync(() => viewModel.SelectedAsOfDate = date).Task;
             PlaylistLampAggregationResult before = viewModel.CurrentResult;
@@ -72,7 +72,7 @@ public sealed class PlaylistLampViewerViewModelTests
                     Assert.IsTrue(viewModel.RankSegments.Any(segment => segment.IsInvokable));
                     Assert.IsFalse(viewModel.IsFailure);
                 }
-            }, DispatcherPriority.ContextIdle).Task;
+            }, DispatcherPriority.Background).Task;
         }
         finally
         {

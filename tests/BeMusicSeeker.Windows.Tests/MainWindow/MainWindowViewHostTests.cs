@@ -425,7 +425,7 @@ public sealed partial class MainWindowViewHostTests
                     Assert.AreEqual(2, children.Count);
                     TestUiDispatcherHost.AwaitPresentationOnDispatcher(secondClosed.Task, "main-properties-second-closed");
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.ShellShutdownWorkflow.RequestWindowCloseAsync(), "main-properties-shell-prepared");
-                    TestUiDispatcherHost.AwaitTaskOnDispatcher(window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle).Task, "main-properties-terminal-dispatched");
+                    TestUiDispatcherHost.ProcessQueuedBackground();
                     Assert.IsFalse(window.CloseCompletion.IsCompleted);
                     Assert.IsFalse(lifetime.ShutdownRequested.Task.IsCompleted);
                     firstRelease.Set();

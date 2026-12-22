@@ -1,7 +1,6 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.IO;
-using System.Windows.Threading;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.TestSupport.Wpf;
@@ -27,10 +26,6 @@ public sealed partial class RegularChartNavigationTests
         return (related, target);
     }
 
-    private static void AwaitIdleFence()
-        => TestUiDispatcherHost.AwaitTaskOnDispatcher(
-            TestUiDispatcherHost.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle).Task, "dispatcher idle fence");
-
     /// <summary>
     /// 全置換で保守結果を失効させ、指定した失効通知が画面の管理主体へ届いて、それが起こす一覧の作り直しが終わるまで進めます。
     /// </summary>
@@ -38,6 +33,8 @@ public sealed partial class RegularChartNavigationTests
     /// 全置換は、カタログ変更の配送と、ライブラリがワーカー経由で出す結果の失効通知の二つの経路で一覧を作り直します。
     /// ツリーの子を空にするのは失効通知の受信で、一覧はカタログ変更の配送だけでも空になるため、一覧が空になった時点ではツリーへの反映が済んでいるとは限りません。
     /// 画面の管理主体は通知の受信の中でツリーを更新して一覧の作り直しを登録し、ここでの購読は後から登録するため、その後に呼ばれます。
+    /// 全置換は所持の項目を保つため、次の探索は構成が同じグループのインスタンスを引き継げます。
+    /// 待つのは購読した種類の失効通知だけなので、ほかの種類の結果を持たない構成で使います。重複検索の結果がないことは、失効の版が進まないことで表明します。
     /// </remarks>
     /// <param name="fixture">失効させる結果を表示中の構成。</param>
     /// <param name="subscribe">待つ失効通知を購読する処理。</param>
@@ -51,16 +48,25 @@ public sealed partial class RegularChartNavigationTests
     {
         var notified = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         EventHandler<MaintenanceTreeDuplicatePresentationChangedEventArgs> changed = (_, _) => notified.TrySetResult();
+        int duplicateVersion = fixture.Library.DuplicateChartGroupsInvalidationVersion;
         subscribe(changed);
         try
         {
-            fixture.Library.BmsCharts = fixture.AllCharts;
+            fixture.Library.BmsCharts = [.. fixture.Library.BmsCharts];
+            Assert.AreEqual(duplicateVersion, fixture.Library.DuplicateChartGroupsInvalidationVersion, "前提：重複検索の結果がなく、その失効通知は出ない。");
             TestUiDispatcherHost.AwaitTaskOnDispatcher(notified.Task, $"{stage} notification");
         }
         finally { unsubscribe(changed); }
-        RegularChartNavigationTestFixture.AwaitViewPreparationsOnDispatcher(fixture.ViewModel.RegularChartList, stage);
-        AwaitIdleFence();
+        AwaitViewPreparationsOnDispatcher(fixture.ViewModel.RegularChartList, stage);
+        TestUiDispatcherHost.ProcessQueuedPresentation();
     }
+
+    private static void ReplaceChartsAndAwaitSplitPlacementInvalidation(DuplicateNavigationTestFixture fixture, string stage)
+        => ReplaceChartsAndAwaitInvalidation(
+            fixture,
+            handler => fixture.ViewModel.MaintenanceTree.SplitPlacementPresentationChanged += handler,
+            handler => fixture.ViewModel.MaintenanceTree.SplitPlacementPresentationChanged -= handler,
+            stage);
 
     private static string[] RowPaths(MainWindowViewModel vm) => [.. vm.MainChartList.Rows.Cast<LibraryChartRow>().Select(row => row.Chart.Path).Order()];
 
@@ -99,7 +105,7 @@ public sealed partial class RegularChartNavigationTests
             Assert.AreEqual(related, result[0].Folders[0]);
 
             PrepareReadyDuplicates(fixture);
-            AwaitIdleFence();
+            AwaitViewPreparationsOnDispatcher(vm.RegularChartList, "duplicate analysis after split placement");
 
             Assert.AreSame(result, fixture.Library.SplitPlacementGroups, "重複の解析で分裂配置の結果は変わらない。");
             Assert.AreSame(result[0], vm.MaintenanceTree.SplitPlacementTreeChildren.OfType<DuplicateGroup>().Single(), "重複の解析で分裂配置のツリーは変わらない。");
@@ -122,11 +128,7 @@ public sealed partial class RegularChartNavigationTests
             TestUiDispatcherHost.AwaitTaskOnDispatcher(vm.SplitPlacementSearch.SelectAsync(null), "split placement root selection");
             Assert.AreEqual(2, vm.MainChartList.Rows.Count);
             UiProgressRequestHolder before = new(dialogs.ProgressRequest);
-            ReplaceChartsAndAwaitInvalidation(
-                fixture,
-                handler => vm.MaintenanceTree.SplitPlacementPresentationChanged += handler,
-                handler => vm.MaintenanceTree.SplitPlacementPresentationChanged -= handler,
-                "displayed split placement list invalidation");
+            ReplaceChartsAndAwaitSplitPlacementInvalidation(fixture, "displayed split placement list invalidation");
 
             Assert.IsNull(fixture.Library.SplitPlacementGroups);
             Assert.AreEqual(0, vm.MaintenanceTree.SplitPlacementTreeChildren.Count, "ツリーの子は空。");
@@ -175,8 +177,6 @@ public sealed partial class RegularChartNavigationTests
                 SetSplitPlacementIndex(fixture);
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(vm.SplitPlacementSearch.SelectAsync(null), "split placement first selection");
                 Assert.AreEqual(2, vm.MainChartList.Rows.Count);
-                var lateDelivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                vm.MaintenanceTree.SplitPlacementPresentationChanged += (_, _) => lateDelivered.TrySetResult();
 
                 gate.Arm();
                 fixture.Library.BmsCharts = fixture.AllCharts;
@@ -187,9 +187,14 @@ public sealed partial class RegularChartNavigationTests
                 List<DuplicateGroup> latest = fixture.Library.SplitPlacementGroups!;
                 Assert.AreEqual(1, latest.Count);
 
+                // 二回目の探索も同じ通知を出す。その通知は探索の終端より前に同期で届き終えているため、ここからの購読は保留した失効通知だけを観測する。
+                var lateDelivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                vm.MaintenanceTree.SplitPlacementPresentationChanged += (_, _) => lateDelivered.TrySetResult();
+                AwaitViewPreparationsOnDispatcher(vm.RegularChartList, "split placement second selection");
+                Assert.IsFalse(lateDelivered.Task.IsCompleted, "前提：失効の通知はまだ届いていない。");
                 gate.Release();
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(lateDelivered.Task, "late invalidation notification");
-                AwaitIdleFence();
+                AwaitViewPreparationsOnDispatcher(vm.RegularChartList, "late invalidation notification");
 
                 Assert.AreSame(latest[0], vm.MaintenanceTree.SplitPlacementTreeChildren.OfType<DuplicateGroup>().Single(), "遅れて届いた失効の通知で新しい結果を消さない。");
                 Assert.AreEqual(2, vm.MainChartList.Rows.Count, "一覧も新しい結果のまま。");
@@ -198,10 +203,11 @@ public sealed partial class RegularChartNavigationTests
         }, beforeOwnerNotification: gate.OnNotification, dialogs: dialogs);
     }
 
+    /// <summary>統合候補一覧を選択し、選択による表示と、探索結果の通知が別に登録する一覧の作り直しの両方が終わるまで進めます。</summary>
     private static void SelectSplitCandidateList(DuplicateNavigationTestFixture fixture, string stage)
     {
         TestUiDispatcherHost.AwaitTaskOnDispatcher(fixture.ViewModel.SplitPlacementSearch.SelectAsync(DuplicateViewContext.ForCandidateList()), stage);
-        AwaitIdleFence();
+        AwaitViewPreparationsOnDispatcher(fixture.ViewModel.RegularChartList, stage);
     }
 
     /// <summary>三つのフォルダの音源の関係を設定します。<paramref name="duplicateBToo"/> が真なら、二つ目の重複フォルダも対象フォルダと関係になります。</summary>
@@ -245,9 +251,7 @@ public sealed partial class RegularChartNavigationTests
             Assert.IsFalse(vm.DuplicateMergeCandidateList.IsViewActive, "重複の一覧主体は動かない");
 
             // 結果がなくなる：行0件、状態は保つ。
-            fixture.Library.BmsCharts = [.. fixture.Library.BmsCharts]; // 所持の項目を保ったまま全置換して、結果を失効させる（インスタンスの引継ぎの前提）
-            CandidateListAwaitSupport.AwaitRows(list, 0);
-            AwaitIdleFence();
+            ReplaceChartsAndAwaitSplitPlacementInvalidation(fixture, "split placement candidate list invalidation");
             Assert.IsNull(fixture.Library.SplitPlacementGroups);
             Assert.AreEqual(0, list.RowSet.Count);
             Assert.AreEqual(0, list.VisibleGroupCount);
@@ -271,9 +275,8 @@ public sealed partial class RegularChartNavigationTests
             Assert.AreEqual("Path", list.SortColumnName, "並べ替えを保つ");
 
             // 結果がなくなった後、フォルダの集合が変わった新しいグループ：初期値で、古いグループの状態は破棄される。
-            fixture.Library.BmsCharts = [.. fixture.Library.BmsCharts]; // 所持の項目を保ったまま全置換して、結果を失効させる（インスタンスの引継ぎの前提）
-            CandidateListAwaitSupport.AwaitRows(list, 0);
-            AwaitIdleFence();
+            ReplaceChartsAndAwaitSplitPlacementInvalidation(fixture, "split placement candidate list invalidation before a new group");
+            Assert.AreEqual(0, list.RowSet.Count);
             SetSplitPlacementRelations(fixture, duplicateBToo: true);
             SelectSplitCandidateList(fixture, "split placement candidate list with a new group");
             CandidateListAwaitSupport.AwaitActive(list, "split placement candidate list adoption of a new group");
@@ -286,9 +289,8 @@ public sealed partial class RegularChartNavigationTests
             Assert.IsFalse(list.TryGetState(first, out _), "結果にないグループの状態は破棄される");
 
             // 0件の結果：行0件で、ツリーの子はノードだけが残る。
-            fixture.Library.BmsCharts = [.. fixture.Library.BmsCharts]; // 所持の項目を保ったまま全置換して、結果を失効させる（インスタンスの引継ぎの前提）
-            CandidateListAwaitSupport.AwaitRows(list, 0);
-            AwaitIdleFence();
+            ReplaceChartsAndAwaitSplitPlacementInvalidation(fixture, "split placement candidate list invalidation before no groups");
+            Assert.AreEqual(0, list.RowSet.Count);
             SetSplitPlacementRelations(fixture, duplicateBToo: false, unrelated: true);
             SelectSplitCandidateList(fixture, "split placement candidate list with no groups");
             Assert.AreEqual(0, fixture.Library.SplitPlacementGroups!.Count);
@@ -322,7 +324,7 @@ public sealed partial class RegularChartNavigationTests
             void Research(string stage)
             {
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(search.ResearchAsync(), stage);
-                AwaitIdleFence();
+                AwaitViewPreparationsOnDispatcher(vm.RegularChartList, stage);
             }
 
             SetPartialIndex();
@@ -396,7 +398,8 @@ public sealed partial class RegularChartNavigationTests
             {
                 SetSplitPlacementRelations(fixture, duplicateBToo: false);
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(vm.SplitPlacementSearch.SelectAsync(null), "split placement root selection");
-                AwaitIdleFence();
+                // 残った作り直しが、次に設置する構築の停止点へ先に入らないようにする。
+                AwaitViewPreparationsOnDispatcher(vm.RegularChartList, "split placement root selection");
                 DuplicateGroup stale = fixture.Library.SplitPlacementGroups!.Single();
                 Assert.IsFalse(list.IsViewActive, "前提：一覧はまだ表示しない");
                 gate.Install(fixture.Library);
@@ -423,7 +426,6 @@ public sealed partial class RegularChartNavigationTests
                 gate.Release();
                 fixture.AwaitOwned(node, "stale candidate list request");
                 fixture.AwaitOwned(vm.RegularChartList.StopAsync(), "collect the stale build");
-                AwaitIdleFence();
 
                 Assert.IsFalse(list.TryGetState(stale, out _), "古い構築のグループの状態表を作らない");
                 Assert.AreEqual(0, list.RowSet.Count);
