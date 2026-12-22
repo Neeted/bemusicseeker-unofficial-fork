@@ -38,13 +38,13 @@ public sealed partial class PlaybackPanelViewModel
     // sessionGate 内で参照します。自然終了で時計を失効した後、次曲の受付が旧PLAY・PAUSEを消すまでの状態です。
     private bool IsViewerContinuationPending => HasAcceptedViewerSession && ViewerPlayback is null && IsPlaybackReady;
 
-    /// <summary>保存に成功した譜面とシークの設定です。</summary>
+    /// <summary>確定した譜面とシークの設定です。</summary>
     internal PlaybackViewerPreferences ViewerPreferences => viewerPreferences;
 
     /// <summary>設定欄と譜面面が共有する現在曲の実配置です。</summary>
     internal PlaybackChartViewerPlacement? ViewerPlacement => ViewerPlayback?.Placement;
 
-    /// <summary>有効な候補を保存し、成功した場合だけ現在の表示へ通知します。</summary>
+    /// <summary>有効な候補を確定し、現在の表示へ通知します。</summary>
     internal void CommitViewerPreferences(PlaybackViewerPreferences candidate)
     {
         if (!SupportsAbsoluteSeek) { return; }
@@ -53,7 +53,7 @@ public sealed partial class PlaybackPanelViewModel
 
     PlaybackChartViewerDrawStyle ISettingsDialogPlaybackRuntimePort.ViewerDrawStyle => viewerPreferences.Chart.DrawStyle;
 
-    /// <summary>設定画面の描画方式を保存します。設定画面は現在の再生方式によらず内蔵プレイヤーの設定を編集するため、表示の可否で拒否しません。</summary>
+    /// <summary>設定画面の描画方式を確定します。設定画面は現在の再生方式によらず内蔵プレイヤーの設定を編集するため、表示の可否で拒否しません。</summary>
     void ISettingsDialogPlaybackRuntimePort.CommitViewerDrawStyle(PlaybackChartViewerDrawStyle value)
     {
         if (!Enum.IsDefined(value)) { return; }
@@ -68,16 +68,8 @@ public sealed partial class PlaybackPanelViewModel
             return;
         }
 
-        try
-        {
-            playbackSettings.CommitViewerPreferences(candidate);
-        }
-        catch (Exception failure)
-        {
-            ReportPlaybackSettingsSaveFailure(failure);
-            return;
-        }
-        // Readyでの配置生成と確定値の更新を同じ境界で順序付けます。保存と通知はロック外です。
+        playbackSettings.CommitViewerPreferences(candidate);
+        // Readyでの配置生成と確定値の更新を同じ境界で順序付けます。設定への登録と通知はロック外です。
         lock (sessionGate)
         {
             // 方式を選び直した側は、選んだ時点の新しい配置を使うため、起動中の保持値を捨てます。
@@ -212,7 +204,7 @@ public sealed partial class PlaybackPanelViewModel
             : preferences.Chart with { Left = side }
         });
 
-    /// <summary>次の内蔵再生が読む、保存済みのBMS時計です。</summary>
+    /// <summary>次の内蔵再生が読む、確定済みのBMS時計です。</summary>
     internal BmsPlaybackTimingMode ViewerBmsTimingMode => playbackSettings.BmsTimingMode;
 
     /// <summary>現在の再生を維持したまま、次に採用するBMS時計だけを保存します。</summary>
@@ -224,8 +216,7 @@ public sealed partial class PlaybackPanelViewModel
             return;
         }
 
-        try { playbackSettings.CommitBmsTimingMode(candidate); }
-        catch (Exception failure) { ReportPlaybackSettingsSaveFailure(failure); }
+        playbackSettings.CommitBmsTimingMode(candidate);
     }
 
     /// <summary>Viewが表示を要求した現在曲の索引だけを準備します。旧準備が実終端に達するまでは、その処理を返します。</summary>

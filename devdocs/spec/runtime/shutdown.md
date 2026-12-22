@@ -22,15 +22,27 @@
 
 | 要求 | 受付と結果 |
 | --- | --- |
-| 通常終了 | `MainWindow.OnClosing` が最初の要求を取り消し、`ShellShutdownWorkflowOwner` の終了準備を開始する。終了準備が済んだだけではウィンドウを閉じず、終端処理のTaskを待ってから最終の終了を認可する。再入した `OnClosing` と `Closed` は後片付けを繰り返さない。 |
+| 通常終了 | `MainWindow.OnClosing` が最初の要求を取り消し、[通常項目の保存の確認](#終了時の設定保存)を行う。合意後に終了準備を開始し、終端処理のTaskを待って最終の終了を認可する。再入した `OnClosing` と `Closed` は後片付けを繰り返さない。 |
 | 更新 | 先にパッケージと起動情報を準備し、待機状態の更新プログラムを起動してから、同じUI Dispatcherで終了を受け付ける。既知の処理の完了後に `Proceed` を送り、更新プログラムはその通知と現プロセスの終了の両方を待って上書きする。終了やモード変更が先に受理されていた場合は `Abort` を送る。 |
-| モード・LR2基礎パスの変更 | 同じDispatcherで先着順を確定する。その最小の組だけを保存し、beatorajaや他のセクションの候補は保存しない。保存の失敗では終了準備へ進まず、設定画面へ返す。保存・再起動の受理後は、該当するLとPを解放してから、通常の `MainWindow.Close`、終了の合流、後継の起動へ進む。 |
+| モード・LR2基礎パスの変更 | 通常項目を保存した後、同じDispatcherで先着順を確定する。環境変更に必要な最小の組だけを保存する。保存の失敗では終了準備へ進まず、設定画面へ返す。保存・再起動の受理後は、該当するLとPを解放してから、`MainWindow.Close`、終了の合流、後継の起動へ進む。 |
 
 `MainWindow` は、自分が所有するプロパティ・一括編集のダイアログへも、`OnClosing` の入口で終了を伝えます。受理済みの適用は捨てずに追跡し、ダイアログの終了を全てのPの終端待ちより後に遅らせて循環待ちを作りません。
 
 beatorajaの変更と新旧のBMT処理は再起動を伴わない[設定の局所操作](settings.md#beatorajaの局所反映)です。モード・LR2の反映と取消は[設定](settings.md#lr2の場所と設定xml)に従います。
 
 終了準備は不可逆です。開始後に更新プログラム等の起動が失敗しても、半分停止したアプリとして継続せず、失敗を記録して共通の後片付けと終了へ進みます。
+
+#### 終了時の設定保存
+
+通常終了は、不可逆な受付の前に[通常項目の非同期保存](settings-persistence.md#通常項目の非同期保存)の完了を待ちます。失敗した場合は利用者の選択に従います。
+
+| 選択 | 結果 |
+| --- | --- |
+| 再試行 | 通常項目をもう一度保存する。成功すれば終了準備へ進み、失敗すれば同じ選択を求める。 |
+| 保存せず終了 | 未保存の通常項目を破棄して終了準備へ進む。正常に保存した項目は保持し、終了時の復元状態も保存する。 |
+| 取消 | 終了を受け付けず、最新の公開値と未保存の差分を保ったまま利用を続ける。 |
+
+環境変更による再起動では、再起動のためのL・Pを取得して重要な設定を保存する前に、通常項目の保存を終えます。失敗時は再起動の要求を受け付けず、共通の案内から保存を再試行できます。更新や撤去など、既に不可逆な終了では、通常項目の保存を待ち、失敗を診断・通知した上で終了を続けます。
 
 #### 更新の取得中の通常終了
 
@@ -112,7 +124,7 @@ ZIP取得中・検証後の初期化待ちでも、ウィンドウの閉鎖・�
 
 1. UI上でウィンドウの状態を捕捉する。
 2. プレイヤーの終了と実際の解放を作業スレッドで行い、UIを止めずに待つ。
-3. 最後のプレイヤーの配置を含む設定をUI上で保存し、失敗の通知も処理する。
+3. 設定画面の閉鎖時などに開始した通常項目の保存へ合流し、残りの差分を処理する。最後のプレイヤーの配置などの復元状態も保存し、失敗の通知を処理する。
 4. 通常の譜面の停止、音声基盤、一時領域、DBの最終確認を完了する。
 5. 必要なら後継プロセスを起動し、最終のアプリの終了を要求する。
 
@@ -149,7 +161,7 @@ sequenceDiagram
     participant Work as 追跡中の処理
     participant Player as 再生・音声資源
     participant Lifetime as IApplicationLifetimePort
-    Window->>Shutdown: 最初のOnClosingを取消し、終了要求
+    Window->>Shutdown: 通常項目の保存を確認し、終了を要求
     Shutdown->>Work: 新規受付停止・規定の取消
     Work-->>Shutdown: 実完了・取消と後片付けの完了
     Note over Window,Shutdown: 終了準備完了だけではCloseを認可しない
@@ -159,7 +171,7 @@ sequenceDiagram
     Shutdown->>Player: 再生の新規受付を停止
     Shutdown->>Player: 作業スレッドで終了・実解放を待つ
     Player-->>Shutdown: 解放完了
-    Shutdown->>Shutdown: 最後の配置を含む設定保存（失敗は通知して継続）
+    Shutdown->>Shutdown: 通常項目の保存に合流し、最後の復元状態を保存
     Shutdown->>Shutdown: 音声基盤・一時領域・DBの最終確認
     opt 再起動が必要
         Shutdown->>Shutdown: 後継起動と起動失敗通知まで観測
@@ -249,6 +261,7 @@ sequenceDiagram
 
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
+| 通常項目の保存失敗時の選択、再起動の未受理と不可逆な終了の継続 | [`MainWindow`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs)、[`ShellShutdownWorkflowOwner`](../../../BeMusicSeeker/ViewModels/MainWindow/ShellShutdownWorkflowOwner.cs)、[設定の環境確定](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Confirmation.cs) | [`MainWindowViewHostTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowViewHostTests.cs) の `MainWindowCloseWithUnsavedVolumeWaitsForDecision` は実Closeから三択とその後の状態を、`MainWindowOperationModeRestartDeferredSaveFailureLeavesRestartUnaccepted` は環境の保存と再起動が始まらないことを確認する。[`ShellShutdownWorkflowOwnerTests.StartupUpdateTerminalDeferredSaveFailureReportsAndStillSavesState`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ShellShutdownWorkflowOwnerTests.cs) は更新時の失敗通知と復元状態の保存を確認する。 |
 | 検証起動のCloseと実process終端 | [`AppApplicationLifetime`](../../../BeMusicSeeker/AppApplicationLifetime.cs)、[`ApplicationScenarioDriver`](../../../tests/BeMusicSeeker.TestSupport/Scenarios/ApplicationScenarioDriver.cs) | [`LibraryReloadScenarioTests`](../../../tests/BeMusicSeeker.Scenarios.Tests/Library/LibraryReloadScenarioTests.cs) は終了前の保存照合、正常Close後の所有process完全退出、同profileの新規起動を確認する。pipe取消・配送回収・二重要求の共有と同期Exitで非同期Taskを待たない接続は独立静的レビューで確認する。 |
 | 構成別DB排他、readonly寿命、生成失敗とclose失敗 | [`ApplicationDatabaseScope`](../../../BeMusicSeeker/Models/ApplicationDatabaseScope.cs)、[`SQLiteConnectionEx`](../../../BeMusicSeeker/Models/LR2/SQLiteConnectionEx.cs) | [`ApplicationDatabaseScopeTests`](../../../tests/BeMusicSeeker.Core.Tests/Runtime/ApplicationDatabaseScopeTests.cs) は再入・DB種別とownerの独立、readonlyの非排他、生成失敗後の再取得、idle世代、実接続解放後の故障注入による累積失敗と一回解放を確認する。初期化失敗と二次close失敗の組合せで元例外を保持する制御は静的に確認する。 |
 | 自ownerだけの接続待ちと、過去close失敗の終了・更新への伝播 | [`ShellShutdownWorkflowOwner`](../../../BeMusicSeeker/ViewModels/MainWindow/ShellShutdownWorkflowOwner.cs) | [`ShellShutdownDatabaseScopeTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ShellShutdownDatabaseScopeTests.cs) は同一processのA/B readonly非干渉、自ownerのDispose前の未終端、active 0でも更新準備と通常終了が失敗することを確認する。更新のAbort・失敗通知・終了は既存の [`StartupUpdateWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Startup/StartupUpdateWorkflowOwnerTests.cs) の準備失敗ケースへ分担する。 |

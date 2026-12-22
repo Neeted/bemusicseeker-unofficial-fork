@@ -15,7 +15,7 @@ public sealed class PlaybackViewerSettingsStoreTests
     /// 既定へ戻した後も、BMS再生タイミングと他の再生設定を保持します（A3・A4）。
     /// </summary>
     [TestMethod]
-    public void ViewerSettingsRoundTripPreservesAllModesAndOtherPlaybackSettings()
+    public async Task ViewerSettingsRoundTripPreservesAllModesAndOtherPlaybackSettings()
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string path = workspace.GetPath("user.config");
@@ -53,12 +53,14 @@ public sealed class PlaybackViewerSettingsStoreTests
         PlaybackViewerPreferences requested = NonDefaultPreferences();
         store.CommitBmsTimingMode(BmsPlaybackTimingMode.Lr2);
         store.CommitViewerPreferences(requested);
+        Assert.IsTrue(await settings.Deferred.FlushAsync());
         Settings fresh = TestSettingsFactory.OpenSettings(path);
         var freshStore = new SettingsPlaybackSettingsStore(() => fresh);
         Assert.AreEqual(requested, freshStore.LoadViewerPreferences());
         Assert.AreEqual(BmsPlaybackTimingMode.Lr2, freshStore.BmsTimingMode);
         PlaybackViewerPreferences resetSlot = requested.WithSkin(PlaybackSkinMode.Keys7, PlaybackViewerSkin.Default);
         freshStore.CommitViewerPreferences(resetSlot);
+        Assert.IsTrue(await fresh.Deferred.FlushAsync());
         PlaybackViewerPreferences reloaded = new SettingsPlaybackSettingsStore(() => TestSettingsFactory.OpenSettings(path)).LoadViewerPreferences();
         Assert.AreEqual(0, reloaded.Skins.Keys7.CoverPermille);
         Assert.AreEqual(1000, reloaded.Skins.Keys9.CoverPermille);
@@ -71,10 +73,12 @@ public sealed class PlaybackViewerSettingsStoreTests
                 Chart = requested.Chart with { Left = requested.Chart.Left with { Arrangement = arrangement }, Right = requested.Chart.Right with { Arrangement = arrangement } },
             };
             freshStore.CommitViewerPreferences(changed);
+            Assert.IsTrue(await fresh.Deferred.FlushAsync());
             Assert.AreEqual(changed, new SettingsPlaybackSettingsStore(() => TestSettingsFactory.OpenSettings(path)).LoadViewerPreferences(), arrangement.ToString());
         }
 
         freshStore.CommitViewerPreferences(PlaybackViewerPreferences.Default);
+        Assert.IsTrue(await fresh.Deferred.FlushAsync());
         Settings restored = TestSettingsFactory.OpenSettings(path);
         var restoredStore = new SettingsPlaybackSettingsStore(() => restored);
         Assert.AreEqual(PlaybackViewerPreferences.Default, restoredStore.LoadViewerPreferences());
@@ -87,13 +91,15 @@ public sealed class PlaybackViewerSettingsStoreTests
 
     /// <summary>保存した生のJSONで、すべての列挙値が数値ではなく契約の名前の文字列になることを確認します（A1）。</summary>
     [TestMethod]
-    public void ViewerSettingsAreSavedWithEnumNames()
+    public async Task ViewerSettingsAreSavedWithEnumNames()
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        Settings settings = TestSettingsFactory.OpenSettings(workspace.GetPath("user.config"));
+        string path = workspace.GetPath("user.config");
+        Settings settings = TestSettingsFactory.OpenSettings(path);
         new SettingsPlaybackSettingsStore(() => settings).CommitViewerPreferences(NonDefaultPreferences());
 
-        using var document = JsonDocument.Parse(settings.PlaybackViewerPreferencesJson);
+        Assert.IsTrue(await settings.Deferred.FlushAsync());
+        using var document = JsonDocument.Parse(TestSettingsFactory.OpenSettings(path).PlaybackViewerPreferencesJson);
         JsonElement root = document.RootElement;
         JsonElement chart = root.GetProperty("Chart");
         JsonElement skin = root.GetProperty("Skins").GetProperty("Keys7");
@@ -124,7 +130,8 @@ public sealed class PlaybackViewerSettingsStoreTests
                 Chart = new() { Left = new() { Arrangement = arrangement } },
             };
             new SettingsPlaybackSettingsStore(() => settings).CommitViewerPreferences(preferences);
-            using var saved = JsonDocument.Parse(settings.PlaybackViewerPreferencesJson);
+            Assert.IsTrue(await settings.Deferred.FlushAsync());
+            using var saved = JsonDocument.Parse(TestSettingsFactory.OpenSettings(path).PlaybackViewerPreferencesJson);
             Assert.AreEqual(arrangement.ToString(), saved.RootElement.GetProperty("Chart").GetProperty("Left").GetProperty("Arrangement").GetString());
         }
     }

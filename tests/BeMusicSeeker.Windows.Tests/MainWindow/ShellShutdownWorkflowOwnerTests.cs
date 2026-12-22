@@ -285,6 +285,54 @@ public sealed partial class ShellShutdownWorkflowOwnerTests
         Assert.AreEqual(1, settingsSession.SaveCount);
     }
 
+    /// <summary>更新の受理後に通常設定の保存が失敗しても、失敗を報告し、独立した状態保存と終了へ進みます。</summary>
+    [TestMethod]
+    public async Task StartupUpdateTerminalDeferredSaveFailureReportsAndStillSavesState()
+    {
+        const int initialVolume = 62;
+        const int adjustedVolume = 71;
+        const double closingTreeWidth = 347d;
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string settingsPath = workspace.GetPath("user.config");
+        Settings settings = TestSettingsFactory.OpenSettings(settingsPath);
+        settings.uBMplayVolume = initialVolume;
+        settings.Save();
+        MainWindowViewModel viewModel = MainWindowViewModelTestFactory.Create();
+        try
+        {
+            var session = new RecordingSettingsEditSession(settings.SaveSessionState, settings);
+            var notified = new List<Exception>();
+            using var blocker = new FileStream(settingsPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            int shutdownCount = 0;
+            ShellShutdownWorkflowOwner owner = CreateDirectOwner(
+                viewModel,
+                settingsEditSession: session,
+                reportSettingsSaveFailure: exception =>
+                {
+                    notified.Add(exception);
+                    blocker.Dispose();
+                },
+                requestApplicationShutdown: () => shutdownCount++);
+            await owner.PrepareForStartupUpdateAsync("update");
+            settings.Apply((nameof(Settings.uBMplayVolume), adjustedVolume));
+            settings.TreeViewWidth = closingTreeWidth;
+            await owner.CompleteTerminalShutdownAsync();
+            owner.RequestTerminalApplicationShutdown();
+
+            Assert.AreEqual(1, notified.Count);
+            Assert.IsInstanceOfType<PortableSettingsException>(notified[0]);
+            Assert.AreEqual(1, session.SaveCount);
+            Assert.AreEqual(1, shutdownCount);
+            Settings persisted = TestSettingsFactory.OpenSettings(settingsPath);
+            Assert.AreEqual(initialVolume, persisted.uBMplayVolume);
+            Assert.AreEqual(closingTreeWidth, persisted.TreeViewWidth);
+        }
+        finally
+        {
+            viewModel.SettingDialog.Dispose();
+        }
+    }
+
     /// <summary>UI委譲が失敗しても譜面停止と診断終了を待って元例外を返し、失敗の消費後には準備失敗を保ったままCloseを許可します。</summary>
     [TestMethod]
     public async Task DispatchFailureCompletesOnlyAfterShutdownDrainFallback()

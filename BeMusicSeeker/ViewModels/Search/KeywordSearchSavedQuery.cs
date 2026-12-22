@@ -35,7 +35,7 @@ internal sealed class KeywordSearchSavedQueryMutationResult
     internal bool Succeeded { get; }
 
     /// <summary>
-    /// Gets whether the persisted collection actually changed.
+    /// 設定が受け付けられ、現在の一覧が変わったかどうかを返します。
     /// </summary>
     internal bool Changed { get; }
 
@@ -45,7 +45,7 @@ internal sealed class KeywordSearchSavedQueryMutationResult
     internal Exception Exception { get; }
 
     /// <summary>Creates a successful mutation result.</summary>
-    /// <param name="changed">Whether persistence changed the collection.</param>
+    /// <param name="changed">現在の一覧が変わったかどうか。</param>
     internal static KeywordSearchSavedQueryMutationResult Success(bool changed)
         => new(true, changed, null);
 
@@ -134,7 +134,7 @@ internal sealed class KeywordSearchSavedQueryOwner : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// Raised after a successful persisted mutation has been published in memory.
+    /// 現在の一覧を更新した後に発生します。
     /// </summary>
     internal event EventHandler StateChanged;
 
@@ -163,7 +163,7 @@ internal sealed class KeywordSearchSavedQueryOwner : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// Gets history in its persisted recent-first order.
+    /// 終了時保存待ちの追加を含む、新しい順の履歴です。
     /// </summary>
     internal IReadOnlyList<string> History => State.History;
 
@@ -173,7 +173,7 @@ internal sealed class KeywordSearchSavedQueryOwner : INotifyPropertyChanged
     internal IReadOnlyList<string> Favorites => State.Favorites;
 
     /// <summary>
-    /// Commits a selected or submitted search query to History.
+    /// 選択または確定した検索式を現在の履歴と終了時保存用の設定へ反映します。
     /// </summary>
     internal KeywordSearchSavedQueryMutationResult TryCommitHistory(string query)
     {
@@ -186,10 +186,10 @@ internal sealed class KeywordSearchSavedQueryOwner : INotifyPropertyChanged
                 return KeywordSearchSavedQueryMutationResult.Success(changed: false);
             }
 
-            KeywordSearchSavedQueryMutationResult persistence = TryPersistHistoryUnsafe(nextHistory);
-            if (!persistence.Succeeded)
+            KeywordSearchSavedQueryMutationResult staging = TryStageHistoryUnsafe(nextHistory);
+            if (!staging.Succeeded)
             {
-                return persistence;
+                return staging;
             }
             history = nextHistory;
             state = CreateState(history, favorites, state.Revision + 1L);
@@ -200,7 +200,7 @@ internal sealed class KeywordSearchSavedQueryOwner : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// 保存式の共通比較で未登録の検索式だけを先頭へ追加し、登録済みのお気に入りは並べ替えません。
+    /// 未登録の保存式だけを先頭へ追加し、通常設定の遅延保存を依頼します。
     /// </summary>
     internal KeywordSearchSavedQueryMutationResult TryAddFavorite(string query)
     {
@@ -220,7 +220,7 @@ internal sealed class KeywordSearchSavedQueryOwner : INotifyPropertyChanged
             }
 
             nextFavorites = [normalizedQuery, .. favorites];
-            KeywordSearchSavedQueryMutationResult persistence = TryPersistFavoritesUnsafe(nextFavorites);
+            KeywordSearchSavedQueryMutationResult persistence = TryApplyFavoritesUnsafe(nextFavorites);
             if (!persistence.Succeeded)
             {
                 return persistence;
@@ -234,7 +234,7 @@ internal sealed class KeywordSearchSavedQueryOwner : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// 整形済み保存式の共通比較で一致するお気に入り一件だけを、この保存範囲から削除します。
+    /// 整形済み保存式の共通比較で一致するお気に入りを除き、通常設定の遅延保存を依頼します。
     /// </summary>
     internal KeywordSearchSavedQueryMutationResult TryRemoveFavorite(string query)
     {
@@ -255,7 +255,7 @@ internal sealed class KeywordSearchSavedQueryOwner : INotifyPropertyChanged
             }
             nextFavorites = [.. favorites];
             nextFavorites.RemoveAt(index);
-            KeywordSearchSavedQueryMutationResult persistence = TryPersistFavoritesUnsafe(nextFavorites);
+            KeywordSearchSavedQueryMutationResult persistence = TryApplyFavoritesUnsafe(nextFavorites);
             if (!persistence.Succeeded)
             {
                 return persistence;
@@ -269,7 +269,7 @@ internal sealed class KeywordSearchSavedQueryOwner : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// 整形済み保存式の共通比較で一致する履歴一件だけを削除し、同じ式のお気に入りは保持します。
+    /// 一致する履歴の削除を保存し、成功後に現在の履歴と終了時保存用の設定からも取り除きます。
     /// </summary>
     internal KeywordSearchSavedQueryMutationResult TryDeleteHistory(string query)
     {
@@ -290,10 +290,13 @@ internal sealed class KeywordSearchSavedQueryOwner : INotifyPropertyChanged
             }
             nextHistory = [.. history];
             nextHistory.RemoveAt(index);
-            KeywordSearchSavedQueryMutationResult persistence = TryPersistHistoryUnsafe(nextHistory);
-            if (!persistence.Succeeded)
+            try
             {
-                return persistence;
+                historySettingsStore.DeleteHistory(scope, normalizedQuery, KeywordSearchHistoryStore.Serialize(nextHistory));
+            }
+            catch (Exception ex)
+            {
+                return KeywordSearchSavedQueryMutationResult.Failure(ex);
             }
             history = nextHistory;
             state = CreateState(history, favorites, state.Revision + 1L);
@@ -354,7 +357,7 @@ internal sealed class KeywordSearchSavedQueryOwner : INotifyPropertyChanged
             : favoritesSettingsStore.KeywordSearchFavorites;
     }
 
-    private KeywordSearchSavedQueryMutationResult TryPersistHistoryUnsafe(IReadOnlyList<string> nextHistory)
+    private KeywordSearchSavedQueryMutationResult TryStageHistoryUnsafe(IReadOnlyList<string> nextHistory)
     {
         string serialized = KeywordSearchHistoryStore.Serialize(nextHistory);
         try
@@ -375,7 +378,7 @@ internal sealed class KeywordSearchSavedQueryOwner : INotifyPropertyChanged
         }
     }
 
-    private KeywordSearchSavedQueryMutationResult TryPersistFavoritesUnsafe(IReadOnlyList<string> nextFavorites)
+    private KeywordSearchSavedQueryMutationResult TryApplyFavoritesUnsafe(IReadOnlyList<string> nextFavorites)
     {
         string serialized = KeywordSearchFavoritesStore.Serialize(nextFavorites);
         try

@@ -892,7 +892,8 @@ hr {
 Depending on library size, disk speed, and Everything availability, this may take several minutes or longer.</p>
 <p>Once the first build is complete, later launches mainly use differential updates. If you move the entire BMS folder tree significantly, or rebuild the DB from an empty state, the heavy processing will run again.</p>
 <h2 id="settings-dialog">Settings Dialog</h2>
-<p>Ordinary settings save when you select or check a value. Text fields save on Enter or when you leave the field, and sliders save when you finish the adjustment. Some settings, such as BMS directories, are saved when you press the confirmation button in their section after editing.</p>
+<p>Changes to appearance, volume, and network settings take effect as soon as you confirm them. BeMusicSeeker saves consecutive changes together and saves pending changes when you close Settings. Press Enter or leave a text field to confirm its value. Sliders confirm the value when you finish adjusting them.</p>
+<p>For settings with a confirmation button, such as BMS directories, press the button after editing to save your changes. If a save fails, see <a href="#when-a-settings-operation-cannot-finish">When a settings operation cannot finish</a>.</p>
 <h3 id="settings-that-need-attention">Settings That Need Attention</h3>
 <p><img alt="Settings that need attention and the corresponding field" src="img/manual/en/settings-guidance.png"/></p>
 <p>When a setting required to start using the library has a problem, <code>Settings that need attention</code> appears at the bottom of the Settings dialog and lists each problem as "Page: reason". Click an entry, or select it and press Enter or Space, to open that page and bring the field into view. Pages with problems show a <code>!</code> mark in the category list, and the reason also appears below the field.</p>
@@ -1382,8 +1383,8 @@ Depending on library size, disk speed, and Everything availability, this may tak
 </tr>
 </tbody>
 </table></div>
-<p>Enter whole numbers in the <code>Network</code> number fields. A value is saved when you press Enter or move to another field. The up and down buttons adjust the value by 1. When the number field has keyboard focus, you can also use the Up and Down keys or the mouse wheel. If the input is invalid, the allowed range appears below the field and the previous saved value stays in effect.</p>
-<p>The default collection priority is GingerRush (ON), Konmai (OFF), URL1/URL2 (ON), BMS SEARCH (ON), and LR2IR Archive (ON). Each change to a check box or the priority order is saved immediately. Changes apply to downloads started afterward.</p>
+<p>Enter a whole number in a <code>Network</code> field and press Enter or move to another field to confirm it. The up and down buttons adjust the value by 1. When the number field has keyboard focus, you can also use the Up and Down keys or the mouse wheel. If the input is invalid, the allowed range appears below the field and the last valid value stays in effect.</p>
+<p>The default collection priority is GingerRush (ON), Konmai (OFF), URL1/URL2 (ON), BMS SEARCH (ON), and LR2IR Archive (ON). Changes to check boxes or priority order apply to downloads started afterward.</p>
 <div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Use 5 or fewer parallel tasks to reduce server load. A warning appears below the field if you set the automatic BMS collection concurrency to 6 or higher. LR2oraja Endless Dream and Ginger-Downloader both use a concurrency of 5. Keep the BMS SEARCH query interval at 600 milliseconds or more. A warning appears below the field if you set it below 600.</p></div>
 <h4 id="startup-sort-cache-preparation">Startup Sort Cache Preparation</h4>
 <p>In <code>Advanced</code> → <code>Initialization</code>, use <code>Startup sort cache preparation</code> to choose how much sorting to prepare in advance for the regular library list after startup. The results are cached for use when you select a prepared column. The default is <code>Basic only</code>, and changes apply from the next application start.</p>
@@ -1688,7 +1689,7 @@ playlist:"Satellite Sub"
 <p><code>RATE</code> is displayed as a percentage. Numeric searches and regular expressions in the chart list and playlist detail use 0 to 1: <code>rate:&gt;=0.8</code> matches 80% or higher, and <code>rate:re:^0[.]8$</code> matches 80%. The <code>WAV</code>, <code>BGA</code>, and <code>MOVIE</code> columns can be searched the same way with <code>wav:</code> / <code>bga:</code> / <code>movie:</code> on the 0 to 1 scale: <code>wav:&lt;1</code> matches charts with missing audio files, and <code>bga:undefined</code> matches charts whose column shows <code>-</code>.</p>
 <h3 id="completion-history-and-favorites">Completion, History, and Favorites</h3>
 <p><img alt="Suggestions, history, and favorites in the search field" src="img/manual/en/search-suggestions.png"/></p>
-<p>Choose search fields, playlist names, and values from the search-box suggestions. Select with Up / Down and apply with Enter or Tab. The 20 most recent searches are saved. Buttons in history rows add a search to favorites or delete it; favorites have no count limit.
+<p>Choose search fields, playlist names, and values from the search-box suggestions. Select with Up / Down and apply with Enter or Tab. BeMusicSeeker saves the 20 most recent searches when you exit. Deleting a history entry saves the removal immediately. You can also add a search to favorites from its history row. There is no limit on the number of favorites.
 For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword Search Syntax Guide</a>.</p>
 <h2 id="playback--recording">Playback / Recording</h2>
 <h3 id="playing-charts">Playing Charts</h3>
@@ -1822,8 +1823,8 @@ For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword 
 <p>RANDOM, R-RANDOM, RANDOM(2356), and SPLIT keep a separate order for each side and key count until you close the app. Changing songs, seeking, or using an A–B loop does not reshuffle the keys. Even before you choose a chart, you can reshuffle just that side and key count, or pick an order from the R-RANDOM or SPLIT lists. The shuffle button appears only when you can use it. Switching to another layout discards the random orders for all key counts on that side only.</p>
 <p><strong>Enter key order</strong> saves the order for each side and key count, even after you close the app. When you switch to it, you start with the order used by the chart on that side. If the chart has no keys on that side, or no chart is playing, you start with the random order shown there, if any. Otherwise you get your previously saved sequence, for example when switching from Normal or MIRROR before choosing a chart or on <strong>DP right</strong> during single play.</p>
 <ul>
-<li><strong>Mouse:</strong> Drag a numbered tile. Dropping it inserts it at that position and saves the new order. Press Esc before dropping to restore the original order.</li>
-<li><strong>Keyboard:</strong> Select a tile with the Left or Right arrow. Press Ctrl + Left or Ctrl + Right to move it one place, or Ctrl + Home or Ctrl + End to move it to the first or last position. Each move is saved.</li>
+<li><strong>Mouse:</strong> Drag a numbered tile. Dropping it inserts it at that position and applies the new order. Press Esc before dropping to restore the original order.</li>
+<li><strong>Keyboard:</strong> Select a tile with the Left or Right arrow. Press Ctrl + Left or Ctrl + Right to move it one place, or Ctrl + Home or Ctrl + End to move it to the first or last position. Each move takes effect immediately.</li>
 <li><strong>Sequence:</strong> Type the original key numbers in the order you want from left to right. Press Enter or leave the field to apply the order. For example, <code>1357246</code> places the original second key in the fifth lane on a seven-key chart. For 24 keys, the field is below the tiles; separate the numbers with spaces or commas.</li>
 </ul>
 <h3 id="adjusting-the-chart-skin-and-hit-effects">Adjusting the Chart Skin and Hit Effects</h3>
@@ -1890,7 +1891,7 @@ For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword 
 <h3 id="converting-to-audio-files">Converting to Audio Files</h3>
 <p>Export selected owned charts to audio files without waiting for real-time playback. Both BMS / bmson and their referenced audio resources are required.</p>
 <ol>
-<li>Configure file type, quality, volume, and filename in <a href="#recording">Recording</a>, Each item saves when its input is confirmed.</li>
+<li>Configure file type, quality, volume, and filename in <a href="#recording">Recording</a>.</li>
 <li>Select charts in the list. You can select several rows at once.</li>
 <li>Right-click and choose <code>Convert to audio file</code>, then select an output folder.</li>
 <li>Normal playback stops and conversion begins in selection order. You can cancel from the progress display.</li>
@@ -2991,7 +2992,8 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <p>Judgment count, play count, and playtime come from daily totals in <code>score.db</code> for the selected period. They may differ from the row count after searching or card filtering. These values are <code>-</code> under <code>Unfinalized / Diagnostics</code>.</p>
 <h3 id="when-a-settings-operation-cannot-finish">When a settings operation cannot finish</h3>
 <p>If BMS directories or output locations report an incomplete save, return to that section and apply it again. You can revise the paths there if a folder has moved or disappeared. Unrelated normal settings can still be saved. Closing and reopening Settings keeps the information needed to finish that operation; it does not undo completed changes.</p>
-<p>If audio settings cannot be saved, the Audio page shows <code>Retry saving audio settings</code>. Resolve the problem with the settings destination, then press it. Current playback continues, and successfully saved settings apply to the next playback. If processing is incomplete after a beatoraja change, retry from that same section.</p>
+<p>If BeMusicSeeker cannot save ordinary settings, your changes remain in effect while the app is running. Check that you can write to the <code>config</code> folder, then retry from the notice in Settings or the main window. If saving still fails when you exit, you can retry, exit without saving, or cancel the exit. If you exit without saving, the next session starts with the last saved values.</p>
+<p>If processing is incomplete after a beatoraja change, retry from that same section.</p>
 <h2 id="backup--uninstall">Backup / Uninstall</h2>
 <h3 id="playlist-backup-and-restore">Playlist Backup and Restore</h3>
 <p>In the <code>Backup</code> settings category, click <code>Backup playlists</code> and choose where to save the SQL file. The default filename is <code>BeMusicSeeker_backup.sql</code>. This backup contains playlists, not actual chart or audio files.</p>

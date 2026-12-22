@@ -375,12 +375,12 @@ public sealed class SettingsDeficiencyListTests
     }
 
     /// <summary>
-    /// 局所候補と画面外の確定値の変更では一覧を作り直さず、この画面からの項目保存・確定操作の終端・表示開始・表示言語の変更で作り直し、
+    /// 局所候補と画面外の確定値の変更では一覧を作り直さず、この画面からの項目採用・確定操作の終端・表示開始・表示言語の変更で作り直し、
     /// 一覧と開始ボタンの可否の変更通知を出すことを確認します（K3）。
     /// </summary>
     /// <remarks>局所候補を一覧へ混ぜる誤り、時機以外での再計算、時機での作り直し漏れ、言語変更後に旧言語の行を残す誤り、通知漏れを検出します。</remarks>
     [TestMethod]
-    public void DeficiencyList_IgnoresLocalCandidatesAndRebuildsAfterConfirmationItemSaveReopenAndLanguageChange()
+    public void DeficiencyList_IgnoresLocalCandidatesAndRebuildsAfterConfirmationItemAdoptionReopenAndLanguageChange()
     {
         RunOnUiDispatcher(async () =>
         {
@@ -413,7 +413,7 @@ public sealed class SettingsDeficiencyListTests
                 values.Commit((nameof(Settings.UsePlayeruBMplay), true), (nameof(Settings.uBMplayPath), Path.Combine(missing, "uBMplay.exe")));
                 Assert.AreSame(initial, dialog.Deficiencies);
 
-                // この画面からの項目保存の終端で作り直し、一覧と開始ボタンの可否を通知します。
+                // この画面からの項目採用時で作り直し、一覧と開始ボタンの可否を通知します。
                 changed.Clear();
                 dialog.ShowRecommUpdatedMsg = !dialog.ShowRecommUpdatedMsg;
                 CollectionAssert.AreEqual(new[] { SettingsDeficiencyField.PlayeruBMplay }, dialog.Deficiencies.Select(item => item.Field).ToArray());
@@ -462,7 +462,7 @@ public sealed class SettingsDeficiencyListTests
                 dialog.PropertyChanged -= observe;
                 dialog.SetPresentationActive(false);
             }
-        }, nameof(DeficiencyList_IgnoresLocalCandidatesAndRebuildsAfterConfirmationItemSaveReopenAndLanguageChange));
+        }, nameof(DeficiencyList_IgnoresLocalCandidatesAndRebuildsAfterConfirmationItemAdoptionReopenAndLanguageChange));
     }
 
     /// <summary>
@@ -977,7 +977,7 @@ public sealed class SettingsDeficiencyListTests
     }
 
     /// <summary>
-    /// 短縮名の警告は不備の一覧と同じ時機（表示開始、この画面からの項目保存の終端、起動時検査の終端、表示言語の変更）だけで作り直し、
+    /// 短縮名の警告は不備の一覧と同じ時機（表示開始、この画面からの項目採用時、起動時検査の終端、表示言語の変更）だけで作り直し、
     /// BMS候補が未確定の間は未確定の案内だけを出し、確定前の候補にだけある短縮名には警告を出さないことを確認します。
     /// </summary>
     /// <remarks>

@@ -104,12 +104,12 @@ public sealed class PortableSettingsProvider : SettingsProvider, IApplicationSet
     {
         lock (persistenceGate)
         {
-            SetPropertyValuesCore(context, collection);
+            SetPropertyValuesCore(collection.Cast<SettingsPropertyValue>().Select(Serialize));
         }
     }
 
-    /// <summary>媒体の現在値へ指定したpath変換だけを適用します。別wrapperの未公開保存を保持し、読取り失敗を公開値で補いません。</summary>
-    internal void TransformPropertyValues(SettingsContext context, SettingsPropertyCollection properties,
+    /// <summary>媒体の現在値へ指定した文字列変換だけを適用します。別wrapperの未公開保存を保持し、読取り失敗を公開値で補いません。</summary>
+    internal void TransformPropertyValues(SettingsPropertyCollection properties,
         Func<string, string, string> transform)
     {
         ArgumentNullException.ThrowIfNull(transform);
@@ -129,21 +129,51 @@ public sealed class PortableSettingsProvider : SettingsProvider, IApplicationSet
                 if (!string.Equals(before, after, StringComparison.Ordinal))
                 { changes.Add(new SettingsPropertyValue(property) { PropertyValue = after }); }
             }
-            if (changes.Count > 0) { SetPropertyValuesCore(context, changes, document); }
+            if (changes.Count > 0)
+            {
+                SetPropertyValuesCore(changes.Cast<SettingsPropertyValue>().Select(Serialize), document);
+            }
         }
     }
 
-    private void SetPropertyValuesCore(SettingsContext context, SettingsPropertyValueCollection collection, XDocument document = null)
+    /// <summary>指定値を呼出スレッドで独立した永続化データへ確定し、対象キーだけを書き込む処理を返します。</summary>
+    internal Action CapturePatch(IEnumerable<SettingsPropertyValue> values)
+    {
+        SerializedSetting[] snapshot;
+        try
+        {
+            snapshot = values.Select(Serialize).ToArray();
+        }
+        catch (Exception ex)
+        {
+            throw new PortableSettingsException(settingsPath, "Save", ex);
+        }
+        return () =>
+        {
+            lock (persistenceGate)
+            {
+                SetPropertyValuesCore(snapshot);
+            }
+        };
+    }
+
+    private readonly record struct SerializedSetting(string Name, SettingsSerializeAs Format, string Value);
+
+    private static SerializedSetting Serialize(SettingsPropertyValue item)
+    {
+        object value = item.SerializedValue ?? item.PropertyValue;
+        return new(item.Name, item.Property.SerializeAs, value?.ToString() ?? string.Empty);
+    }
+
+    private void SetPropertyValuesCore(IEnumerable<SerializedSetting> changes, XDocument document = null)
     {
         try
         {
             document ??= ReadDocument(settingsPath) ?? CreateEmptyDocument();
             XElement settingsSection = GetRequiredSettingsSection(document);
             NormalizeSettingsSection(settingsSection);
-            foreach (SettingsPropertyValue item in collection)
+            foreach (SerializedSetting item in changes)
             {
-                string serialized = GetSerializedValue(item);
-                string value = item.Property.SerializeAs.ToString();
                 XElement settingElement = settingsSection.Elements("setting").FirstOrDefault(e => string.Equals((string)e.Attribute("name"), item.Name, StringComparison.Ordinal));
                 if (settingElement == null)
                 {
@@ -151,7 +181,7 @@ public sealed class PortableSettingsProvider : SettingsProvider, IApplicationSet
                     settingElement.SetAttributeValue("name", item.Name);
                     settingsSection.Add(settingElement);
                 }
-                settingElement.SetAttributeValue("serializeAs", value);
+                settingElement.SetAttributeValue("serializeAs", item.Format.ToString());
                 XElement valueElement = settingElement.Element("value");
                 if (valueElement == null)
                 {
@@ -159,16 +189,9 @@ public sealed class PortableSettingsProvider : SettingsProvider, IApplicationSet
                     settingElement.Add(valueElement);
                 }
                 valueElement.RemoveNodes();
-                if (item.Property.SerializeAs == SettingsSerializeAs.Xml)
+                if (item.Format != SettingsSerializeAs.Xml || !TrySetXmlValue(valueElement, item.Value))
                 {
-                    if (!TrySetXmlValue(valueElement, serialized))
-                    {
-                        valueElement.Value = serialized;
-                    }
-                }
-                else
-                {
-                    valueElement.Value = serialized;
+                    valueElement.Value = item.Value;
                 }
             }
             SaveDocument(document, settingsPath);
@@ -209,12 +232,6 @@ public sealed class PortableSettingsProvider : SettingsProvider, IApplicationSet
     /// <inheritdoc/>
     public void Upgrade(SettingsContext context, SettingsPropertyCollection properties)
     {
-    }
-
-    private static string GetSerializedValue(SettingsPropertyValue propertyValue)
-    {
-        object obj = propertyValue.SerializedValue ?? propertyValue.PropertyValue;
-        return obj?.ToString() ?? string.Empty;
     }
 
     private static bool TrySetXmlValue(XElement valueElement, string serialized)

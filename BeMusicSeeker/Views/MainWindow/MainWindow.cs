@@ -152,8 +152,8 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
     private Task closeCompletion = Task.CompletedTask;
 
     /// <summary>
-    /// 開始済みのClose要求が準備・Dispatcher受信・終端処理まで完了する実Taskです。
-    /// 開始前は完了済みTaskであり、取得自体はCloseを開始しません。開始後の失敗・取消も伝えます。
+    /// Close要求で保存判断と受理済みの終端処理が完了するTaskです。
+    /// 保存判断で閉鎖を取り消した場合は判断の完了を表します。取得でCloseは始まりません。
     /// </summary>
     internal Task CloseCompletion => closeCompletion;
 
@@ -603,6 +603,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         audioInspectionWindows = new DuplicateAudioInspectionWindowManager(this);
         DataContext = viewModel;
         InitializeComponent();
+        viewModel.DeferredSettings.Start(Dispatcher);
         customTableView.ConfigureDialogs(dialogService);
         customTablePlaylistSummary.ConfigureDialogs(dialogService);
         ConnectDuplicateMergeCandidateList(viewModel);
@@ -1502,10 +1503,31 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }
     }
 
-    private async Task CompleteCloseAfterShellRequestAsync(Task<ShellShutdownWorkflowCompletionReceipt> closeRequest)
+    private async Task CompleteWindowCloseRequestAsync(ShellShutdownWorkflowOwner shellShutdownWorkflow, TaskCompletionSource completion)
     {
-        await closeRequest.ConfigureAwait(true);
-        await CompleteTerminalShutdownOnDispatcherAsync().ConfigureAwait(true);
+        try
+        {
+            (bool close, bool discard) = await shellShutdownWorkflow.ResolveWindowCloseSettingsAsync(dialogService).ConfigureAwait(true);
+            if (close && !terminalWindowCloseAuthorized
+                && shellShutdownWorkflow.TryBeginWindowCloseRequest(out Task<ShellShutdownWorkflowCompletionReceipt> closeRequest, discard))
+            {
+                CancelPendingPlaylistFolderRename();
+                chartPropertiesWindowManager.BeginShutdown();
+                audioInspectionWindows.BeginShutdown();
+                // Pの実終端待ちより前にdialogに閉鎖を伝え、受理済みの適用は終端で回収します。
+                activePlaylistPropertyDialog?.CloseForOwnerShutdown();
+                activePlaylistSummaryBulkEditDialog?.CloseForOwnerShutdown();
+                CloseSettingsForOwnerShutdown();
+                activePlaylistImportDialog?.Close();
+                CancelRelatedDocumentRequest();
+                CloseContextMenuIfOpen(_lastOpenedContextMenu);
+                await closeRequest.ConfigureAwait(true);
+                await CompleteTerminalShutdownOnDispatcherAsync().ConfigureAwait(true);
+            }
+            completion.TrySetResult();
+        }
+        catch (OperationCanceledException exception) { completion.TrySetCanceled(exception.CancellationToken); }
+        catch (Exception exception) { completion.TrySetException(exception); }
     }
 
     private async Task CompleteTerminalShutdownOnDispatcherAsync()
@@ -1596,37 +1618,26 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
     }
 
     /// <summary>
-    /// ウィンドウが閉じられる直前に呼び出されます。
-    /// 現在のUI状態（TreeViewの幅、ウィンドウの配置や最大化状態など）を
-    /// MainWindow の view settings store に反映します。
+    /// 最初の閉鎖要求は保存と終了処理の完了を待つTaskへ渡し、認可後にウィンドウを閉じます。
     /// </summary>
     /// <param name="e">キャンセル可能なイベントデータ。</param>
     protected override void OnClosing(CancelEventArgs e)
     {
-        CancelPendingPlaylistFolderRename();
         var closingViewModel = base.DataContext as MainWindowViewModel;
         if (closingViewModel?.ShellShutdownWorkflow is { } shellShutdownWorkflow
             && !terminalWindowCloseAuthorized)
         {
             e.Cancel = true;
-            bool closeRequestStarted = shellShutdownWorkflow.TryBeginWindowCloseRequest(out Task<ShellShutdownWorkflowCompletionReceipt> closeRequest);
-            chartPropertiesWindowManager.BeginShutdown();
-            audioInspectionWindows.BeginShutdown();
-            // Pの実終端待ちより前に所有dialogへcloseを伝えます。applyは捨てず、
-            // 後段で実Task・DataContext回収までjoinするため終了待ちとの循環を作りません。
-            activePlaylistPropertyDialog?.CloseForOwnerShutdown();
-            activePlaylistSummaryBulkEditDialog?.CloseForOwnerShutdown();
-            CloseSettingsForOwnerShutdown();
-            activePlaylistImportDialog?.Close();
-            CancelRelatedDocumentRequest();
-            CloseContextMenuIfOpen(_lastOpenedContextMenu);
-            if (closeRequestStarted)
+            if (closeCompletion.IsCompleted)
             {
-                closeCompletion = CompleteCloseAfterShellRequestAsync(closeRequest);
-                closeCompletion.ObserveFault("MainWindow.CompleteCloseAfterShellRequest");
+                var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                closeCompletion = completion.Task;
+                _ = CompleteWindowCloseRequestAsync(shellShutdownWorkflow, completion);
+                closeCompletion.ObserveFault("MainWindow.CompleteWindowCloseRequest");
             }
             return;
         }
+        CancelPendingPlaylistFolderRename();
         MainWindowViewModel viewModel = closingViewModel;
         if (_startupInitialSelectionReadyOwner != null && _startupInitialSelectionReadyHandler != null)
         {

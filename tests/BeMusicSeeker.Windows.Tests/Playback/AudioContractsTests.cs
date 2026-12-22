@@ -1472,7 +1472,7 @@ public sealed class AudioContractsTests
         AssertNoFallback(asio, SampleRate.SAMPLE_RATE_44100Hz);
     }
 
-    /// <summary>設定gatewayは旧方式を読取り時だけ正規化し、未知列挙値と利用者指定機器・正規化変更を保存側へ欠落なく渡す。</summary>
+    /// <summary>設定gatewayは旧方式を読取り時だけ正規化して保存値を変えず、未知列挙値と利用者指定機器を欠落なく読み取る。保存側への型変換も未知列挙値を保つ。</summary>
     [TestMethod]
     public void SettingsAudioGateway_PreservesKnownAndUnknownPersistedValues()
     {
@@ -1504,16 +1504,8 @@ public sealed class AudioContractsTests
             Assert.AreEqual("Persisted Device", selection.DeviceName);
             Assert.AreEqual((AudioNormalization)53, gateway.EncoderNormalization);
 
-            gateway.ApplyOutputSelection(new AudioOutputSelection(
-                (AudioDriver)61,
-                "replacement-device",
-                "Replacement Device"));
-            gateway.EncoderNormalization = (AudioNormalization)67;
-
-            Assert.AreEqual((Ribbit.Media.BassAudioPlayer.DeviceDriver)61, settings.PlayerDriver);
-            Assert.AreEqual("replacement-device", settings.PlayerDevice);
-            Assert.AreEqual("Replacement Device", settings.PlayerDeviceName);
-            Assert.AreEqual((Ribbit.BMS.BMSAutoPlayWriter.Normalization)67, settings.EncoderNormalization);
+            Assert.AreEqual((Ribbit.Media.BassAudioPlayer.DeviceDriver)61, BassAudioMapping.ToBassDriver((AudioDriver)61));
+            Assert.AreEqual((Ribbit.BMS.BMSAutoPlayWriter.Normalization)67, BassAudioMapping.ToBassNormalization((AudioNormalization)67));
         }
         finally
         {
@@ -2770,7 +2762,6 @@ public sealed class AudioContractsTests
 
     private sealed class ObservedPlaybackDialogs(List<string> events, Action? observeFailure = null) : IPlaybackDialogService
     {
-        public void NotifySettingsSaveFailure(Exception exception) => throw new AssertFailedException("Unexpected volume save failure.", exception);
         internal TaskCompletionSource<Exception> Failure { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal int Notifications { get; private set; }
         internal int TemporaryFilesRemainNotifications { get; private set; }

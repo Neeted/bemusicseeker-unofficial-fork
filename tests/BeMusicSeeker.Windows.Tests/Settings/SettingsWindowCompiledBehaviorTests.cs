@@ -138,6 +138,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                     Assert.AreSame(dialog, page.DataContext);
                 }
                 Assert.AreEqual(0, persistedRequests.SetRequests, "開く・全lazy page接続は実providerへの保存要求0です。");
+                Assert.IsFalse(settingsValues.Deferred.HasPending, "初期表示は遅延保存も要求しません。");
                 navigation.SelectedItem = window.FindName("navigationPlaylist");
                 Materialize(window);
                 var playlistPage = (PlaylistSettingsPage)content.Content;
@@ -324,8 +325,10 @@ public sealed class SettingsWindowCompiledBehaviorTests
                     TestUiDispatcherHost.ProcessQueuedPresentation();
                     var page = (PlaybackSettingsPage)SettingsTabs.SelectedPage(window);
                     verify(page, (ComboBox)page.FindName("InternalBmsPlaybackTimingComboBox"));
+                    window.CloseFromPresentation();
+                    Assert.IsTrue(WaitForSettingsSave(window.ClosingSettingsSave));
                 }
-                finally { window.CloseForOwnerShutdown(); }
+                finally { if (window.IsVisible) { window.CloseForOwnerShutdown(); } }
             }
 
             ShowPlaybackSettings((page, combo) =>
@@ -350,9 +353,9 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 ComboBoxItem lr2 = combo.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Content, Resources.Settings_playback_bms_timing_lr2));
                 combo.SetCurrentValue(Selector.SelectedItemProperty, lr2);
                 TestUiDispatcherHost.ProcessQueuedPresentation();
-                Assert.AreEqual(BmsPlaybackTimingMode.Lr2, TestSettingsFactory.OpenSettings(path).InternalBmsPlaybackTimingMode);
             });
 
+            Assert.AreEqual(BmsPlaybackTimingMode.Lr2, TestSettingsFactory.OpenSettings(path).InternalBmsPlaybackTimingMode);
             ShowPlaybackSettings((page, combo) =>
             {
                 Assert.AreEqual(Resources.Settings_playback_bms_timing_lr2, ((ComboBoxItem)combo.SelectedItem).Content);
@@ -366,7 +369,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
         });
     }
 
-    /// <summary>再生設定で選んだパネル拡大時の表示と、自動でパネルを開閉する設定を即時保存し、設定を開き直すと復元します。</summary>
+    /// <summary>再生設定で選んだパネル拡大時の表示と自動開閉を即時に確定し、設定画面を閉じて保存が完了すると新しい画面に復元します。</summary>
     /// <remarks>実ページのラジオボタンとチェックボックスのBindingを操作し、保存漏れと再読込み後の表示の取り違えを検出します。</remarks>
     [TestMethod]
     public void PlaybackPage_ExpandedViewAndAutoToggleSelectionPersistsAcrossReopen()
@@ -377,22 +380,25 @@ public sealed class SettingsWindowCompiledBehaviorTests
         values.Save();
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
-            void ShowPlaybackSettings(Action<PlaybackSettingsPage> verify)
+            void ShowPlaybackSettings(Action<PlaybackSettingsPage, Settings> verify)
             {
                 IUiDialogService dialogs = UndeclaredDialogs.Create();
-                using var harness = SettingsDialogHarness.Create(TestSettingsFactory.OpenSettings(path), dialogs: dialogs);
+                Settings current = TestSettingsFactory.OpenSettings(path);
+                using var harness = SettingsDialogHarness.Create(current, dialogs: dialogs);
                 var window = new SettingsWindow(dialogs) { DataContext = harness.Dialog };
                 try
                 {
                     scope.ShowAndWaitForContentRendered(window);
                     ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayback");
                     TestUiDispatcherHost.ProcessQueuedPresentation();
-                    verify((PlaybackSettingsPage)SettingsTabs.SelectedPage(window));
+                    verify((PlaybackSettingsPage)SettingsTabs.SelectedPage(window), current);
+                    window.CloseFromPresentation();
+                    Assert.IsTrue(WaitForSettingsSave(window.ClosingSettingsSave));
                 }
-                finally { window.CloseForOwnerShutdown(); }
+                finally { if (window.IsVisible) { window.CloseForOwnerShutdown(); } }
             }
 
-            ShowPlaybackSettings(page =>
+            ShowPlaybackSettings((page, current) =>
             {
                 var bms = (RadioButton)page.FindName("radioButtonExpandedViewBmsPlayer");
                 var soundOnly = (RadioButton)page.FindName("radioButtonExpandedViewSoundOnly");
@@ -403,12 +409,11 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 soundOnly.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
                 auto.SetCurrentValue(ToggleButton.IsCheckedProperty, false);
                 TestUiDispatcherHost.ProcessQueuedPresentation();
-                Settings saved = TestSettingsFactory.OpenSettings(path);
-                Assert.AreEqual(PlayerPanelExpandedView.SOUND_ONLY, saved.PlayerPanelExpandedView);
-                Assert.IsFalse(saved.AutoTogglePlayerPanel);
+                Assert.AreEqual(PlayerPanelExpandedView.SOUND_ONLY, current.PlayerPanelExpandedView);
+                Assert.IsFalse(current.AutoTogglePlayerPanel);
             });
 
-            ShowPlaybackSettings(page =>
+            ShowPlaybackSettings((page, _) =>
             {
                 Assert.IsTrue(((RadioButton)page.FindName("radioButtonExpandedViewSoundOnly")).IsChecked == true);
                 Assert.IsTrue(((RadioButton)page.FindName("radioButtonExpandedViewBmsPlayer")).IsChecked != true);
@@ -663,7 +668,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 playerMixerThreadCount.SelectedValue = 3;
                 Materialize(window);
                 Assert.AreEqual(3, owner.SettingDialog.PlayerMixerThreadCount);
-                Assert.AreEqual(3, settings.PlayerMixerThreadCount, "独立した並列度は項目確定で保存します。");
+                Assert.AreEqual(3, settings.PlayerMixerThreadCount, "独立した並列度は項目確定で現在値に反映します。");
                 Assert.AreEqual(Resources.AudioDeviceTestStartButton, testButton.Content);
                 Assert.AreEqual(nameof(SettingsDialogViewModel.AudioDeviceTestButtonContent),
                     testButton.GetBindingExpression(ContentControl.ContentProperty)?.ParentBinding.Path.Path);
@@ -761,7 +766,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
     }
 
     /// <summary>encoder欠損時も実録音ページに保存済みMP3を表示し、明示WAVEの保存・再表示と、利用不能形式の拒否後の表示を確定値へ揃えます。</summary>
-    /// <remarks>実BAMLのSelectedIndex双方向Binding、provider保存、変換前snapshotを接続して検査します。拒否条件の組合せは非Windowケースが担当し、実encoder検索・起動・変換は対象外です。</remarks>
+    /// <remarks>実BAMLのSelectedIndex双方向Binding、閉鎖時の遅延保存、変換前snapshotを接続して検査します。拒否条件の組合せは非Windowケースが担当し、実encoder検索・起動・変換は対象外です。</remarks>
     [TestMethod]
     public void RecordingPage_PreservesUnavailableSavedEncoderAndPersistsExplicitWaveAcrossReopen()
     {
@@ -784,10 +789,9 @@ public sealed class SettingsWindowCompiledBehaviorTests
             settings.EncoderSampleRate = SampleRate.AUTO;
             settings.EncoderFormat = SampleFormat.AUTO;
             settings.Save();
+            byte[] savedMp3 = File.ReadAllBytes(configPath);
             MainWindowViewModel owner = MainWindowViewModelTestFactory.Create(settings);
             owner.SettingDialog.Dispose();
-            var persistedRequests = new CountingSettingsProvider(settings.Properties[nameof(Settings.Encoder)].Provider);
-            foreach (System.Configuration.SettingsProperty property in settings.Properties) { property.Provider = persistedRequests; }
             var dialogs = new SettingsDialogHarness.RecordingDialogService
             {
                 MessageResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.OK)
@@ -819,7 +823,8 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 Assert.IsTrue(BindingOperations.IsDataBound(encoder, Selector.SelectedIndexProperty));
                 Assert.AreEqual((int)EncoderType.MP3_LAME, encoder.SelectedIndex, "実行ファイル欠損で保存済みMP3をWAVE表示へ変えません。");
                 Assert.AreEqual(EncoderType.MP3_LAME, SelectedChartAudioConversionSettingsSnapshot.CreateCurrent(gateway.CaptureEncodingSettings()).Encoder);
-                Assert.AreEqual(0, persistedRequests.SetRequests, "初期表示とsnapshot取得は保存しません。");
+                Assert.IsFalse(settings.Deferred.HasPending, "初期表示とsnapshot取得は遅延保存を要求しません。");
+                CollectionAssert.AreEqual(savedMp3, File.ReadAllBytes(configPath));
                 Assert.AreEqual(0, dialogs.MessageCount);
                 Directory.CreateDirectory(Path.GetDirectoryName(languagePath) ?? throw new AssertFailedException("翻訳の親ディレクトリがありません。"));
                 File.WriteAllText(languagePath, """{"_language_name":"Recording regression", "Auto":"Automatisch regression"}""");
@@ -841,17 +846,23 @@ public sealed class SettingsWindowCompiledBehaviorTests
                     Assert.AreEqual(SampleFormat.AUTO, snapshot.EncoderFormat);
                     Assert.AreEqual(expectedAuto, snapshot.SampleRateDisplayName);
                     Assert.AreEqual(expectedAuto, snapshot.SampleFormatDisplayName);
-                    Assert.AreEqual(0, persistedRequests.SetRequests, "言語変更で録音条件を保存しません。");
+                    Assert.IsFalse(settings.Deferred.HasPending, "言語変更で録音条件の遅延保存を要求しません。");
+                    CollectionAssert.AreEqual(savedMp3, File.ReadAllBytes(configPath));
                 }
 
                 encoder.SetCurrentValue(Selector.SelectedIndexProperty, (int)EncoderType.WAVE);
                 Materialize(window);
-                Assert.AreEqual(1, persistedRequests.SetRequests, "明示WAVE選択だけを一回保存します。");
+                Assert.IsTrue(settings.Deferred.HasPending, "明示WAVE選択は遅延保存を要求します。");
                 Assert.AreEqual(EncoderType.WAVE, settings.Encoder);
-                Assert.AreEqual(EncoderType.WAVE, TestSettingsFactory.OpenSettings(configPath).Encoder);
                 Assert.AreEqual((int)EncoderType.WAVE, encoder.SelectedIndex);
                 Assert.AreEqual(EncoderType.WAVE, SelectedChartAudioConversionSettingsSnapshot.CreateCurrent(gateway.CaptureEncodingSettings()).Encoder);
-                window.CloseForOwnerShutdown();
+                CollectionAssert.AreEqual(savedMp3, File.ReadAllBytes(configPath));
+                window.CloseFromPresentation();
+                Assert.IsTrue(WaitForSettingsSave(window.ClosingSettingsSave));
+                Settings saved = TestSettingsFactory.OpenSettings(configPath);
+                Assert.AreEqual(EncoderType.WAVE, saved.Encoder);
+                Assert.AreEqual(SampleRate.AUTO, saved.EncoderSampleRate);
+                Assert.AreEqual(SampleFormat.AUTO, saved.EncoderFormat);
 
                 window = new SettingsWindow(UndeclaredDialogs.Create()) { DataContext = dialog, PlaybackPanel = owner.PlaybackPanel };
                 scope.ShowAndWaitForContentRendered(window);
@@ -860,7 +871,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 page = (RecordingSettingsPage)SettingsTabs.SelectedPage(window);
                 encoder = (ComboBox)page.FindName("comboBoxEncoder");
                 Assert.AreEqual((int)EncoderType.WAVE, encoder.SelectedIndex);
-                Assert.AreEqual(1, persistedRequests.SetRequests, "再表示で保存を追加しません。");
+                Assert.IsFalse(settings.Deferred.HasPending, "再表示で保存を要求しません。");
                 byte[] savedWave = File.ReadAllBytes(configPath);
 
                 encoder.SetCurrentValue(Selector.SelectedIndexProperty, (int)EncoderType.AAC_NERO);
@@ -873,7 +884,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 Assert.AreEqual(EncoderType.WAVE, settings.Encoder);
                 Assert.AreEqual(EncoderType.WAVE, TestSettingsFactory.OpenSettings(configPath).Encoder);
                 Assert.AreEqual(EncoderType.WAVE, SelectedChartAudioConversionSettingsSnapshot.CreateCurrent(gateway.CaptureEncodingSettings()).Encoder);
-                Assert.AreEqual(1, persistedRequests.SetRequests, "利用不能な別形式の拒否は保存しません。");
+                Assert.IsFalse(settings.Deferred.HasPending, "利用不能な別形式の拒否は保存を要求しません。");
                 CollectionAssert.AreEqual(savedWave, File.ReadAllBytes(configPath));
             }
             finally
@@ -1924,10 +1935,11 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 Assert.AreEqual(6, values.BmsCollectionConcurrency);
                 Assert.AreEqual(8, values.PlaylistUrlImportConcurrency);
                 Assert.AreEqual(23, values.UrlDownloadPageLimitMiB);
-                Assert.AreEqual(23, TestSettingsFactory.OpenSettings(files.Path).UrlDownloadPageLimitMiB);
                 Assert.AreEqual(4, values.UrlDownloadHostConcurrency);
                 Assert.AreEqual(599, values.BmsSearchRequestIntervalMilliseconds);
+                Assert.IsTrue(WaitForSettingsSave(values.Deferred.FlushAsync()));
                 Settings reread = TestSettingsFactory.OpenSettings(files.Path);
+                Assert.AreEqual(23, reread.UrlDownloadPageLimitMiB);
                 Assert.AreEqual(4, reread.UrlDownloadHostConcurrency);
                 Assert.AreEqual(599, reread.BmsSearchRequestIntervalMilliseconds);
 
@@ -1989,7 +2001,8 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 Assert.AreEqual("Error", pageLimitField.ValidationStatus);
                 Assert.AreEqual(string.Format(Resources.Network_setting_range_error_format, 1, 512), pageLimitField.ValidationMessage);
                 Assert.AreEqual("513", pageLimit.Text);
-                Assert.AreEqual(23, TestSettingsFactory.OpenSettings(files.Path).UrlDownloadPageLimitMiB);
+                Assert.AreEqual(23, values.UrlDownloadPageLimitMiB);
+                Assert.IsFalse(values.Deferred.HasPending, "範囲外の入力は保存を要求しません。");
 
                 ResourceService.Current.ChangeCulture("ja-JP");
                 Materialize(window);
@@ -2129,8 +2142,8 @@ public sealed class SettingsWindowCompiledBehaviorTests
     }
 
     /// <summary>
-    /// 実BAMLの通信欄で上下操作が表示中の値を1だけ変え、保存に接続することを確認します。
-    /// 並列数の保存に失敗した場合は直前の確定値を表示して既存の窓口へ通知し、次の操作で保存できます。
+    /// 実BAMLの通信欄で上下操作が入力値を1だけ変え、確定値と遅延保存へ接続します。
+    /// 並列数の保存に失敗しても有効な最新値と警告を表示し、保存の再試行後に最新値を再読込みできます。
     /// 範囲端・無効文字列での増減、無効入力と警告の混同、フォーカス外のホイールの横取りを検出します。
     /// 通信欄はいずれも通常のテキスト欄と同じ高さで、増減ボタンが欄の枠の内側に上下に収まり、文字の表示領域がボタンの左で終わることも確認します。
     /// ボタンで欄が高くなる誤り、ボタンが欄の外へ出る誤り、テキスト欄に覆われて押せない誤り、数字がボタンに隠れる誤りを検出します。
@@ -2143,8 +2156,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
         {
             using var files = new SettingsFiles();
             Settings values = TestSettingsFactory.OpenSettings(files.Path);
-            var failures = new List<Exception>();
-            using var harness = SettingsDialogHarness.Create(values, reportApplyFailure: failures.Add);
+            using var harness = SettingsDialogHarness.Create(values);
             var window = new SettingsWindow(UndeclaredDialogs.Create()) { DataContext = harness.Dialog };
             try
             {
@@ -2166,6 +2178,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                     ClickButton((Button)input.FindName("DecreaseButton"));
                     Assert.AreEqual("11", editor.Text, input.EditorAutomationId);
                 }
+                Assert.IsTrue(WaitForSettingsSave(values.Deferred.FlushAsync()));
                 Settings saved = TestSettingsFactory.OpenSettings(files.Path);
                 Assert.AreEqual(11, saved.ExternalTableSyncMaxConcurrency);
                 Assert.AreEqual(11, saved.UrlDownloadMaxFileSizeMiB);
@@ -2188,14 +2201,14 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 ClickButton(increase);
                 Materialize(window);
                 Assert.AreEqual("16", collection.Text);
-                Assert.AreEqual(16, TestSettingsFactory.OpenSettings(files.Path).BmsCollectionConcurrency);
+                Assert.AreEqual(16, values.BmsCollectionConcurrency);
                 Assert.AreEqual("Warning", field.ValidationStatus);
                 Assert.AreEqual(Resources.Network_collection_concurrency_warning, field.ValidationMessage);
 
                 collection.SetCurrentValue(TextBox.TextProperty, "invalid");
                 ClickButton((Button)spinner.FindName("DecreaseButton"));
                 Assert.AreEqual("invalid", collection.Text);
-                Assert.AreEqual(16, TestSettingsFactory.OpenSettings(files.Path).BmsCollectionConcurrency);
+                Assert.AreEqual(16, values.BmsCollectionConcurrency);
                 CommitWithEnter(collection);
                 Materialize(window);
                 Assert.AreEqual("Error", field.ValidationStatus);
@@ -2206,7 +2219,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 ClickButton((Button)spinner.FindName("DecreaseButton"));
                 ClickButton((Button)spinner.FindName("DecreaseButton"));
                 Assert.AreEqual("1", collection.Text);
-                Assert.AreEqual(1, TestSettingsFactory.OpenSettings(files.Path).BmsCollectionConcurrency);
+                Assert.AreEqual(1, values.BmsCollectionConcurrency);
 
                 collection.SetCurrentValue(TextBox.TextProperty, "6");
                 var unfocusedWheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -120)
@@ -2230,10 +2243,11 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 Assert.IsTrue(spinner.ApplyWheel(editorHasFocus: true, delta: -120));
                 Materialize(window);
                 Assert.AreEqual("5", collection.Text);
+                Assert.AreEqual(5, values.BmsCollectionConcurrency);
+                Assert.IsTrue(WaitForSettingsSave(values.Deferred.FlushAsync()));
                 Assert.AreEqual(5, TestSettingsFactory.OpenSettings(files.Path).BmsCollectionConcurrency);
                 Assert.AreEqual(string.Empty, field.ValidationStatus);
                 Assert.AreEqual(string.Empty, field.ValidationMessage);
-                Assert.AreEqual(0, failures.Count);
 
                 // 直前の保存値5に対し入力途中の7から8への増加を要求し、実ファイルの置換だけを妨げます。
                 using (File.Open(files.Path, FileMode.Open, FileAccess.Read, FileShare.Read))
@@ -2241,23 +2255,18 @@ public sealed class SettingsWindowCompiledBehaviorTests
                     collection.SetCurrentValue(TextBox.TextProperty, "7");
                     ClickButton(increase);
                     Materialize(window);
-                    Assert.AreEqual("5", collection.Text, "保存失敗後は確定済みの値を表示します。");
-                    Assert.AreEqual(5, values.BmsCollectionConcurrency);
-                    Assert.AreEqual(string.Empty, field.ValidationStatus);
+                    Assert.IsFalse(WaitForSettingsSave(values.Deferred.FlushAsync()));
+                    Materialize(window);
+                    Assert.AreEqual("8", collection.Text, "保存失敗後も有効な最新値を表示します。");
+                    Assert.AreEqual(8, values.BmsCollectionConcurrency);
+                    Assert.AreEqual("Warning", field.ValidationStatus);
                 }
-                var failure = (PortableSettingsException)failures.Single();
-                Assert.AreEqual("Save", failure.Operation);
-                Assert.AreEqual(files.Path, failure.FilePath);
+                Assert.IsTrue(values.Deferred.HasFailure);
                 Assert.AreEqual(5, TestSettingsFactory.OpenSettings(files.Path).BmsCollectionConcurrency);
 
-                collection.SetCurrentValue(TextBox.TextProperty, "7");
-                ClickButton(increase);
-                Materialize(window);
-                Assert.AreEqual("8", collection.Text);
-                Assert.AreEqual(8, values.BmsCollectionConcurrency);
+                Assert.IsTrue(WaitForSettingsSave(values.Deferred.FlushAsync()));
+                Assert.IsFalse(values.Deferred.HasFailure);
                 Assert.AreEqual(8, TestSettingsFactory.OpenSettings(files.Path).BmsCollectionConcurrency);
-                Assert.AreEqual("Warning", field.ValidationStatus);
-                Assert.AreEqual(1, failures.Count);
             }
             finally
             {
@@ -2269,9 +2278,9 @@ public sealed class SettingsWindowCompiledBehaviorTests
     /// <summary>
     /// 実BAMLの収集元一覧で、保存済みの順と有効性を表示し、選択した行を右の上下ボタンで一つずつ移して収集元の項目だけを保存することを確認します。
     /// 上下ボタンは未選択・先頭・末尾で無効になり、移動後も同じ行を選択します。端に達して押したボタンが無効になると、フォーカスは動かした行へ移ります。
-    /// チェックのクリックと行でのSpaceは有効性を1回だけ切り替えて保存し、クリックした行を選択します。
-    /// 保存失敗は既存の通知窓口へ渡し、行の順序とチェック表示を直前の確定値に保ちます。
-    /// 無効行の移動を失う誤り、選択の喪失、別の行の移動、保存前の表示更新、並列数への波及、切替えの重複を検出します。
+    /// チェックのクリックと行でのSpaceは有効性を1回だけ切り替え、クリックした行を選択します。
+    /// 保存失敗後も行の順序とチェック表示を保ち、保存の再試行後に最新の内容を再読込みできます。
+    /// 無効行の移動を失う誤り、選択の喪失、別の行の移動、保存失敗時の巻き戻し、並列数への波及、切替えの重複を検出します。
     /// </summary>
     /// <remarks>
     /// 閉じて開き直した設定の全無効と操作スナップショットはCoreが担当し、ここでは編集中の実テンプレートと保存の接続を確認します。
@@ -2285,8 +2294,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
             using var files = new SettingsFiles();
             Settings values = TestSettingsFactory.OpenSettings(files.Path);
             values.Commit((nameof(Settings.BmsCollectionSources), "Urls,-GingerRush,Konmai,-BmsSearch,Lr2Ir"));
-            var failures = new List<Exception>();
-            using var harness = SettingsDialogHarness.Create(values, reportApplyFailure: failures.Add);
+            using var harness = SettingsDialogHarness.Create(values);
             var window = new SettingsWindow(UndeclaredDialogs.Create()) { DataContext = harness.Dialog };
             try
             {
@@ -2321,7 +2329,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 CollectionAssert.AreEqual(new[] { "GingerRush", "Urls", "Konmai", "BmsSearch", "Lr2Ir" }, GetDisplayedSourceIds(sourceList));
                 Assert.AreSame(gingerRush, sourceList.SelectedItem, "移動後も同じ行を選択します。");
                 Assert.AreEqual(false, GetSourceCheckBox(sourceList, 0).IsChecked);
-                Assert.AreEqual("-GingerRush,Urls,Konmai,-BmsSearch,Lr2Ir", TestSettingsFactory.OpenSettings(files.Path).BmsCollectionSources);
+                Assert.AreEqual("-GingerRush,Urls,Konmai,-BmsSearch,Lr2Ir", values.BmsCollectionSources);
                 AssertMoveAvailability(moveUp, moveDown, up: false, down: true, "先頭へ移動後");
                 AssertLogicalFocusWithin(GetSourceRow(sourceList, 0), "先頭に達した行");
 
@@ -2333,7 +2341,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 CollectionAssert.AreEqual(new[] { "Urls", "Konmai", "GingerRush", "BmsSearch", "Lr2Ir" }, GetDisplayedSourceIds(sourceList));
                 Assert.AreSame(gingerRush, sourceList.SelectedItem);
                 Assert.AreSame(moveDown, FocusManager.GetFocusedElement(FocusManager.GetFocusScope(moveDown)), "有効なままのボタンにフォーカスを残します。");
-                Assert.AreEqual("Urls,Konmai,-GingerRush,-BmsSearch,Lr2Ir", TestSettingsFactory.OpenSettings(files.Path).BmsCollectionSources);
+                Assert.AreEqual("Urls,Konmai,-GingerRush,-BmsSearch,Lr2Ir", values.BmsCollectionSources);
 
                 // 末尾の一つ前から「下へ」で末尾に達すると、フォーカスは動かした行へ移ります。
                 object bmsSearch = sourceList.Items[3];
@@ -2346,36 +2354,38 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 AssertMoveAvailability(moveUp, moveDown, up: true, down: false, "末尾へ移動後");
                 AssertLogicalFocusWithin(GetSourceRow(sourceList, 4), "末尾に達した行");
 
-                // 選択していない行のチェックをクリックすると、有効性を切り替えて保存し、その行を選択します。
+                // 選択していない行のチェックをクリックすると、有効性を切り替えてその行を選択します。
                 object konmai = sourceList.Items[1];
                 ClickSourceCheckBox(GetSourceCheckBox(sourceList, 1));
                 Materialize(window);
                 Assert.AreEqual(false, GetSourceCheckBox(sourceList, 1).IsChecked);
                 Assert.AreSame(konmai, sourceList.SelectedItem, "チェックした行を選択します。");
-                Assert.AreEqual("Urls,-Konmai,-GingerRush,Lr2Ir,-BmsSearch", TestSettingsFactory.OpenSettings(files.Path).BmsCollectionSources);
+                Assert.AreEqual("Urls,-Konmai,-GingerRush,Lr2Ir,-BmsSearch", values.BmsCollectionSources);
 
                 // 行へのSpaceは有効性を1回だけ切り替えます。
                 PressSpaceOnSourceRow(GetSourceRow(sourceList, 2));
                 Materialize(window);
                 Assert.AreEqual(true, GetSourceCheckBox(sourceList, 2).IsChecked);
+                Assert.IsTrue(WaitForSettingsSave(values.Deferred.FlushAsync()));
                 Settings saved = TestSettingsFactory.OpenSettings(files.Path);
                 Assert.AreEqual("Urls,-Konmai,GingerRush,Lr2Ir,-BmsSearch", saved.BmsCollectionSources);
                 Assert.AreEqual(5, saved.BmsCollectionConcurrency, "収集元の操作は並列数を保存しません。");
-                Assert.AreEqual(0, failures.Count);
 
                 using (File.Open(files.Path, FileMode.Open, FileAccess.Read, FileShare.Read))
                 {
                     ClickSourceCheckBox(GetSourceCheckBox(sourceList, 0));
-                    Materialize(window);
-                    Assert.AreEqual(true, GetSourceCheckBox(sourceList, 0).IsChecked, "保存失敗後も直前のチェック状態を表示します。");
                     SelectSourceRow(window, sourceList, 1);
                     ClickButton(moveUp);
+                    Assert.IsFalse(WaitForSettingsSave(values.Deferred.FlushAsync()));
                     Materialize(window);
-                    CollectionAssert.AreEqual(new[] { "Urls", "Konmai", "GingerRush", "Lr2Ir", "BmsSearch" }, GetDisplayedSourceIds(sourceList));
+                    CollectionAssert.AreEqual(new[] { "Konmai", "Urls", "GingerRush", "Lr2Ir", "BmsSearch" }, GetDisplayedSourceIds(sourceList));
+                    Assert.AreEqual(false, GetSourceCheckBox(sourceList, 1).IsChecked, "保存失敗後も最新のチェック状態を表示します。");
                 }
-                Assert.AreEqual(2, failures.Count);
-                Assert.IsTrue(failures.All(failure => failure is PortableSettingsException));
+                Assert.IsTrue(values.Deferred.HasFailure);
                 Assert.AreEqual(saved.BmsCollectionSources, TestSettingsFactory.OpenSettings(files.Path).BmsCollectionSources);
+                Assert.IsTrue(WaitForSettingsSave(values.Deferred.FlushAsync()));
+                Assert.IsFalse(values.Deferred.HasFailure);
+                Assert.AreEqual("-Konmai,-Urls,GingerRush,Lr2Ir,-BmsSearch", TestSettingsFactory.OpenSettings(files.Path).BmsCollectionSources);
             }
             finally
             {
@@ -2456,6 +2466,13 @@ public sealed class SettingsWindowCompiledBehaviorTests
     private static TextBox FindNetworkEditor(AdvancedSettingsPage page, string automationId)
         => FindLogicalDescendants<SettingsIntegerInput>(page).Select(GetSpinnerEditor)
             .Single(editor => AutomationProperties.GetAutomationId(editor) == automationId);
+
+    /// <summary>保存の終端まで共通Dispatcherを進め、実際の保存結果を使います。</summary>
+    private static bool WaitForSettingsSave(Task<bool> save)
+    {
+        TestUiDispatcherHost.AwaitTaskOnDispatcher(save, "settings-save");
+        return save.GetAwaiter().GetResult();
+    }
 
     private static TextBox GetSpinnerEditor(SettingsIntegerInput input) => (TextBox)input.FindName("Editor");
 

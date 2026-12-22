@@ -99,6 +99,6 @@
                                      ValidationMessage="{Binding FieldReasons[ExternalImage], Mode=OneWay}" ValidationStatus="{Binding FieldReasonStatuses[ExternalImage], Mode=OneWay}"
                                      BrowseRequested="browseStagefilePathButtonClick" />
       </StackPanel>
-    <Button Tag="retry:image" Style="{StaticResource SettingsQuietButtonStyle}" HorizontalAlignment="Left" Margin="0,8,0,0" IsEnabled="{Binding IsIndependentSectionEnabled}" Visibility="{Binding CanRetryImageSettings, Converter={StaticResource BooleanToVisibilityConverter}}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_retry, Mode=OneWay}" /></StackPanel></settings:SettingsSection>
+    </StackPanel></settings:SettingsSection>
   </StackPanel>
 </UserControl>

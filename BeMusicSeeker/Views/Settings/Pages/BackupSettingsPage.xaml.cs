@@ -18,6 +18,10 @@ public partial class BackupSettingsPage : UserControl
         InitializeComponent();
     }
 
+    /// <summary>設定画面の閉鎖時に、バックアップ世代数の未確定な選択を確定または破棄します。</summary>
+    internal void CompleteNumericSelections(bool discard)
+        => backupGenerationsComboBox.CompleteSelection(discard);
+
     private SettingsWindow GetSettingsWindow()
     {
         return Window.GetWindow(this) as SettingsWindow

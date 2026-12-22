@@ -83,11 +83,11 @@ public partial class SettingsDialogViewModel
         }
 
         BmsCollectionSource changed = row.Source with { IsEnabled = enabled };
-        bool saved = CommitCollectionSources(collectionSourceRows.Select(item => item == row ? changed : item.Source));
-        row.UpdateSource(saved ? changed : row.Source);
+        ApplyCollectionSources(collectionSourceRows.Select(item => item == row ? changed : item.Source));
+        row.UpdateSource(changed);
     }
 
-    /// <summary>収集元一つを上下に移し、保存成功後に表示順を更新します。</summary>
+    /// <summary>収集元を上下に移し、優先順を即時に適用して遅延保存します。</summary>
     internal void MoveCollectionSource(CollectionSourceRow row, bool up)
     {
         if (collectionSourceRows == null)
@@ -104,22 +104,20 @@ public partial class SettingsDialogViewModel
 
         BmsCollectionSource[] newOrder = collectionSourceRows.Select(item => item.Source).ToArray();
         (newOrder[index], newOrder[destination]) = (newOrder[destination], newOrder[index]);
-        if (CommitCollectionSources(newOrder))
+        ApplyCollectionSources(newOrder);
+        collectionSourceRows.Move(index, destination);
+        foreach (CollectionSourceRow item in collectionSourceRows)
         {
-            collectionSourceRows.Move(index, destination);
-            foreach (CollectionSourceRow item in collectionSourceRows)
-            {
-                item.RaiseMoveAvailabilityChanged();
-            }
+            item.RaiseMoveAvailabilityChanged();
         }
     }
 
-    private bool CommitCollectionSources(IEnumerable<BmsCollectionSource> sources)
-        => TryCommitSetting(nameof(CollectionSources), (nameof(Settings.BmsCollectionSources), BmsCollectionSource.Encode(sources)));
+    private void ApplyCollectionSources(IEnumerable<BmsCollectionSource> sources)
+        => ApplySetting((nameof(Settings.BmsCollectionSources), BmsCollectionSource.Encode(sources)));
 
     private SettingsIntegerField CreateNetworkField(string settingName, Settings.IntegerRange range, Func<int> currentValue,
         Func<int, string> warning = null)
-        => new(range, currentValue, value => TryCommitSetting(settingName, (settingName, value)), warning);
+        => new(range, currentValue, value => ApplySetting((settingName, value)), warning);
 
     private IEnumerable<SettingsIntegerField> CreatedNetworkFields =>
         new[]
@@ -130,7 +128,7 @@ public partial class SettingsDialogViewModel
             bmsCollectionConcurrencyField, urlDownloadHostConcurrencyField, bmsSearchRequestIntervalMillisecondsField
         }.OfType<SettingsIntegerField>();
 
-    /// <summary>設定画面を開き直したとき、通信設定の保存値を表示して入力エラーを消します。</summary>
+    /// <summary>設定画面を開き直したとき、通信設定の確定値を表示して入力エラーを消します。</summary>
     private void ClearNetworkFieldInputState()
     {
         foreach (SettingsIntegerField field in CreatedNetworkFields)
@@ -202,7 +200,7 @@ public partial class SettingsDialogViewModel
         public bool CanMoveDown => owner.collectionSourceRows is { } rows && rows.IndexOf(this) is int index
             && index >= 0 && index < rows.Count - 1;
 
-        /// <summary>確定値を反映し、保存失敗の場合も確定値を入力面へ戻します。</summary>
+        /// <summary>確定値と有効表示を更新します。</summary>
         internal void UpdateSource(BmsCollectionSource source)
         {
             Source = source;
@@ -223,25 +221,25 @@ public partial class SettingsDialogViewModel
 
 /// <summary>
 /// 範囲を持つ整数設定一欄の入力と検証の状態です。
-/// 有効な値だけを項目ごとに即時保存し、無効な入力は保存せず、入力した文字列を残して欄をエラーにします。
+/// 有効な値だけを即時に確定し、無効な入力は文字列を残して欄をエラーにします。
 /// </summary>
 public sealed class SettingsIntegerField : ViewModel
 {
     private readonly Settings.IntegerRange range;
     private readonly Func<int> currentValue;
-    private readonly Func<int, bool> commit;
+    private readonly Action<int> apply;
     private readonly Func<int, string> warning;
     private string rejectedText;
 
-    internal SettingsIntegerField(Settings.IntegerRange range, Func<int> currentValue, Func<int, bool> commit, Func<int, string> warning)
+    internal SettingsIntegerField(Settings.IntegerRange range, Func<int> currentValue, Action<int> apply, Func<int, string> warning)
     {
         this.range = range;
         this.currentValue = currentValue;
-        this.commit = commit;
+        this.apply = apply;
         this.warning = warning;
     }
 
-    /// <summary>入力欄の文字列です。拒否した入力は、直前の保存値へ戻さず次の入力まで残します。</summary>
+    /// <summary>入力欄の文字列です。拒否した入力は、直前の確定値へ戻さず次の入力まで残します。</summary>
     public string Text
     {
         get => rejectedText ?? currentValue().ToString(CultureInfo.InvariantCulture);
@@ -255,9 +253,8 @@ public sealed class SettingsIntegerField : ViewModel
                 RaiseValidationChanged();
                 return;
             }
-            // 保存に失敗した場合は、保存失敗の通知を既存の経路へ任せ、保存値を表示へ戻します。
             rejectedText = null;
-            commit(parsed);
+            apply(parsed);
             RaiseValidationChanged();
         }
     }
@@ -285,7 +282,7 @@ public sealed class SettingsIntegerField : ViewModel
         => int.TryParse(input, NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite, CultureInfo.InvariantCulture, out parsed)
             && range.Contains(parsed);
 
-    /// <summary>保存値を表示してエラーを消します。</summary>
+    /// <summary>確定値を表示してエラーを消します。</summary>
     internal void ResetInput()
     {
         rejectedText = null;

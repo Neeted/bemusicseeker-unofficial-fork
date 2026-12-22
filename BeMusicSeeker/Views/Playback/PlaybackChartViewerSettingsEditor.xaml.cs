@@ -350,7 +350,7 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
             panel.CommitViewerSequence(playback, isRight, candidate);
             // フォーカスの離脱では保存だけを終え、既に隠れた欄は次に表示するときに揃える。
             if (!numeric.IsVisible || !panel.SupportsAbsoluteSeek) { return; }
-            // 再生前・SP右・不正入力・保存失敗では実配置の変更通知が来ない。入力元によらず、この側だけを確定値に揃える。
+            // 再生前・SP右・不正入力では実配置の変更通知が来ない。入力元によらず、この側だけを確定値に揃える。
             updating = true;
             UpdateSide(resetSequenceEdit: true);
             updating = false;

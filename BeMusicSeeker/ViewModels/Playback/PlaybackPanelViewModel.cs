@@ -32,7 +32,6 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
 
     private readonly IPlaybackDialogService playbackDialogs;
     private readonly IExternalProgramLaunchGateway externalProgramLaunchGateway;
-    private readonly Action<Exception> reportSettingsSaveFailure;
 
     private readonly Action<Exception> warnInvalidChart;
 
@@ -171,7 +170,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
     /// <summary>一時試聴で、開始境界の後に一時素材を回収するまで待つこのインスタンスの時間です。</summary>
     internal TimeSpan TemporaryPreviewHold { get; }
 
-    /// <summary>再生操作・候補設定・通知を接続します。音量の項目保存失敗は再生失敗と分けて通知します。</summary>
+    /// <summary>再生操作、再生設定、再生結果の通知を接続します。</summary>
     /// <param name="temporaryPreviewHold">
     /// 一時試聴の保持時間です。製品は省略して <see cref="DefaultTemporaryPreviewHold"/> を使います。保持の長さを検査しない経路で、既定の実時間を待たずに確認するためのものです。
     /// </param>
@@ -184,7 +183,6 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         IPlaybackDialogService playbackDialogs,
         Action<Exception> warnInvalidChart,
         ChartFileOperationSynchronizer chartFileOperations,
-        Action<Exception> reportSettingsSaveFailure = null,
         TimeSpan? temporaryPreviewHold = null,
         IExternalProgramLaunchGateway externalProgramLaunchGateway = null)
     {
@@ -198,7 +196,6 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         this.playbackSettings = playbackSettings ?? throw new ArgumentNullException(nameof(playbackSettings));
         this.playbackDialogs = playbackDialogs ?? throw new ArgumentNullException(nameof(playbackDialogs));
         this.externalProgramLaunchGateway = externalProgramLaunchGateway ?? ExternalProgramLaunchGatewayPolicy.Current;
-        this.reportSettingsSaveFailure = reportSettingsSaveFailure ?? playbackDialogs.NotifySettingsSaveFailure;
         this.warnInvalidChart = warnInvalidChart ?? throw new ArgumentNullException(nameof(warnInvalidChart));
         this.chartFileOperations = chartFileOperations ?? throw new ArgumentNullException(nameof(chartFileOperations));
         viewerPreferences = playbackSettings.LoadViewerPreferences();
@@ -686,12 +683,11 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         }
     }
 
-    /// <summary>保存された、パネルを開いたときの表示です。実際の表示は表示面の有無で決まり、この値は書き換えません。</summary>
+    /// <summary>パネルを開いたときの確定表示です。実際の表示は利用可能な表示面とこの値で決まります。</summary>
     public PlayerPanelExpandedView PlayerPanelExpandedView => playbackSettings.PlayerPanelExpandedView;
 
     /// <summary>
-    /// 拡大時の表示を「BMSプレイヤー」と「音声のみ」で切り替えて即時に保存します。
-    /// 保存に失敗した場合は通知を一度出し、確定値と表示を変えません。パネルの開閉は変えません。
+    /// 拡大時の表示を「BMSプレイヤー」と「音声のみ」で切り替えて確定し、保存を依頼します。
     /// </summary>
     internal void ToggleExpandedView()
     {
@@ -699,12 +695,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         PlayerPanelExpandedView next = PlayerPanelExpandedView == PlayerPanelExpandedView.BMS_PLAYER
             ? PlayerPanelExpandedView.SOUND_ONLY
             : PlayerPanelExpandedView.BMS_PLAYER;
-        try { playbackSettings.CommitPlayerPanelExpandedView(next); }
-        catch (Exception failure)
-        {
-            ReportPlaybackSettingsSaveFailure(failure);
-            return;
-        }
+        playbackSettings.CommitPlayerPanelExpandedView(next);
         RaisePropertyChanged(nameof(PlayerPanelExpandedView));
     }
 
@@ -2841,7 +2832,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
     internal string BmsPlayerHeaderArtist => bmsPlayerHeaderArtist;
 
     /// <summary>
-    /// 現在再生へ即時反映する音量候補です。保存済み値は操作終端まで変更しません。
+    /// 現在再生へ即時反映する音量候補です。操作終端で全曲共通の設定に確定します。
     /// </summary>
     public int PlayerVolume
     {
@@ -2857,7 +2848,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         }
     }
 
-    /// <summary>現在の内蔵再生へ即時反映するキー音の音量候補です。操作終端で全曲共通の値として保存します。</summary>
+    /// <summary>現在の内蔵再生へ即時反映するキー音の音量候補です。操作終端で全曲共通の設定に確定します。</summary>
     public int KeyVolume
     {
         get => playbackSettings.KeyVolume;
@@ -2872,7 +2863,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         }
     }
 
-    /// <summary>現在の内蔵再生へ即時反映するBGMの音量候補です。操作終端で全曲共通の値として保存します。</summary>
+    /// <summary>現在の内蔵再生へ即時反映するBGMの音量候補です。操作終端で全曲共通の設定に確定します。</summary>
     public int BgmVolume
     {
         get => playbackSettings.BgmVolume;
@@ -2927,7 +2918,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         }
     }
 
-    /// <summary>内蔵再生の速度と音程を連動させます。保存に成功した切替だけを適用します。</summary>
+    /// <summary>内蔵再生の速度と音程の連動を切り替えて即時に適用し、保存を依頼します。</summary>
     public bool LinkSpeedAndPitch
     {
         get => panelAudio.LinkSpeedAndPitch;
@@ -2937,13 +2928,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
             if (value == current.LinkSpeedAndPitch || shutdownStarted
                 || !ShowsInternalAudioControls || !CanControlPlaybackSession) { return; }
 
-            try { playbackSettings.CommitLinkSpeedAndPitch(value); }
-            catch (Exception failure)
-            {
-                ReportPlaybackSettingsSaveFailure(failure);
-                RaisePropertyChanged(nameof(LinkSpeedAndPitch));
-                return;
-            }
+            playbackSettings.CommitLinkSpeedAndPitch(value);
 
             SetPlaybackTuning(current, current with
             {
@@ -2965,27 +2950,11 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         if (previous.LinkSpeedAndPitch != next.LinkSpeedAndPitch) { RaisePropertyChanged(nameof(LinkSpeedAndPitch)); }
     }
 
-    /// <summary>音量操作の最終値だけを保存し、保存失敗では表示と現在再生を最新の確定音量へ戻します。同値の終端通知は保存しません。</summary>
-    internal void CompleteVolumeAdjustment()
-    {
-        try { playbackSettings.CommitVolumeAdjustments(); }
-        catch (Exception failure)
-        {
-            PlaybackPanelAudioSnapshot attempted = panelAudio;
-            RefreshAudioVolumesFromSettings();
-            PlaybackPanelAudioSnapshot restored = panelAudio;
-            if (attempted.MasterVolume != restored.MasterVolume)
-            {
-                try { bmsPlayer?.VolumeChanged(restored.MasterVolume); }
-                catch (Exception restoreFailure) { Task.FromException(restoreFailure).ObserveFault("PlaybackPanel.VolumeRestore"); }
-            }
-            if (attempted.KeyVolume != restored.KeyVolume || attempted.BgmVolume != restored.BgmVolume)
-            {
-                ApplyBusVolumes(restored);
-            }
-            ReportPlaybackSettingsSaveFailure(failure);
-        }
-    }
+    /// <summary>操作を終えた音量候補だけを確定し、保存を依頼します。</summary>
+    internal void CompleteVolumeAdjustment() => playbackSettings.CommitVolumeAdjustments();
+
+    /// <summary>再起動の保存待ちに先立って、操作中の音量を確定します。</summary>
+    void ISettingsDialogPlaybackRuntimePort.CompleteVolumeAdjustment() => CompleteVolumeAdjustment();
 
     private void RefreshAudioVolumesFromSettings()
     {
@@ -2993,16 +2962,6 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         RaisePropertyChanged(nameof(PlayerVolume));
         RaisePropertyChanged(nameof(KeyVolume));
         RaisePropertyChanged(nameof(BgmVolume));
-    }
-
-    private void ReportPlaybackSettingsSaveFailure(Exception failure)
-    {
-        if (shutdownStarted) { Task.FromException(failure).ObserveFault("PlaybackPanel.SettingsSaveDuringShutdown"); }
-        else
-        {
-            try { reportSettingsSaveFailure(failure); }
-            catch (Exception notificationFailure) { Task.FromException(notificationFailure).ObserveFault("PlaybackPanel.SettingsSaveFailureNotification"); }
-        }
     }
 
     /// <summary>

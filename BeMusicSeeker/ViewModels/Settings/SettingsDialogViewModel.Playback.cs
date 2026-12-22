@@ -24,14 +24,14 @@ public partial class SettingsDialogViewModel
         set { if (value) { CommitPlayerPanelExpandedView(PlayerPanelExpandedView.SOUND_ONLY); } }
     }
 
-    /// <summary>内蔵プレイヤーの再生の一続きに合わせてパネルを自動で開閉するかを選び、変更を即時に保存します。</summary>
+    /// <summary>内蔵プレイヤーの再生の一続きに合わせてパネルを自動で開閉するかを選び、変更を即時に採用し遅延保存します。</summary>
     public bool AutoTogglePlayerPanel
     {
         get => ApplicationSettings.AutoTogglePlayerPanel;
         set
         {
             if (!IsIndependentSectionEnabled || ApplicationSettings.AutoTogglePlayerPanel == value) { return; }
-            TryCommitSetting(nameof(AutoTogglePlayerPanel), (nameof(Settings.AutoTogglePlayerPanel), value));
+            ApplySetting((nameof(Settings.AutoTogglePlayerPanel), value));
             RaisePropertyChanged(nameof(AutoTogglePlayerPanel));
         }
     }
@@ -40,10 +40,9 @@ public partial class SettingsDialogViewModel
     {
         if (!IsIndependentSectionEnabled) { return; }
         bool changed = ApplicationSettings.PlayerPanelExpandedView != view;
-        bool committed = !changed || TryCommitSetting(nameof(UseBmsPlayerExpandedView), (nameof(Settings.PlayerPanelExpandedView), view));
-        // 保存に失敗した場合も、ラジオボタンを確定値へ戻します。
+        if (changed) { ApplySetting((nameof(Settings.PlayerPanelExpandedView), view)); }
         RaisePlayerPanelExpandedViewChanged();
-        if (changed && committed) { playbackRuntimePort.NotifySettingsChanged(); }
+        if (changed) { playbackRuntimePort.NotifySettingsChanged(); }
     }
 
     private void RaisePlayerPanelExpandedViewChanged()
@@ -55,7 +54,7 @@ public partial class SettingsDialogViewModel
     /// <summary>一覧試聴で内蔵プレイヤーを選択します。</summary>
     public bool UseInternalPlayer { get => playbackPlayerCandidate == PlaybackPlayerKind.Internal; set => SelectPlaybackPlayer(value, PlaybackPlayerKind.Internal); }
 
-    /// <summary>内蔵プレイヤーで次のBMS系譜面から使う再生タイミングを選択し、当該項目だけを保存します。</summary>
+    /// <summary>内蔵プレイヤーで次のBMS系譜面から使う再生タイミングを選択し、変更を遅延保存します。</summary>
     public int InternalBmsPlaybackTimingIndex
     {
         get => ApplicationSettings.InternalBmsPlaybackTimingMode == BmsPlaybackTimingMode.Lr2 ? 1 : 0;
@@ -63,9 +62,9 @@ public partial class SettingsDialogViewModel
         {
             if (value is not (0 or 1) || !IsIndependentSectionEnabled) { return; }
             BmsPlaybackTimingMode mode = value == 1 ? BmsPlaybackTimingMode.Lr2 : BmsPlaybackTimingMode.Standard;
-            if (ApplicationSettings.InternalBmsPlaybackTimingMode != mode
-                && TryCommitSetting(nameof(InternalBmsPlaybackTimingIndex), (nameof(Settings.InternalBmsPlaybackTimingMode), mode)))
+            if (ApplicationSettings.InternalBmsPlaybackTimingMode != mode)
             {
+                ApplySetting((nameof(Settings.InternalBmsPlaybackTimingMode), mode));
                 RaisePropertyChanged(nameof(InternalBmsPlaybackTimingIndex));
             }
         }
@@ -74,7 +73,7 @@ public partial class SettingsDialogViewModel
     private static readonly PlaybackChartViewerDrawStyle[] ViewerDrawStyles =
         [PlaybackChartViewerDrawStyle.Standard, PlaybackChartViewerDrawStyle.OpenLr2, PlaybackChartViewerDrawStyle.Bmz];
 
-    /// <summary>内蔵プレイヤーの譜面表示で使う描画方式を選択します。再生パネルの「プレイヤー設定」と同じ確定値を保存し、現在の再生へ即時に適用します。</summary>
+    /// <summary>内蔵プレイヤーの譜面表示で使う描画方式を選択します。再生パネルの「プレイヤー設定」と同じ確定値を現在の再生へ適用し、遅延保存します。</summary>
     public int InternalViewerDrawStyleIndex
     {
         get => Array.IndexOf(ViewerDrawStyles, playbackRuntimePort.ViewerDrawStyle);
@@ -82,7 +81,6 @@ public partial class SettingsDialogViewModel
         {
             if (value < 0 || value >= ViewerDrawStyles.Length || !IsIndependentSectionEnabled) { return; }
             playbackRuntimePort.CommitViewerDrawStyle(ViewerDrawStyles[value]);
-            // 保存に失敗した場合も、選択欄を確定値へ戻します。
             RaisePropertyChanged(nameof(InternalViewerDrawStyleIndex));
         }
     }

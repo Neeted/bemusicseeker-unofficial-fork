@@ -44,6 +44,7 @@
         <TabItem x:Name="navigationAbout" settings:SettingsNavigationMark.Status="{Binding DeficiencyCategoryMarks[About], Mode=OneWay}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.About_this_app, Mode=OneWay}" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.About_this_app, Mode=OneWay}" AutomationProperties.AutomationId="SettingsCategoryAbout" />
         <settings:SettingsTabControl.Footer>
           <StackPanel>
+            <views:SettingsSaveNotice />
             <!-- 不備の一覧が空でない間だけ、本文と下部操作の間に案内を出す。行が多い場合は案内の内側で縦スクロールし、本文と下部操作を押し出さない。 -->
             <settings:SettingsStatusBanner x:Name="settingsDeficiencyGuidance"
                                            Margin="16,16,16,0"

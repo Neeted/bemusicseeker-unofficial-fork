@@ -111,27 +111,25 @@ public sealed class PlayerSettingsGatewayTests
     }
 
     /// <summary>
-    /// 保証：利用者が指定した小数の幅・高さを設定の座標型へ保存して再捕捉し、次元や精度を取り違えない。
+    /// 旧 user.config に保存された小数の座標を再生開始時に読み取り、幅と高さの順番と精度を保ちます。
     /// </summary>
     [TestMethod]
-    public void PlayerResolutionSettingsAdapterPreservesPersistedDimensions()
+    public void GatewayReadsFractionalResolutionFromExistingConfig()
     {
-        Settings settings = testSettings;
-        System.Windows.Point originalResolution = settings.LR2bodyResolution;
-        try
-        {
-            PlayerResolutionSettingsAdapter.SaveToSettings(settings, new PlayerResolution(1111.5, 777.25));
+        using var files = new SettingsFiles();
+        File.WriteAllText(files.Path, """
+            <configuration>
+              <userSettings>
+                <BeMusicSeeker.Properties.Settings>
+                  <setting name="LR2bodyResolution" serializeAs="String"><value>1111.5,777.25</value></setting>
+                </BeMusicSeeker.Properties.Settings>
+              </userSettings>
+            </configuration>
+            """);
+        Settings settings = TestSettingsFactory.OpenSettings(files.Path);
 
-            Assert.AreEqual(1111.5, settings.LR2bodyResolution.X);
-            Assert.AreEqual(777.25, settings.LR2bodyResolution.Y);
+        PlayerResolution captured = new SettingsPlayerSettingsGateway(() => settings).CaptureSnapshot().LR2bodyResolution;
 
-            PlayerResolution captured = PlayerResolutionSettingsAdapter.FromSettings(settings);
-            Assert.AreEqual(1111.5, captured.Width);
-            Assert.AreEqual(777.25, captured.Height);
-        }
-        finally
-        {
-            settings.LR2bodyResolution = originalResolution;
-        }
+        Assert.AreEqual(new PlayerResolution(1111.5, 777.25), captured);
     }
 }

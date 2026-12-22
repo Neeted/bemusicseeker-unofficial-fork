@@ -1467,6 +1467,18 @@ public sealed partial class ApplicationCompositionTests
         public string KeywordSearchHistory { get; set; } = string.Empty;
 
         public string PlaylistSummaryKeywordSearchHistory { get; set; } = string.Empty;
+
+        public void DeleteHistory(KeywordSearchSavedQueryScope scope, string normalizedQuery, string sessionHistory)
+        {
+            if (scope == KeywordSearchSavedQueryScope.PlaylistSummary)
+            {
+                PlaylistSummaryKeywordSearchHistory = sessionHistory;
+            }
+            else
+            {
+                KeywordSearchHistory = sessionHistory;
+            }
+        }
     }
 
     private sealed class FakeKeywordSearchFavoritesSettingsStore : IKeywordSearchFavoritesSettingsStore

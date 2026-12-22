@@ -536,6 +536,7 @@ public sealed class SettingDialogCandidateSwitchTests
                     combo.SetCurrentValue(Selector.SelectedItemProperty, alternate);
                     TestUiDispatcherHost.ProcessQueuedPresentation();
                     Assert.AreEqual(alternate, TestSettingsFactory.OpenSettings(path).BMSInstallDir, string.Join(Environment.NewLine, failures));
+                    Assert.IsTrue(SettingsWindowTestFixture.FlushSettings(values));
                     Assert.AreEqual(3, TestSettingsFactory.OpenSettings(path).StartupSortCachePrewarmPriority);
                     Assert.AreEqual(1, CountBusyWarnings(dialogs), "解放後の明示選択は警告しません。");
                 }

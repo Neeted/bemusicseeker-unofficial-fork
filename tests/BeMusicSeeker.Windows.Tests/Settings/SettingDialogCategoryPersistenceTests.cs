@@ -75,8 +75,9 @@ public sealed class SettingDialogCategoryPersistenceTests
             SettingsWindow? reopened = null;
             try
             {
-                // 直接Persistする出力確定と通常Saveの両方を、専用providerへの実書込み要求で観測します。
-                foreach (SettingsProperty property in observedProperties) { property.Provider = observingProvider; }
+                // 保存成功を必須とする出力確定は専用providerへの実書込み要求で観測し、通常設定の遅延保存は本番のproviderと再読込みで確認します。
+                foreach (SettingsProperty property in observedProperties.Where(property => property.Name != nameof(Settings.FolderNameFormat)))
+                { property.Provider = observingProvider; }
                 SettingsDialogViewModel dialog = owner.SettingDialog;
                 var presentation = new WindowClosingPresentationPort();
                 dialog.AttachPresentationPort(presentation);
@@ -193,8 +194,9 @@ public sealed class SettingDialogCategoryPersistenceTests
                 string savedFormat = values.FolderNameFormat == "%ARTIST% - %TITLE%" ? "%TITLE%" : "%ARTIST% - %TITLE%";
                 EditCategoryControl(window, "Install", nameof(SettingsDialogViewModel.FolderNameFormat), savedFormat);
                 Assert.AreEqual(savedFormat, values.FolderNameFormat);
+                Assert.IsTrue(WaitForSettingsSave(dialog.DeferredSettings.FlushAsync(), "ordinary input save"));
                 Assert.AreEqual(savedFormat, TestSettingsFactory.OpenSettings(path).FolderNameFormat);
-                Assert.IsTrue(Volatile.Read(ref providerWriteNotifications) > writesBeforeOrdinarySave, "別ページの通常項目を実保存します。");
+                Assert.AreEqual(writesBeforeOrdinarySave, Volatile.Read(ref providerWriteNotifications), "別ページの通常項目の保存では、保存成功を必須とする項目を書き直しません。");
                 editor = (TextBox)GetCategoryControl(window, "Playlist", nameof(SettingsDialogViewModel.SelectedCustomFolderAdditionalOutputBaseName)).Control;
                 Assert.AreEqual("Discarded Draft ", editor.Text, "ページ移動と別項目の保存では編集中の候補を破棄しません。");
                 Assert.AreEqual("Discarded Draft ", dialog.SelectedCustomFolderAdditionalOutputBaseName);
@@ -416,10 +418,10 @@ public sealed class SettingDialogCategoryPersistenceTests
         });
     }
 
-    /// <summary>実音声入力の正常保存・失敗・retry・確定値への復帰を確認します。ページ初生成前と同じComboBox表示中の言語変更で品質・並列度の表示だけを更新し、選択・未保存候補・保存媒体・テスト結果の事実を保ち、結果の理由を現在言語で表示します。</summary>
-    /// <remarks>専用providerと実Bindingを使い、native機器だけを代替します。資源通知区間の列挙・照会・テスト回数と媒体を観測し、追加Commitの不在は表示更新経路の静的確認と分担します。既存language setterの言語保存は対象外です。</remarks>
+    /// <summary>実音声入力を即時採用し、保存失敗中も選択を保ちます。表示言語を変えても音声テストの結果と媒体を保ち、再試行で採用済みの値を保存します。</summary>
+    /// <remarks>専用providerと実Bindingを使い、native機器だけを代替します。資源通知区間の列挙・照会・テスト回数と媒体を観測し、追加Commitの不在は表示更新経路の静的確認と分担します。表示言語の変更にはResourceServiceを使います。</remarks>
     [TestMethod]
-    public void CompiledAudioSelection_ShowsSaveRetryOnlyAfterFailureAndClearsOnSuccessOrRestoration()
+    public void CompiledAudioSelection_KeepsActiveValueThroughSaveFailureAndLanguageChanges()
     {
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
@@ -512,23 +514,22 @@ public sealed class SettingDialogCategoryPersistenceTests
                 Assert.IsFalse(dialog.PlayerWASAPIParam);
                 Assert.IsFalse(toggle.IsChecked);
                 Assert.IsFalse(TestSettingsFactory.OpenSettings(path).PlayerWASAPIParam);
-                Button retry = FindDescendants<Button>(window).Single(button => Equals(button.Tag, "retry:audio"));
-                Assert.AreEqual(Visibility.Collapsed, retry.Visibility);
                 toggle.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
+                Assert.IsTrue(values.PlayerWASAPIParam);
+                Assert.IsTrue(WaitForSettingsSave(dialog.DeferredSettings.FlushAsync(), "audio initial save"));
                 Assert.IsTrue(TestSettingsFactory.OpenSettings(path).PlayerWASAPIParam);
-                Assert.IsFalse(dialog.CanRetryAudioSettings);
                 using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
-                { toggle.SetCurrentValue(ToggleButton.IsCheckedProperty, false); }
-                TestUiDispatcherHost.ProcessQueuedPresentation();
-                Assert.AreEqual(1, failures.Count);
-                Assert.AreEqual(Visibility.Visible, retry.Visibility);
-                Assert.AreEqual(Resources.Settings_retry_audio_save, retry.Content);
-                Assert.IsTrue(FindDescendants<TextBlock>(window).Any(text => text.Text == Resources.Settings_audio_save_retry_description && text.Visibility == Visibility.Visible));
+                {
+                    toggle.SetCurrentValue(ToggleButton.IsCheckedProperty, false);
+                    Assert.IsFalse(values.PlayerWASAPIParam);
+                    Assert.IsFalse(WaitForSettingsSave(dialog.DeferredSettings.FlushAsync(), "audio save failure"));
+                }
+                Assert.IsTrue(dialog.DeferredSettings.HasFailure);
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(dialog.AudioSettingsCompletionTask, "audio-language-draft-query-terminal");
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(dialog.RunAudioDeviceTestAsync(), "audio-language-test-result-terminal");
                 Assert.IsFalse(dialog.PlayerWASAPIParam);
                 Assert.IsTrue(TestSettingsFactory.OpenSettings(path).PlayerWASAPIParam);
-                Assert.IsTrue(dialog.CanRetryAudioSettings);
+                Assert.IsTrue(dialog.DeferredSettings.HasFailure);
                 AssertLocalizedOptionsAndSelection();
                 string result = dialog.AudioDeviceTestStatusMessage;
                 string diagnostic = dialog.AudioDeviceTestDiagnosticMessage;
@@ -549,9 +550,7 @@ public sealed class SettingDialogCategoryPersistenceTests
                 Assert.IsFalse(dialog.PlayerWASAPIParam);
                 Assert.IsFalse(toggle.IsChecked);
                 Assert.IsTrue(TestSettingsFactory.OpenSettings(path).PlayerWASAPIParam);
-                Assert.IsTrue(dialog.CanRetryAudioSettings);
-                Assert.AreEqual(Visibility.Visible, retry.Visibility);
-                Assert.AreEqual(Resources.Settings_retry_audio_save, retry.Content);
+                Assert.IsTrue(dialog.DeferredSettings.HasFailure);
                 Assert.AreNotEqual(result, dialog.AudioDeviceTestStatusMessage);
                 StringAssert.Contains(dialog.AudioDeviceTestStatusMessage, Resources.AudioDeviceTestSucceeded);
                 ResourceService.Current.ChangeCulture("ja-JP");
@@ -563,25 +562,16 @@ public sealed class SettingDialogCategoryPersistenceTests
                 AssertLocalizedOptionsAndSelection();
                 Assert.IsFalse(dialog.PlayerWASAPIParam);
                 Assert.IsFalse(toggle.IsChecked);
-                Assert.IsTrue(dialog.CanRetryAudioSettings);
+                Assert.IsTrue(dialog.DeferredSettings.HasFailure);
                 Assert.AreEqual(diagnostic, dialog.AudioDeviceTestDiagnosticMessage);
                 Assert.AreEqual(refreshes, catalog.RefreshCount);
                 Assert.AreEqual(queries, Volatile.Read(ref queryCount));
                 Assert.AreEqual(tests, Volatile.Read(ref testCount));
-                Assert.AreEqual(1, failures.Count);
+                Assert.AreEqual(0, failures.Count);
                 CollectionAssert.AreEqual(beforeVisibleCultureChange, File.ReadAllBytes(path));
-                retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsTrue(WaitForSettingsSave(dialog.DeferredSettings.FlushAsync(), "audio explicit save retry"));
                 Assert.IsFalse(TestSettingsFactory.OpenSettings(path).PlayerWASAPIParam);
-                Assert.AreEqual(Visibility.Collapsed, retry.Visibility);
-                using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
-                {
-                    toggle.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
-                    Assert.IsTrue(dialog.CanRetryAudioSettings);
-                    toggle.SetCurrentValue(ToggleButton.IsCheckedProperty, false);
-                    Assert.IsFalse(dialog.CanRetryAudioSettings);
-                }
-                Assert.AreEqual(2, failures.Count);
+                Assert.IsFalse(dialog.DeferredSettings.HasFailure);
                 Assert.IsFalse(dialog.IsAudioDeviceTestInProgress);
             }
             finally
@@ -873,11 +863,11 @@ public sealed class SettingDialogCategoryPersistenceTests
         });
     }
 
-    /// <summary>実画像controlの有効選択を自動保存し現在のPlaybackPanel画像へ届けます。実保存失敗は確定値と現画像を保持し、同値・別項目保存では再試行せず明示再試行だけで完了します。</summary>
+    /// <summary>画像の選択を現在の再生へ適用し、媒体の保存に失敗しても設定値と表示中の画像を保ちます。</summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public void CompiledImageSelection_AutomaticallySavesAndUpdatesCurrentArtworkOrKeepsFailure(bool failSave)
+    public void CompiledImageSelection_KeepsCurrentArtworkThroughSaveFailure(bool failSave)
     {
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
@@ -908,23 +898,19 @@ public sealed class SettingDialogCategoryPersistenceTests
                 scope.ShowAndWaitForContentRendered(playbackWindow);
                 window = OpenSettingsWindow(scope, owner.SettingDialog);
                 var toggle = (CheckBox)GetCategoryControl(window, "Appearance", nameof(SettingsDialogViewModel.UseExternalPanelImage)).Control;
-                System.Windows.Media.ImageSource previousImage = artwork.Source;
-                if (failSave)
+                DeferredSettingsWriter writer = owner.SettingDialog.DeferredSettings;
+                using (FileStream? blockedSave = failSave ? File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
                 {
-                    using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
-                    { toggle.SetCurrentValue(ToggleButton.IsCheckedProperty, true); }
-                    Assert.AreEqual(1, failures.Count);
-                    Assert.IsFalse(values.UseExternalPanelImage);
-                    Assert.AreSame(previousImage, artwork.Source);
                     toggle.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
-                    owner.SettingDialog.ShowNewPackageInstallConfirmMsg = !values.ShowNewPackageInstallConfirmMsg;
+                    Assert.IsTrue(values.UseExternalPanelImage);
                     Assert.IsFalse(TestSettingsFactory.OpenSettings(path).UseExternalPanelImage);
-                    Assert.AreEqual(1, failures.Count);
-                    Assert.IsTrue(owner.SettingDialog.CanRetryImageSettings);
-                    FindDescendants<Button>(window).Single(button => Equals(button.Tag, "retry:image"))
-                        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    if (failSave)
+                    {
+                        Assert.IsFalse(WaitForSettingsSave(writer.FlushAsync(), "artwork save failure"));
+                        Assert.IsTrue(writer.HasFailure);
+                        Assert.IsFalse(TestSettingsFactory.OpenSettings(path).UseExternalPanelImage);
+                    }
                 }
-                else { toggle.SetCurrentValue(ToggleButton.IsCheckedProperty, true); }
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsInstanceOfType<System.Windows.Media.Imaging.BitmapSource>(artwork.Source);
                 var bitmap = (System.Windows.Media.Imaging.BitmapSource)artwork.Source;
@@ -932,10 +918,15 @@ public sealed class SettingDialogCategoryPersistenceTests
                 byte[] pixels = new byte[4];
                 bitmap.CopyPixels(pixels, 4, 0);
                 Assert.AreEqual((byte)33, pixels[0]);
-                Assert.IsTrue(TestSettingsFactory.OpenSettings(path).UseExternalPanelImage);
-                Assert.IsFalse(owner.SettingDialog.CanRetryImageSettings);
                 Assert.IsTrue(window.IsVisible);
-                Assert.AreEqual(failSave ? 1 : 0, failures.Count);
+                Assert.IsTrue(values.UseExternalPanelImage);
+                Assert.IsTrue(WaitForSettingsSave(writer.FlushAsync(), "artwork save"));
+                Settings saved = TestSettingsFactory.OpenSettings(path);
+                Assert.IsTrue(saved.UseExternalPanelImage);
+                Assert.AreEqual(imagePath, saved.StagefilePath);
+                Assert.IsFalse(writer.HasFailure);
+                Assert.AreSame(bitmap, artwork.Source);
+                Assert.AreEqual(0, failures.Count);
             }
             finally
             {
@@ -951,17 +942,17 @@ public sealed class SettingDialogCategoryPersistenceTests
     }
 
     /// <summary>
-    /// 未インストールの保存済みフォント名は候補に残って選択中として表示され、先頭の候補は既定です。実際の選択欄でArialを選ぶとフォントだけを保存して適用します。
-    /// 両方の選択欄で保存に失敗した場合は一回だけ通知し、保存値・表示中のフォント・選択欄の表示を元のまま保ちます。
+    /// 未インストールの保存済みフォント名は候補に残って選択中として表示され、先頭の候補は既定です。選択したArialを即時に適用し、対象のフォントだけを遅延保存します。
+    /// 保存失敗時も適用と選択を維持し、閉鎖時の保存から同じ名前を読み戻せます。
     /// </summary>
-    /// <remarks>未インストールの保存値で選択が空になる誤り、保存の失敗後もフォントを適用する誤り、もう一方の設定にも変更が及ぶ誤りを検出します。</remarks>
+    /// <remarks>未インストールの保存値で選択が空になる誤り、保存の失敗でフォントを元へ戻す誤り、もう一方の設定にも変更が及ぶ誤りを検出します。</remarks>
     [TestMethod]
     [DoNotParallelize]
     [DataRow(false, false)]
     [DataRow(false, true)]
     [DataRow(true, false)]
     [DataRow(true, true)]
-    public void CompiledFontSelection_SavesOnlyFontAndAppliesOrKeepsStateOnFailure(bool table, bool failSave)
+    public void CompiledFontSelection_KeepsAppliedFontThroughSaveFailureAndRestoresAfterClose(bool table, bool failSave)
     {
         const string uninstalled = "BeMusicSeeker No Such Font";
         const string otherUninstalled = "BeMusicSeeker Another Unavailable Font";
@@ -989,7 +980,6 @@ public sealed class SettingDialogCategoryPersistenceTests
                 AppFontService.ApplyFontFamily(values.AppearanceFontFamily, AppFontRole.Ui);
                 AppFontService.ApplyFontFamily(values.CustomTableFontFamily, AppFontRole.Table);
                 ResourceDictionary resources = Application.Current.Resources;
-                object appliedAtStart = resources[resourceKey];
                 object otherAppliedAtStart = resources[otherResourceKey];
                 window = OpenSettingsWindow(scope, owner.SettingDialog);
                 var comboBox = (ComboBox)GetCategoryControl(window, "Appearance", propertyName).Control;
@@ -1004,33 +994,22 @@ public sealed class SettingDialogCategoryPersistenceTests
                 Assert.AreEqual(otherUninstalled, ((SettingsDialogViewModel.AppearanceFontOption)otherSelectionAtStart).Key);
                 SettingsDialogViewModel.AppearanceFontOption arial = options.Single(option => option.Key == "Arial");
 
-                if (failSave)
+                DeferredSettingsWriter writer = owner.SettingDialog.DeferredSettings;
+                using (FileStream? blockedSave = failSave ? File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
                 {
-                    using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
-                    { comboBox.SelectedItem = arial; }
-                    TestUiDispatcherHost.ProcessQueuedPresentation();
-                    Assert.AreEqual(1, failures.Count);
-                    Assert.IsInstanceOfType<PortableSettingsException>(failures[0]);
-                    Assert.AreEqual(uninstalled, values[propertyName]);
+                    comboBox.SelectedItem = arial;
+                    Assert.AreEqual("Arial", values[propertyName]);
                     Assert.AreEqual(uninstalled, TestSettingsFactory.OpenSettings(path)[propertyName]);
-                    Assert.AreEqual(otherUninstalled, values[otherPropertyName]);
-                    Assert.AreEqual(otherUninstalled, TestSettingsFactory.OpenSettings(path)[otherPropertyName]);
-                    Assert.AreSame(appliedAtStart, resources[resourceKey]);
-                    Assert.AreSame(otherAppliedAtStart, resources[otherResourceKey]);
-                    Assert.AreEqual(uninstalled, ((SettingsDialogViewModel.AppearanceFontOption)comboBox.SelectedItem).Key);
-                    Assert.AreEqual(uninstalled, ((SettingsDialogViewModel.AppearanceFontOption)comboBox.SelectionBoxItem).Key);
-                    Assert.AreSame(otherSelectionAtStart, otherComboBox.SelectedItem);
-                    return;
+                    if (failSave)
+                    {
+                        Assert.IsFalse(WaitForSettingsSave(writer.FlushAsync(), "font save failure"));
+                        Assert.IsTrue(writer.HasFailure);
+                        Assert.AreEqual(uninstalled, TestSettingsFactory.OpenSettings(path)[propertyName]);
+                    }
                 }
-
-                comboBox.SelectedItem = arial;
                 TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.AreEqual("Arial", values[propertyName]);
                 Assert.AreEqual(0, failures.Count);
-                Settings fresh = TestSettingsFactory.OpenSettings(path);
-                Assert.AreEqual("Arial", fresh[propertyName]);
-                Assert.AreEqual(otherUninstalled, fresh[otherPropertyName]);
-                Assert.AreEqual(rowHeight, fresh.CustomTableRowHeight);
-                Assert.AreEqual(theme, fresh.AppearanceTheme);
                 var applied = (System.Windows.Media.FontFamily)resources[resourceKey];
                 Assert.AreEqual(GlyphFontProbe.FontUri(new System.Windows.Media.FontFamily("Arial"), "A"), GlyphFontProbe.FontUri(applied, "A"));
                 Assert.AreSame(table ? otherAppliedAtStart : applied, window.FontFamily);
@@ -1038,14 +1017,24 @@ public sealed class SettingDialogCategoryPersistenceTests
                 Assert.AreSame(arial, comboBox.SelectedItem);
                 Assert.AreSame(otherSelectionAtStart, otherComboBox.SelectedItem);
 
-                window.CloseForOwnerShutdown();
+                window.CloseFromPresentation();
+                Assert.IsTrue(WaitForSettingsSave(window.ClosingSettingsSave, "font window close save"));
                 window = null;
-                Assert.AreEqual("Arial", TestSettingsFactory.OpenSettings(path)[propertyName]);
+                Settings fresh = TestSettingsFactory.OpenSettings(path);
+                Assert.AreEqual("Arial", fresh[propertyName]);
+                Assert.AreEqual(otherUninstalled, fresh[otherPropertyName]);
+                Assert.AreEqual(rowHeight, fresh.CustomTableRowHeight);
+                Assert.AreEqual(theme, fresh.AppearanceTheme);
+                Assert.IsFalse(writer.HasFailure);
                 Assert.AreSame(applied, resources[resourceKey]);
             }
             finally
             {
                 window?.CloseForOwnerShutdown();
+                if (owner.SettingDialog.DeferredSettings.HasPending)
+                {
+                    WaitForSettingsSave(owner.SettingDialog.DeferredSettings.FlushAsync(), "font save cleanup");
+                }
                 owner.SettingDialog.Dispose();
                 Directory.Delete(root, recursive: true);
             }
@@ -1208,7 +1197,7 @@ public sealed class SettingDialogCategoryPersistenceTests
         CollectionAssert.IsSubsetOf(drawn, allowedFonts, label + ": " + string.Join(", ", drawn));
     }
 
-    /// <summary>通常TextBoxのEnterとSliderのドラッグ完了だけを確定時機とし、途中値・不正な別候補を保存せず同じWindowを維持します。</summary>
+    /// <summary>通常TextBoxのEnterとSliderのドラッグ完了で確定し、保存後も不正な別候補を混ぜず同じWindowを維持します。</summary>
     [TestMethod]
     public void CompiledOrdinaryInputs_EnterAndSliderCompletionPersistOnlyTheirOwnItem()
     {
@@ -1233,14 +1222,18 @@ public sealed class SettingDialogCategoryPersistenceTests
                     { RoutedEvent = Keyboard.PreviewKeyDownEvent };
                     text.RaiseEvent(key);
                     Assert.IsTrue(key.Handled);
-                    Assert.AreEqual("%ARTIST% - %TITLE%", TestSettingsFactory.OpenSettings(Path.Combine(root, "user.config")).FolderNameFormat);
+                    Assert.AreEqual("%ARTIST% - %TITLE%", values.FolderNameFormat);
+                    Assert.AreNotEqual("%ARTIST% - %TITLE%", TestSettingsFactory.OpenSettings(Path.Combine(root, "user.config")).FolderNameFormat);
                     var slider = (Slider)GetCategoryControl(window, "Appearance", "CustomTableRowHeight").Control;
                     double before = values.CustomTableRowHeight;
                     slider.SetCurrentValue(RangeBase.ValueProperty, 27d);
                     slider.SetCurrentValue(RangeBase.ValueProperty, 31d);
                     Assert.AreEqual(before, values.CustomTableRowHeight);
                     slider.RaiseEvent(new DragCompletedEventArgs(0, 0, false) { RoutedEvent = Thumb.DragCompletedEvent, Source = slider });
+                    Assert.AreEqual(31d, values.CustomTableRowHeight);
+                    Assert.IsTrue(WaitForSettingsSave(owner.SettingDialog.DeferredSettings.FlushAsync(), "text and slider save"));
                     Settings fresh = TestSettingsFactory.OpenSettings(Path.Combine(root, "user.config"));
+                    Assert.AreEqual("%ARTIST% - %TITLE%", fresh.FolderNameFormat);
                     Assert.AreEqual(31d, fresh.CustomTableRowHeight);
                     Assert.AreEqual(ActiveScoreSource.Lr2, fresh.ScoreSource);
                     ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationAbout");
@@ -1259,7 +1252,7 @@ public sealed class SettingDialogCategoryPersistenceTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
-    /// <summary>実compiled editorを同じWindowで確定し、各入力直後の全保存keyと稼働readerを確認します。新provider・新VMと同VM再表示の全Binding、未確定recordの取消、別設定・別actionの保持を同processで接続します。</summary>
+    /// <summary>実compiled editorを同じWindowで確定し、各入力直後の採用値と稼働中の読取りを確認します。閉鎖時の実保存を待って新しいproviderと画面で再読込みし、未確定recordの取消と別設定の保持も確認します。</summary>
     /// <remarks>各副作用の条件表は既存設定・player・導入・playlist系列へ分担し、この実Window系列はBindingと保存の正常接続だけを補います。文化・テーマ・共有通知・Window一覧を準備から終端と復元まで所有します。</remarks>
     [TestMethod]
     public void CompiledCategoryEditors_SaveReachesFreshProviderLiveSettingsAndNewDialog()
@@ -1376,14 +1369,15 @@ public sealed class SettingDialogCategoryPersistenceTests
                     Assert.IsTrue(window.IsVisible, "通常確定・record確定のいずれも同じWindowを保ちます。");
                     Assert.AreEqual(0, failures.Count, string.Join(Environment.NewLine, failures));
                     expectedSaved[input.Path] = input.Expected;
-                    // 対象・先行確定済み・未編集の全keyを毎回検査し、後の編集が誤保存先を覆い隠さないようにします。
-                    AssertSavedState(TestSettingsFactory.OpenSettings(config));
+                    // 対象・先行確定済み・未編集のキーを検査し、各入力の採用を確かめます。
+                    AssertSavedState(values);
                     AssertCategoryRuntime(owner, input.Path);
                 }
                 // 有効値を選び直した後は、二つの閾値とも範囲外警告が消えます。
                 Assert.AreEqual(string.Empty, owner.SettingDialog.InstallDestinationAutoApplyMinAudioHealthWarning);
                 Assert.AreEqual(string.Empty, owner.SettingDialog.AutoNewInstallMinAudioHealthWarning);
-                window.CloseForOwnerShutdown();
+                window.CloseFromPresentation();
+                Assert.IsTrue(WaitForSettingsSave(window.ClosingSettingsSave, "category window close save"));
                 foreach ((string Category, string Path, object Before, object Expected) input in inputs) { AssertCategoryRuntime(owner, input.Path); }
                 Settings fresh = TestSettingsFactory.OpenSettings(config);
                 AssertSavedState(fresh);
@@ -1437,6 +1431,12 @@ public sealed class SettingDialogCategoryPersistenceTests
                 }
             }
         });
+    }
+
+    private static bool WaitForSettingsSave(Task<bool> save, string operation)
+    {
+        TestUiDispatcherHost.AwaitTaskOnDispatcher(save, operation);
+        return save.GetAwaiter().GetResult();
     }
 
     /// <summary>カテゴリを実navigationで材料化し、該当Bindingを持つ編集可能なcontrolを選びます。</summary>

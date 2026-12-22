@@ -1,0 +1,26 @@
+<UserControl x:Class="BeMusicSeeker.Views.SettingsSaveNotice"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:vm="clr-namespace:BeMusicSeeker.ViewModels"
+ Focusable="False">
+  <UserControl.Resources>
+    <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter" />
+  </UserControl.Resources>
+  <Border x:Name="notice" DataContext="{x:Null}" Padding="12,6"
+          Background="{DynamicResource App.SurfaceBrush}"
+          BorderBrush="{DynamicResource App.BorderBrush}" BorderThickness="0,1,0,0"
+          Visibility="{Binding HasFailure, Mode=OneWay, Converter={StaticResource BooleanToVisibilityConverter}, FallbackValue=Collapsed}"
+          AutomationProperties.AutomationId="SettingsSaveFailure"
+          AutomationProperties.LiveSetting="Polite"
+          AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.SettingsSaveFailure, Mode=OneWay}">
+    <DockPanel LastChildFill="True">
+      <Button x:Name="retryButton" DockPanel.Dock="Right" Style="{StaticResource App.Canonical.CompactButtonStyle}"
+              Margin="12,0,0,0" VerticalAlignment="Center"
+              AutomationProperties.AutomationId="SettingsSaveRetry"
+              Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_retry, Mode=OneWay}"
+              Click="RetryButtonClick" />
+      <TextBlock Foreground="{DynamicResource App.ErrorTextBrush}" TextWrapping="Wrap" VerticalAlignment="Center"
+                 Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.SettingsSaveFailure, Mode=OneWay}" />
+    </DockPanel>
+  </Border>
+</UserControl>

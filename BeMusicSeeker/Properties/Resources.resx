@@ -4241,8 +4241,11 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Settings_environment" xml:space="preserve"><value>環境</value></data>
   <data name="Settings_open_bms_roots" xml:space="preserve"><value>BMSディレクトリを編集</value></data>
   <data name="Settings_retry" xml:space="preserve"><value>再試行</value></data>
-  <data name="Settings_retry_audio_save" xml:space="preserve"><value>音声設定の保存を再試行</value></data>
-  <data name="Settings_audio_save_retry_description" xml:space="preserve"><value>音声設定を保存できませんでした。現在の再生は続行します。再試行して次回再生の設定を保存してください。</value></data>
+  <data name="SettingsSaveFailure" xml:space="preserve"><value>変更した設定を保存できませんでした。変更はアプリを閉じるまで有効です。</value></data>
+  <data name="SettingsExitUnsaved" xml:space="preserve"><value>変更した設定を保存できませんでした。
+［はい］保存を再試行する
+［いいえ］変更を保存せずに終了する
+［キャンセル］アプリに戻る</value></data>
   <data name="DatePicker_choose_date" xml:space="preserve"><value>日付を選択</value></data>
   <data name="DatePicker_open_calendar" xml:space="preserve"><value>カレンダーを開く</value></data>
   <data name="DatePicker_previous_period" xml:space="preserve"><value>前の期間</value></data>

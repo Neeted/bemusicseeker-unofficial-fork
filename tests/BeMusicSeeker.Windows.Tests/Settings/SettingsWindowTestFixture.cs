@@ -1,12 +1,13 @@
 using System.Windows;
 using System.Windows.Media;
+using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Wpf;
 using BeMusicSeeker.ViewModels;
 using BeMusicSeeker.Views;
 
 namespace BeMusicSeeker.Tests;
 
-/// <summary>設定の実Window表示と論理・描画ツリー探索だけを共有します。</summary>
+/// <summary>設定の実Window表示、通常設定の保存待ち、論理・描画ツリー探索だけを共有します。</summary>
 internal static class SettingsWindowTestFixture
 {
     /// <summary>同じ表示scopeで設定Windowを表示し、描画完了を待ちます。</summary>
@@ -17,6 +18,14 @@ internal static class SettingsWindowTestFixture
         var window = new SettingsWindow(UndeclaredDialogs.Create()) { DataContext = dialog };
         windowTest.ShowAndWaitForContentRendered(window);
         return window;
+    }
+
+    /// <summary>採用済みの通常設定の保存をDispatcher上で待ち、保存できたかを返します。</summary>
+    internal static bool FlushSettings(Settings settings)
+    {
+        Task<bool> flush = settings.Deferred.FlushAsync();
+        TestUiDispatcherHost.AwaitTaskOnDispatcher(flush, "deferred-settings-save");
+        return flush.Result;
     }
 
     /// <summary>同じ要素の再訪を避け、描画・論理ツリーの指定型の要素を列挙します。</summary>

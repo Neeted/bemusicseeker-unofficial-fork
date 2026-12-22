@@ -1268,7 +1268,7 @@ public sealed class RegularChartCommitAndLifecycleTests
     }
 
 
-    /// <summary>利用者設定から列とsummaryを公開し、sort更新は列を再利用、再初期化は新設定を再読取りして保存値との接続漏れを検出します。</summary>
+    /// <summary>利用者設定から列とsummaryを公開し、起動時の設定適用やsort更新による保存済み列の置換を検出します。</summary>
     [TestMethod]
     public void MainChartListColumnPresentation_LoadCommitAndReuseOwnsMainAndWorkspacePresentation()
     {
@@ -1312,6 +1312,7 @@ public sealed class RegularChartCommitAndLifecycleTests
             _ => { },
             (exception, message) => { }, (_, _) => false, (_, _) => false, PlaylistWorkspaceFixturePorts.PlaylistRestoreUiApplyScheduler, PlaylistWorkspaceFixturePorts.PlaylistRestoreUiThreadCheck, playlistWorkspaceDialogService: UndeclaredDialogs.Create());
         testSettings.StandardCustomTableColumnSettings = new CustomTableColumnSettings(CustomTableColumnSettings.ViewKind.STANDARD);
+        testSettings.StandardCustomTableColumnSettings.Title.Width = 240;
         testSettings.PlaylistSummaryColumnsSettings = new PlaylistSummaryColumnSettings();
         using RegularChartListOwner owner = CreateOwner(table, workspace);
 
@@ -1329,8 +1330,9 @@ public sealed class RegularChartCommitAndLifecycleTests
         CustomTableColumnSettings beforeInit = testSettings.StandardCustomTableColumnSettings;
         owner.InitializeColumnPresentation(MainViewUpdateMode.FolderFilterSelected);
 
-        Assert.AreNotSame(beforeInit, testSettings.StandardCustomTableColumnSettings);
+        Assert.AreSame(beforeInit, testSettings.StandardCustomTableColumnSettings);
         Assert.AreSame(testSettings.StandardCustomTableColumnSettings, table.ColumnsSettings);
+        Assert.AreEqual(240, table.ColumnsSettings.Title.Width);
         owner.Dispose();
     }
 

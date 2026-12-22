@@ -30,11 +30,11 @@ public sealed class AudioDeviceTestWorkflowOwnerTests
     [TestCleanup]
     public void CleanupWorkspace() => ownedWorkspace?.Dispose();
 
-    /// <summary>保存側と候補側の既定機器null/空表現が違っても同義として扱い、実保存や保存失敗の再試行を発生させません。</summary>
+    /// <summary>保存側と候補側の既定機器null/空表現が違っても同義として扱い、保存対象に加えません。</summary>
     [TestMethod]
     [DataRow(null, "")]
     [DataRow("", null)]
-    public void OutputSelection_DefaultRepresentationsDoNotSaveOrRequireRetry(string? saved, string? candidate)
+    public void OutputSelection_DefaultRepresentationsDoNotEnqueueADifference(string? saved, string? candidate)
     {
         string root = Path.Combine(CaseWorkspace.RootDirectory, "AudioSaveMeaning-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -53,7 +53,7 @@ public sealed class AudioDeviceTestWorkflowOwnerTests
             {
                 Assert.IsFalse(workflow.HasOutputSettingsChanges);
                 workflow.CommitOutputSettings();
-                Assert.IsFalse(workflow.IsOutputSettingsSaveRetryRequired);
+                Assert.IsFalse(values.Deferred.HasPending);
             }
         }
         finally { Directory.Delete(root, recursive: true); }

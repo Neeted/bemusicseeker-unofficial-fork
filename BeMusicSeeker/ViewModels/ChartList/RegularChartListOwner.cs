@@ -2799,13 +2799,13 @@ internal sealed partial class RegularChartListOwner : IDisposable
         InvalidatePendingRequest();
     }
 
+    /// <summary>初回の表示先へ、保存済みの列設定を適用します。</summary>
     internal void InitializeColumnPresentation(MainViewUpdateMode currentTreeMode)
     {
         ApplyColumnPresentation(
             mainChartList.LoadColumnSetting(
                 MainViewUpdateMode.TreeViewFilterNotChanged,
-                currentTreeMode,
-                isInit: true));
+                currentTreeMode));
     }
 
     internal void ResetCurrentColumnPresentation()

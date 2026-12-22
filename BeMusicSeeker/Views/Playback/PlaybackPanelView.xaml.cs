@@ -310,10 +310,6 @@ public partial class PlaybackPanelView : UserControl
         {
             // 操作中の候補は双方向Bindingで反映済みです。終端では設定の確定だけを要求します。
             panel.CompleteVolumeAdjustment();
-            if (sender is Slider slider)
-            {
-                slider.GetBindingExpression(Slider.ValueProperty)?.UpdateTarget();
-            }
         }
     }
 

@@ -263,13 +263,14 @@ public sealed class NullOutputPlaybackRuntimeTests
             Assert.AreEqual((current, minimum, maximum), (player.Bpm, player.MinBpm, player.MaxBpm), "INFOの現在・最小・最大BPM");
     }
 
-    /// <summary>通常開始の準備中と先読み完了後のパネル操作を初音から反映し、保存失敗後のシーク・一時停止から確定音量と調整値で再開します。</summary>
+    /// <summary>通常開始の準備中と先読み完了後のパネル操作を初音から反映し、媒体保存が失敗してもシーク・一時停止から最後に確定した音量で再開します。</summary>
     [TestMethod]
     public async Task PanelAudioControlsReachFirstPcmOnNormalAndPreparedStarts()
     {
         using var files = new SettingsFiles();
         Settings saved = TestSettingsFactory.OpenSettings(files.Path);
         const int keyVolume = 46;
+        const int appliedKeyVolume = 31;
         const int bgmVolume = 73;
         saved.Commit((nameof(Settings.PlayerSampleRate), settings.PlayerSampleRate),
             (nameof(Settings.PlayerResamplingQuality), settings.PlayerResamplingQuality), (nameof(Settings.uBMplayVolume), 25),
@@ -304,11 +305,10 @@ public sealed class NullOutputPlaybackRuntimeTests
             return song;
         });
         internalPlayer = player;
-        Exception? saveFailure = null;
         var panel = new PlaybackPanelViewModel(player, new PlaybackPanelTestSupport.ImmediatePlaybackUiDispatcher(),
             new MainChartListPlaybackQueue(new MainChartListViewModel()), new SettingsPlaybackSettingsStore(() => saved),
             new PlaybackPanelTestSupport.FakePlaybackDialogService(), _ => Assert.Fail("再生失敗"),
-            new ChartFileOperationSynchronizer(), reportSettingsSaveFailure: error => saveFailure = error);
+            new ChartFileOperationSynchronizer());
         Task<bool>? start = null;
         try
         {
@@ -325,18 +325,22 @@ public sealed class NullOutputPlaybackRuntimeTests
 
             panel.TogglePause();
             Assert.IsTrue(panel.IsPaused);
+            panel.KeyVolume = appliedKeyVolume;
             File.SetAttributes(files.Path, FileAttributes.ReadOnly);
             panel.CompleteVolumeAdjustment();
-            Assert.IsInstanceOfType<PortableSettingsException>(saveFailure);
-            Assert.AreEqual(keyVolume, panel.KeyVolume);
+            Assert.IsFalse(await saved.Deferred.FlushAsync());
+            Assert.IsTrue(saved.Deferred.HasFailure);
+            Assert.AreEqual(appliedKeyVolume, panel.KeyVolume);
             File.SetAttributes(files.Path, FileAttributes.Normal);
+            Assert.IsTrue(await saved.Deferred.FlushAsync());
+            Assert.AreEqual(appliedKeyVolume, TestSettingsFactory.OpenSettings(files.Path).InternalPlayerKeyVolume);
             panel.LinkSpeedAndPitch = true;
             Assert.IsTrue(panel.LinkSpeedAndPitch);
             panel.CurrentlyPlayingTime = TimeSpan.Zero;
             Assert.AreEqual(TimeSpan.Zero, panel.CurrentlyPlayingTime);
             Task<float[]> resumedPcm = CaptureTonePair();
             panel.TogglePause();
-            await AssertPlayback(resumedPcm, speed: 1.5d, pitch: 12d * Math.Log2(1.5d), key: keyVolume, bgm: bgmVolume);
+            await AssertPlayback(resumedPcm, speed: 1.5d, pitch: 12d * Math.Log2(1.5d), key: appliedKeyVolume, bgm: bgmVolume);
 
             await ((INextSongPreloadPlayer)player).PrepareNextAsync(NextSongPreloadInput.Capture(nextPath),
                 failure => Assert.Fail(failure.ToString())).WaitAsync(TimeSpan.FromSeconds(10));
@@ -350,7 +354,7 @@ public sealed class NullOutputPlaybackRuntimeTests
             start = StartPanelChart(nextPath);
             Assert.IsTrue(await start.WaitAsync(TimeSpan.FromSeconds(10)));
             Assert.AreEqual(1, Volatile.Read(ref normalLoads), "先行準備した音源を採用します。");
-            await AssertPlayback(nextPcm, speed: 0.75d, pitch: 12d * Math.Log2(0.75d), key: keyVolume, bgm: 0);
+            await AssertPlayback(nextPcm, speed: 0.75d, pitch: 12d * Math.Log2(0.75d), key: appliedKeyVolume, bgm: 0);
         }
         finally
         {
@@ -468,7 +472,7 @@ public sealed class NullOutputPlaybackRuntimeTests
         Assert.AreEqual(440 * Math.Pow(2, pitch / 12d), crossings * (double)rate / frames, 20d, "実出力の周波数");
         if (key > 0 && bgm > 0)
         {
-            Assert.AreEqual(key / (double)bgm, Math.Sqrt(leftEnergy / rightEnergy), 0.02d, "保存失敗前の確定音量の比で再開します。");
+            Assert.AreEqual(key / (double)bgm, Math.Sqrt(leftEnergy / rightEnergy), 0.02d, "採用済みのキー音量とBGM音量の比で再開します。");
         }
     }
 

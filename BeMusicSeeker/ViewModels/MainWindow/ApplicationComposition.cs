@@ -562,7 +562,6 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
             packageInstallMutationPort: packageInstallMutationPort ?? this.packageInstallMutationPort,
             exitForUnrestoredDestination: applicationLifetime.ExitForUnrestoredDestination,
             playlistOperationAdmission: PlaylistOperationAdmission,
-            reportPlaybackSettingsSaveFailure: reportSettingsApplyFailure,
             enableGitHubStarPrompt: enableGitHubStarPrompt);
     }
 
@@ -795,7 +794,6 @@ internal sealed class MainWindowChildComposition
         IPackageInstallMutationPort packageInstallMutationPort = null,
         Action<Exception> exitForUnrestoredDestination = null,
         ChartFileOperationSynchronizer playlistOperationAdmission = null,
-        Action<Exception> reportPlaybackSettingsSaveFailure = null,
         bool enableGitHubStarPrompt = false)
     {
         ArgumentNullException.ThrowIfNull(dialogService);
@@ -816,7 +814,6 @@ internal sealed class MainWindowChildComposition
             new WpfPlaybackDialogService(dialogService),
             exception => NLogWrapper.TraceLogger?.Warn(exception),
             chartFileOperations,
-            reportPlaybackSettingsSaveFailure,
             externalProgramLaunchGateway: externalProgramLaunchGateway);
         ChartFilters = new ChartListFilterViewModel(
             keywordSearchHistorySettingsStore,

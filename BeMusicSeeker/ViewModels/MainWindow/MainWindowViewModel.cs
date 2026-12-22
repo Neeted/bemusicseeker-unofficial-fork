@@ -136,6 +136,9 @@ public partial class MainWindowViewModel : ViewModel,
 
     internal ShellShutdownWorkflowOwner ShellShutdownWorkflow { get; private set; }
 
+    /// <summary>画面の保存状況と終了処理で共有する、構成固有の設定保存を取得します。</summary>
+    internal DeferredSettingsWriter DeferredSettings => applicationComposition.SettingsEditSession.Values.Deferred;
+
     /// <summary>
     /// Gets playback adapter state and telemetry while chart-row traversal remains on the shell ViewModel.
     /// </summary>

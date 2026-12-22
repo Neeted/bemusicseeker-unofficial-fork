@@ -4,17 +4,19 @@ using BeMusicSeeker.Properties;
 namespace BeMusicSeeker.ViewModels;
 
 /// <summary>
-/// Play History の表示 target に関する serialized settings だけを提供します。
+/// プレイ履歴の表示対象の選択と保存済みプリセットを提供します。
 /// </summary>
 internal interface IPlayHistoryDisplaySettingsStore
 {
+    /// <summary>終了時に保存する表示対象の選択を取得または更新します。</summary>
     string SelectedDisplayTargetIdentity { get; set; }
 
-    string DisplayTargetSetsJson { get; set; }
+    /// <summary>確定済みの表示プリセットを JSON で取得します。</summary>
+    string DisplayTargetSetsJson { get; }
 }
 
 /// <summary>
-/// Play History の表示 target settings を既存の user.config へ接続します。
+/// プレイ履歴の表示設定をアプリケーション設定へ接続します。
 /// </summary>
 internal sealed class SettingsPlayHistoryDisplaySettingsStore : IPlayHistoryDisplaySettingsStore
 {
@@ -26,15 +28,13 @@ internal sealed class SettingsPlayHistoryDisplaySettingsStore : IPlayHistoryDisp
             ?? throw new ArgumentNullException(nameof(settingsProvider));
     }
 
+    /// <inheritdoc />
     public string SelectedDisplayTargetIdentity
     {
         get => settingsProvider().PlayHistorySelectedDisplayTargetIdentity;
         set => settingsProvider().PlayHistorySelectedDisplayTargetIdentity = value;
     }
 
-    public string DisplayTargetSetsJson
-    {
-        get => settingsProvider().PlayHistoryDisplayTargetSetsJson;
-        set => settingsProvider().PlayHistoryDisplayTargetSetsJson = value;
-    }
+    /// <inheritdoc />
+    public string DisplayTargetSetsJson => settingsProvider().PlayHistoryDisplayTargetSetsJson;
 }

@@ -194,7 +194,9 @@ Once the first build is complete, later launches mainly use differential updates
 
 ## Settings Dialog
 
-Ordinary settings save when you select or check a value. Text fields save on Enter or when you leave the field, and sliders save when you finish the adjustment. Some settings, such as BMS directories, are saved when you press the confirmation button in their section after editing.
+Changes to appearance, volume, and network settings take effect as soon as you confirm them. BeMusicSeeker saves consecutive changes together and saves pending changes when you close Settings. Press Enter or leave a text field to confirm its value. Sliders confirm the value when you finish adjusting them.
+
+For settings with a confirmation button, such as BMS directories, press the button after editing to save your changes. If a save fails, see [When a settings operation cannot finish](#when-a-settings-operation-cannot-finish).
 
 ### Settings That Need Attention
 
@@ -496,9 +498,9 @@ If startup scanning is OFF, [reload the library](#library-reload) before estimat
 | Network | BMS SEARCH query interval | 600 milliseconds | Interval between queries sent to the BMS SEARCH API. Enter `0` to `10000`. |
 | Temporary folder | Temporary folder location | Blank (Windows temporary area) | Where downloaded files are stored and archives are extracted. See [Temporary Folder Location](#temporary-folder-location). Changes apply from the next application start. |
 
-Enter whole numbers in the `Network` number fields. A value is saved when you press Enter or move to another field. The up and down buttons adjust the value by 1. When the number field has keyboard focus, you can also use the Up and Down keys or the mouse wheel. If the input is invalid, the allowed range appears below the field and the previous saved value stays in effect.
+Enter a whole number in a `Network` field and press Enter or move to another field to confirm it. The up and down buttons adjust the value by 1. When the number field has keyboard focus, you can also use the Up and Down keys or the mouse wheel. If the input is invalid, the allowed range appears below the field and the last valid value stays in effect.
 
-The default collection priority is GingerRush (ON), Konmai (OFF), URL1/URL2 (ON), BMS SEARCH (ON), and LR2IR Archive (ON). Each change to a check box or the priority order is saved immediately. Changes apply to downloads started afterward.
+The default collection priority is GingerRush (ON), Konmai (OFF), URL1/URL2 (ON), BMS SEARCH (ON), and LR2IR Archive (ON). Changes to check boxes or priority order apply to downloads started afterward.
 
 > [!CAUTION]
 > Use 5 or fewer parallel tasks to reduce server load. A warning appears below the field if you set the automatic BMS collection concurrency to 6 or higher. LR2oraja Endless Dream and Ginger-Downloader both use a concurrency of 5. Keep the BMS SEARCH query interval at 600 milliseconds or more. A warning appears below the field if you set it below 600.
@@ -830,7 +832,7 @@ playlist:"Satellite Sub"
 
 ![Suggestions, history, and favorites in the search field](img/manual/en/search-suggestions.png)
 
-Choose search fields, playlist names, and values from the search-box suggestions. Select with Up / Down and apply with Enter or Tab. The 20 most recent searches are saved. Buttons in history rows add a search to favorites or delete it; favorites have no count limit.
+Choose search fields, playlist names, and values from the search-box suggestions. Select with Up / Down and apply with Enter or Tab. BeMusicSeeker saves the 20 most recent searches when you exit. Deleting a history entry saves the removal immediately. You can also add a search to favorites from its history row. There is no limit on the number of favorites.
 For detailed syntax, see the [Keyword Search Syntax Guide](keyword-search-syntax-guide.md).
 
 ## Playback / Recording
@@ -922,8 +924,8 @@ RANDOM, R-RANDOM, RANDOM(2356), and SPLIT keep a separate order for each side an
 
 **Enter key order** saves the order for each side and key count, even after you close the app. When you switch to it, you start with the order used by the chart on that side. If the chart has no keys on that side, or no chart is playing, you start with the random order shown there, if any. Otherwise you get your previously saved sequence, for example when switching from Normal or MIRROR before choosing a chart or on **DP right** during single play.
 
-- **Mouse:** Drag a numbered tile. Dropping it inserts it at that position and saves the new order. Press Esc before dropping to restore the original order.
-- **Keyboard:** Select a tile with the Left or Right arrow. Press Ctrl + Left or Ctrl + Right to move it one place, or Ctrl + Home or Ctrl + End to move it to the first or last position. Each move is saved.
+- **Mouse:** Drag a numbered tile. Dropping it inserts it at that position and applies the new order. Press Esc before dropping to restore the original order.
+- **Keyboard:** Select a tile with the Left or Right arrow. Press Ctrl + Left or Ctrl + Right to move it one place, or Ctrl + Home or Ctrl + End to move it to the first or last position. Each move takes effect immediately.
 - **Sequence:** Type the original key numbers in the order you want from left to right. Press Enter or leave the field to apply the order. For example, `1357246` places the original second key in the fifth lane on a seven-key chart. For 24 keys, the field is below the tiles; separate the numbers with spaces or commas.
 
 ### Adjusting the Chart Skin and Hit Effects
@@ -981,7 +983,7 @@ Zero and negative speeds appear in magenta at the bottom. The graph shows positi
 
 Export selected owned charts to audio files without waiting for real-time playback. Both BMS / bmson and their referenced audio resources are required.
 
-1. Configure file type, quality, volume, and filename in [Recording](#recording), Each item saves when its input is confirmed.
+1. Configure file type, quality, volume, and filename in [Recording](#recording).
 2. Select charts in the list. You can select several rows at once.
 3. Right-click and choose `Convert to audio file`, then select an output folder.
 4. Normal playback stops and conversion begins in selection order. You can cancel from the progress display.
@@ -1936,7 +1938,9 @@ Judgment count, play count, and playtime come from daily totals in `score.db` fo
 
 If BMS directories or output locations report an incomplete save, return to that section and apply it again. You can revise the paths there if a folder has moved or disappeared. Unrelated normal settings can still be saved. Closing and reopening Settings keeps the information needed to finish that operation; it does not undo completed changes.
 
-If audio settings cannot be saved, the Audio page shows `Retry saving audio settings`. Resolve the problem with the settings destination, then press it. Current playback continues, and successfully saved settings apply to the next playback. If processing is incomplete after a beatoraja change, retry from that same section.
+If BeMusicSeeker cannot save ordinary settings, your changes remain in effect while the app is running. Check that you can write to the `config` folder, then retry from the notice in Settings or the main window. If saving still fails when you exit, you can retry, exit without saving, or cancel the exit. If you exit without saving, the next session starts with the last saved values.
+
+If processing is incomplete after a beatoraja change, retry from that same section.
 
 ## Backup / Uninstall
 

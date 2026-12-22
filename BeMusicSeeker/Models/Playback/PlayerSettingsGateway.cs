@@ -128,8 +128,10 @@ public readonly struct PlayerResolution(double width, double height) : IEquatabl
         => !left.Equals(right);
 }
 
+/// <summary>既存設定の座標型とプレイヤーの解像度を接続します。</summary>
 internal static class PlayerResolutionSettingsAdapter
 {
+    /// <summary>保存形式の X と Y をプレイヤーで使う幅と高さとして読み取ります。</summary>
     internal static PlayerResolution FromSettings(Settings settings)
     {
         if (settings == null)
@@ -138,16 +140,6 @@ internal static class PlayerResolutionSettingsAdapter
         }
 
         return new PlayerResolution(settings.LR2bodyResolution.X, settings.LR2bodyResolution.Y);
-    }
-
-    internal static void SaveToSettings(Settings settings, PlayerResolution resolution)
-    {
-        if (settings == null)
-        {
-            throw new ArgumentNullException(nameof(settings));
-        }
-
-        settings.LR2bodyResolution = new System.Windows.Point(resolution.Width, resolution.Height);
     }
 }
 
@@ -257,7 +249,7 @@ internal interface IPlayerSettingsGateway
 {
     PlayerSettingsSnapshot CaptureSnapshot();
 
-    /// <summary>Captures placement in memory for the next normal or terminal settings save.</summary>
+    /// <summary>終了時の状態保存に備え、実際のウィンドウ配置をメモリに保持します。</summary>
     void UpdateWindowPlacement(WindowPlacement windowPlacement);
 }
 
@@ -302,7 +294,7 @@ internal sealed class SettingsPlayerSettingsGateway : IPlayerSettingsGateway
             values.InternalPlayerBgmVolume);
     }
 
-    /// <summary>Updates runtime placement without requesting persistence during player cleanup.</summary>
+    /// <summary>再生終了時に取得した配置を更新し、終了時の状態保存に渡します。</summary>
     public void UpdateWindowPlacement(WindowPlacement windowPlacement)
     {
         Values.LR2bodyWindowPlacement = Win32WindowPlacementAdapter.ToNative(windowPlacement);

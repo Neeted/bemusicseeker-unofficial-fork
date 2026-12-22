@@ -11,7 +11,7 @@ public sealed class PlaybackPanelAudioControlsTests
 {
     /// <summary>実設定へ変更した音量だけを確定し、終了時の候補も引き継ぎます。新しいパネルは速度と音程を既定値から開始します。</summary>
     [TestMethod]
-    public void VolumeCommitAndShutdownPersistLevelsButDoNotPersistTuning()
+    public async Task VolumeCommitAndShutdownPersistLevelsButDoNotPersistTuning()
     {
         using var files = new SettingsFiles();
         Settings settings = TestSettingsFactory.OpenSettings(files.Path);
@@ -31,6 +31,8 @@ public sealed class PlaybackPanelAudioControlsTests
         Settings concurrent = TestSettingsFactory.OpenSettings(files.Path);
         concurrent.Commit((nameof(Settings.uBMplayVolume), 63));
         panel.CompleteVolumeAdjustment();
+        Assert.AreEqual(0, settings.InternalPlayerKeyVolume);
+        Assert.IsTrue(await settings.Deferred.FlushAsync());
         Settings reopened = TestSettingsFactory.OpenSettings(files.Path);
         Assert.AreEqual(63, reopened.uBMplayVolume, "変更していないマスターを別の確定値へ戻しません。");
         Assert.AreEqual(0, reopened.InternalPlayerKeyVolume);
@@ -40,6 +42,7 @@ public sealed class PlaybackPanelAudioControlsTests
         Assert.AreEqual(76, TestSettingsFactory.OpenSettings(files.Path).InternalPlayerBgmVolume);
         panel.BeginShutdown();
         panel.BgmVolume = 20;
+        Assert.IsTrue(await settings.Deferred.FlushAsync());
         PlaybackPanelViewModel restarted = PlaybackPanelTestSupport.CreatePanel(TestSettingsFactory.OpenSettings(files.Path), new FakeBmsPlayer());
         Assert.AreEqual((36, 0, 71), (restarted.PlayerVolume, restarted.KeyVolume, restarted.BgmVolume));
         Assert.AreEqual((1d, 0d, false), (restarted.PlaybackSpeed, restarted.PlaybackPitch, restarted.LinkSpeedAndPitch));
@@ -100,7 +103,7 @@ public sealed class PlaybackPanelAudioControlsTests
 
     /// <summary>連動の設定だけが再読込み後も残り、速度・音程は起動時の値に戻ります。別に確定した音量と操作中の候補にも影響しません。</summary>
     [TestMethod]
-    public void LinkSettingSurvivesReopenAndPersistsIndependently()
+    public async Task LinkSettingSurvivesReopenAndPersistsIndependently()
     {
         using var files = new SettingsFiles();
         Settings settings = TestSettingsFactory.OpenSettings(files.Path);
@@ -112,6 +115,7 @@ public sealed class PlaybackPanelAudioControlsTests
 
         TestSettingsFactory.OpenSettings(files.Path).Commit((nameof(Settings.uBMplayVolume), 72));
         panel.LinkSpeedAndPitch = true;
+        Assert.IsTrue(await settings.Deferred.FlushAsync());
 
         Settings reopened = TestSettingsFactory.OpenSettings(files.Path);
         Assert.AreEqual((72, 58), (reopened.uBMplayVolume, reopened.InternalPlayerKeyVolume));
@@ -119,36 +123,42 @@ public sealed class PlaybackPanelAudioControlsTests
         PlaybackPanelViewModel restarted = PlaybackPanelTestSupport.CreatePanel(reopened, new FakeBmsPlayer());
         Assert.AreEqual((1d, 0d, true), (restarted.PlaybackSpeed, restarted.PlaybackPitch, restarted.LinkSpeedAndPitch));
         restarted.LinkSpeedAndPitch = false;
+        Assert.IsTrue(await reopened.Deferred.FlushAsync());
         Assert.IsFalse(TestSettingsFactory.OpenSettings(files.Path).InternalPlayerLinkSpeedAndPitch);
     }
 
-    /// <summary>実際の設定保存に失敗したときは失敗通知を一度だけ行い、連動と調整済みの速度・音程を維持します。</summary>
+    /// <summary>連動を有効にした後に媒体保存が失敗しても実効値を維持し、再試行後に確定した設定を復元します。</summary>
     [TestMethod]
-    public void LinkSettingSaveFailureKeepsCurrentTuningAndNotifies()
+    public async Task LinkSettingSaveFailureKeepsAppliedTuningAndCanRetry()
     {
         using var files = new SettingsFiles();
         Settings settings = TestSettingsFactory.OpenSettings(files.Path);
         settings.Commit((nameof(Settings.InternalPlayerKeyVolume), 58));
         byte[] before = File.ReadAllBytes(files.Path);
-        var reported = new List<Exception>();
-        var panel = new PlaybackPanelViewModel(new FakeBmsPlayer(), new ImmediatePlaybackUiDispatcher(),
-            new MainChartListPlaybackQueue(new MainChartListViewModel()), new SettingsPlaybackSettingsStore(() => settings),
-            new FakePlaybackDialogService(), _ => Assert.Fail("再生失敗"),
-            new ChartFileOperationSynchronizer(), reportSettingsSaveFailure: reported.Add);
+        PlaybackPanelViewModel panel = PlaybackPanelTestSupport.CreatePanel(settings, new FakeBmsPlayer());
         panel.PlaybackSpeed = 1.10d;
         panel.PlaybackPitch = -4d;
 
         File.SetAttributes(files.Path, FileAttributes.ReadOnly);
-        panel.LinkSpeedAndPitch = true;
+        try
+        {
+            panel.LinkSpeedAndPitch = true;
+            Assert.IsFalse(await settings.Deferred.FlushAsync());
+            Assert.IsTrue(settings.Deferred.HasFailure);
+            Assert.IsTrue(panel.LinkSpeedAndPitch);
+            Assert.AreEqual(1.10d, panel.PlaybackSpeed);
+            Assert.AreEqual(1.6500422849992202d, panel.PlaybackPitch, 1e-12);
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(files.Path));
+        }
+        finally { File.SetAttributes(files.Path, FileAttributes.Normal); }
 
-        Assert.IsInstanceOfType<PortableSettingsException>(reported.Single());
-        Assert.AreEqual((1.10d, -4d, false), (panel.PlaybackSpeed, panel.PlaybackPitch, panel.LinkSpeedAndPitch));
-        CollectionAssert.AreEqual(before, File.ReadAllBytes(files.Path));
+        Assert.IsTrue(await settings.Deferred.FlushAsync());
+        Assert.IsTrue(TestSettingsFactory.OpenSettings(files.Path).InternalPlayerLinkSpeedAndPitch);
     }
 
-    /// <summary>実保存が失敗すると、3音量の候補を捨てて確定値を通知し、マスターを現在の内蔵ランタイムへ再適用します。</summary>
+    /// <summary>操作終端で確定した3音量を実保存の失敗後も使用し、媒体を復旧すれば同じ設定を再試行できます。</summary>
     [TestMethod]
-    public void SaveFailureDiscardsAllVolumePreviewsAndRestoresBindings()
+    public async Task VolumeSaveFailureKeepsAppliedLevelsAndCanRetry()
     {
         using var files = new SettingsFiles();
         Settings settings = TestSettingsFactory.OpenSettings(files.Path);
@@ -158,29 +168,28 @@ public sealed class PlaybackPanelAudioControlsTests
         var events = new List<string>();
         var runtime = new AudioContractFixture.RecordingAudioPlaybackRuntime(events);
         var player = new InternalBMSAutoPlayerSoundOnly(new SettingsPlayerSettingsGateway(() => settings), runtime);
-        Exception? reported = null;
         var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(),
             new MainChartListPlaybackQueue(new MainChartListViewModel()), new SettingsPlaybackSettingsStore(() => settings),
-            new PlaybackPanelTestSupport.FakePlaybackDialogService(), _ => Assert.Fail("再生失敗"),
-            new ChartFileOperationSynchronizer(), reportSettingsSaveFailure: error => reported = error);
+            new FakePlaybackDialogService(), _ => Assert.Fail("再生失敗"), new ChartFileOperationSynchronizer());
         panel.PlayerVolume = 29;
         panel.KeyVolume = 60;
         panel.BgmVolume = 50;
         Assert.AreEqual("volume:29", events.Last());
-        var restored = new HashSet<string?>();
-        panel.PropertyChanged += (_, args) => restored.Add(args.PropertyName);
 
         File.SetAttributes(files.Path, FileAttributes.ReadOnly);
-        panel.CompleteVolumeAdjustment();
-        Assert.IsInstanceOfType<PortableSettingsException>(reported);
-        Assert.AreEqual((47, 56, 74), (panel.PlayerVolume, panel.KeyVolume, panel.BgmVolume));
-        Assert.IsTrue(restored.IsSupersetOf([
-            nameof(PlaybackPanelViewModel.PlayerVolume), nameof(PlaybackPanelViewModel.KeyVolume), nameof(PlaybackPanelViewModel.BgmVolume)]));
-        Assert.AreEqual("volume:47", events.Last());
-        CollectionAssert.AreEqual(before, File.ReadAllBytes(files.Path));
+        try
+        {
+            panel.CompleteVolumeAdjustment();
+            Assert.IsFalse(await settings.Deferred.FlushAsync());
+            Assert.IsTrue(settings.Deferred.HasFailure);
+            Assert.AreEqual((29, 60, 50), (panel.PlayerVolume, panel.KeyVolume, panel.BgmVolume));
+            Assert.AreEqual("volume:29", events.Last());
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(files.Path));
+        }
+        finally { File.SetAttributes(files.Path, FileAttributes.Normal); }
 
-        reported = null;
-        panel.CompleteVolumeAdjustment();
-        Assert.IsNull(reported, "重複する終端では捨てた候補を再保存しません。");
+        Assert.IsTrue(await settings.Deferred.FlushAsync());
+        Settings reopened = TestSettingsFactory.OpenSettings(files.Path);
+        Assert.AreEqual((29, 60, 50), (reopened.uBMplayVolume, reopened.InternalPlayerKeyVolume, reopened.InternalPlayerBgmVolume));
     }
 }

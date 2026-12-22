@@ -9,47 +9,20 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed class RightClickActionSettingsStoreTests
 {
-    /// <summary>注入した実providerから空定義を読み、日時風の名前を実保存して新readerへ文字列で復元し、不正保存は元JSONと媒体を保持します。</summary>
+    /// <summary>保存済みの空定義を実 provider から読み取り、操作のない一覧を復元します。</summary>
     [TestMethod]
-    public void StoreLoadsAndSavesThroughTheProvidedSettingsOwnerWithoutFallback()
+    public void StoreLoadsPersistedEmptyDefinitions()
     {
         using var files = new SettingsFiles();
         Settings settings = TestSettingsFactory.OpenSettings(files.Path);
         settings.RightClickActionsJson = "{\"webActions\":[],\"programActions\":[]}";
-        var store = new RightClickActionSettingsStore(() => settings);
+        settings.Save();
+        var store = new RightClickActionSettingsStore(() => TestSettingsFactory.OpenSettings(files.Path));
 
         RightClickActionSettingsParseResult loaded = store.Load();
-        Assert.IsTrue(loaded.Succeeded);
+        Assert.IsTrue(loaded.Succeeded, loaded.Error?.ToString());
         Assert.AreEqual(0, loaded.Settings.WebActions.Count);
         Assert.AreEqual(0, loaded.Settings.ProgramActions.Count);
-
-        Assert.IsTrue(store.TrySave(RightClickActionSettingsDefaults.Create(), out RightClickActionSettingsParseError defaultsError), defaultsError?.ToString());
-        Assert.AreEqual(RightClickActionSettingsDefaults.SerializedJson, settings.RightClickActionsJson);
-        RightClickActionSettings replacement = new(
-            [new RightClickWebActionDefinition("date", "2024-01-02T03:04:05.1234567+09:00", "https://example.test/{md5}", true, ExternalChartKind.All)], []);
-        Assert.IsTrue(store.TrySaveAndPersist(replacement, out RightClickActionSettingsParseError saveError), saveError?.ToString());
-        var freshStore = new RightClickActionSettingsStore(() => TestSettingsFactory.OpenSettings(files.Path));
-        RightClickActionSettingsParseResult persisted = freshStore.Load();
-        Assert.IsTrue(persisted.Succeeded, persisted.Error?.ToString());
-        Assert.AreEqual("2024-01-02T03:04:05.1234567+09:00", persisted.Settings.WebActions.Single().Name);
-        using var reader = new JsonTextReader(new StringReader(settings.RightClickActionsJson)) { DateParseHandling = DateParseHandling.None };
-        Assert.AreEqual(JTokenType.String, JObject.Load(reader)["webActions"]![0]!["name"]!.Type);
-
-        string beforeInvalidSave = settings.RightClickActionsJson;
-        byte[] beforeInvalidBytes = File.ReadAllBytes(files.Path);
-        RightClickActionSettings invalid = new(
-            [new RightClickWebActionDefinition(
-                "invalid",
-                "Invalid",
-                "ftp://example.test/{md5}",
-                true,
-                ExternalChartKind.All)],
-            []);
-
-        Assert.IsFalse(store.TrySaveAndPersist(invalid, out RightClickActionSettingsParseError invalidError));
-        Assert.IsNotNull(invalidError);
-        Assert.AreEqual(beforeInvalidSave, settings.RightClickActionsJson);
-        CollectionAssert.AreEqual(beforeInvalidBytes, File.ReadAllBytes(files.Path));
     }
 
     /// <summary>未指定・空・空白JSONはInvalidValueを返し、既定定義を勝手に作りません。</summary>
