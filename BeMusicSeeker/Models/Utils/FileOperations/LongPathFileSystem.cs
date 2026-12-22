@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace BeMusicSeeker.Models.Utils;
 
@@ -13,6 +14,32 @@ internal static class LongPathFileSystem
     private const string ExtendedPathPrefix = @"\\?\";
     private const string ExtendedUncPathPrefix = @"\\?\UNC\";
     private const string UncPathPrefix = @"\\";
+
+    /// <summary>クォータを含む空き容量を、存在しない候補なら直近の実在親で調べます。</summary>
+    internal static ulong GetAvailableDiskBytes(string directoryPath)
+    {
+        string directory = Path.GetFullPath(directoryPath);
+        while (true)
+        {
+            // UNCの共有ルートには末尾の区切りが必要です。ユーザーのクォータを反映した空きを受け取ります。
+            string extendedPath = ToExtendedPath(directory);
+            if (!Path.EndsInDirectorySeparator(extendedPath)) { extendedPath += Path.DirectorySeparatorChar; }
+            if (GetDiskFreeSpaceEx(extendedPath, out ulong availableBytes, IntPtr.Zero, IntPtr.Zero)) { return availableBytes; }
+
+            int errorCode = Marshal.GetLastWin32Error();
+            // 候補がまだ無い場合は、作成せずに同じボリューム上の直近の既存親を照会します。
+            string parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(directory));
+            if (parent == null || errorCode is not (2 or 3))
+            {
+                throw new Win32Exception(errorCode);
+            }
+            directory = parent;
+        }
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "GetDiskFreeSpaceExW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetDiskFreeSpaceEx(string directoryPath, out ulong availableBytes, IntPtr totalBytes, IntPtr totalFreeBytes);
 
     public readonly struct FileMetadata
     {
@@ -390,6 +417,92 @@ internal static class LongPathFileSystem
     private static extern Microsoft.Win32.SafeHandles.SafeFileHandle OpenDirectoryForIdentity(
         string path, uint desiredAccess, uint shareMode, IntPtr securityAttributes, uint creationDisposition, uint flags, IntPtr template);
 
+    [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint ReadFinalDirectoryPath(
+        Microsoft.Win32.SafeHandles.SafeFileHandle handle, StringBuilder buffer, uint size, uint flags);
+
+    /// <summary>既存ディレクトリを開き、ジャンクション・別ドライブ表記・短縮名を解決した照合用のNTパスを返します。</summary>
+    /// <param name="path">絶対パスです。</param>
+    /// <param name="allowUncreated">未作成のディレクトリ名だけを最も近い既存親へつなぎます。アクセス不能やリンク切れは未作成へ読み替えません。</param>
+    internal static string ResolvePhysicalDirectoryPath(string path, bool allowUncreated = false)
+    {
+        string directory = TrimTrailingDirectorySeparators(NormalizePathForStorage(path));
+        var uncreated = new Stack<string>();
+        while (allowUncreated)
+        {
+            try { _ = GetAttributes(directory); break; }
+            catch (Exception failure) when (IsNotFoundFailure(failure) && Path.GetDirectoryName(directory) is { Length: > 0 } parent)
+            {
+                uncreated.Push(Path.GetFileName(directory));
+                directory = parent;
+            }
+        }
+
+        using Microsoft.Win32.SafeHandles.SafeFileHandle handle = OpenDirectoryForIdentity(
+            ToExtendedPath(directory), 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+        if (handle.IsInvalid || !ReadByHandleFileInformation(handle, out ByHandleFileInformation entry))
+        {
+            throw new Win32Exception(Marshal.GetLastPInvokeError());
+        }
+        if ((entry.FileAttributes & (uint)FileAttributes.Directory) == 0)
+        {
+            throw new IOException("The path is not a directory.");
+        }
+
+        string physical = ReadPhysicalPath(handle);
+        foreach (string name in uncreated) { physical = Path.Combine(physical, name); }
+        return physical.TrimEnd(Path.DirectorySeparatorChar);
+    }
+
+    private static string ReadPhysicalPath(SafeFileHandle handle)
+    {
+        // 共通のNT名で比較します。ドライブの割当てやSUBSTによる別名をそのまま使いません。
+        const uint volumeNameNt = 2;
+        var buffer = new StringBuilder(260);
+        uint length;
+        while ((length = ReadFinalDirectoryPath(handle, buffer, (uint)buffer.Capacity, volumeNameNt)) >= buffer.Capacity)
+        {
+            buffer.EnsureCapacity(checked((int)length + 1));
+        }
+        if (length == 0) { throw new Win32Exception(Marshal.GetLastPInvokeError()); }
+        return buffer.ToString();
+    }
+
+    /// <summary>正規化された物理ディレクトリ同士の照合結果です。</summary>
+    internal enum PhysicalDirectoryRelation { Within, Outside, Unknown }
+
+    /// <summary>同一か配下、確実に別、照合不能を区別します。別の名前空間は、一致しないことだけでは独立とみなしません。</summary>
+    internal static PhysicalDirectoryRelation ComparePhysicalDirectories(string candidate, string ancestor, bool includeDescendants = true)
+    {
+        if (string.IsNullOrEmpty(candidate) || string.IsNullOrEmpty(ancestor)) { return PhysicalDirectoryRelation.Unknown; }
+        bool localWindows = OperatingSystem.IsWindows() && LocalNtVolumeLength(candidate) > 0 && LocalNtVolumeLength(ancestor) > 0;
+        bool comparable = localWindows || !OperatingSystem.IsWindows();
+        bool within = IsSameOrDescendantNormalizedDirectoryPath(candidate, ancestor)
+            && (includeDescendants || candidate.Length == ancestor.Length);
+        if (!within) { return comparable ? PhysicalDirectoryRelation.Outside : PhysicalDirectoryRelation.Unknown; }
+        ReadOnlySpan<char> prefix = candidate.AsSpan(0, ancestor.Length);
+        if (prefix.SequenceEqual(ancestor)) { return PhysicalDirectoryRelation.Within; }
+        if (!OperatingSystem.IsWindows()) { return PhysicalDirectoryRelation.Outside; }
+        if (!localWindows) { return PhysicalDirectoryRelation.Unknown; }
+
+        int volumeEnd = LocalNtVolumeLength(ancestor);
+        return MatchPathCasing(prefix, ancestor, volumeEnd + 1, nativePath: true) switch
+        {
+            true => PhysicalDirectoryRelation.Within,
+            false => PhysicalDirectoryRelation.Outside,
+            null => PhysicalDirectoryRelation.Unknown
+        };
+    }
+
+    private static int LocalNtVolumeLength(string path)
+    {
+        const string local = @"\Device\HarddiskVolume";
+        if (!path.StartsWith(local, StringComparison.OrdinalIgnoreCase)) { return 0; }
+        int separator = path.IndexOf('\\', local.Length);
+        int end = separator < 0 ? path.Length : separator;
+        return end > local.Length && path.AsSpan(local.Length, end - local.Length).IndexOfAnyExceptInRange('0', '9') < 0 ? end : 0;
+    }
+
     /// <summary>ネイティブの BY_HANDLE_FILE_INFORMATION(FILETIME は4バイト境界の52バイト)と同じ配置です。Pack=4 を外すと ulong が8バイト境界へずれ、識別子が誤った位置から読まれます。</summary>
     [StructLayout(LayoutKind.Sequential, Pack = 4)]
     internal struct ByHandleFileInformation
@@ -421,27 +534,33 @@ internal static class LongPathFileSystem
     private static extern bool ReadDirectoryCaseSensitivity(
         Microsoft.Win32.SafeHandles.SafeFileHandle handle, int informationClass, out uint flags, uint size);
 
-    [DllImport("kernel32.dll", EntryPoint = "GetVolumeInformationByHandleW")]
+    [DllImport("kernel32.dll", EntryPoint = "GetVolumeInformationByHandleW", CharSet = CharSet.Unicode, ExactSpelling = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ReadVolumeFlags(
         Microsoft.Win32.SafeHandles.SafeFileHandle handle, IntPtr volumeName, uint volumeNameSize,
-        IntPtr serialNumber, IntPtr maximumComponentLength, out uint flags, IntPtr fileSystemName, uint fileSystemNameSize);
+        IntPtr serialNumber, IntPtr maximumComponentLength, out uint flags, StringBuilder fileSystemName, uint fileSystemNameSize);
 
     /// <summary>大小文字を無視して一致する正規化済みパスについて、表記が異なる要素だけ親ディレクトリの大小文字の規則を確認します。</summary>
     /// <param name="requested">指定されたパスのうち、照合する全体またはディレクトリまでの部分です。</param>
     /// <param name="knownPath">配置時に使った同じ長さのパスです。ドライブ名・UNC共有名はWindowsのルートとして照合済みです。</param>
     internal static bool HasMatchingPathCasing(ReadOnlySpan<char> requested, string knownPath)
+        => MatchPathCasing(requested, knownPath) == true;
+
+    /// <summary>同じ長さで大小文字を無視すると一致するパスについて、別の綴り・一致・親の規則の確認不能を区別します。</summary>
+    internal static bool? MatchPathCasing(ReadOnlySpan<char> requested, string knownPath)
+        => requested.SequenceEqual(knownPath) ? true : MatchPathCasing(requested, knownPath, Path.GetPathRoot(knownPath).Length);
+
+    private static bool? MatchPathCasing(ReadOnlySpan<char> requested, string knownPath, int start, bool nativePath = false)
     {
-        if (requested.SequenceEqual(knownPath)) { return true; }
-        int start = Path.GetPathRoot(knownPath).Length;
         while (start < knownPath.Length)
         {
             int separator = knownPath.IndexOf(Path.DirectorySeparatorChar, start);
             int end = separator < 0 ? knownPath.Length : separator;
-            if (!requested[start..end].SequenceEqual(knownPath.AsSpan(start, end - start))
-                && !AllowsCaseInsensitiveChildNames(Path.TrimEndingDirectorySeparator(knownPath[..start])))
+            if (!requested[start..end].SequenceEqual(knownPath.AsSpan(start, end - start)))
             {
-                return false;
+                string parent = knownPath[..start];
+                bool? insensitive = AllowsCaseInsensitiveChildNames(Path.TrimEndingDirectorySeparator(parent), nativePath);
+                if (insensitive != true) { return insensitive; }
             }
             start = end + 1;
         }
@@ -449,7 +568,7 @@ internal static class LongPathFileSystem
     }
 
     /// <summary>Windowsで、子の名前を大小文字を区別せずに探せるディレクトリのときだけ真を返します。回収済みの一時子ディレクトリは、残る親から継承した規則を使います。</summary>
-    private static bool AllowsCaseInsensitiveChildNames(string directory)
+    private static bool? AllowsCaseInsensitiveChildNames(string directory, bool nativePath)
     {
         const int fileCaseSensitiveInfo = 23;
         const uint caseSensitiveDirectory = 1;
@@ -458,14 +577,15 @@ internal static class LongPathFileSystem
         if (!OperatingSystem.IsWindows()) { return false; }
         for (string current = directory; !string.IsNullOrEmpty(current); current = Path.GetDirectoryName(current))
         {
+            if (nativePath && LocalNtVolumeLength(current) == 0) { break; }
             using Microsoft.Win32.SafeHandles.SafeFileHandle handle = OpenDirectoryForIdentity(
-                ToExtendedPath(current), 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+                nativePath ? @"\\?\GLOBALROOT" + current : ToExtendedPath(current), 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
             if (handle.IsInvalid)
             {
                 const int fileNotFound = 2;
                 const int pathNotFound = 3;
                 if (Marshal.GetLastWin32Error() is fileNotFound or pathNotFound) { continue; }
-                return false;
+                return null;
             }
             if (ReadDirectoryCaseSensitivity(handle, fileCaseSensitiveInfo, out uint directoryFlags, sizeof(uint)))
             {
@@ -473,10 +593,23 @@ internal static class LongPathFileSystem
             }
 
             // FATなど、ディレクトリごとの規則を取得できなくても、大小を区別できないボリュームは判別できます。
-            return ReadVolumeFlags(handle, IntPtr.Zero, 0, IntPtr.Zero, IntPtr.Zero, out uint volumeFlags, IntPtr.Zero, 0)
-                && (volumeFlags & volumeSupportsCaseSensitiveSearch) == 0;
+            return ReadVolumeFlags(handle, IntPtr.Zero, 0, IntPtr.Zero, IntPtr.Zero, out uint volumeFlags, null, 0)
+                && (volumeFlags & volumeSupportsCaseSensitiveSearch) == 0 ? true : null;
         }
-        return false;
+        return null;
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CheckNameLegalDOS8Dot3W", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CheckDosName(string name, IntPtr oemName, uint size, [MarshalAs(UnmanagedType.Bool)] out bool spaces,
+        [MarshalAs(UnmanagedType.Bool)] out bool legal);
+
+    /// <summary>WindowsのOEM文字で空白を含まない8.3成分として使えるかを調べます。別名の生成や発行可否の予測は行いません。</summary>
+    internal static bool IsDosShortName(string name)
+    {
+        if (name.Length > 12) { return false; }
+        if (!CheckDosName(name, IntPtr.Zero, 0, out bool spaces, out bool legal)) { throw new Win32Exception(Marshal.GetLastPInvokeError()); }
+        return legal && !spaces;
     }
 
     /// <summary>
@@ -491,21 +624,93 @@ internal static class LongPathFileSystem
             // 属性読取りだけの最小アクセスで、共有を全許可し BACKUP_SEMANTICS でディレクトリを開きます。
             using Microsoft.Win32.SafeHandles.SafeFileHandle handle = OpenDirectoryForIdentity(
                 ToExtendedPath(path), 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
-            if (handle.IsInvalid) { return false; }
-            if (legacy)
-            {
-                if (!ReadByHandleFileInformation(handle, out ByHandleFileInformation legacyInfo)) { return false; }
-                identity = (legacyInfo.VolumeSerialNumber, ((ulong)legacyInfo.FileIndexHigh << 32) | legacyInfo.FileIndexLow, 0);
-                return true;
-            }
-            if (!ReadFileIdInfo(handle, 18, out FileIdInfo info, (uint)Marshal.SizeOf<FileIdInfo>())) { return false; }
-            identity = (info.VolumeSerialNumber, info.FileIdLow, info.FileIdHigh);
-            return true;
+            return !handle.IsInvalid && TryReadIdentity(handle, legacy, out identity);
         }
         catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException)
         {
             return false;
         }
+    }
+
+    private static bool TryReadIdentity(SafeFileHandle handle, bool legacy, out (ulong Volume, ulong IdLow, ulong IdHigh) identity)
+    {
+        identity = default;
+        if (legacy)
+        {
+            if (!ReadByHandleFileInformation(handle, out ByHandleFileInformation legacyInfo)) { return false; }
+            identity = (legacyInfo.VolumeSerialNumber, ((ulong)legacyInfo.FileIndexHigh << 32) | legacyInfo.FileIndexLow, 0);
+            return true;
+        }
+        if (!ReadFileIdInfo(handle, 18, out FileIdInfo info, (uint)Marshal.SizeOf<FileIdInfo>())) { return false; }
+        identity = (info.VolumeSerialNumber, info.FileIdLow, info.FileIdHigh);
+        return true;
+    }
+
+    /// <summary>専有一時エントリを作ったときの実パスと、同じ方式で照合するボリューム・ファイルIDです。</summary>
+    internal readonly record struct TemporaryEntryIdentity(string PhysicalPath, bool Directory, bool Legacy,
+        (ulong Volume, ulong IdLow, ulong IdHigh) Id);
+
+    /// <summary>作成済みの管理子自身を、末端のリンクを辿らずに特定します。</summary>
+    internal static TemporaryEntryIdentity IdentifyTemporaryDirectory(string path)
+    {
+        using SafeFileHandle handle = OpenTemporaryEntry(path, delete: false);
+        return IdentifyTemporaryEntry(handle, directory: true);
+    }
+
+    /// <summary>CreateNewしたファイルまたは管理子の開いた実体を特定します。リンクや識別できない実体は所有したとみなしません。</summary>
+    internal static TemporaryEntryIdentity IdentifyTemporaryEntry(SafeFileHandle handle, bool directory)
+    {
+        if (!ReadByHandleFileInformation(handle, out ByHandleFileInformation info)) { throw new Win32Exception(Marshal.GetLastPInvokeError()); }
+        var attributes = (FileAttributes)info.FileAttributes;
+        if ((attributes & FileAttributes.ReparsePoint) != 0 || ((attributes & FileAttributes.Directory) != 0) != directory)
+        {
+            throw new IOException("The temporary entry is not a regular file or directory of the expected type.");
+        }
+        foreach (bool legacy in new[] { false, true })
+        {
+            if (TryReadIdentity(handle, legacy, out (ulong Volume, ulong IdLow, ulong IdHigh) id) && (id.IdLow != 0 || id.IdHigh != 0))
+            {
+                return new(ReadPhysicalPath(handle), directory, legacy, id);
+            }
+        }
+        throw new IOException("The temporary entry has no verifiable file ID.");
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "SetFileInformationByHandle", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetDisposition(SafeFileHandle handle, int informationClass, ref byte disposition, uint size);
+
+    /// <summary>照合したハンドル自身だけを削除します。ディレクトリが空でなければ削除できず、中身を辿りません。</summary>
+    internal static bool DeleteIdentifiedTemporaryEntry(string path, TemporaryEntryIdentity created)
+    {
+        using SafeFileHandle handle = OpenTemporaryEntry(path, delete: true);
+        if (IdentifyTemporaryEntry(handle, created.Directory) != created) { return false; }
+        const int fileDispositionInfo = 4;
+        byte disposition = 1;
+        if (!SetDisposition(handle, fileDispositionInfo, ref disposition, sizeof(byte))) { throw new Win32Exception(Marshal.GetLastPInvokeError()); }
+        return true;
+    }
+
+    private static SafeFileHandle OpenTemporaryEntry(string path, bool delete)
+    {
+        // 開いたものを照合して処理するまで改名を共有せず、末端の再解析ポイントを辿りません。
+        const uint backupSemantics = 0x02000000, openReparsePoint = 0x00200000, deleteAccess = 0x00010000;
+        SafeFileHandle handle = OpenDirectoryForIdentity(ToExtendedPath(path), delete ? deleteAccess : 0, 3,
+            IntPtr.Zero, 3, backupSemantics | openReparsePoint, IntPtr.Zero);
+        if (!handle.IsInvalid) { return handle; }
+        int error = Marshal.GetLastPInvokeError();
+        handle.Dispose();
+        throw new Win32Exception(error);
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateDirectoryW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateNewDirectoryNative(string path, IntPtr securityAttributes);
+
+    /// <summary>独立した管理子を一つ作ります。同名が既にあればそのディレクトリを取得せず失敗します。</summary>
+    internal static void CreateNewDirectory(string path)
+    {
+        if (!CreateNewDirectoryNative(ToExtendedPath(path), IntPtr.Zero)) { throw new Win32Exception(Marshal.GetLastPInvokeError()); }
     }
 
     private static bool TryIsSamePhysicalDirectory(string firstPath, string secondPath, out bool same)

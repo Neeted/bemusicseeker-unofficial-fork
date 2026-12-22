@@ -1102,6 +1102,17 @@ public sealed partial class CustomTableView : Grid
 
     private void ColumnLayoutPropertyChanged(object sender, PropertyChangedEventArgs e)
     {
+        if (DuplicateCandidateColumnsSettings == null && AudioDuplicateCandidateColumnsSettings == null)
+        {
+            if (PlaylistSummaryColumnsSettings is { } summary)
+            {
+                summary.LayoutChanged?.Invoke();
+            }
+            else
+            {
+                ColumnsSettings?.LayoutChanged?.Invoke();
+            }
+        }
         CommitActiveEdit();
         if (e.PropertyName == nameof(ICustomTableColumnLayout.Width) && sender is ICustomTableColumnLayout layout)
         {

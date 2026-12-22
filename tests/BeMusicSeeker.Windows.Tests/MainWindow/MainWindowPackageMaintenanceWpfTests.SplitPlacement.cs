@@ -284,7 +284,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
     /// <summary>
     /// 保証：分裂配置のツリーの子の先頭に統合候補一覧のノード（リソースの見出し）が現れ、選ぶと共用の専用の表が分裂配置の一覧主体へ束縛される。
     /// 表示中は譜面一覧の表・メインの検索欄・件数表示・保留の操作バー・プレイログの集計バーを出さない。
-    /// 検索欄・除外欄・SELECTのセル・簡易チェックのチェック・優先統合先・「削除」の選択は分裂配置の一覧主体にだけ作用し、重複の一覧へ切り替えると重複の値（削除はごみ箱へ移動）、戻ると分裂配置の値（完全に削除）が現れる。
+    /// 検索欄・除外欄・SELECTのセル・簡易チェックのチェック・優先統合先・「削除」の選択は分裂配置の一覧主体にだけ作用し、重複の一覧へ切り替えると重複の値（削除は完全に削除）、戻ると分裂配置の値（ごみ箱へ移動）が現れる。
     /// 「削除」のラベルとコンボボックスは同等性検査の行の末尾にあり、選択肢はリソースの文言で、切替えで案内を出さない。
     /// 検出する誤り：ノードの欠落・位置・見出し、重複の一覧主体への束縛の残り、二つの一覧の状態の共有、切替えでの値の取り違え、ライブラリの交換での状態の残存。
     /// </summary>
@@ -367,12 +367,12 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             UIElementCollection barRows = ((Panel)audioRow.Parent).Children;
             Assert.AreSame(audioRow.Parent, criteriaRow.Parent);
             Assert.IsLessThan(barRows.IndexOf(criteriaRow), barRows.IndexOf(audioRow), "同等性検査の行は探索条件の行の上");
-            Assert.IsFalse(audioEquivalence.IsChecked, "前提：同等性検査は既定で外れています。");
+            Assert.IsTrue(audioEquivalence.IsChecked, "前提：同等性検査は既定でオンです。");
             Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepBoth, collisionCleanup.SelectedValue, "前提：衝突整理は既定で両方残す");
-            audioEquivalence.SetCurrentValue(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, true);
+            audioEquivalence.SetCurrentValue(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, false);
             collisionCleanup.SelectedItem = collisionCleanup.Items.Cast<ComboBoxItem>()
                 .Single(item => Equals(item.Content, Resources.Duplicate_merge_candidate_collision_cleanup_keep_wav));
-            Assert.IsTrue(split.AudioEquivalenceEnabled);
+            Assert.IsFalse(split.AudioEquivalenceEnabled);
             Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepWav, split.CollisionCleanupMode);
             Assert.AreEqual(1, dialogs.Messages.Count, "同等性検査・衝突整理の切替えで案内は増えません。");
 
@@ -387,11 +387,11 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                 new[] { Resources.Duplicate_merge_candidate_delete_method_recycle_bin, Resources.Duplicate_merge_candidate_delete_method_permanent },
                 deleteMode.Items.Cast<ComboBoxItem>().Select(item => item.Content).ToArray(), "選択肢の文言はリソースと一致する");
             Assert.AreEqual(Resources.Duplicate_merge_candidate_delete_method_tooltip, deleteMode.ToolTip);
-            Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, deleteMode.SelectedValue, "前提：削除は既定でごみ箱へ移動");
+            Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, deleteMode.SelectedValue, "前提：削除は既定で完全に削除");
             deleteMode.SelectedItem = deleteMode.Items.Cast<ComboBoxItem>()
-                .Single(item => Equals(item.Content, Resources.Duplicate_merge_candidate_delete_method_permanent));
-            Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, split.DeleteMethod, "選択は分裂配置の一覧主体へ届く");
-            Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, duplicate.DeleteMethod, "重複の一覧の値は変わらない");
+                .Single(item => Equals(item.Content, Resources.Duplicate_merge_candidate_delete_method_recycle_bin));
+            Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, split.DeleteMethod, "選択は分裂配置の一覧主体へ届く");
+            Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, duplicate.DeleteMethod, "重複の一覧の値は変わらない");
             Assert.AreEqual(1, dialogs.Messages.Count, "削除の切替えで案内は増えません。");
 
             // 重複の一覧へ切り替える：重複の一覧主体の値（独立した状態）が現れ、分裂配置の一覧の値は変わらない。
@@ -407,12 +407,12 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             Assert.IsFalse(quickCompare.IsChecked, "重複の一覧の簡易チェックは既定のまま");
             Assert.IsFalse(duplicate.QuickCompareEnabled);
             Assert.IsTrue(audioRow.IsVisible, "重複の一覧でも同等性検査の行が見える");
-            Assert.IsFalse(audioEquivalence.IsChecked, "重複の一覧の同等性検査は既定のまま");
+            Assert.IsTrue(audioEquivalence.IsChecked, "重複の一覧の同等性検査は既定のまま");
             Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepBoth, collisionCleanup.SelectedValue, "重複の一覧の衝突整理は既定のまま");
-            Assert.IsFalse(duplicate.AudioEquivalenceEnabled);
+            Assert.IsTrue(duplicate.AudioEquivalenceEnabled);
             Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepBoth, duplicate.CollisionCleanupMode);
-            Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, deleteMode.SelectedValue, "重複へ切り替えるとごみ箱へ移動");
-            Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, split.DeleteMethod, "分裂配置の削除は変わらない");
+            Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, deleteMode.SelectedValue, "重複へ切り替えると完全に削除");
+            Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, split.DeleteMethod, "分裂配置の削除は変わらない");
             Assert.AreEqual(4, table.ItemsSource.Count);
             Assert.AreEqual(string.Format(Resources.Duplicate_merge_candidate_summary, 2, 0), summary.Text, "重複の一覧の件数");
             Click(table, 2, "Select");
@@ -430,11 +430,11 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             Assert.AreEqual("group0-0", candidateEditor.Text);
             Assert.AreEqual("group1-1", excludeEditor.Text);
             Assert.IsTrue(quickCompare.IsChecked);
-            Assert.IsTrue(audioEquivalence.IsChecked, "分裂配置の同等性検査の値が戻る");
+            Assert.IsFalse(audioEquivalence.IsChecked, "分裂配置の同等性検査の値が戻る");
             Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepWav, collisionCleanup.SelectedValue, "分裂配置の衝突整理の値が戻る");
-            Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, deleteMode.SelectedValue, "分裂配置の削除の値が戻る（完全に削除）");
-            Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, duplicate.DeleteMethod);
-            Assert.IsFalse(duplicate.AudioEquivalenceEnabled);
+            Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, deleteMode.SelectedValue, "分裂配置の削除の値が戻る（ごみ箱へ移動）");
+            Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, duplicate.DeleteMethod);
+            Assert.IsTrue(duplicate.AudioEquivalenceEnabled);
             Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepBoth, duplicate.CollisionCleanupMode);
             Assert.AreEqual(1, split.SelectedGroupCount);
             Assert.AreEqual(1, duplicate.SelectedGroupCount);
@@ -546,7 +546,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
     }
 
     /// <summary>
-    /// 保証：分裂配置の一覧のツールバーの確認と右クリックの確認は、実際の検査器を実フォルダへ動かし、結果を分裂配置の一覧主体にだけ書く。
+    /// 保証：分裂配置の一覧のツールバーの確認と右クリックの確認は、実際の検査器を実フォルダへ動かし、結果を分裂配置の一覧主体にだけ書く。衝突なしの0件と未確認を区別して表示する。
     /// 「別のグループを巻き込む」の基準は分裂配置の一覧の全グループで、重複検索のグループ（同じフォルダを別の組み合わせで含む）は基準に入らない。
     /// 検出する誤り：確認結果の重複の一覧主体への書込み、重複検索のグループを基準にした統合不可・要注意の誤判定、メニューの確認の行き先の取り違え。
     /// </summary>
@@ -562,7 +562,6 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             var splitRoot = (TreeViewItem)window.FindName("treeViewItemSearchSplitPlacement");
             var duplicateRoot = (TreeViewItem)window.FindName("treeViewItemSearchDuplicated");
             var table = (CustomTableView)window.FindName("customTableDuplicateCandidates");
-            var menu = (ContextMenu)window.FindResource("duplicateCandidateContextMenu");
             DuplicateMergeCandidateListOwner split = viewModel.SplitPlacementMergeCandidateList;
             DuplicateMergeCandidateListOwner duplicate = viewModel.DuplicateMergeCandidateList;
             // 重複の一覧も採用しておき、確認の前後で状態が変わらないことを確かめる。
@@ -577,6 +576,12 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             Assert.AreEqual(DuplicateMergeVerificationStage.Safe, rows[0].State.Verification.Stage,
                 "分裂配置の一覧の全グループを基準にするため、重複検索のグループと重なるフォルダでも巻き込みにならない");
             Assert.IsFalse(rows[0].State.IsSelected, "確認を終えたグループのSELECTはオフ");
+            CustomTableHitTestResult conflicts = HitCell(table, 0, "Conflicts", out _);
+            CustomTableHitTestResult percent = HitCell(table, 0, "EquivalentPercent", out _);
+            Assert.AreEqual("0", conflicts.Column.GetText(conflicts.Row));
+            Assert.AreEqual("-", percent.Column.GetText(percent.Row));
+            Assert.IsNull(table.ResolveCellToolTip(percent));
+            Assert.AreEqual("-", rows[2].ConflictsText);
             Assert.AreEqual(DuplicateMergeVerificationStage.Unverified, rows[2].State.Verification.Stage, "選択していないグループは確認しない");
             Assert.AreEqual(Resources.Duplicate_merge_candidate_verify_progress_title, dialogs.ProgressRequest!.Title);
             Assert.AreSame(window, dialogs.ProgressRequest.Owner);
@@ -584,8 +589,10 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
 
             // 右クリックの確認：選択行のグループを確認する。
             table.SelectRowsByPredicate(row => row is DuplicateMergeCandidateRow { Index: 2 });
+            ContextMenu menu = OpenCandidateMenuByKeyboard(window, table);
             MenuItem verifyGroup = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, Resources.Duplicate_merge_candidate_verify_group));
             AwaitHandler(() => RaiseMenuClick(verifyGroup), "split placement verify menu");
+            menu.IsOpen = false;
             Assert.AreEqual(DuplicateMergeVerificationStage.Safe, rows[2].State.Verification.Stage);
 
             Assert.IsTrue(duplicate.RowSet.All(row => row.State.Verification.Stage == DuplicateMergeVerificationStage.Unverified),

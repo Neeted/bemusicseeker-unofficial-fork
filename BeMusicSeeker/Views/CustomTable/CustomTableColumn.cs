@@ -623,7 +623,7 @@ internal static class CustomTableColumnFactory
     }
 
     /// <summary>
-    /// SELECTとSTATUSはグループの全行にまたがる結合列、KEEPはラジオボタンの列です。値は行（不変）が指すグループの状態から読みます。
+    /// SELECT・STATUS・CONFLICTS・EQUIV%はグループの全行にまたがる結合列、KEEPはラジオボタンの列です。値は行（不変）が指すグループの状態から読みます。
     /// 固定のKEEPと統合不可のSELECTは無効表示で、操作できません。KEEPは並べ替えの対象外です。
     /// </summary>
     private static CustomTableColumn[] CreateAllDuplicateCandidateColumns(DuplicateMergeCandidateColumnSettings settings)
@@ -638,14 +638,20 @@ internal static class CustomTableColumnFactory
                 row => (row as DuplicateMergeCandidateRow)?.StatusText ?? string.Empty,
                 tooltipSelector: row => (row as DuplicateMergeCandidateRow)?.StatusTooltipText,
                 tooltipTextWidth: WrappedTooltipTextWidth, mergesRowGroup: true, tooltipGrowsToContent: true),
-            new CustomTableColumn("Keep", "KEEP", settings.Keep, 2, null, TextAlignment.Center, row => string.Empty,
+            new CustomTableColumn("Conflicts", "CONFLICTS", settings.Conflicts, 2, "Conflicts", TextAlignment.Right,
+                row => (row as DuplicateMergeCandidateRow)?.ConflictsText ?? string.Empty,
+                tooltipSelector: _ => Resources.Duplicate_merge_candidate_conflicts_tooltip, mergesRowGroup: true),
+            new CustomTableColumn("EquivalentPercent", "EQUIV%", settings.EquivalentPercent, 3, "EquivalentPercent", TextAlignment.Right,
+                row => (row as DuplicateMergeCandidateRow)?.EquivalentPercentText ?? string.Empty,
+                tooltipSelector: row => (row as DuplicateMergeCandidateRow)?.EquivalentPercentTooltipText, autoTrimTooltip: false, mergesRowGroup: true),
+            new CustomTableColumn("Keep", "KEEP", settings.Keep, 4, null, TextAlignment.Center, row => string.Empty,
                 checkedSelector: row => (row as DuplicateMergeCandidateRow)?.IsKeep,
                 cellKind: CustomTableCellKind.RadioButton, autoTrimTooltip: false,
                 enabledSelector: row => (row as DuplicateMergeCandidateRow)?.State.KeepFixed == false),
-            new CustomTableColumn("Path", "PATH", settings.Path, 3, "Path", TextAlignment.Left, row => (row as DuplicateMergeCandidateRow)?.Path ?? string.Empty),
-            new CustomTableColumn("Folder", "FOLDER", settings.Folder, 4, "Folder", TextAlignment.Left, row => (row as DuplicateMergeCandidateRow)?.FolderName ?? string.Empty),
-            new CustomTableColumn("Title", "TITLE", settings.Title, 5, "Title", TextAlignment.Left, row => (row as DuplicateMergeCandidateRow)?.Title ?? string.Empty),
-            new CustomTableColumn("Artist", "ARTIST", settings.Artist, 6, "Artist", TextAlignment.Left, row => (row as DuplicateMergeCandidateRow)?.Artist ?? string.Empty)
+            new CustomTableColumn("Path", "PATH", settings.Path, 5, "Path", TextAlignment.Left, row => (row as DuplicateMergeCandidateRow)?.Path ?? string.Empty),
+            new CustomTableColumn("Folder", "FOLDER", settings.Folder, 6, "Folder", TextAlignment.Left, row => (row as DuplicateMergeCandidateRow)?.FolderName ?? string.Empty),
+            new CustomTableColumn("Title", "TITLE", settings.Title, 7, "Title", TextAlignment.Left, row => (row as DuplicateMergeCandidateRow)?.Title ?? string.Empty),
+            new CustomTableColumn("Artist", "ARTIST", settings.Artist, 8, "Artist", TextAlignment.Left, row => (row as DuplicateMergeCandidateRow)?.Artist ?? string.Empty)
         ];
     }
 
@@ -695,10 +701,13 @@ internal static class CustomTableColumnFactory
                 tooltipTextWidth: WrappedTooltipTextWidth, tooltipGrowsToContent: true),
             new CustomTableColumn("Conflicts", "CONFLICTS", settings.Conflicts, 2, "Conflicts", TextAlignment.Right,
                 row => (row as AudioDuplicateCandidateRow)?.ConflictsText ?? string.Empty, autoTrimTooltip: false),
-            new CustomTableColumn("Path", "PATH", settings.Path, 3, "Path", TextAlignment.Left, row => (row as AudioDuplicateCandidateRow)?.Path ?? string.Empty),
-            new CustomTableColumn("Folder", "FOLDER", settings.Folder, 4, "Folder", TextAlignment.Left, row => (row as AudioDuplicateCandidateRow)?.FolderName ?? string.Empty),
-            new CustomTableColumn("Title", "TITLE", settings.Title, 5, "Title", TextAlignment.Left, row => (row as AudioDuplicateCandidateRow)?.Title ?? string.Empty),
-            new CustomTableColumn("Artist", "ARTIST", settings.Artist, 6, "Artist", TextAlignment.Left, row => (row as AudioDuplicateCandidateRow)?.Artist ?? string.Empty)
+            new CustomTableColumn("EquivalentPercent", "EQUIV%", settings.EquivalentPercent, 3, "EquivalentPercent", TextAlignment.Right,
+                row => (row as AudioDuplicateCandidateRow)?.EquivalentPercentText ?? string.Empty,
+                tooltipSelector: row => (row as AudioDuplicateCandidateRow)?.EquivalentPercentTooltipText, autoTrimTooltip: false),
+            new CustomTableColumn("Path", "PATH", settings.Path, 4, "Path", TextAlignment.Left, row => (row as AudioDuplicateCandidateRow)?.Path ?? string.Empty),
+            new CustomTableColumn("Folder", "FOLDER", settings.Folder, 5, "Folder", TextAlignment.Left, row => (row as AudioDuplicateCandidateRow)?.FolderName ?? string.Empty),
+            new CustomTableColumn("Title", "TITLE", settings.Title, 6, "Title", TextAlignment.Left, row => (row as AudioDuplicateCandidateRow)?.Title ?? string.Empty),
+            new CustomTableColumn("Artist", "ARTIST", settings.Artist, 7, "Artist", TextAlignment.Left, row => (row as AudioDuplicateCandidateRow)?.Artist ?? string.Empty)
         ];
     }
 

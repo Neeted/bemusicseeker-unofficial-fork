@@ -378,10 +378,7 @@ internal interface IAudioSettingsGateway
     /// <summary>Captures the persisted backend/device/name triple as one normalized value.</summary>
     AudioOutputSelection CaptureOutputSelection();
 
-    /// <summary>Applies one normalized backend/device/name triple to the settings object.</summary>
-    void ApplyOutputSelection(AudioOutputSelection selection);
-
-    AudioNormalization EncoderNormalization { get; set; }
+    AudioNormalization EncoderNormalization { get; }
 
     AudioEncodingSettingsSnapshot CaptureEncodingSettings();
 }
@@ -408,21 +405,7 @@ internal sealed class SettingsAudioGateway : IAudioSettingsGateway
             values.PlayerDeviceName));
     }
 
-    /// <inheritdoc />
-    public void ApplyOutputSelection(AudioOutputSelection selection)
-    {
-        Settings values = Values;
-        AudioOutputSelection normalized = AudioDriverPolicy.NormalizePersistedSelection(selection);
-        values.PlayerDriver = BassAudioMapping.ToBassDriver(normalized.Backend);
-        values.PlayerDevice = normalized.DeviceIdentity;
-        values.PlayerDeviceName = normalized.DeviceName;
-    }
-
-    public AudioNormalization EncoderNormalization
-    {
-        get => BassAudioMapping.FromBassNormalization(Values.EncoderNormalization);
-        set => Values.EncoderNormalization = BassAudioMapping.ToBassNormalization(value);
-    }
+    public AudioNormalization EncoderNormalization => BassAudioMapping.FromBassNormalization(Values.EncoderNormalization);
 
     public AudioEncodingSettingsSnapshot CaptureEncodingSettings()
     {

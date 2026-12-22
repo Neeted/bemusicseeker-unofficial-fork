@@ -1439,9 +1439,7 @@ internal sealed class BmsLibraryLibraryFileOperationsService
             return result;
         }
 
-        string candidatePath = requestedPath;
-        int suffix = 1;
-        while (true)
+        foreach (string candidatePath in EnumerateCollisionNames(requestedPath))
         {
             FileAttributes? attributes = ReadCollisionAttributes(candidatePath, forNestedChartAdjustment);
             if (!attributes.HasValue)
@@ -1504,9 +1502,8 @@ internal sealed class BmsLibraryLibraryFileOperationsService
                     }
                 }
             }
-            candidatePath = BuildPathWithSuffix(requestedPath, suffix);
-            suffix++;
         }
+        throw new InvalidOperationException("The file collision candidates did not include an available name.");
 
         string ReadMd5ForComparison(string path) => forNestedChartAdjustment
             ? ComputeFileMd5ForPath(path)
@@ -1603,6 +1600,13 @@ internal sealed class BmsLibraryLibraryFileOperationsService
             return TryComputeFileMd5ForPath(sourceFile?.Path);
         }
         return sourceFile.Md5;
+    }
+
+    /// <summary>元名から始めて順に連番候補を返します。占有・内容は呼出元が観測します。</summary>
+    internal static IEnumerable<string> EnumerateCollisionNames(string requestedPath)
+    {
+        yield return requestedPath;
+        for (int suffix = 1; ; suffix++) { yield return BuildPathWithSuffix(requestedPath, suffix); }
     }
 
     private static string BuildPathWithSuffix(string requestedPath, int suffix)

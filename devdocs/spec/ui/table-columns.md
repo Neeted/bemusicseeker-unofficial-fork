@@ -14,7 +14,7 @@
 
 メイン一覧とプレイリスト一覧の列初期化は、所有する確認入口が明示的なOKを得た場合だけ、設定を置換します。否定、閉鎖、確認の表示失敗では初期化しません。表示失敗は、所有イベントで一度案内します。任意の失敗通知が失敗しても、初期化を実行したことにはしません。
 
-列設定は、`ICustomTableColumnLayout` の `Width`、`DisplayIndex`、`Visibility` で表します。列は、可視のものを `DisplayIndex` の順に、同値なら `FallbackOrder` の順で作ります。幅の変更と可視列の並べ替えは、設定オブジェクトへ反映し、設定の保存時に永続化します。ただし統合候補一覧の列設定は設定に含めず、起動中だけ保持して永続化しません。
+列設定は、`ICustomTableColumnLayout` の `Width`、`DisplayIndex`、`Visibility` で表します。列は、可視のものを `DisplayIndex` の順に、同値なら `FallbackOrder` の順で作ります。幅・順序・表示状態の変更と明示的な初期化は設定へ反映し、[通常項目として非同期で保存](../runtime/settings-persistence.md#通常項目の非同期保存)します。統合候補一覧の列設定は起動中だけ保持します。
 
 表示先ごとに使う列設定は次のとおりです。
 
@@ -386,6 +386,7 @@ URL1/URL2の役割は、保存済みの `Width` だけから復元し、別の�
 
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
+| 列変更と初期化の非同期保存 | [`CustomTableView`](../../../BeMusicSeeker/Views/CustomTable/CustomTableView.cs)、[`Settings`](../../../BeMusicSeeker/Properties/Settings.cs) の列設定の変更受付 | [`MainWindowChartPresentationWpfTests.ColumnEditsAndConfirmedReset_RoundTripThroughDeferredSave`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowChartPresentationWpfTests.cs) が、主一覧とプレイリスト一覧の実操作で変更した列と、初期化後の設定の再読込みを確認する。 |
 | 保存済み列設定の保持と欠損補完 | [`CustomTableColumnSettings`](../../../BeMusicSeeker/Models/Settings/CustomTableColumnSettings.cs)、[`PlaylistSummaryColumnSettings`](../../../BeMusicSeeker/Models/Settings/PlaylistSummaryColumnSettings.cs)、[`ICustomTableColumnLayout`](../../../BeMusicSeeker/Models/Settings/ICustomTableColumnLayout.cs) | [`CustomTableColumnSettingsTests`](../../../tests/BeMusicSeeker.Core.Tests/CustomTable/CustomTableColumnSettingsTests.cs) は保存済みの選択・幅等を保持し、欠損した設定だけを補うことと、新規設定で非表示列を含む表示位置が一意になることを確認する。`SavedColumnSettingsFromPreviousVersion_AreReadWithoutRevertingUserChoices` と `SavedColumnSettingsFromPreviousVersion_ResaveRemainingElementsAndPreserveUserChoices` が、列設定の型を `BeMusicSeeker.ViewModels` に置いていた版が保存した実XMLの固定入力から全表示先とプレイリスト一覧の利用者の値を読み、残る列の要素名・列挙名を保持し、廃止した列の設定が再保存されないことを確認し、`ColumnLayouts_NotifyWidthDisplayIndexAndVisibilityChangesSynchronously` が両方の `ColumnLayout` の幅・表示位置・表示状態の同期の通知を確認する。既定値の全一覧・全順序は固定しない。 |
 | 列の定義、意味付きの説明、表示と編集の値 | [`CustomTableColumnFactory`](../../../BeMusicSeeker/Views/CustomTable/CustomTableColumn.cs) | [`CustomTableColumnFactoryTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/CustomTable/CustomTableColumnFactoryTests.cs)、[`CustomTableColumnFactoryTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTableColumnFactoryTests.cs) |
 | ツールチップの幅（固定幅での折り返し、最小幅から内容の幅までの拡大と上限） | [`CustomTableColumn.TooltipTextWidth`・`TooltipGrowsToContent`](../../../BeMusicSeeker/Views/CustomTable/CustomTableColumn.cs)、[`CustomTableView.CreateCellToolTipContent`](../../../BeMusicSeeker/Views/CustomTable/CustomTableView.cs) | [`CustomTableColumnFactoryTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/CustomTable/CustomTableColumnFactoryTests.cs) の `CandidateStatusColumns_GrowTooltipToContentWhileCommentAndMemoStayFixed` は、二つの `STATUS` が広げる指定を持ち、`Comment`・`Memo` が固定幅のままであることを確認する。[`CustomTablePhase6CacheTests`](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTablePhase6CacheTests.cs) の `CustomTableView_CreatesWrappedTooltipContentWhenWidthIsSpecified` は固定幅の折り返しを、`CustomTableView_GrowingTooltipContentKeepsMinimumWidthAndWrapsOnlyBeyondTheScreenLimit` は実際に測った大きさで、最小幅、長い一行への拡大、上限を超える行の折り返しを確認する。 |

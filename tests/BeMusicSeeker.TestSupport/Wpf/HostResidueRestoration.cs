@@ -182,19 +182,24 @@ internal static class HostResidueRestoration
     /// Windowを閉じる入口を、型に応じて選んで呼びます。境界の復元と、検出器のモーダルの未準備Windowの閉鎖が同じ規則を使います。
     /// 閉鎖が取り消されても例外にならず、成否は呼出し側が<c>Application.Windows</c>から外れたかで判断します。
     /// </summary>
-    internal static void CloseWindow(Window window) => SelectCloseEntry(window)();
-
-    /// <summary>
-    /// Windowの型に応じた閉じる入口を、呼ばずに返します。<c>CloseForOwnerShutdown</c>を持つ三つの型はその入口、それ以外は<c>Close</c>です。
-    /// 入口の選択だけを、Windowを動かさずに検査できるようにするための切り出しです。
-    /// </summary>
-    internal static Action SelectCloseEntry(Window window) => window switch
+    internal static void CloseWindow(Window window)
     {
-        SettingsWindow settings => settings.CloseForOwnerShutdown,
-        PlaylistPropertyDialog property => property.CloseForOwnerShutdown,
-        PlaylistSummaryBulkEditDialog bulk => bulk.CloseForOwnerShutdown,
-        _ => window.Close,
-    };
+        switch (window)
+        {
+            case SettingsWindow settings:
+                settings.CloseForOwnerShutdown();
+                break;
+            case PlaylistPropertyDialog property:
+                property.CloseForOwnerShutdown();
+                break;
+            case PlaylistSummaryBulkEditDialog bulk:
+                bulk.CloseForOwnerShutdown();
+                break;
+            default:
+                window.Close();
+                break;
+        }
+    }
 
     /// <summary>WindowがApplication.Windowsに残っているかを返します。</summary>
     internal static bool IsListed(Application application, Window window) => application.Windows.Cast<Window>().Contains(window);

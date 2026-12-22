@@ -24,6 +24,9 @@ public sealed class AudioDuplicateCandidateColumnSettings
     /// <summary>CONFLICTS列（衝突名の数）。</summary>
     public PlaylistSummaryColumnSettings.ColumnLayout Conflicts { get; } = new() { Width = 96 };
 
+    /// <summary>EQUIV%列（確認した衝突名のうち同等と判定した割合）。</summary>
+    public PlaylistSummaryColumnSettings.ColumnLayout EquivalentPercent { get; } = new() { Width = 72 };
+
     /// <summary>PATH列。</summary>
     public PlaylistSummaryColumnSettings.ColumnLayout Path { get; } = new() { Width = 480 };
 
@@ -75,11 +78,11 @@ internal sealed class AudioDuplicateCandidateState
     /// <summary>SELECTを操作できるかです。整理不可のフォルダはオンにできません。</summary>
     internal bool CanSelect => Inspection?.Stage != AudioDuplicateInspectionStage.Unorganizable;
 
-    /// <summary>CONFLICTSの値です。安全と要注意は確認が確定した数、未確認と整理不可は探索時点の数です。</summary>
-    internal int ConflictCount
-        => Inspection is { Stage: AudioDuplicateInspectionStage.Safe or AudioDuplicateInspectionStage.Caution }
-            ? Inspection.CollisionNames.Count
-            : CollisionNames.Count;
+    /// <summary>安全と要注意は確認時の集計、未確認と整理不可は探索時点の件数だけを表示します。</summary>
+    internal AudioCollisionSummary AudioCollisions
+        => Inspection is { Stage: AudioDuplicateInspectionStage.Safe or AudioDuplicateInspectionStage.Caution } result
+            ? new(result.CollisionNames.Count, result.EquivalentCollisionNames.Count)
+            : new(CollisionNames.Count, null);
 
     /// <summary>表示・検索・除外・並べ替えが共用する、現在の表示言語のSTATUSです。</summary>
     internal string StatusText => AudioDuplicateStatusPresentation.FormatStatus(Inspection);
@@ -144,7 +147,14 @@ internal sealed class AudioDuplicateCandidateRow
     internal string StatusTooltipText => AudioDuplicateStatusPresentation.FormatTooltip(State.Inspection, State.Folder);
 
     /// <summary>CONFLICTSの表示文言です。</summary>
-    internal string ConflictsText => State.ConflictCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    internal string ConflictsText => State.AudioCollisions.ConflictsText;
+
+    /// <summary>確認した衝突名の同等率です。</summary>
+    internal string EquivalentPercentText => State.AudioCollisions.PercentText;
+
+    /// <summary>同等率と確認で確定した組数の内訳です。割合がない行には表示しません。</summary>
+    internal string EquivalentPercentTooltipText
+        => State.AudioCollisions.FormatTooltip(Resources.Audio_duplicate_candidate_equivalence_tooltip_format);
 }
 
 /// <summary>

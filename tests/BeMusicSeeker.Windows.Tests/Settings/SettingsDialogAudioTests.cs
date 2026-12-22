@@ -35,7 +35,7 @@ public sealed class SettingsDialogAudioTests
     [TestCleanup]
     public void CleanupWorkspace() => ownedWorkspace?.Dispose();
 
-    /// <summary>音声テストへ品質・thread の draft を渡し、進捗不成立でも保存済み音声値を保って有効な AUTO 要求の失敗表示を出すことを確認します。</summary>
+    /// <summary>媒体保存に失敗しても採用済みの品質と並列度を音声テストで使い、再試行後に復元します。進捗が得られないAUTO要求の失敗表示も確認します。</summary>
     [TestMethod]
     public async Task AudioDeviceTest_NoStreamProgress_DoesNotChangeEditedAudioValues()
     {
@@ -44,8 +44,8 @@ public sealed class SettingsDialogAudioTests
         {
             Settings settings = CreateAudioSettings(root);
             ConfigureExplicitAudioSettings(settings);
-            int originalResamplingQuality = settings.PlayerResamplingQuality;
-            int originalMixerThreadCount = settings.PlayerMixerThreadCount;
+            settings.Save();
+            string path = Path.Combine(root, "user.config");
             var settingsSession = new CountingAudioSettingsEditSession(settings);
             var audioGateway = new TestAudioSettingsGateway
             {
@@ -79,9 +79,20 @@ public sealed class SettingsDialogAudioTests
             dialog.PlayerResamplingQuality = 3;
             dialog.PlayerMixerThreadCount = 4;
 
-            await dialog.RunAudioDeviceTestAsync();
-            AssertAudioResultRelocalizesWithoutWork(dialog, settingsSession, runtime, catalog);
+            File.SetAttributes(path, FileAttributes.ReadOnly);
+            try
+            {
+                Assert.IsFalse(await settings.Deferred.FlushAsync());
+                Assert.IsTrue(settings.Deferred.HasFailure);
+                await dialog.RunAudioDeviceTestAsync();
+                AssertAudioResultRelocalizesWithoutWork(dialog, settingsSession, runtime, catalog);
+            }
+            finally { File.SetAttributes(path, FileAttributes.Normal); }
 
+            Assert.IsTrue(await settings.Deferred.FlushAsync());
+            Settings reopened = TestSettingsFactory.OpenSettings(path);
+            Assert.AreEqual(3, reopened.PlayerResamplingQuality);
+            Assert.AreEqual(4, reopened.PlayerMixerThreadCount);
 
             Assert.AreEqual(3, capturedRequest?.SampleRateConversionQuality);
             Assert.AreEqual(4, capturedRequest?.PlayerMixerThreadCount);

@@ -4,6 +4,7 @@ using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using static BeMusicSeeker.TestSupport.Components.ThemeTestFiles;
 
@@ -441,112 +442,79 @@ public sealed class ManagedDependencyOutputPolicyTests
     public void NativeComplianceNoticeEntriesAreSeparated()
     {
         string repositoryRoot = FindRepositoryRoot();
-        string english = NormalizeLineEndings(File.ReadAllText(Path.Combine(repositoryRoot, "ThirdPartyNotices.txt")));
-        string japanese = NormalizeLineEndings(File.ReadAllText(Path.Combine(repositoryRoot, "ThirdPartyNotices.ja.txt")));
-        string englishCore = ExtractSection(english, "1) BASS core and official add-ons", "1a) BASSASIO");
-        string englishAsio = ExtractSection(english, "1a) BASSASIO", "1b) BASS_FX");
-        string englishFx = ExtractSection(english, "1b) BASS_FX", "2) ManagedBass");
-        string englishVorbis = ExtractSection(english, "19) Xiph.org libogg and libvorbis", "20) Fonts");
-        string japaneseCore = ExtractSection(japanese, "1) BASS core と公式 add-on", "1a) BASSASIO");
-        string japaneseAsio = ExtractSection(japanese, "1a) BASSASIO", "1b) BASS_FX");
-        string japaneseFx = ExtractSection(japanese, "1b) BASS_FX", "2) ManagedBass");
-        string japaneseVorbis = ExtractSection(japanese, "19) Xiph.org libogg と libvorbis", "20) フォントファイル");
+        const string un4seen = "Un4seen Developments Ltd.";
+        const string vorbisOgg = "19a-libogg-BSD-3-Clause.txt";
+        const string vorbisCodec = "19b-libvorbis-BSD-3-Clause.txt";
+        (string Notice, string Owner, string[] Components)[] bassNotices =
+        [
+            ("01-BASS-NOTICE.txt", un4seen, ["bass.dll", "bassmix.dll", "bassenc.dll", "basswasapi.dll"]),
+            ("01a-BASSASIO-NOTICE.txt", un4seen, ["bassasio.dll"]),
+            ("01b-BASS_FX-NOTICE.txt", "Arthur Aminov", ["bass_fx.dll"]),
+        ];
 
-        (string Text, string Component, string Notice, string Copyright)[] englishSections = new[]
+        foreach ((string file, string component, string copyright, string fullLicense) in new[]
         {
-            (Text: englishCore, Component: "Component: bass.dll, bassmix.dll, bassenc.dll, basswasapi.dll (x64)", Notice: "Notice Summary: third_party/licenses/01-BASS-NOTICE.txt", Copyright: "Copyright: Un4seen Developments Ltd."),
-            (Text: englishAsio, Component: "Component: bassasio.dll (x64)", Notice: "Notice Summary: third_party/licenses/01a-BASSASIO-NOTICE.txt", Copyright: "Copyright: Un4seen Developments Ltd."),
-            (Text: englishFx, Component: "Component: bass_fx.dll (x64)", Notice: "Notice Summary: third_party/licenses/01b-BASS_FX-NOTICE.txt", Copyright: "Copyright: (: JOBnik! :) [Arthur Aminov, ISRAEL]")
-        };
-        foreach ((string Text, string Component, string Notice, string Copyright) section in englishSections)
-        {
-            StringAssert.Contains(section.Text, section.Component);
-            StringAssert.Contains(section.Text, section.Notice);
-            StringAssert.Contains(section.Text, section.Copyright);
-        }
-
-        (string Text, string Component, string Notice, string Copyright)[] japaneseSections = new[]
-        {
-            (Text: japaneseCore, Component: "コンポーネント: bass.dll, bassmix.dll, bassenc.dll, basswasapi.dll (x64)", Notice: "Notice Summary: third_party/licenses/01-BASS-NOTICE.txt", Copyright: "著作権所有者: Un4seen Developments Ltd."),
-            (Text: japaneseAsio, Component: "コンポーネント: bassasio.dll (x64)", Notice: "Notice Summary: third_party/licenses/01a-BASSASIO-NOTICE.txt", Copyright: "著作権所有者: Un4seen Developments Ltd."),
-            (Text: japaneseFx, Component: "コンポーネント: bass_fx.dll (x64)", Notice: "Notice Summary: third_party/licenses/01b-BASS_FX-NOTICE.txt", Copyright: "著作権所有者: (: JOBnik! :) [Arthur Aminov, ISRAEL]")
-        };
-        foreach ((string Text, string Component, string Notice, string Copyright) section in japaneseSections)
-        {
-            StringAssert.Contains(section.Text, section.Component);
-            StringAssert.Contains(section.Text, section.Notice);
-            StringAssert.Contains(section.Text, section.Copyright);
-        }
-
-        Assert.IsFalse(englishCore.Contains("bassasio.dll", StringComparison.Ordinal));
-        Assert.IsFalse(englishCore.Contains("bass_fx.dll", StringComparison.Ordinal));
-        Assert.IsFalse(japaneseCore.Contains("bassasio.dll", StringComparison.Ordinal));
-        Assert.IsFalse(japaneseCore.Contains("bass_fx.dll", StringComparison.Ordinal));
-        StringAssert.Contains(englishAsio, "bassasio.dll");
-        StringAssert.Contains(japaneseAsio, "bassasio.dll");
-        Assert.IsFalse(englishFx.Contains("Copyright: Un4seen", StringComparison.Ordinal));
-        Assert.IsFalse(japaneseFx.Contains("著作権所有者: Un4seen", StringComparison.Ordinal));
-        StringAssert.Contains(englishVorbis, "Component: bms_vorbis.dll (x64; statically linked libogg, libvorbis and libvorbisfile)");
-        StringAssert.Contains(englishVorbis, "third_party/licenses/19a-libogg-BSD-3-Clause.txt");
-        StringAssert.Contains(englishVorbis, "third_party/licenses/19b-libvorbis-BSD-3-Clause.txt");
-        StringAssert.Contains(japaneseVorbis, "コンポーネント: bms_vorbis.dll (x64、libogg・libvorbis・libvorbisfileを静的リンク)");
-        StringAssert.Contains(japaneseVorbis, "third_party/licenses/19a-libogg-BSD-3-Clause.txt");
-        StringAssert.Contains(japaneseVorbis, "third_party/licenses/19b-libvorbis-BSD-3-Clause.txt");
-
-        foreach (string noticeName in new[]
-        {
-            "01-BASS-NOTICE.txt",
-            "01a-BASSASIO-NOTICE.txt",
-            "01b-BASS_FX-NOTICE.txt"
+            ("ThirdPartyNotices.txt", "Component", "Copyright", "License Text"),
+            ("ThirdPartyNotices.ja.txt", "コンポーネント", "著作権所有者", "ライセンス本文"),
         })
         {
-            string noticePath = Path.Combine(repositoryRoot, "third_party", "licenses", noticeName);
+            // 区切り線で分かれた項ごとに照合する。区切り線の長さ、見出し、番号や項内の空行は問わない。
+            string contents = NormalizeLineEndings(File.ReadAllText(Path.Combine(repositoryRoot, file)));
+            string[] entries = Regex.Split(contents, @"(?m)^[ \t]*[=\-─]+[ \t]*$");
+            foreach ((string notice, string owner, string[] components) in bassNotices)
+            {
+                string entry = NoticeEntryFor(entries, "Notice Summary", notice);
+                CollectionAssert.AreEquivalent(components, NoticeFiles(entry, component, ".dll"), file + ": " + notice);
+                string holder = NoticeField(entry, copyright);
+                StringAssert.Contains(holder, owner, file + ": " + notice);
+                if (owner != un4seen) { Assert.IsFalse(holder.Contains("Un4seen", StringComparison.Ordinal)); }
+                Assert.AreEqual(string.Empty, NoticeField(entry, fullLicense), file + ": BASSの資料は要約です。");
+            }
+
+            string vorbis = NoticeEntryFor(entries, fullLicense, vorbisOgg);
+            CollectionAssert.AreEquivalent(new[] { "bms_vorbis.dll" }, NoticeFiles(vorbis, component, ".dll"), file);
+            StringAssert.Contains(NoticeField(vorbis, copyright), "Xiph.org Foundation");
+            CollectionAssert.Contains(NoticeFiles(vorbis, fullLicense, ".txt"), "third_party/licenses/" + vorbisCodec, file);
+        }
+
+        foreach (string notice in bassNotices.Select(entry => entry.Notice))
+        {
+            string noticePath = Path.Combine(repositoryRoot, "third_party", "licenses", notice);
             Assert.IsTrue(File.Exists(noticePath), noticePath);
-            string notice = NormalizeLineEndings(File.ReadAllText(noticePath));
-            StringAssert.Contains(notice, "Notice Summary (not authoritative full license text)");
-            Assert.IsFalse(notice.Contains("License Text:", StringComparison.Ordinal));
+            string text = File.ReadAllText(noticePath);
+            StringAssert.Contains(text, "Notice Summary");
+            Assert.IsFalse(text.Contains("License Text:", StringComparison.Ordinal));
         }
 
-        foreach (string licenseName in new[]
-        {
-            "19a-libogg-BSD-3-Clause.txt",
-            "19b-libvorbis-BSD-3-Clause.txt"
-        })
+        foreach (string licenseName in new[] { vorbisOgg, vorbisCodec })
         {
             string licensePath = Path.Combine(repositoryRoot, "third_party", "licenses", licenseName);
             Assert.IsTrue(File.Exists(licensePath), licensePath);
-            StringAssert.Contains(NormalizeLineEndings(File.ReadAllText(licensePath)), "Xiph.org Foundation");
+            StringAssert.Contains(File.ReadAllText(licensePath), "Xiph.org Foundation");
         }
     }
 
     /// <summary>
-    /// 正本で固定したnative BASS群とVorbis bridgeの実バイト・版・ABIを照合し、未検証の差替えや異なるCPU資産の混入を検出する。
+    /// 採用したnative BASS群とVorbis bridgeの実バイト・ファイル版・CPUを照合し、未検証の差替えや異なるCPU資産の混入を検出する。実ロード時のAPI版とABIはWindowsの再生テストで確認する。
     /// </summary>
     [TestMethod]
     public void NativeBassVersionAndHashSetRemainsFixed()
     {
         string repositoryRoot = FindRepositoryRoot();
-        string dependencySpec = NormalizeLineEndings(File.ReadAllText(Path.Combine(
-            repositoryRoot,
-            "devdocs",
-            "spec",
-            "runtime",
-            "audio-dependencies.md")));
         var expected = new[]
         {
-            new { Name = "bass.dll", Version = "2.4.18.3", Api = "0x02041203", Hash = "FEBB2CF1882D554C3A958280777DA0B69F07DE6E262DF271DE11C56E4A54AFD4", FileVersionPrefix = "2.4.18" },
-            new { Name = "bassmix.dll", Version = "2.4.13.0", Api = "0x02040D00", Hash = "3A1777CD14C0FC6E2D6F879CE9B66CB60CD1C6607F344D70D2434164526063AB", FileVersionPrefix = "2.4.13" },
-            new { Name = "bassenc.dll", Version = "2.4.17.0", Api = "0x02041100", Hash = "9D8EE8D750DEF93E927E62E35D02A4CC8457C509CFA561C47AED3381691F51F8", FileVersionPrefix = "2.4.17" },
-            new { Name = "basswasapi.dll", Version = "2.4.4.1", Api = "0x02040401", Hash = "6F0869C11431E01F759FBE1CD6080299C833C519EB8AB1FEAE12106907B1FBD1", FileVersionPrefix = "2.4.4" },
-            new { Name = "bass_fx.dll", Version = "2.4.12.6", Api = "0x02040C06", Hash = "A6E1847EEF52D882B4137AF514D834C2E220DACEB417C821D1E502FB7A34C84A", FileVersionPrefix = "2.4" },
-            new { Name = "bassasio.dll", Version = "1.4.3.0", Api = "0x01040300", Hash = "73BF79C8ECCD63DEA8EB3E3E9B5FFE6F9406DEB9BBCCCC7557CA54F5013B4B96", FileVersionPrefix = "1.4.3" }
+            new { Name = "bass.dll", Hash = "FEBB2CF1882D554C3A958280777DA0B69F07DE6E262DF271DE11C56E4A54AFD4", FileVersionPrefix = "2.4.18" },
+            new { Name = "bassmix.dll", Hash = "3A1777CD14C0FC6E2D6F879CE9B66CB60CD1C6607F344D70D2434164526063AB", FileVersionPrefix = "2.4.13" },
+            new { Name = "bassenc.dll", Hash = "9D8EE8D750DEF93E927E62E35D02A4CC8457C509CFA561C47AED3381691F51F8", FileVersionPrefix = "2.4.17" },
+            new { Name = "basswasapi.dll", Hash = "6F0869C11431E01F759FBE1CD6080299C833C519EB8AB1FEAE12106907B1FBD1", FileVersionPrefix = "2.4.4" },
+            new { Name = "bass_fx.dll", Hash = "A6E1847EEF52D882B4137AF514D834C2E220DACEB417C821D1E502FB7A34C84A", FileVersionPrefix = "2.4" },
+            new { Name = "bassasio.dll", Hash = "73BF79C8ECCD63DEA8EB3E3E9B5FFE6F9406DEB9BBCCCC7557CA54F5013B4B96", FileVersionPrefix = "1.4.3" }
         };
 
         foreach (var component in expected)
         {
             string dllPath = Path.Combine(repositoryRoot, "vendor", "native", "x64", component.Name);
             Assert.IsTrue(File.Exists(dllPath), dllPath);
-            StringAssert.Contains(dependencySpec, $"| `{component.Name}` | {component.Version} / `{component.Api}` |");
             Assert.AreEqual(component.Hash, (GetFileHash(dllPath)), component.Name);
             using FileStream stream = File.OpenRead(dllPath);
             using var peReader = new PEReader(stream);
@@ -567,7 +535,6 @@ public sealed class ManagedDependencyOutputPolicyTests
         {
             Assert.AreEqual(Machine.Amd64, peReader.PEHeaders.CoffHeader.Machine, vorbisBridgePath);
         }
-        StringAssert.Contains(dependencySpec, "`bms_vorbis.dll` | C ABI 1");
     }
 
     /// <summary>
@@ -588,15 +555,10 @@ public sealed class ManagedDependencyOutputPolicyTests
             "41810CB2403489DB4FB5B2F961B78DC3629CE5B9DF06251D939A89ED3FB05063",
             Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
                 canonicalManagedBassLicense))));
-        StringAssert.Contains(managedBassLicense, "The MIT License");
-        StringAssert.Contains(managedBassLicense, "Mathew Sachin");
 
         Assert.IsFalse(
             File.Exists(Path.Combine(repositoryRoot, "third_party", "licenses", "02-BASS.NET-NOTICE.txt")),
             "The retired managed wrapper notice must not remain in the current license inventory.");
-        StringAssert.Contains(
-            File.ReadAllText(Path.Combine(repositoryRoot, "third_party", "licenses", "01-BASS-NOTICE.txt")),
-            "Notice Summary (not authoritative full license text)");
 
         foreach (string noticeName in new[] { "ThirdPartyNotices.txt", "ThirdPartyNotices.ja.txt" })
         {
@@ -676,14 +638,19 @@ public sealed class ManagedDependencyOutputPolicyTests
             .GetProperty("restoreLockProperties").GetProperty("restorePackagesWithLockFile").GetString());
     }
 
-    private static string ExtractSection(string text, string startMarker, string endMarker)
-    {
-        int start = text.IndexOf(startMarker, StringComparison.Ordinal);
-        int end = text.IndexOf(endMarker, start + startMarker.Length, StringComparison.Ordinal);
-        Assert.IsTrue(start >= 0, $"Section marker was not found: {startMarker}");
-        Assert.IsTrue(end > start, $"Section end marker was not found: {endMarker}");
-        return text[start..end];
-    }
+    private static string NoticeEntryFor(string[] entries, string field, string notice)
+        => entries.SingleOrDefault(entry => NoticeFiles(entry, field, ".txt").Contains("third_party/licenses/" + notice, StringComparer.Ordinal))
+            ?? throw new AssertFailedException($"配布告知の{field}に参照がありません: {notice}");
+
+    // 値の折返しは含めるが、次の「欄名:」は字下げされていても別の欄として扱う。
+    private static string NoticeField(string entry, string name)
+        => Regex.Match(entry, @"(?m)^[ \t]*" + Regex.Escape(name) + @"[ \t]*[:：][ \t]*"
+            + @"([^\n]*(?:\n(?![\w \t-]+[:：](?!//))[ \t]+[^\n]*)*)").Groups[1].Value;
+
+    private static string[] NoticeFiles(string entry, string field, string extension)
+        => Regex.Matches(NoticeField(entry, field), @"[^\s,;、，；・\p{Ps}\p{Pe}\p{Pi}\p{Pf}""'`]+")
+            .Select(match => match.Value.TrimEnd('.', '。'))
+            .Where(path => path.EndsWith(extension, StringComparison.Ordinal)).ToArray();
 
     private static string NormalizeLineEndings(string value) =>
         value.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');

@@ -519,7 +519,8 @@ internal sealed partial class LibraryMutationOwner
                 return true;
             }
 
-            List<ChartFile> duplicates = SelectSourceDuplicates(state, sourceIndex, prepared);
+            List<ChartFile> duplicates = DuplicateChartCleanupSelector.SelectMovingSourceDeletions(
+                DirectCharts(state.SourceKeys[sourceIndex]), prepared.Charts, ownershipOverlay);
             if (duplicates.Count > 0)
             {
                 // 型の衝突など、統合が事前に拒否する移動元では、削除せず、重複した譜面も残します。
@@ -575,22 +576,6 @@ internal sealed partial class LibraryMutationOwner
                 }
             });
             return prepared;
-        }
-
-        /// <summary>移動元直下の譜面のうち、実際に KEEP へ移す主ハッシュ（既に所持している判定に該当しないもの）の重複を、共用の選定規則で選びます。</summary>
-        private List<ChartFile> SelectSourceDuplicates(GroupState state, int sourceIndex, PreparedSource prepared)
-        {
-            if (!directChartsByKey.TryGetValue(state.SourceKeys[sourceIndex], out List<ChartFile> direct))
-            {
-                return [];
-            }
-            var preparedTokens = new HashSet<OwnedChartToken>(prepared.Charts.Where(chart => chart.Token != null).Select(chart => chart.Token));
-            return DuplicateChartCleanupSelector.SelectDeletions(direct.Where(chart =>
-                chart.Token != null
-                && preparedTokens.Contains(chart.Token)
-                && !removedChartPaths.Contains(chart.Path)
-                && ChartLookupKey.GetPrimaryHash(chart) is { } hash
-                && !ownershipOverlay.ContainsPrimaryHash(hash)));
         }
 
         /// <summary>

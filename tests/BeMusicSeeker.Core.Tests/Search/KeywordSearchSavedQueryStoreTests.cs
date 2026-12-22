@@ -1,10 +1,12 @@
 using System.Text;
+using BeMusicSeeker.Properties;
+using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.ViewModels;
 
 namespace BeMusicSeeker.Tests;
 
 /// <summary>
-/// 履歴とお気に入りの保存・表示先投影・失敗時の不変条件を、設定の接続先で検証します。
+/// 履歴とお気に入りの保存時機・表示先投影・失敗時の状態を検証します。
 /// </summary>
 [TestClass]
 public sealed class KeywordSearchSavedQueryStoreTests
@@ -180,33 +182,56 @@ public sealed class KeywordSearchSavedQueryStoreTests
         CollectionAssert.AreEqual(expected.Take(20).Skip(1).ToArray(), owner.History.ToArray());
     }
 
-    /// <summary>お気に入り設定の書込みが失敗した場合に一回の試行だけで旧保存値・順序・履歴・版と通知なしを維持することを確認し、保存前にメモリ状態を確定する誤りを検出します。</summary>
+    /// <summary>両範囲のお気に入り変更をすぐ公開し、実ファイルの保存に失敗しても採用済みの値を維持します。再試行ではお気に入りだけが保存され、両範囲の履歴追加は終了時に保存されることを確認します。</summary>
     [TestMethod]
-    public void KsaPersistence_SetterFailureLeavesCollectionsOrderProjectionAndNotificationsUnchanged()
+    public async Task KsaPersistence_FavoritesRetryAndHistorySessionSaveAreIndependentInBothScopes()
     {
-        TestSettingsStore store = new()
-        {
-            KeywordSearchHistory = KeywordSearchHistoryStore.Serialize(["title:old"]),
-            KeywordSearchFavorites = KeywordSearchFavoritesStore.Serialize(["title:pinned"]),
-            ThrowOnFavoriteSet = true
-        };
-        KeywordSearchSavedQueryOwner owner = CreateOwner(store, KeywordSearchSavedQueryScope.Normal);
-        int notifications = 0;
-        owner.StateChanged += (_, _) => notifications++;
-        string oldSerialized = store.KeywordSearchFavorites;
-        int oldSetterCount = store.KeywordSearchFavoritesSetterCount;
-        long oldRevision = owner.State.Revision;
+        using var files = new SettingsFiles();
+        Settings settings = TestSettingsFactory.OpenSettings(files.Path);
+        settings.Commit(
+            (nameof(Settings.KeywordSearchFavorites), KeywordSearchFavoritesStore.Serialize(["title:old"])),
+            (nameof(Settings.PlaylistSummaryKeywordSearchFavorites), KeywordSearchFavoritesStore.Serialize(["output:old"])));
+        KeywordSearchSavedQueryOwner normal = CreateOwner(settings, KeywordSearchSavedQueryScope.Normal);
+        KeywordSearchSavedQueryOwner summary = CreateOwner(settings, KeywordSearchSavedQueryScope.PlaylistSummary);
 
-        KeywordSearchSavedQueryMutationResult result = owner.TryAddFavorite("title:new");
+        File.SetAttributes(files.Path, FileAttributes.ReadOnly);
+        Assert.IsTrue(normal.TryCommitHistory("title:searched").Succeeded);
+        Assert.IsTrue(summary.TryCommitHistory("output:searched").Succeeded);
+        Assert.IsTrue(normal.TryAddFavorite("title:pinned").Succeeded);
+        Assert.IsTrue(summary.TryAddFavorite("output:pinned").Succeeded);
+        Assert.IsTrue(normal.TryRemoveFavorite("title:old").Succeeded);
+        Assert.IsTrue(summary.TryRemoveFavorite("output:old").Succeeded);
+        CollectionAssert.AreEqual(new[] { "title:searched" }, normal.History.ToArray());
+        CollectionAssert.AreEqual(new[] { "output:searched" }, summary.History.ToArray());
+        CollectionAssert.AreEqual(new[] { "title:pinned" }, normal.Favorites.ToArray());
+        CollectionAssert.AreEqual(new[] { "output:pinned" }, summary.Favorites.ToArray());
 
-        Assert.IsFalse(result.Succeeded);
-        Assert.IsNotNull(result.Exception);
-        Assert.AreEqual(oldSetterCount + 1, store.KeywordSearchFavoritesSetterCount);
-        Assert.AreEqual(oldSerialized, store.KeywordSearchFavorites);
-        Assert.AreEqual(oldRevision, owner.State.Revision);
-        CollectionAssert.AreEqual(new[] { "title:pinned" }, owner.Favorites.ToArray());
-        CollectionAssert.AreEqual(new[] { "title:old" }, owner.History.ToArray());
-        Assert.AreEqual(0, notifications);
+        Assert.IsFalse(await settings.Deferred.FlushAsync());
+        Assert.IsTrue(settings.Deferred.HasFailure);
+        CollectionAssert.AreEqual(new[] { "title:pinned" }, normal.Favorites.ToArray());
+        CollectionAssert.AreEqual(new[] { "output:pinned" }, summary.Favorites.ToArray());
+        Settings afterFailure = TestSettingsFactory.OpenSettings(files.Path);
+        CollectionAssert.AreEqual(
+            new[] { "title:old" }, KeywordSearchFavoritesStore.Deserialize(afterFailure.KeywordSearchFavorites).ToArray());
+        CollectionAssert.AreEqual(
+            new[] { "output:old" }, KeywordSearchFavoritesStore.Deserialize(afterFailure.PlaylistSummaryKeywordSearchFavorites).ToArray());
+
+        File.SetAttributes(files.Path, FileAttributes.Normal);
+        Assert.IsTrue(await settings.Deferred.FlushAsync());
+        Settings afterRetry = TestSettingsFactory.OpenSettings(files.Path);
+        Assert.AreEqual(0, KeywordSearchHistoryStore.Deserialize(afterRetry.KeywordSearchHistory).Count);
+        Assert.AreEqual(0, KeywordSearchHistoryStore.Deserialize(afterRetry.PlaylistSummaryKeywordSearchHistory).Count);
+        CollectionAssert.AreEqual(
+            new[] { "title:pinned" }, KeywordSearchFavoritesStore.Deserialize(afterRetry.KeywordSearchFavorites).ToArray());
+        CollectionAssert.AreEqual(
+            new[] { "output:pinned" }, KeywordSearchFavoritesStore.Deserialize(afterRetry.PlaylistSummaryKeywordSearchFavorites).ToArray());
+
+        settings.SaveSessionState();
+        Settings afterSessionSave = TestSettingsFactory.OpenSettings(files.Path);
+        CollectionAssert.AreEqual(
+            new[] { "title:searched" }, CreateOwner(afterSessionSave, KeywordSearchSavedQueryScope.Normal).History.ToArray());
+        CollectionAssert.AreEqual(
+            new[] { "output:searched" }, CreateOwner(afterSessionSave, KeywordSearchSavedQueryScope.PlaylistSummary).History.ToArray());
     }
 
     /// <summary>お気に入りの保存先が未指定なら構築を拒否することを確認し、履歴の保存先へ暗黙に代用して保存範囲を混ぜる誤りを検出します。</summary>
@@ -221,200 +246,88 @@ public sealed class KeywordSearchSavedQueryStoreTests
             null));
     }
 
-    /// <summary>通常画面の履歴追加で設定書込みが失敗しても、元状態・両コレクション・画面投影を保持して変更通知を出さないことを確認し、未保存履歴の公開を検出します。</summary>
+    /// <summary>両範囲の明示削除で実ファイルの保存失敗時に一覧・投影・通知を維持し、成功後は対象だけが媒体から消え、終了時保存で復活しないことを確認します。</summary>
     [TestMethod]
-    public void KsaPersistence_HistoryCommitSetterFailureLeavesNormalStateUnchanged()
+    [DataRow(false)]
+    [DataRow(true)]
+    public void KsaPersistence_HistoryDeletionRequiresSaveAndSurvivesSessionSave(bool summary)
     {
-        TestSettingsStore store = new()
-        {
-            KeywordSearchHistory = KeywordSearchHistoryStore.Serialize(["title:old", "title:older"]),
-            KeywordSearchFavorites = KeywordSearchFavoritesStore.Serialize(["title:pinned"]),
-            ThrowOnHistorySet = true
-        };
-        KeywordSearchSavedQueryOwner owner = CreateOwner(store, KeywordSearchSavedQueryScope.Normal);
+        KeywordSearchSavedQueryScope scope = summary
+            ? KeywordSearchSavedQueryScope.PlaylistSummary
+            : KeywordSearchSavedQueryScope.Normal;
+        KeywordSearchSavedQueryScope otherScope = summary
+            ? KeywordSearchSavedQueryScope.Normal
+            : KeywordSearchSavedQueryScope.PlaylistSummary;
+        GridKeywordSearchContext context = summary
+            ? GridKeywordSearchContext.PlaylistSummary
+            : GridKeywordSearchContext.ChartList;
+        string name = summary ? nameof(Settings.PlaylistSummaryKeywordSearchHistory) : nameof(Settings.KeywordSearchHistory);
+        string otherName = summary ? nameof(Settings.KeywordSearchHistory) : nameof(Settings.PlaylistSummaryKeywordSearchHistory);
+        string favoritesName = summary
+            ? nameof(Settings.PlaylistSummaryKeywordSearchFavorites)
+            : nameof(Settings.KeywordSearchFavorites);
+        using var files = new SettingsFiles();
+        Settings settings = TestSettingsFactory.OpenSettings(files.Path);
+        settings.Commit(
+            (name, KeywordSearchHistoryStore.Serialize(["delete", "retain"])),
+            (otherName, KeywordSearchHistoryStore.Serialize(["delete", "other"])),
+            (favoritesName, KeywordSearchFavoritesStore.Serialize(["pin"])));
+        KeywordSearchSavedQueryOwner owner = CreateOwner(settings, scope);
+        Assert.IsTrue(owner.TryCommitHistory("pending").Succeeded);
+        KeywordSearchSavedQueryState previous = owner.State;
+        byte[] before = File.ReadAllBytes(files.Path);
+        int stateChanged = 0;
+        int propertyChanged = 0;
+        owner.StateChanged += (_, _) => stateChanged++;
+        owner.PropertyChanged += (_, _) => propertyChanged++;
 
-        AssertHistoryMutationFailureLeavesStateUnchanged(
-            owner,
-            store,
-            GridKeywordSearchContext.ChartList,
-            summary: false,
-            () => owner.TryCommitHistory("title:new"));
+        File.SetAttributes(files.Path, FileAttributes.ReadOnly);
+        KeywordSearchSavedQueryMutationResult failure = owner.TryDeleteHistory(" DELETE ");
+
+        Assert.IsFalse(failure.Succeeded);
+        Assert.IsInstanceOfType<PortableSettingsException>(failure.Exception);
+        Assert.AreSame(previous, owner.State);
+        CollectionAssert.AreEqual(new[] { "pending", "delete", "retain" }, owner.GetProjectedHistory(context).ToArray());
+        CollectionAssert.AreEqual(new[] { "pin" }, owner.GetProjectedFavorites(context).ToArray());
+        CollectionAssert.AreEqual(before, File.ReadAllBytes(files.Path));
+        Assert.AreEqual(0, stateChanged);
+        Assert.AreEqual(0, propertyChanged);
+
+        File.SetAttributes(files.Path, FileAttributes.Normal);
+        Assert.IsTrue(owner.TryDeleteHistory(" DELETE ").Succeeded);
+
+        CollectionAssert.AreEqual(new[] { "pending", "retain" }, owner.History.ToArray());
+        Assert.AreEqual(1, stateChanged);
+        Settings afterDelete = TestSettingsFactory.OpenSettings(files.Path);
+        CollectionAssert.AreEqual(new[] { "retain" }, CreateOwner(afterDelete, scope).History.ToArray());
+        CollectionAssert.AreEqual(new[] { "delete", "other" }, CreateOwner(afterDelete, otherScope).History.ToArray());
+
+        settings.SaveSessionState();
+        KeywordSearchSavedQueryOwner restored = CreateOwner(TestSettingsFactory.OpenSettings(files.Path), scope);
+        CollectionAssert.AreEqual(new[] { "pending", "retain" }, restored.History.ToArray());
+        CollectionAssert.AreEqual(new[] { "pin" }, restored.Favorites.ToArray());
     }
 
-    /// <summary>通常画面の履歴削除で設定書込みが失敗しても、元の順序・投影・お気に入りを保持して変更通知を出さないことを確認し、保存されなかった削除を画面へ反映する誤りを検出します。</summary>
-    [TestMethod]
-    public void KsaPersistence_HistoryDeleteSetterFailureLeavesNormalStateUnchanged()
-    {
-        TestSettingsStore store = new()
-        {
-            KeywordSearchHistory = KeywordSearchHistoryStore.Serialize(["title:old", "title:older"]),
-            KeywordSearchFavorites = KeywordSearchFavoritesStore.Serialize(["title:pinned"]),
-            ThrowOnHistorySet = true
-        };
-        KeywordSearchSavedQueryOwner owner = CreateOwner(store, KeywordSearchSavedQueryScope.Normal);
-
-        AssertHistoryMutationFailureLeavesStateUnchanged(
-            owner,
-            store,
-            GridKeywordSearchContext.ChartList,
-            summary: false,
-            () => owner.TryDeleteHistory(" TITLE:OLD "));
-    }
-
-    /// <summary>一覧専用の履歴追加で専用設定の書込みが失敗すると、旧状態と両投影を通知なしで保持することを確認し、別の保存範囲へ代用したり未保存結果を公開する誤りを検出します。</summary>
-    [TestMethod]
-    public void KsaPersistence_HistoryCommitSetterFailureLeavesPlaylistSummaryStateUnchanged()
-    {
-        TestSettingsStore store = new()
-        {
-            PlaylistSummaryKeywordSearchHistory = KeywordSearchHistoryStore.Serialize(["output:old", "output:older"]),
-            PlaylistSummaryKeywordSearchFavorites = KeywordSearchFavoritesStore.Serialize(["output:pinned"]),
-            ThrowOnPlaylistSummaryHistorySet = true
-        };
-        KeywordSearchSavedQueryOwner owner = CreateOwner(store, KeywordSearchSavedQueryScope.PlaylistSummary);
-
-        AssertHistoryMutationFailureLeavesStateUnchanged(
-            owner,
-            store,
-            GridKeywordSearchContext.PlaylistSummary,
-            summary: true,
-            () => owner.TryCommitHistory("output:new"));
-    }
-
-    /// <summary>一覧専用履歴の削除が専用設定で失敗しても旧順序・投影・お気に入りと通知なしを保持することを確認し、保存失敗後も一覧だけ削除が進む誤りを検出します。</summary>
-    [TestMethod]
-    public void KsaPersistence_HistoryDeleteSetterFailureLeavesPlaylistSummaryStateUnchanged()
-    {
-        TestSettingsStore store = new()
-        {
-            PlaylistSummaryKeywordSearchHistory = KeywordSearchHistoryStore.Serialize(["output:old", "output:older"]),
-            PlaylistSummaryKeywordSearchFavorites = KeywordSearchFavoritesStore.Serialize(["output:pinned"]),
-            ThrowOnPlaylistSummaryHistorySet = true
-        };
-        KeywordSearchSavedQueryOwner owner = CreateOwner(store, KeywordSearchSavedQueryScope.PlaylistSummary);
-
-        AssertHistoryMutationFailureLeavesStateUnchanged(
-            owner,
-            store,
-            GridKeywordSearchContext.PlaylistSummary,
-            summary: true,
-            () => owner.TryDeleteHistory(" OUTPUT:OLD "));
-    }
-
-    /// <summary>通常画面と一覧専用範囲で履歴とお気に入りをそれぞれ変更し、四つの保存値が独立することを確認し、画面間で保存式を上書きする誤りを検出します。</summary>
-    [TestMethod]
-    public void KsaScopes_NormalAndPlaylistSummaryPersistIndependently()
-    {
-        TestSettingsStore store = new();
-        KeywordSearchSavedQueryOwner normal = CreateOwner(store, KeywordSearchSavedQueryScope.Normal);
-        KeywordSearchSavedQueryOwner summary = CreateOwner(store, KeywordSearchSavedQueryScope.PlaylistSummary);
-
-        Assert.IsTrue(normal.TryCommitHistory("title:normal").Succeeded);
-        Assert.IsTrue(normal.TryAddFavorite("title:favorite").Succeeded);
-        Assert.IsTrue(summary.TryCommitHistory("output:summary").Succeeded);
-        Assert.IsTrue(summary.TryAddFavorite("output:favorite").Succeeded);
-
-        CollectionAssert.AreEqual(new[] { "title:normal" }, KeywordSearchHistoryStore.Deserialize(store.KeywordSearchHistory).ToArray());
-        CollectionAssert.AreEqual(new[] { "output:summary" }, KeywordSearchHistoryStore.Deserialize(store.PlaylistSummaryKeywordSearchHistory).ToArray());
-        CollectionAssert.AreEqual(new[] { "title:favorite" }, KeywordSearchFavoritesStore.Deserialize(store.KeywordSearchFavorites).ToArray());
-        CollectionAssert.AreEqual(new[] { "output:favorite" }, KeywordSearchFavoritesStore.Deserialize(store.PlaylistSummaryKeywordSearchFavorites).ToArray());
-    }
-
-    private static KeywordSearchSavedQueryOwner CreateOwner(
-        TestSettingsStore store,
-        KeywordSearchSavedQueryScope scope)
+    private static KeywordSearchSavedQueryOwner CreateOwner(TestSettingsStore store, KeywordSearchSavedQueryScope scope)
     {
         return new KeywordSearchSavedQueryOwner(scope, store, store);
     }
 
-    private static void AssertHistoryMutationFailureLeavesStateUnchanged(
-        KeywordSearchSavedQueryOwner owner,
-        TestSettingsStore store,
-        GridKeywordSearchContext context,
-        bool summary,
-        Func<KeywordSearchSavedQueryMutationResult> mutation)
+    private static KeywordSearchSavedQueryOwner CreateOwner(Settings settings, KeywordSearchSavedQueryScope scope)
     {
-        KeywordSearchSavedQueryState previousState = owner.State;
-        string[] previousHistory = owner.History.ToArray();
-        string[] previousFavorites = owner.Favorites.ToArray();
-        string[] previousProjectedHistory = owner.GetProjectedHistory(context).ToArray();
-        string[] previousProjectedFavorites = owner.GetProjectedFavorites(context).ToArray();
-        string previousSerialized = summary
-            ? store.PlaylistSummaryKeywordSearchHistory
-            : store.KeywordSearchHistory;
-        int previousSetterCount = summary
-            ? store.PlaylistSummaryKeywordSearchHistorySetterCount
-            : store.KeywordSearchHistorySetterCount;
-        int stateChangedNotifications = 0;
-        int propertyChangedNotifications = 0;
-        owner.StateChanged += (_, _) => stateChangedNotifications++;
-        owner.PropertyChanged += (_, _) => propertyChangedNotifications++;
-
-        KeywordSearchSavedQueryMutationResult result = mutation();
-
-        Assert.IsFalse(result.Succeeded);
-        Assert.IsNotNull(result.Exception);
-        Assert.AreSame(previousState, owner.State);
-        CollectionAssert.AreEqual(previousHistory, owner.History.ToArray());
-        CollectionAssert.AreEqual(previousFavorites, owner.Favorites.ToArray());
-        CollectionAssert.AreEqual(previousProjectedHistory, owner.GetProjectedHistory(context).ToArray());
-        CollectionAssert.AreEqual(previousProjectedFavorites, owner.GetProjectedFavorites(context).ToArray());
-        Assert.AreEqual(previousSerialized, summary
-            ? store.PlaylistSummaryKeywordSearchHistory
-            : store.KeywordSearchHistory);
-        Assert.AreEqual(previousSetterCount + 1, summary
-            ? store.PlaylistSummaryKeywordSearchHistorySetterCount
-            : store.KeywordSearchHistorySetterCount);
-        Assert.AreEqual(0, stateChangedNotifications);
-        Assert.AreEqual(0, propertyChangedNotifications);
+        var store = new SettingsKeywordSearchHistorySettingsStore(() => settings);
+        return new KeywordSearchSavedQueryOwner(scope, store, store);
     }
 
     private sealed class TestSettingsStore : IKeywordSearchHistorySettingsStore, IKeywordSearchFavoritesSettingsStore
     {
-        private string keywordSearchHistory = string.Empty;
-        private string playlistSummaryKeywordSearchHistory = string.Empty;
         private string keywordSearchFavorites = string.Empty;
-        private string playlistSummaryKeywordSearchFavorites = string.Empty;
-
-        public bool ThrowOnFavoriteSet { get; set; }
-
-        public bool ThrowOnHistorySet { get; set; }
-
-        public bool ThrowOnPlaylistSummaryHistorySet { get; set; }
 
         public int KeywordSearchFavoritesSetterCount { get; private set; }
 
-        public int KeywordSearchHistorySetterCount { get; private set; }
+        public string KeywordSearchHistory { get; set; } = string.Empty;
 
-        public int PlaylistSummaryKeywordSearchHistorySetterCount { get; private set; }
-
-        public string KeywordSearchHistory
-        {
-            get => keywordSearchHistory;
-            set
-            {
-                KeywordSearchHistorySetterCount++;
-                if (ThrowOnHistorySet)
-                {
-                    throw new InvalidOperationException("history setter failure");
-                }
-                keywordSearchHistory = value;
-            }
-        }
-
-        public string PlaylistSummaryKeywordSearchHistory
-        {
-            get => playlistSummaryKeywordSearchHistory;
-            set
-            {
-                PlaylistSummaryKeywordSearchHistorySetterCount++;
-                if (ThrowOnPlaylistSummaryHistorySet)
-                {
-                    throw new InvalidOperationException("summary history setter failure");
-                }
-                playlistSummaryKeywordSearchHistory = value;
-            }
-        }
+        public string PlaylistSummaryKeywordSearchHistory { get; set; } = string.Empty;
 
         public string KeywordSearchFavorites
         {
@@ -422,18 +335,22 @@ public sealed class KeywordSearchSavedQueryStoreTests
             set
             {
                 KeywordSearchFavoritesSetterCount++;
-                if (ThrowOnFavoriteSet)
-                {
-                    throw new InvalidOperationException("favorite setter failure");
-                }
                 keywordSearchFavorites = value;
             }
         }
 
-        public string PlaylistSummaryKeywordSearchFavorites
+        public string PlaylistSummaryKeywordSearchFavorites { get; set; } = string.Empty;
+
+        public void DeleteHistory(KeywordSearchSavedQueryScope scope, string normalizedQuery, string sessionHistory)
         {
-            get => playlistSummaryKeywordSearchFavorites;
-            set => playlistSummaryKeywordSearchFavorites = value;
+            if (scope == KeywordSearchSavedQueryScope.PlaylistSummary)
+            {
+                PlaylistSummaryKeywordSearchHistory = sessionHistory;
+            }
+            else
+            {
+                KeywordSearchHistory = sessionHistory;
+            }
         }
     }
 }

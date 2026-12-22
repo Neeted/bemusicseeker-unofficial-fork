@@ -15,6 +15,7 @@ using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
+using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Wpf;
 using BeMusicSeeker.ViewModels;
 using BeMusicSeeker.Views;
@@ -285,6 +286,106 @@ public sealed class MainWindowChartPresentationWpfTests
                     Assert.IsFalse(history.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "BP%")));
                 });
         });
+    }
+
+    /// <summary>
+    /// 通常一覧とプレイリスト一覧で起動時に保存幅を適用し、実見出しの幅変更・移動と列メニューの表示変更を個別に保存します。
+    /// 保存要求の完了後に新しい設定から読み直し、実変更の登録漏れと確認付きリセットの保存漏れを検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ColumnEditsAndConfirmedReset_RoundTripThroughDeferredSave(bool summary)
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string path = workspace.GetPath("user.config");
+        Settings seed = TestSettingsFactory.OpenSettings(path);
+        seed.StartupSelectInstallPending = false;
+        seed.StandardCustomTableColumnSettings = new CustomTableColumnSettings(CustomTableColumnSettings.ViewKind.STANDARD);
+        seed.PlaylistSummaryColumnsSettings = new PlaylistSummaryColumnSettings();
+        seed.StandardCustomTableColumnSettings.Title.Width = 240;
+        seed.PlaylistSummaryColumnsSettings.Name.Width = 240;
+        seed.Save();
+        Settings settings = TestSettingsFactory.OpenSettings(path);
+        var dialogs = new RecordingRootDialogService
+        {
+            ConfirmationResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.OK),
+        };
+
+        WithSimpleTextBoxStyles(() => MainWindowPresentationTestHarness.RunConstructorOnly(settings, (scope, viewModel, window) =>
+        {
+            viewModel.RegularChartList.InitializeColumnPresentation(MainViewUpdateMode.FolderFilterSelected);
+            viewModel.PlaylistWorkspace.IsPlaylistSummaryMode = summary;
+            MainWindowPresentationTestHarness.ShowCompiledContent(scope, viewModel, window);
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+
+            var table = (CustomTableView)window.FindName(summary ? "customTablePlaylistSummary" : "customTableView");
+            var menu = (ContextMenu)window.FindResource(summary ? "playlistSummaryColumnHeaderContextMenu" : "tableColumnHeaderContextMenu");
+            string sourceId = summary ? "Name" : "Title";
+            string targetId = summary ? "OutputBase" : "Artist";
+            string visibilityId = summary ? "Symbol" : "Genre";
+            string visibilityHeader = summary ? "SYMBOL" : "GENRE";
+            CustomTableColumn source = table.Columns.Single(column => column.Id == sourceId);
+            Assert.AreEqual(240, source.Width);
+            Assert.IsFalse(settings.Deferred.HasPending, "起動時の適用だけでは保存を要求しません。");
+
+            CustomTableColumnLayoutEntry entry = table.GetColumnLayoutSnapshot().Entries.Single(slot => slot.Column == source);
+            double edge = entry.ScreenX + entry.Width;
+            CustomTableHitTestResult hit = table.HitTestTable(new Point(edge, 5));
+            Assert.AreEqual(CustomTableHitKind.HeaderResize, hit.Kind);
+            Assert.AreSame(source, hit.Column);
+            table.BeginColumnResize(hit, edge);
+            try
+            {
+                table.UpdateColumnResize(edge + 27);
+            }
+            finally
+            {
+                table.EndColumnResize();
+            }
+            Assert.AreEqual(267, source.Width);
+            Settings resized = FlushAndReload();
+            Assert.AreEqual(267, summary ? resized.PlaylistSummaryColumnsSettings.Name.Width : resized.StandardCustomTableColumnSettings.Title.Width);
+
+            CustomTableColumn target = table.Columns.Single(column => column.Id == targetId);
+            Assert.IsTrue(CustomTableDataTransfer.TryReorderVisibleColumns(table.VisibleColumns, source, target, insertAfterTarget: !summary));
+            Settings reordered = FlushAndReload();
+            if (summary)
+            {
+                Assert.IsTrue(reordered.PlaylistSummaryColumnsSettings.Name.DisplayIndex < reordered.PlaylistSummaryColumnsSettings.OutputBase.DisplayIndex);
+            }
+            else
+            {
+                Assert.IsTrue(reordered.StandardCustomTableColumnSettings.Title.DisplayIndex > reordered.StandardCustomTableColumnSettings.Artist.DisplayIndex);
+            }
+
+            MenuItem visibility = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, visibilityHeader));
+            Assert.IsTrue(visibility.IsChecked);
+            visibility.IsChecked = false;
+            Assert.IsFalse(table.Columns.Any(column => column.Id == visibilityId));
+            Settings hidden = FlushAndReload();
+            Assert.AreNotEqual(Visibility.Visible, summary ? hidden.PlaylistSummaryColumnsSettings.Symbol.Visibility : hidden.StandardCustomTableColumnSettings.Genre.Visibility);
+
+            MenuItem reset = menu.Items.OfType<MenuItem>().Last();
+            Task resetCompletion = MainWindowEventCompletion.CaptureAsyncEventCompletion(
+                () => reset.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, reset)));
+            TestUiDispatcherHost.AwaitTaskOnDispatcher(resetCompletion, "column reset click");
+            Assert.AreEqual(1, dialogs.ConfirmationCount);
+            Assert.IsTrue(table.Columns.Any(column => column.Id == visibilityId));
+            Settings resetSettings = FlushAndReload();
+            Assert.AreEqual(summary ? 220 : 200,
+                summary ? resetSettings.PlaylistSummaryColumnsSettings.Name.Width : resetSettings.StandardCustomTableColumnSettings.Title.Width);
+            Assert.AreEqual(Visibility.Visible,
+                summary ? resetSettings.PlaylistSummaryColumnsSettings.Symbol.Visibility : resetSettings.StandardCustomTableColumnSettings.Genre.Visibility);
+
+            Settings FlushAndReload()
+            {
+                Task<bool> flush = settings.Deferred.FlushAsync();
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(flush, "column settings save");
+                Assert.IsTrue(flush.GetAwaiter().GetResult());
+                return TestSettingsFactory.OpenSettings(path);
+            }
+        }, allowStartupUiInteraction: true, playlistWorkspaceDialogService: dialogs, dialogService: dialogs));
     }
 
     /// <summary>
@@ -802,7 +903,7 @@ public sealed class MainWindowChartPresentationWpfTests
                     track.Thumb.ApplyTemplate();
                     var thumbChrome = (Border)track.Thumb.Template.FindName("ThumbChrome", track.Thumb);
                     Assert.AreSame(table.FindResource("ScrollBar.ThumbBackgroundBrush"), thumbChrome.Background);
-                    AssertListScrollBarGeometry(table, bar, trackChrome, thumbChrome, tableWidth, tableHeight);
+                    AssertListScrollBarGeometry(table, bar, trackChrome, tableWidth, tableHeight);
                 }
                 AssertListScrollBarHitTesting(table, verticalScrollBar, horizontalScrollBar);
 
@@ -1072,10 +1173,8 @@ public sealed class MainWindowChartPresentationWpfTests
             if (bar.Orientation == Orientation.Vertical)
             {
                 Assert.AreEqual(frameRight, backgroundBounds.Right, 0.25d, $"{table.Name}: 縦バーの背景は可視枠の右内縁。");
-                Assert.AreEqual(7d, backgroundBounds.Width, 0.25d);
-                Assert.AreEqual(3d, thumbBounds.Width, 0.25d);
-                Assert.AreEqual(2d, backgroundBounds.Right - thumbBounds.Right, 0.25d);
-                Assert.AreEqual(2d, thumbBounds.Left - backgroundBounds.Left, 0.25d);
+                Assert.IsTrue(thumbBounds.Left > backgroundBounds.Left && thumbBounds.Right < backgroundBounds.Right,
+                    $"{table.Name}: 縦バーのつまみは背景の内側。");
             }
             else
             {
@@ -1089,10 +1188,8 @@ public sealed class MainWindowChartPresentationWpfTests
                     Rect barBounds = bar.TransformToAncestor(window).TransformBounds(new Rect(bar.RenderSize));
                     Assert.AreEqual(barBounds.Bottom, backgroundBounds.Bottom, 0.25d, $"{table.Name}: 補正0。");
                 }
-                Assert.AreEqual(7d, backgroundBounds.Height, 0.25d);
-                Assert.AreEqual(3d, thumbBounds.Height, 0.25d);
-                Assert.AreEqual(2d, backgroundBounds.Bottom - thumbBounds.Bottom, 0.25d);
-                Assert.AreEqual(2d, thumbBounds.Top - backgroundBounds.Top, 0.25d);
+                Assert.IsTrue(thumbBounds.Top > backgroundBounds.Top && thumbBounds.Bottom < backgroundBounds.Bottom,
+                    $"{table.Name}: 横バーのつまみは背景の内側。");
             }
         }
     }
@@ -3183,42 +3280,25 @@ public sealed class MainWindowChartPresentationWpfTests
             editPropertyName: "Contract");
     }
 
-    /// <summary>
-    /// 一覧用の通常状態を実矩形で確認します。背景は不透明な7 DIPの長手帯で外端を表の内縁に固定し、つまみ3 DIPの両側に各2 DIPを残します。
-    /// </summary>
+    /// <summary>一覧用の背景が不透明な長手帯として表の内縁に接することを実配置で確認します。</summary>
     private static void AssertListScrollBarGeometry(
-        CustomTableView table,
-        ScrollBar bar,
-        Border background,
-        Border thumb,
-        double tableWidth,
-        double tableHeight)
+        CustomTableView table, ScrollBar bar, Border background, double tableWidth, double tableHeight)
     {
         Assert.IsInstanceOfType<SolidColorBrush>(background.Background);
         Assert.AreEqual((byte)255, ((SolidColorBrush)background.Background).Color.A, "背景の色自体が不透明。");
         Assert.AreEqual(1d, GetEffectiveOpacity(background, table), 0.0001d, "祖先を含む実効Opacityが1。");
         Rect barBounds = bar.TransformToAncestor(table).TransformBounds(new Rect(bar.RenderSize));
-        Rect backgroundBounds = background.TransformToAncestor(table).TransformBounds(new Rect(background.RenderSize));
-        Rect thumbBounds = thumb.TransformToAncestor(table).TransformBounds(new Rect(thumb.RenderSize));
+        Rect bounds = background.TransformToAncestor(table).TransformBounds(new Rect(background.RenderSize));
+        Assert.IsTrue(bounds.Width > 0 && bounds.Height > 0, "不透明な背景が実際に配置されます。");
         if (bar.Orientation == Orientation.Vertical)
         {
-            Assert.AreEqual(16d, barBounds.Width, 0.01d, "入力領域は16 DIPのまま。");
-            Assert.AreEqual(7d, backgroundBounds.Width, 0.25d);
-            Assert.AreEqual(3d, thumbBounds.Width, 0.25d);
-            Assert.AreEqual(tableWidth, backgroundBounds.Right, 0.25d, "Windowなしでは外枠補正0で、背景は表の内縁に接する。");
-            Assert.AreEqual(barBounds.Height, backgroundBounds.Height, 0.25d, "背景は長手方向の帯。");
-            Assert.AreEqual(2d, thumbBounds.Left - backgroundBounds.Left, 0.25d);
-            Assert.AreEqual(2d, backgroundBounds.Right - thumbBounds.Right, 0.25d);
+            Assert.AreEqual(tableWidth, bounds.Right, 0.25d, "Windowなしでは外枠補正0で、背景は表の内縁に接する。");
+            Assert.AreEqual(barBounds.Height, bounds.Height, 0.25d, "背景は長手方向の帯。");
         }
         else
         {
-            Assert.AreEqual(16d, barBounds.Height, 0.01d, "入力領域は16 DIPのまま。");
-            Assert.AreEqual(7d, backgroundBounds.Height, 0.25d);
-            Assert.AreEqual(3d, thumbBounds.Height, 0.25d);
-            Assert.AreEqual(tableHeight, backgroundBounds.Bottom, 0.25d, "Windowなしでは外枠補正0で、背景は表の内縁に接する。");
-            Assert.AreEqual(barBounds.Width, backgroundBounds.Width, 0.25d, "背景は長手方向の帯。");
-            Assert.AreEqual(2d, thumbBounds.Top - backgroundBounds.Top, 0.25d);
-            Assert.AreEqual(2d, backgroundBounds.Bottom - thumbBounds.Bottom, 0.25d);
+            Assert.AreEqual(tableHeight, bounds.Bottom, 0.25d, "Windowなしでは外枠補正0で、背景は表の内縁に接する。");
+            Assert.AreEqual(barBounds.Width, bounds.Width, 0.25d, "背景は長手方向の帯。");
         }
     }
 

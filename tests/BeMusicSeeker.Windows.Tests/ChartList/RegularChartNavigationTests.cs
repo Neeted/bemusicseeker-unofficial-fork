@@ -727,7 +727,7 @@ public sealed partial class RegularChartNavigationTests
     }
 
     /// <summary>UI外から予約された同期だけを、解放まで保留する窓口です。UIスレッドからの呼出しと、同期呼出し・非同期呼出しは素通しします。</summary>
-    private sealed class BackgroundScheduleHold(IUiScheduler scheduler) : IUiScheduler
+    private sealed class BackgroundScheduleHold(IUiScheduler scheduler) : ForwardingUiScheduler(scheduler)
     {
         private sealed class DeferredOperation : IUiScheduledOperation
         {
@@ -756,29 +756,22 @@ public sealed partial class RegularChartNavigationTests
             lock (gate) { holding = false; captured = [.. held]; held.Clear(); }
             foreach ((Action action, UiSchedulePriority priority, DeferredOperation operation) in captured)
             {
-                if (!operation.IsAborted) { operation.Attach(scheduler.Schedule(action, priority)); }
+                if (!operation.IsAborted) { operation.Attach(Inner.Schedule(action, priority)); }
             }
         }
-        public bool IsAvailable => scheduler.IsAvailable;
-        public bool CanExecuteInline => scheduler.CanExecuteInline;
-        public bool CheckAccess() => scheduler.CheckAccess();
-        public IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
+        public override IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
         {
             lock (gate)
             {
-                if (holding && !scheduler.CheckAccess())
+                if (holding && !Inner.CheckAccess())
                 {
                     var operation = new DeferredOperation();
                     held.Add((action, priority, operation));
                     return operation;
                 }
             }
-            return scheduler.Schedule(action, priority);
+            return Inner.Schedule(action, priority);
         }
-        public void Invoke(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => scheduler.Invoke(action, priority);
-        public T Invoke<T>(Func<T> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => scheduler.Invoke(action, priority);
-        public Task InvokeAsync(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => scheduler.InvokeAsync(action, priority);
-        public Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => scheduler.InvokeAsync(action, priority);
     }
 
     /// <summary>準備済み表示のUI配送を保留しても、実移動の仕上げは親Lで新しい解析と必要通知を完了します。非表示なら失効だけを残し、新規解析をBusyで拒んだ後も予約せず、次の明示表示で最新化します。</summary>
@@ -1652,7 +1645,7 @@ public sealed partial class RegularChartNavigationTests
     /// 条件にはUIスレッドから呼ばれたか（<c>onUi</c>）を渡し、UIから呼ばれた配送は呼出元の条件で通過させます。保留した呼出しの数とスレッドは<see cref="Diagnostics"/>に残します。
     /// 製品がUIから呼ぶ退行は直接は検知できず、Lの保持の表明などで間接的に検知します（受容済み）。
     /// </summary>
-    private sealed class DuplicateContinuationUiGate(IUiScheduler scheduler) : IUiScheduler
+    private sealed class DuplicateContinuationUiGate(IUiScheduler scheduler) : ForwardingUiScheduler(scheduler)
     {
         private readonly TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly object sync = new();
@@ -1671,14 +1664,7 @@ public sealed partial class RegularChartNavigationTests
         /// <summary>診断へ追記する呼出元の状態です。一致が一度も起きずに失敗した場合の切り分けに使います。</summary>
         internal Func<string>? Context { get; set; }
         internal void Release() => release.TrySetResult();
-        public bool IsAvailable => scheduler.IsAvailable;
-        public bool CanExecuteInline => scheduler.CanExecuteInline;
-        public bool CheckAccess() => scheduler.CheckAccess();
-        public IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => scheduler.Schedule(action, priority);
-        public void Invoke(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => scheduler.Invoke(action, priority);
-        public T Invoke<T>(Func<T> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => scheduler.Invoke(action, priority);
-        public Task InvokeAsync(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => scheduler.InvokeAsync(action, priority);
-        public Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal)
+        public override Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal)
         {
             bool hold;
             lock (sync)
@@ -1693,14 +1679,14 @@ public sealed partial class RegularChartNavigationTests
                     OnHeld?.Invoke(onUi);
                 }
             }
-            if (!hold) { return scheduler.InvokeAsync(action, priority); }
+            if (!hold) { return Inner.InvokeAsync(action, priority); }
             Task forwarding = ForwardAsync();
             heldOperation.TrySetResult(forwarding);
             return forwarding;
             async Task ForwardAsync()
             {
                 await release.Task.ConfigureAwait(false);
-                await scheduler.InvokeAsync(action, priority).ConfigureAwait(false);
+                await Inner.InvokeAsync(action, priority).ConfigureAwait(false);
             }
         }
     }
@@ -1781,8 +1767,9 @@ public sealed partial class RegularChartNavigationTests
     }
 
     /// <summary>後発の導入選択、またはデータ完成通知のUI配送を一回保留します。再開後は元の配送処理と開始済みTaskを完了まで回収します。</summary>
-    private sealed class PendingInstallTargetScheduler(ProjectionTaskCollector scheduler) : IUiScheduler
+    private sealed class PendingInstallTargetScheduler(ProjectionTaskCollector scheduler) : ForwardingUiScheduler(scheduler)
     {
+        private readonly ProjectionTaskCollector projections = scheduler;
         private readonly object gate = new();
         private readonly List<Task> related = [];
         private readonly TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1804,36 +1791,31 @@ public sealed partial class RegularChartNavigationTests
                 report?.Invoke("related-ui-await", actions);
                 await actions;
                 report?.Invoke("related-ui-done", actions);
-                await scheduler.DrainPriorAsync(report);
-                Task marker = scheduler.InvokeAsync(() => { });
+                await projections.DrainPriorAsync(report);
+                Task marker = Inner.InvokeAsync(() => { });
                 report?.Invoke("related-marker-await", marker);
                 await marker;
                 report?.Invoke("related-marker-done", marker);
-                lock (gate) { if (related.Count == 0 && !scheduler.HasPrior) { return; } }
+                lock (gate) { if (related.Count == 0 && !projections.HasPrior) { return; } }
             }
         }
-        public bool IsAvailable => scheduler.IsAvailable;
-        public bool CanExecuteInline => scheduler.CanExecuteInline;
-        public bool CheckAccess() => scheduler.CheckAccess();
-        public IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
-        { IUiScheduledOperation operation = scheduler.Schedule(action, priority); Record(operation.Completion); return operation; }
-        public void Invoke(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => scheduler.Invoke(action, priority);
-        public T Invoke<T>(Func<T> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => scheduler.Invoke(action, priority);
-        public Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal)
+        public override IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
+        { IUiScheduledOperation operation = Inner.Schedule(action, priority); Record(operation.Completion); return operation; }
+        public override Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal)
         {
             bool hold;
             lock (gate) { hold = readyArmed; readyArmed = false; }
-            if (!hold) { return scheduler.InvokeAsync(action, priority); }
+            if (!hold) { return Inner.InvokeAsync(action, priority); }
             Task task = ForwardHeldAsync();
             Held.TrySetResult(task);
             return task;
             async Task ForwardHeldAsync()
             {
                 await release.Task.ConfigureAwait(false);
-                await scheduler.InvokeAsync(action, priority).ConfigureAwait(false);
+                await Inner.InvokeAsync(action, priority).ConfigureAwait(false);
             }
         }
-        public Task InvokeAsync(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
+        public override Task InvokeAsync(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
         {
             bool hold;
             lock (gate) { hold = armed; armed = false; }
@@ -1841,8 +1823,8 @@ public sealed partial class RegularChartNavigationTests
             {
                 Task task = ForwardHeldAsync(); Held.TrySetResult(task); return task;
             }
-            Task forwarded = scheduler.InvokeAsync(action, priority); Record(forwarded); return forwarded;
-            async Task ForwardHeldAsync() { await release.Task.ConfigureAwait(false); await scheduler.InvokeAsync(action, priority).ConfigureAwait(false); }
+            Task forwarded = Inner.InvokeAsync(action, priority); Record(forwarded); return forwarded;
+            async Task ForwardHeldAsync() { await release.Task.ConfigureAwait(false); await Inner.InvokeAsync(action, priority).ConfigureAwait(false); }
         }
     }
 

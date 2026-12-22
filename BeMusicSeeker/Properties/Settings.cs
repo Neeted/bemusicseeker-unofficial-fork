@@ -21,6 +21,136 @@ namespace BeMusicSeeker.Properties;
 [SettingsProvider(typeof(PortableSettingsProvider))]
 internal sealed class Settings : ApplicationSettingsBase
 {
+    /// <summary>この確定設定が所有する通常項目の保存と失敗通知です。</summary>
+    internal DeferredSettingsWriter Deferred { get; }
+
+    /// <summary>通常項目だけの組を実行中の値に採用して遅延保存に渡します。同期確定が必要な組は同じ保存境界を保ちます。</summary>
+    internal void Apply(params (string Name, object Value)[] changes)
+    {
+        if (!changes.All(change => IsDeferredSetting(change.Name)))
+        {
+            Commit(changes);
+            return;
+        }
+
+        (string Name, object Value)[] selected = changes.Where(change => !Equals(this[change.Name], change.Value)).ToArray();
+        if (selected.Length == 0) { return; }
+        Publish(selected);
+        Deferred.MarkChanged(selected.Select(change => change.Name));
+    }
+
+    /// <summary>画面が変更した可変列を次回の保存に含めます。保存開始時に画面上で現在の列を捕捉します。</summary>
+    internal void MarkColumnChanged(string name)
+    {
+        Type type = Properties[name].PropertyType;
+        if (type != typeof(CustomTableColumnSettings) && type != typeof(PlaylistSummaryColumnSettings))
+        {
+            throw new ArgumentException("列設定の名前が必要です。", nameof(name));
+        }
+        Deferred.MarkChanged([name]);
+    }
+
+    private Action CaptureDeferredWrite(string[] names)
+    {
+        var provider = (PortableSettingsProvider)Properties[names[0]].Provider;
+        return provider.CapturePatch(names.Select(name => new SettingsPropertyValue(Properties[name])
+        {
+            PropertyValue = this[name]
+        }));
+    }
+
+    private static bool IsDeferredSetting(string name)
+        => name is nameof(StartupSortCachePrewarmPriority)
+            or nameof(TableListURL)
+            or nameof(EnablePlaylistUrlCompletion)
+            or nameof(OverwritePlaylistUrlsWithCompletion)
+            or nameof(EnableStellaFullPlaylistUrlCompletion)
+            or nameof(PlaylistMd5UrlMappingTsvUri)
+            or nameof(PlaylistDefaultIgnoreFolderOutput)
+            or nameof(uBMplayVolume)
+            or nameof(InternalPlayerKeyVolume)
+            or nameof(InternalPlayerBgmVolume)
+            or nameof(InternalPlayerLinkSpeedAndPitch)
+            or nameof(StandardCustomTableColumnSettings)
+            or nameof(UnregisteredCustomTableColumnSettings)
+            or nameof(ZeroNoteCustomTableColumnSettings)
+            or nameof(PlaylistCustomTableColumnSettings)
+            or nameof(FullScanCustomTableColumnSettings)
+            or nameof(DuplicateCustomTableColumnSettings)
+            or nameof(EncodingCustomTableColumnSettings)
+            or nameof(InstallCustomTableColumnSettings)
+            or nameof(ChartInfoParseErrorCustomTableColumnSettings)
+            or nameof(PlayHistoryCustomTableColumnSettings)
+            or nameof(LR2bodyResolution)
+            or nameof(IsSaveLR2bodyWindowPosition)
+            or nameof(PlayerPanelExpandedView)
+            or nameof(AutoTogglePlayerPanel)
+            or nameof(UseExternalPanelImage)
+            or nameof(AppearanceTheme)
+            or nameof(AppearanceFontFamily)
+            or nameof(CustomTableFontFamily)
+            or nameof(CustomTableFontSize)
+            or nameof(CustomTableRowHeight)
+            or nameof(CustomTableHeaderHeight)
+            or nameof(StagefilePath)
+            or nameof(UseOnlyShiftJISChars)
+            or nameof(FolderNameFormat)
+            or nameof(ShowRecommUpdatedMsg)
+            or nameof(ScanBmsFilesOnStartup)
+            or nameof(SkipInitPlaylistLoad)
+            or nameof(PlaylistSummaryColumnsSettings)
+            or nameof(StartupSelectInstallPending)
+            or nameof(EnableReadOptimizedPragmas)
+            or nameof(UpdateLr2IrRankingCacheOnStartup)
+            or nameof(Encoder)
+            or nameof(EncoderSampleRate)
+            or nameof(EncoderFormat)
+            or nameof(EncoderNormalization)
+            or nameof(EncoderQuality)
+            or nameof(EncoderAmplifier)
+            or nameof(EncodeFileNameFormat)
+            or nameof(PlayerDriver)
+            or nameof(PlayerDevice)
+            or nameof(PlayerSampleRate)
+            or nameof(PlayerFormat)
+            or nameof(PlayerBufferSize)
+            or nameof(PlayerResamplingQuality)
+            or nameof(InternalBmsPlaybackTimingMode)
+            or nameof(PlayerMixerThreadCount)
+            or nameof(PlayerDeviceName)
+            or nameof(PlayerWASAPIParam)
+            or nameof(Lang)
+            or nameof(LangDisplayName)
+            or nameof(PendingInstallEstimateMaxParallelPackages)
+            or nameof(KeywordSearchFavorites)
+            or nameof(PlaylistSummaryKeywordSearchFavorites)
+            or nameof(PlaybackViewerPreferencesJson)
+            or nameof(BmsCollectionConcurrency)
+            or nameof(BmsCollectionSources)
+            or nameof(ExternalTableSyncMaxConcurrency)
+            or nameof(UrlDownloadMaxFileSizeMiB)
+            or nameof(UrlDownloadPageLimitMiB)
+            or nameof(UrlDownloadIdleTimeoutSeconds)
+            or nameof(PlaylistUrlImportConcurrency)
+            or nameof(UrlDownloadHostConcurrency)
+            or nameof(BmsSearchRequestIntervalMilliseconds)
+            or nameof(ExternalTableRequestTimeoutSeconds)
+            or nameof(ExternalTableHtmlLimitMiB)
+            or nameof(ExternalTableJsonLimitMiB);
+
+    private static bool IsSessionSetting(string name)
+        => name is nameof(AssemblyVersion)
+            or nameof(FolderSkipPlayMode)
+            or nameof(RepeatPlayMode)
+            or nameof(SinglePlayMode)
+            or nameof(WindowPlacement)
+            or nameof(TreeViewWidth)
+            or nameof(LR2bodyWindowPlacement)
+            or nameof(PlayerPanelState)
+            or nameof(KeywordSearchHistory)
+            or nameof(PlaylistSummaryKeywordSearchHistory)
+            or nameof(PlayHistorySelectedDisplayTargetIdentity);
+
     /// <summary>指定した項目だけを保存し、全保存の成功後に確定値を公開します。未確定入力はこのオブジェクトへ置きません。</summary>
     internal void Commit(params (string Name, object Value)[] changes)
     {
@@ -47,14 +177,14 @@ internal sealed class Settings : ApplicationSettingsBase
         Properties[changes[0].Name].Provider.SetPropertyValues(Context, selected);
     }
 
-    /// <summary>指定したpath項目の現在の保存値だけをproviderの保存区間内で変換します。公開readerの値は保存の代用にしません。</summary>
-    internal void PersistTransformedPaths(Func<string, string, string> transform, params string[] names)
+    /// <summary>指定した文字列項目の現在の保存値だけをproviderの保存区間内で変換します。公開readerの値は保存の代用にしません。</summary>
+    internal void PersistTransformedStrings(Func<string, string, string> transform, params string[] names)
     {
         if (names.Length == 0) { return; }
         SettingsPropertyCollection selected = new();
         foreach (string name in names) { selected.Add(Properties[name]); }
         var provider = (PortableSettingsProvider)Properties[names[0]].Provider;
-        provider.TransformPropertyValues(Context, selected, transform);
+        provider.TransformPropertyValues(selected, transform);
     }
 
     /// <summary>必要な媒体が全部保存された後、対象だけを確定readerへ公開します。媒体の再読込みは行いません。</summary>
@@ -68,7 +198,12 @@ internal sealed class Settings : ApplicationSettingsBase
     }
 
     /// <summary>画面外で変更した項目だけを保存し、別のwrapperが保存した無関係な値を上書きしません。</summary>
-    public override void Save()
+    public override void Save() => SaveDirtySettings(sessionOnly: false);
+
+    /// <summary>終了時に、履歴や画面位置などの状態項目のうち変更済みの値だけを保存します。</summary>
+    internal void SaveSessionState() => SaveDirtySettings(sessionOnly: true);
+
+    private void SaveDirtySettings(bool sessionOnly)
     {
         var saving = new System.ComponentModel.CancelEventArgs();
         OnSettingsSaving(this, saving);
@@ -76,7 +211,7 @@ internal sealed class Settings : ApplicationSettingsBase
         SettingsPropertyValueCollection selected = [];
         foreach (SettingsPropertyValue item in PropertyValues)
         {
-            if (item.IsDirty) { selected.Add(item); }
+            if (item.IsDirty && (!sessionOnly || IsSessionSetting(item.Name))) { selected.Add(item); }
         }
         if (selected.Count == 0) { return; }
         Properties[selected.Cast<SettingsPropertyValue>().First().Name].Provider.SetPropertyValues(Context, selected);
@@ -2244,6 +2379,7 @@ internal sealed class Settings : ApplicationSettingsBase
 
     public Settings()
     {
+        Deferred = new DeferredSettingsWriter(CaptureDeferredWrite, TimeProvider.System);
         base.SettingsLoaded += SettingsLoadedEventHandler;
     }
 

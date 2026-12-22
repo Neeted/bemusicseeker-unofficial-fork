@@ -1096,6 +1096,7 @@ public sealed class DialogPresentationTests
             [
                 ButtonWithAutomationId("SettingsStartEnvironment", DialogButtonRole.Primary, "settings start confirmed environment"),
                 ButtonWithAutomationId("SettingsClose", DialogButtonRole.Quiet, "settings close"),
+                ButtonWithAutomationId("SettingsSaveRetry", DialogButtonRole.Neutral, "settings retry deferred save"),
                 ButtonWithAutomationId("SettingsConfirmenvironment", DialogButtonRole.Primary, "settings confirm environment"),
                 ButtonWithAutomationId("SettingsCancelenvironment", DialogButtonRole.Quiet, "settings discard environment candidate"),
                 ButtonWithAutomationId("SettingsAddBmsSearchRoot", DialogButtonRole.Neutral, "settings add BMS root"),

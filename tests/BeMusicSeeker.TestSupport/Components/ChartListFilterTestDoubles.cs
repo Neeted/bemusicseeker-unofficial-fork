@@ -12,6 +12,18 @@ internal static class ChartListFilterTestDoubles
         public string KeywordSearchHistory { get; set; } = string.Empty;
 
         public string PlaylistSummaryKeywordSearchHistory { get; set; } = string.Empty;
+
+        public void DeleteHistory(KeywordSearchSavedQueryScope scope, string normalizedQuery, string sessionHistory)
+        {
+            if (scope == KeywordSearchSavedQueryScope.PlaylistSummary)
+            {
+                PlaylistSummaryKeywordSearchHistory = sessionHistory;
+            }
+            else
+            {
+                KeywordSearchHistory = sessionHistory;
+            }
+        }
     }
 
     /// <remarks>CoreとWindowsのcaseで同じ入力準備・観測を共用します。渡されたモデルや媒体の寿命と回収は呼出元が所有し、既存の戻り値・失敗伝播を維持します。</remarks>

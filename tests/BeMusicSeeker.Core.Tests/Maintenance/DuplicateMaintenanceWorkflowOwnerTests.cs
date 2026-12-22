@@ -1920,6 +1920,7 @@ public sealed class DuplicateMaintenanceWorkflowOwnerTests
         for (int index = 0; index < mergeGroups; index++) { groups.Add(Lists.Group($@"C:\S\m{index}\a", $@"C:\S\m{index}\b", $@"C:\S\m{index}\c")); }
         for (int index = 0; index < singleGroups; index++) { groups.Add(Lists.Group($@"C:\S\s{index}")); }
         using var fixture = new BatchFixture([.. groups]);
+        fixture.List.DeleteMethod = DuplicateOrganizeDeleteMethod.MoveToRecycleBin;
         var cautionResult = new DuplicateMergeVerificationResult(DuplicateMergeVerificationStage.Caution,
             [new DuplicateMergeVerificationReason(DuplicateMergeVerificationReasonKind.AudioExtension, [new DuplicateMergeFinding(@"C:\S", "a.wav")])]);
         var safeResult = new DuplicateMergeVerificationResult(DuplicateMergeVerificationStage.Safe, []);
@@ -1980,6 +1981,7 @@ public sealed class DuplicateMaintenanceWorkflowOwnerTests
         DuplicateGroup hidden = Lists.Group(@"C:\Hidden");
         DuplicateGroup unselected = Lists.Group(@"C:\S\unselected");
         using var fixture = new BatchFixture([group, hidden, unselected]) { Overwrite = new(!smart, !keepByRenaming) };
+        fixture.List.DeleteMethod = DuplicateOrganizeDeleteMethod.MoveToRecycleBin;
         bool content = kind is "content" or "both";
         var result = new DuplicateMergeVerificationResult(
             content ? DuplicateMergeVerificationStage.Caution : DuplicateMergeVerificationStage.Safe,
@@ -2367,6 +2369,7 @@ public sealed class DuplicateMaintenanceWorkflowOwnerTests
     {
         DuplicateGroup[] groups = [.. Enumerable.Range(0, 6).Select(index => Lists.Group($@"C:\S\g{index}\a", $@"C:\S\g{index}\b"))];
         using var fixture = new BatchFixture(groups);
+        fixture.List.DeleteMethod = DuplicateOrganizeDeleteMethod.MoveToRecycleBin;
         fixture.List.SelectVisible();
         fixture.Store.Handler = (request, progress, _, _) =>
         {
@@ -2424,6 +2427,7 @@ public sealed class DuplicateMaintenanceWorkflowOwnerTests
     {
         DuplicateGroup merge = Lists.Group(@"C:\S\m\a", @"C:\S\m\b"), single = Lists.Group(@"C:\S\solo"), plain = Lists.Group(@"C:\S\p\a", @"C:\S\p\b"), both = Lists.Group(@"C:\S\q");
         using var fixture = new BatchFixture([merge, single, plain, both]);
+        fixture.List.DeleteMethod = DuplicateOrganizeDeleteMethod.MoveToRecycleBin;
         fixture.List.SelectVisible();
         fixture.Store.Handler = (request, progress, _, _) =>
         {
@@ -2483,6 +2487,7 @@ public sealed class DuplicateMaintenanceWorkflowOwnerTests
             unverified = Lists.Group(@"C:\S\e4\a", @"C:\S\e4\b"), none = Lists.Group(@"C:\S\e5\a", @"C:\S\e5\b"),
             single = Lists.Group(@"C:\S\e6");
         using var fixture = new BatchFixture([safe, partial, off, conflict, unverified, none, single]) { Overwrite = new(false, false) };
+        fixture.List.DeleteMethod = DuplicateOrganizeDeleteMethod.MoveToRecycleBin;
         static DuplicateMergeVerificationReason Extension(string folder, params string[] paths)
             => new(DuplicateMergeVerificationReasonKind.AudioExtension, [.. paths.Select(path => new DuplicateMergeFinding(folder, path))]);
         var conflictReason = new DuplicateMergeVerificationReason(
@@ -2567,6 +2572,7 @@ public sealed class DuplicateMaintenanceWorkflowOwnerTests
     {
         DuplicateGroup[] groups = [Lists.Group(@"C:\S\r0\a", @"C:\S\r0\b"), Lists.Group(@"C:\S\r1\a", @"C:\S\r1\b")];
         using var fixture = new BatchFixture(groups);
+        fixture.List.DeleteMethod = DuplicateOrganizeDeleteMethod.MoveToRecycleBin;
         fixture.List.SelectVisible();
         fixture.Store.Handler = (request, progress, _, _) =>
         {
@@ -2645,7 +2651,7 @@ public sealed class DuplicateMaintenanceWorkflowOwnerTests
     }
 
     /// <summary>
-    /// 「削除」が完全に削除のとき、要求の削除方法は完全に削除になり、確認文は次のとおりになる。
+    /// 「削除」が既定のままのとき、要求の削除方法は完全に削除になり、確認文は次のとおりになる。
     /// 通常の本文は、重複した譜面の行と、衝突整理を指定するときの音源の行が「完全に削除します」の文言（OGGを残す・WAVを残すの両方）で、行の条件と順は従来どおり。
     /// 警告用の本文は、先頭に「元に戻せない」旨の行を置き、既存の警告行（要注意の件数の行、上書きの行）を従来の順で続ける。他の警告行がなくても警告用の本文は出て、アイコンは常に警告。
     /// OKとキャンセルで既定はキャンセル。続行のチェック欄は従来の条件（未確認・要注意）のときだけで、完全に削除だけでは求めない。
@@ -2676,7 +2682,6 @@ public sealed class DuplicateMaintenanceWorkflowOwnerTests
         };
         fixture.List.WriteVerifications([.. groups.Select(group => new DuplicateMergeVerificationWrite(group, verification))]);
         fixture.List.CollisionCleanupMode = mode;
-        fixture.List.DeleteMethod = DuplicateOrganizeDeleteMethod.DeletePermanently;
         fixture.List.SelectVisible();
         fixture.Store.Handler = (request, _, _, _) => Result(
         [

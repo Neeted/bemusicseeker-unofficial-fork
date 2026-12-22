@@ -29,11 +29,19 @@ public sealed partial class RegularChartNavigationTests
         return folder;
     }
 
+    /// <summary>整理候補一覧を選択し、選択による表示と、探索結果の通知が別に登録する一覧の作り直しの両方が終わるまで進めます。</summary>
     private static void SelectAudioDuplicateCandidateList(DuplicateNavigationTestFixture fixture, string stage)
     {
         TestUiDispatcherHost.AwaitTaskOnDispatcher(fixture.ViewModel.AudioDuplicateSearch.SelectAsync(DuplicateViewContext.ForCandidateList()), stage);
-        AwaitIdleFence();
+        AwaitViewPreparationsOnDispatcher(fixture.ViewModel.RegularChartList, stage);
     }
+
+    private static void ReplaceChartsAndAwaitAudioDuplicateInvalidation(DuplicateNavigationTestFixture fixture, string stage)
+        => ReplaceChartsAndAwaitInvalidation(
+            fixture,
+            handler => fixture.ViewModel.MaintenanceTree.AudioDuplicatePresentationChanged += handler,
+            handler => fixture.ViewModel.MaintenanceTree.AudioDuplicatePresentationChanged -= handler,
+            stage);
 
     /// <summary>
     /// 保証：重複音源のルートの選択で、探索の結果がツリーの項目（結果と同じインスタンス）へ反映され、選択時の文脈で一覧が表示され（そのフォルダの譜面だけ）、
@@ -88,11 +96,7 @@ public sealed partial class RegularChartNavigationTests
             TestUiDispatcherHost.AwaitTaskOnDispatcher(vm.AudioDuplicateSearch.SelectAsync(null), "audio duplicate root selection");
             Assert.AreEqual(1, vm.MainChartList.Rows.Count);
             UiProgressRequestHolder before = new(dialogs.ProgressRequest);
-            ReplaceChartsAndAwaitInvalidation(
-                fixture,
-                handler => vm.MaintenanceTree.AudioDuplicatePresentationChanged += handler,
-                handler => vm.MaintenanceTree.AudioDuplicatePresentationChanged -= handler,
-                "displayed audio duplicate list invalidation");
+            ReplaceChartsAndAwaitAudioDuplicateInvalidation(fixture, "displayed audio duplicate list invalidation");
 
             Assert.IsNull(fixture.Library.AudioDuplicateFolders);
             Assert.AreEqual(0, vm.MaintenanceTree.AudioDuplicateTreeChildren.Count, "ツリーの子は空。");
@@ -130,9 +134,7 @@ public sealed partial class RegularChartNavigationTests
             Assert.IsFalse(vm.DuplicateMergeCandidateList.IsViewActive || vm.SplitPlacementMergeCandidateList.IsViewActive, "重複・分裂配置の一覧主体は動かない");
 
             // 結果がなくなる：行0件、状態は保つ。
-            fixture.Library.BmsCharts = [.. fixture.Library.BmsCharts];
-            CandidateListAwaitSupport.AwaitRows(list, 0);
-            AwaitIdleFence();
+            ReplaceChartsAndAwaitAudioDuplicateInvalidation(fixture, "audio duplicate candidate list invalidation");
             Assert.IsNull(fixture.Library.AudioDuplicateFolders);
             Assert.AreEqual(0, list.RowSet.Count);
             Assert.AreEqual(0, list.CaptureSelectedFolders().Count, "捕捉できる対象も0件");

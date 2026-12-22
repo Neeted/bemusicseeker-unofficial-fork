@@ -50,7 +50,7 @@ internal static class StartupCompletionTestFixture
     }
 
     /// <summary>この終端領域だけで使う実UI Taskのgateです。Arm後の受付外の必須UI一回を保持します。</summary>
-    internal sealed class CompletionUiScheduler(IUiScheduler inner) : IUiScheduler
+    internal sealed class CompletionUiScheduler(IUiScheduler inner) : ForwardingUiScheduler(inner)
     {
         private bool armed;
         private readonly object scheduledOperationsLock = new();
@@ -64,12 +64,9 @@ internal static class StartupCompletionTestFixture
             Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
             Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
-        public bool IsAvailable => inner.IsAvailable;
-        public bool CanExecuteInline => inner.CanExecuteInline;
-        public bool CheckAccess() => inner.CheckAccess();
-        public IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
+        public override IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
         {
-            IUiScheduledOperation operation = inner.Schedule(action, priority);
+            IUiScheduledOperation operation = Inner.Schedule(action, priority);
             lock (scheduledOperationsLock) { scheduledOperations.Add(operation.Completion); }
             return operation;
         }
@@ -78,9 +75,7 @@ internal static class StartupCompletionTestFixture
         {
             lock (scheduledOperationsLock) { return Task.WhenAll(scheduledOperations); }
         }
-        public void Invoke(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.Invoke(action, priority);
-        public T Invoke<T>(Func<T> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.Invoke(action, priority);
-        public async Task InvokeAsync(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
+        public override async Task InvokeAsync(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
         {
             if (armed && IsCompletionBoundary())
             {
@@ -88,9 +83,9 @@ internal static class StartupCompletionTestFixture
                 Entered.TrySetResult();
                 await Release.Task;
             }
-            await inner.InvokeAsync(action, priority);
+            await Inner.InvokeAsync(action, priority);
         }
-        public async Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal)
+        public override async Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal)
         {
             if (armed && IsCompletionBoundary())
             {
@@ -98,7 +93,7 @@ internal static class StartupCompletionTestFixture
                 Entered.TrySetResult();
                 await Release.Task;
             }
-            await inner.InvokeAsync(action, priority);
+            await Inner.InvokeAsync(action, priority);
         }
     }
 

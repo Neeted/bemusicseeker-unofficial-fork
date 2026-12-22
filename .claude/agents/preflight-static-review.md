@@ -1,7 +1,7 @@
 ---
 name: preflight-static-review
 description: 凍結範囲の全体を新規コンテキストで点検する予備レビュー担当。
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: high
 permissionMode: plan
 tools: Read, Grep, Glob, PowerShell

@@ -191,8 +191,8 @@ public sealed class MainWindowCatalogProjectionTests
         });
     }
 
-    /// <summary>二配置の削除・最後の配置の削除・再加入が実手動リロードから全表示へ収束し、エントリー保存値を変えないことを確認します。</summary>
-    /// <remarks>通知欠落と画面接続の誤りを観測するため、Windowなしの実Dispatcherで標準構成とDBを動かします。通常ルートの表示完了は要求が返すTaskから確認し、外部の譜面発見だけを完全な捕捉入力へ代替します。</remarks>
+    /// <summary>二配置の削除・最後の配置の削除・再加入が実手動リロードから全表示へ収束し、エントリー保存値を変えないことを確認します。譜面の確定と通知の配送が済んだ後に参照の反映が失敗した再読込みでも、元の例外を返す時点で一覧が確定後の譜面を示し、次の再読込みも通ることを確認します。</summary>
+    /// <remarks>失敗の段階は、未配送の通知が残るときだけ再表示する誤りを検出します。通知欠落と画面接続の誤りを観測するため、Windowなしの実Dispatcherで標準構成とDBを動かします。通常ルートの表示完了は要求が返すTaskから確認し、外部の譜面発見だけを完全な捕捉入力へ代替します。</remarks>
     [TestMethod]
     public void ManualReload_StandardCompositionConvergesNormalDetailAndSummary()
     {
@@ -274,7 +274,30 @@ public sealed class MainWindowCatalogProjectionTests
             StartupLibraryConstructionTestSupport.CreateSongDatabase(composition.DatabaseScope, paths.StandaloneSongDbPath);
             PlaylistPersistenceRepository.EnsureSchema(composition.DatabaseScope, paths.StandaloneSongDbPath);
             new PlaylistPersistenceRepository(composition.DatabaseScope, paths.StandaloneSongDbPath).ReplaceTablesWithEntries([savedTable]);
-            var owner = new MainWindowViewModel(composition, composition);
+            MainWindowViewModel? created = null;
+            Exception? nextReferenceFailure = null;
+            int referenceFailuresAfterDelivery = 0;
+            // 差分と出力は標準構成と同じ実処理へ渡し、参照の反映だけを指定した一回に限り失敗させる。
+            var reloadWorkflow = new FileDiffReloadWorkflowOwner(
+                request => Task.Run(() => Files().ReloadFileDiff(request.Capability, request.WarningObserver, request.SearchRoots)),
+                (request, pathChange) => Task.Run(() => Tables().SynchronizeNormalOutputBasePathChangeAsync(pathChange, request.Reason, request.Capability.PlaylistCapability)),
+                ApplyReferencesAsync);
+            var owner = new MainWindowViewModel(composition, composition, fileDiffReloadWorkflow: reloadWorkflow);
+            created = owner;
+            BMSLibrary Files() => Field<BMSLibrary>(created ?? throw new AssertFailedException(), "files");
+            BMSPlaylist Tables() => Field<BMSPlaylist>(created ?? throw new AssertFailedException(), "tables");
+            async Task ApplyReferencesAsync()
+            {
+                if (Interlocked.Exchange(ref nextReferenceFailure, null) is not { } failure)
+                {
+                    await Tables().ApplyRequiredLibraryReferencesAsync();
+                    return;
+                }
+                await Field<RegularChartListOwner>(created ?? throw new AssertFailedException(), "regularChartListOwner")
+                    .DeliverPendingLibraryChangesAsync(Files(), CancellationToken.None);
+                referenceFailuresAfterDelivery++;
+                throw failure;
+            }
             try
             {
                 Task<bool> initialization = owner.InitializeAsync();
@@ -315,6 +338,17 @@ public sealed class MainWindowCatalogProjectionTests
                 AssertSummary(0);
                 ShowNormal();
                 AssertNormal(keep);
+
+                string retained = Path.Combine(music, "retained.bms");
+                File.WriteAllText(retained, "#PLAYER 1\n#TITLE Retained\n#ARTIST Fixture\n#BPM 120\n#00111:010101\n");
+                scanner.Capture(keep, retained);
+                var referenceFailure = new IOException("catalog projection reference failure");
+                nextReferenceFailure = referenceFailure;
+                Assert.AreSame(referenceFailure, Assert.ThrowsExactly<IOException>(Reload));
+                Assert.AreEqual(1, referenceFailuresAfterDelivery);
+                Assert.IsTrue(owner.ProgressHub.StartupProgress.IsFailed);
+                AssertNormal(keep, retained);
+                File.Delete(retained);
 
                 string added = Path.Combine(music, "added.bms");
                 File.WriteAllText(added, ownedContents);
@@ -424,31 +458,7 @@ public sealed class MainWindowCatalogProjectionTests
                 Assert.AreSame(acquisition, library.CaptureScoreSnapshotForView().PlayHistorySnapshot);
 
                 void Reload() => Await(owner.ReloadFileDiffAsync(), "catalog-projection-manual-reload");
-                void ShowNormal()
-                {
-                    var arrived = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
-                    EventHandler<RegularChartTreeNavigationPresentationRequestedEventArgs> requested = (_, args) => arrived.TrySetResult(args.Presentation);
-                    regular.TreeNavigationPresentationRequested += requested;
-                    Exception? failure = null;
-                    try
-                    {
-                        Assert.IsTrue(regular.NavigateTree(null));
-                        Await(arrived.Task, "catalog-projection-normal-typed-arrival");
-                        Await(arrived.Task.GetAwaiter().GetResult(), "catalog-projection-normal-presentation");
-                    }
-                    catch (Exception exception) { failure = exception; throw; }
-                    finally
-                    {
-                        try
-                        {
-                            // 実際に開始した表示Taskだけを回収する。画面移動の外側Taskは既存の画面停止処理が回収する。
-                            if (arrived.Task.IsCompletedSuccessfully)
-                            { Await(arrived.Task.GetAwaiter().GetResult(), "catalog-projection-normal-presentation-cleanup"); }
-                        }
-                        catch (Exception cleanupFailure) when (failure != null) { failure.Data["CatalogProjectionNormalCleanupFailure"] = cleanupFailure; }
-                        finally { regular.TreeNavigationPresentationRequested -= requested; }
-                    }
-                }
+                void ShowNormal() => ShowNormalList(regular);
                 void ShowDetail()
                 {
                     owner.PlaylistWorkspace.RequestDetailSelection(table);
@@ -498,11 +508,85 @@ public sealed class MainWindowCatalogProjectionTests
         });
     }
 
+    /// <summary>差分再読込みが譜面を確定した後、LR2フォルダー定義の保存で失敗しても、元のSQL例外を返す時点で通常一覧が確定後の譜面を示すことを確認します。原因を除いた次の再読込みと画面移動も通ることを確認します。</summary>
+    /// <remarks>
+    /// 確定した変更の通知が公開されないまま失敗する経路です。通知の到着だけを再表示の契機にする誤り、失敗時に確定前の一覧を残す誤りを検出します。
+    /// 実SQLiteの保存の失敗と、画面の配送・再表示との接続を判定するため、標準構成とDBを実Dispatcherで動かします。保存のロールバックそのものは Core のケースが分担します。
+    /// </remarks>
+    [TestMethod]
+    public void ReloadFileDiff_Lr2FolderSaveFailure_ShowsCommittedCatalogAndPreservesFailure()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        SettingsChartFileScanner? scanner = null;
+        const string failureMessage = "forced folder definition save failure";
+        Lr2SettingsOwnerTestFixture.WithInitializedLr2Owner(workspace,
+            (_, values) => WriteChart(Path.Combine(values.BMSInstallDir, "keep.bms"), "Keep", "01"),
+            (_, values, composition, shell, _, _, _) =>
+            {
+                string songs = values.BMSInstallDir;
+                string keep = Path.Combine(songs, "keep.bms");
+                string added = Path.Combine(songs, "added.bms");
+                string definition = Path.Combine(songs, "fail.lr2folder");
+                RegularChartListOwner regular = Field<RegularChartListOwner>(shell, "regularChartListOwner");
+                ShowNormalList(regular);
+                AssertRows(keep);
+                AssertSaved([keep], definitionSaved: false);
+                AssertIdle();
+
+                Execute("CREATE TRIGGER fail_folder_definition BEFORE INSERT ON folder WHEN NEW.path LIKE '%fail.lr2folder' "
+                    + "BEGIN SELECT RAISE(ABORT, '" + failureMessage + "'); END;");
+                WriteChart(added, "Added", "0101");
+                File.WriteAllText(definition, "#TITLE Folder\r\n");
+                (scanner ?? throw new AssertFailedException()).Current = Capture(songs, keep, added);
+                SQLite.SQLiteException failure = Assert.ThrowsExactly<SQLite.SQLiteException>(
+                    () => Await(shell.ReloadFileDiffAsync(), "folder-definition-failed-reload"));
+                AssertRows(keep, added);
+                Assert.AreEqual(failureMessage, failure.Message);
+                AssertSaved([keep, added], definitionSaved: false);
+                Assert.IsTrue(shell.ProgressHub.StartupProgress.IsFailed);
+                AssertIdle();
+
+                Execute("DROP TRIGGER fail_folder_definition");
+                Await(shell.ReloadFileDiffAsync(), "folder-definition-next-reload");
+                Assert.IsFalse(shell.ProgressHub.StartupProgress.IsFailed);
+                AssertSaved([keep, added], definitionSaved: true);
+                ShowNormalList(regular);
+                AssertRows(keep, added);
+
+                void Execute(string sql)
+                {
+                    using LR2SongDBExtended db = composition.DatabaseScope.OpenSongWrite(values.LR2SongDBPath);
+                    db.Execute(sql);
+                }
+                void AssertRows(params string[] expected)
+                    => CollectionAssert.AreEquivalent(expected, shell.MainChartList.Rows.Cast<LibraryChartRow>().Select(row => row.path).ToArray());
+                void AssertSaved(string[] expected, bool definitionSaved)
+                {
+                    using LR2SongDBExtended read = composition.DatabaseScope.OpenSongReadOnly(values.LR2SongDBPath);
+                    CollectionAssert.AreEquivalent(expected, read.Table<LR2SongDB.song>().Select(song => song.path).ToArray());
+                    Assert.AreEqual(definitionSaved, read.Table<LR2SongDB.folder>().ToList().Any(row => row.path == definition));
+                }
+                void AssertIdle()
+                {
+                    Assert.IsFalse(shell.IsLibraryOperationInProgress);
+                    Assert.IsFalse(composition.OperationAdmission.IsActive);
+                    Assert.IsFalse(composition.PlaylistOperationAdmission.IsActive);
+                }
+            },
+            scannerFactory: (_, values) => scanner = new SettingsChartFileScanner(Capture(values.BMSInstallDir, Path.Combine(values.BMSInstallDir, "keep.bms"))));
+
+        static CapturedChartFileScanner Capture(string songs, params string[] charts)
+            => CapturedChartFileScanner.FromFixture(charts, new Dictionary<string, IEnumerable<string>> { [songs] = [] }, [songs]);
+        static void WriteChart(string path, string title, string notes)
+            => File.WriteAllText(path, "#PLAYER 1\n#TITLE " + title + "\n#ARTIST Fixture\n#BPM 120\n#00111:" + notes + "\n");
+    }
+
     /// <summary>通常一覧の要求が全置換の前の版を捕捉し、全置換の確定後に候補が採用を試みても、未処理例外なく確定後のカタログへ収束して終了できることを確認します。</summary>
     /// <remarks>
     /// 起動直後の候補が、全置換の版の公開と確定結果の登録の間に採用を試みて、UIディスパッチャー上の例外でアプリを終了へ広げた故障の統合側の保証です。
     /// 版の公開と登録の順序そのものは Core の確定のケースが分担し、このケースは修正前でも通る統合と収束の保証として標準構成の接続・Dispatcher・終了処理を通します。
     /// 全置換は先行要求の行差し替えの途中で一回だけ同期的に行い、先行要求の候補が全置換前の入力を持つ状態を作ります。
+    /// 全置換に取って代わられた先行要求は取消で終わることがあり、どちらの待機が回収するかも時機で変わるため、二つの投影の待機では取消だけを正常な終端とします。
     /// </remarks>
     [TestMethod]
     public void FullReplacementDuringRegularRequest_ConvergesWithoutUnhandledDispatcherException()
@@ -576,14 +660,14 @@ public sealed class MainWindowCatalogProjectionTests
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(replacedSignal.Task, "full-replacement-during-rows-replacing");
                     TestUiDispatcherHost.AssertNoUnhandledExceptions("全置換の途中");
                     Assert.IsTrue(replacedSignal.Task.IsCompleted);
-                    TestUiDispatcherHost.AwaitTaskOnDispatcher(tasks.DrainPriorAsync(), "full-replacement-prior-request-terminal");
+                    AwaitSupersededProjections(tasks, "full-replacement-prior-request-terminal");
                     TestUiDispatcherHost.AssertNoUnhandledExceptions("先行要求の終端");
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.RegularChartList.DeliverPendingLibraryChangesAsync(library, CancellationToken.None),
                         "full-replacement-delivery");
                     CheckConverged();
                     TestUiDispatcherHost.AwaitPresentationOnDispatcher(converged.Task, "full-replacement-final-adoption");
                     TestUiDispatcherHost.AssertNoUnhandledExceptions("最終採用");
-                    TestUiDispatcherHost.AwaitTaskOnDispatcher(tasks.DrainPriorAsync(), "full-replacement-presentation-drain");
+                    AwaitSupersededProjections(tasks, "full-replacement-presentation-drain");
                     TestUiDispatcherHost.AssertNoUnhandledExceptions("表示の消化");
                     CollectionAssert.AreEquivalent(expected, viewModel.MainChartList.Rows.Cast<LibraryChartRow>().Select(row => row.path).ToArray());
                 });
@@ -598,12 +682,51 @@ public sealed class MainWindowCatalogProjectionTests
         }));
     }
 
+    /// <summary>通常ルートへ移動し、その要求が開始した表示の終端まで待ちます。</summary>
+    private static void ShowNormalList(RegularChartListOwner regular)
+    {
+        var arrived = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+        EventHandler<RegularChartTreeNavigationPresentationRequestedEventArgs> requested = (_, args) => arrived.TrySetResult(args.Presentation);
+        regular.TreeNavigationPresentationRequested += requested;
+        Exception? failure = null;
+        try
+        {
+            Assert.IsTrue(regular.NavigateTree(null));
+            Await(arrived.Task, "catalog-projection-normal-typed-arrival");
+            Await(arrived.Task.GetAwaiter().GetResult(), "catalog-projection-normal-presentation");
+        }
+        catch (Exception exception) { failure = exception; throw; }
+        finally
+        {
+            try
+            {
+                // 実際に開始した表示Taskだけを回収する。画面移動の外側Taskは既存の画面停止処理が回収する。
+                if (arrived.Task.IsCompletedSuccessfully)
+                { Await(arrived.Task.GetAwaiter().GetResult(), "catalog-projection-normal-presentation-cleanup"); }
+            }
+            catch (Exception cleanupFailure) when (failure != null) { failure.Data["CatalogProjectionNormalCleanupFailure"] = cleanupFailure; }
+            finally { regular.TreeNavigationPresentationRequested -= requested; }
+        }
+    }
+
     private static void Await(Task task, string reason) => TestUiDispatcherHost.AwaitTaskOnDispatcher(task, reason);
+    /// <summary>後発の要求に取って代わられた投影の取消だけを正常な終端とし、それ以外の失敗はそのまま返します。</summary>
+    /// <remarks>待機中に記録された画面側の未処理例外は、取消例外であっても失敗にするため、取消は投影のTaskだけから受け取ります。</remarks>
+    private static void AwaitSupersededProjections(RegularChartNavigationTestFixture.ProjectionTaskCollector tasks, string reason)
+    {
+        Await(DrainAsync(), reason);
+
+        async Task DrainAsync()
+        {
+            try { await tasks.DrainPriorAsync(); }
+            catch (OperationCanceledException) { }
+        }
+    }
     private static T Field<T>(object target, string name) => (T)(target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(target)
         ?? throw new AssertFailedException(name));
 
     /// <summary>再加入の通常ownerのdrainだけを一回保留し、解放後は実Dispatcherへ配送します。</summary>
-    private sealed class DelayedDrainUiScheduler(IUiScheduler inner) : IUiScheduler
+    private sealed class DelayedDrainUiScheduler(IUiScheduler inner) : ForwardingUiScheduler(inner)
     {
         private readonly TaskCompletionSource reserved = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private ScheduledScoreOperation? held;
@@ -617,7 +740,7 @@ public sealed class MainWindowCatalogProjectionTests
             ScheduledScoreOperation? operation = Interlocked.Exchange(ref held, null);
             if (operation != null)
             {
-                release = inner.InvokeAsync(() =>
+                release = Inner.InvokeAsync(() =>
                 {
                     try { operation.Run(); }
                     finally { operation.Complete(); }
@@ -625,10 +748,7 @@ public sealed class MainWindowCatalogProjectionTests
             }
             return release;
         }
-        public bool IsAvailable => inner.IsAvailable;
-        public bool CanExecuteInline => inner.CanExecuteInline;
-        public bool CheckAccess() => inner.CheckAccess();
-        public IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
+        public override IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
         {
             // 通常owner自身のdrainだけを識別し、foldertreeの遅延配送をgateと取り違えない。
             if (priority == UiSchedulePriority.Normal && action.Target?.GetType().DeclaringType == typeof(RegularChartListOwner)
@@ -639,12 +759,8 @@ public sealed class MainWindowCatalogProjectionTests
                 reserved.TrySetResult();
                 return operation;
             }
-            return inner.Schedule(action, priority);
+            return Inner.Schedule(action, priority);
         }
-        public void Invoke(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.Invoke(action, priority);
-        public T Invoke<T>(Func<T> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.Invoke(action, priority);
-        public Task InvokeAsync(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.InvokeAsync(action, priority);
-        public Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.InvokeAsync(action, priority);
     }
 
     /// <summary>操作前に捕捉した完全な発見結果だけを返し、走査以降の解析・保存・通知は本番へ渡します。</summary>

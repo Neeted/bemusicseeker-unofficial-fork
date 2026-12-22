@@ -287,8 +287,8 @@ public sealed class SettingDialogEditCompletionTests
         });
     }
 
-    /// <summary>実音量Sliderのpreviewは現在再生runtimeだけへ届き、操作終端で音量だけを実保存します。同値終端は保存0、失敗は表示・現在再生・readerを最新確定値へ戻します。</summary>
-    /// <remarks>実provider・composition・Internal playerから音声runtime境界までを接続します。OS音声出力だけを固定代替し、別項目保存と終了時保存にもpreviewを混ぜません。dragの失敗行は先行保存60の後のpreview70を失敗させ、初期値50でなく最新確定60へ戻すことを確認します。</remarks>
+    /// <summary>実音量Sliderのpreviewは現在再生runtimeだけへ届き、操作終端で音量だけを確定します。同値の終端は未保存の変更を作らず、保存失敗後も表示・現在再生・readerは最新の確定値を使い、再試行で保存します。</summary>
+    /// <remarks>実provider・composition・Internal playerから音声runtime境界までを接続します。OS音声出力だけを固定代替し、別項目保存と終了時保存にもpreviewを混ぜません。dragの失敗行は先行保存60の後に確定した70の保存を失敗させ、保存済みの60でなく最新の70を使い続けることを確認します。</remarks>
     [TestMethod]
     [DataRow("drag", false)]
     [DataRow("mouse", false)]
@@ -356,7 +356,8 @@ public sealed class SettingDialogEditCompletionTests
                 dialog.ScoreSource = ActiveScoreSource.Beatoraja; // 不正な別候補は音量確定の対象ではありません。
                 bool other = !dialog.ShowRecommUpdatedMsg;
                 dialog.ShowRecommUpdatedMsg = other;
-                values.Save();
+                Assert.IsTrue(SettingsWindowTestFixture.FlushSettings(values));
+                values.SaveSessionState();
                 Settings before = TestSettingsFactory.OpenSettings(path);
                 Assert.AreEqual(50, before.uBMplayVolume);
                 Assert.AreEqual(other, before.ShowRecommUpdatedMsg);
@@ -382,6 +383,7 @@ public sealed class SettingDialogEditCompletionTests
                 if (failSave && completion == "drag")
                 {
                     CompleteInput();
+                    Assert.IsTrue(SettingsWindowTestFixture.FlushSettings(values));
                     Assert.AreEqual(60, TestSettingsFactory.OpenSettings(path).uBMplayVolume);
                     Assert.AreEqual(60, composedGateway.CaptureSnapshot().PlayerVolume);
                     slider.SetCurrentValue(Slider.ValueProperty, 70d);
@@ -391,10 +393,15 @@ public sealed class SettingDialogEditCompletionTests
                     Assert.AreEqual(60, values.uBMplayVolume);
                     Assert.AreEqual(60, composedGateway.CaptureSnapshot().PlayerVolume);
                 }
-                using (FileStream? blocked = failSave ? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite) : null) { CompleteInput(); }
+                int expected = failSave && completion == "drag" ? 70 : 60;
+                using (FileStream? blocked = failSave ? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite) : null)
+                {
+                    CompleteInput();
+                    Assert.AreEqual(!failSave, SettingsWindowTestFixture.FlushSettings(values));
+                }
                 TestUiDispatcherHost.ProcessQueuedPresentation();
-                int expected = failSave && completion != "drag" ? 50 : 60;
-                Assert.AreEqual(expected, TestSettingsFactory.OpenSettings(path).uBMplayVolume);
+                Assert.AreEqual(failSave ? completion == "drag" ? 60 : 50 : expected, TestSettingsFactory.OpenSettings(path).uBMplayVolume);
+                Assert.AreEqual(failSave, values.Deferred.HasFailure);
                 Assert.AreEqual(expected, values.uBMplayVolume);
                 Assert.AreEqual(expected, gateway.CaptureSnapshot().PlayerVolume);
                 Assert.AreEqual(expected, composedGateway.CaptureSnapshot().PlayerVolume);
@@ -402,14 +409,13 @@ public sealed class SettingDialogEditCompletionTests
                 Assert.AreEqual(expected, runtime.Volumes.Last());
                 Assert.AreEqual(expected, slider.Value);
                 Assert.AreEqual(expected + "%", text.Text);
-                Assert.AreEqual(failSave ? 1 : 0, failures.Count);
-                // 同じ終端が重なっても保存は再実行しません。実媒体を置換不能にして確認します。
-                using (var blocked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                {
-                    slider.RaiseEvent(new DragCompletedEventArgs(0, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
-                    owner.PlaybackPanel.CompleteVolumeAdjustment();
-                }
-                Assert.AreEqual(failSave ? 1 : 0, failures.Count);
+                Assert.IsTrue(SettingsWindowTestFixture.FlushSettings(values));
+                Assert.AreEqual(expected, TestSettingsFactory.OpenSettings(path).uBMplayVolume);
+                // 同じ終端が重なっても、未保存の変更は生じません。
+                slider.RaiseEvent(new DragCompletedEventArgs(0, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
+                owner.PlaybackPanel.CompleteVolumeAdjustment();
+                Assert.IsFalse(values.Deferred.HasPending);
+                Assert.IsEmpty(failures);
             }
             finally
             {

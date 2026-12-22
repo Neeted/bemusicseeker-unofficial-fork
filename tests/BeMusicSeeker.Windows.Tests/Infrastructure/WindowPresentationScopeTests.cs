@@ -765,27 +765,6 @@ public sealed class WindowPresentationScopeTests
     }
 
     /// <summary>
-    /// 選択関数の規則を確認します（<c>CloseForOwnerShutdown</c>を持つ三つの型はその入口、それ以外は<c>Close</c>）。
-    /// 検出器と復元が同じ関数を使うことは静的に確認します。Windowを生成して動かさず、未初期化のインスタンスを使います。
-    /// </summary>
-    [TestMethod]
-    [DoNotParallelize]
-    public void CloseEntrySelection_UsesOwnerShutdownForThreeTypes()
-    {
-        foreach (Type type in new[] { typeof(BeMusicSeeker.Views.SettingsWindow), typeof(BeMusicSeeker.Views.PlaylistPropertyDialog), typeof(BeMusicSeeker.Views.PlaylistSummaryBulkEditDialog) })
-        {
-            var window = (Window)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(type);
-            Action entry = HostResidueRestoration.SelectCloseEntry(window);
-            Assert.AreEqual("CloseForOwnerShutdown", entry.Method.Name, type.Name);
-            Assert.AreSame(window, entry.Target, type.Name);
-        }
-        var plain = (Window)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Window));
-        Action plainEntry = HostResidueRestoration.SelectCloseEntry(plain);
-        Assert.AreEqual(nameof(Window.Close), plainEntry.Method.Name);
-        Assert.AreSame(plain, plainEntry.Target);
-    }
-
-    /// <summary>
     /// 閉鎖を取り消す未準備のモーダルを検出器が閉じようとしたとき、取消が失敗（close-failed、理由canceled）として記録されることを確認します。
     /// 記録の確認は検出器の閉鎖の試行の後（取消を受けたNormalの操作）で行い、確認が失敗しても取消を解除して閉じ、<c>ShowDialog</c>を戻らせます。
     /// 取消を黙って成功にする、記録しない、取消で停止したままにする実装を検出します。

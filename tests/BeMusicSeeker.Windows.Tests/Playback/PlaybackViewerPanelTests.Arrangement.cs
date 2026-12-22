@@ -63,7 +63,7 @@ public sealed partial class PlaybackViewerPanelTests
         {
             Dispatcher previousDispatcher = Livet.DispatcherHelper.UIDispatcher;
             PlaybackPanelViewModel panel = CreateViewerPanel(player, settings,
-                rows.Select(chart => (object)(ChartTestValues.Empty() with { Path = chart.Path })).ToList(), _ => { });
+                rows.Select(chart => (object)(ChartTestValues.Empty() with { Path = chart.Path })).ToList());
             var view = new PlaybackPanelView { DataContext = panel };
             var window = new Window { Content = view, Width = 760, Height = 570, ShowInTaskbar = false };
             var popup = (Popup)view.FindName("playerSettingsPopup");
@@ -80,7 +80,11 @@ public sealed partial class PlaybackViewerPanelTests
                 }
                 var editor = (PlaybackChartViewerSettingsEditor)view.FindName("viewerSettingsEditor");
                 body(new ArrangementFixture(panel, view, editor, popup,
-                    () => new SettingsPlaybackSettingsStore(() => TestSettingsFactory.OpenSettings(settingsPath)).LoadViewerPreferences(), values, scope));
+                    () =>
+                    {
+                        FlushSettings(values);
+                        return new SettingsPlaybackSettingsStore(() => TestSettingsFactory.OpenSettings(settingsPath)).LoadViewerPreferences();
+                    }, values, scope));
             }
             finally
             {
@@ -1180,6 +1184,9 @@ public sealed partial class PlaybackViewerPanelTests
         };
         RunArrangementFixture([PlaybackLaneMode.Popn9, PlaybackLaneMode.Keyboard24], chart, fixture =>
         {
+            // 合成した項目選択で ComboBox がマウスの捕捉を解くと、親の設定まで閉じることがあります。
+            // 両方の鍵数を同じ画面で検証するため、親だけは fixture の終了時に明示的に閉じます。
+            fixture.Popup.StaysOpen = true;
             ComboBox rotation = Named<ComboBox>(fixture, "LeftRotation");
             PlaybackViewerPreferences saved = fixture.ReadSaved();
             foreach ((int row, int keyCount) in new[] { (0, 9), (1, 24) })

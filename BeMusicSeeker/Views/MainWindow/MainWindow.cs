@@ -152,8 +152,8 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
     private Task closeCompletion = Task.CompletedTask;
 
     /// <summary>
-    /// 開始済みのClose要求が準備・Dispatcher受信・終端処理まで完了する実Taskです。
-    /// 開始前は完了済みTaskであり、取得自体はCloseを開始しません。開始後の失敗・取消も伝えます。
+    /// Close要求で保存判断と受理済みの終端処理が完了するTaskです。
+    /// 保存判断で閉鎖を取り消した場合は判断の完了を表します。取得でCloseは始まりません。
     /// </summary>
     internal Task CloseCompletion => closeCompletion;
 
@@ -211,6 +211,8 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
     private readonly PlaylistLampViewerWindowManager playlistLampViewerWindowManager;
 
     private readonly ChartPropertiesWindowManager chartPropertiesWindowManager;
+
+    private readonly DuplicateAudioInspectionWindowManager audioInspectionWindows;
 
     private readonly MainWindowForegroundTerminal mainWindowForegroundTerminal;
 
@@ -348,9 +350,11 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }
     }
 
+    /// <summary><see cref="OpenCustomTableContextMenu"/> が最後に開いた表のメニューです。次のメニューを開く前と終了要求の受理時に閉じます。</summary>
     private ContextMenu _lastOpenedContextMenu;
 
-    private PlayHistoryDateSearchTerm playHistoryDateSearchSnapshot;
+    /// <summary>表の行・見出しの右クリックで最後に開いたメニューです。開いた実際のインスタンスをテストから操作するための読取り口です。</summary>
+    internal ContextMenu LastOpenedTableContextMenu => _lastOpenedContextMenu;
 
     // NOTE:
     // TreeView の仮想化 (Recycling) 有効時は、画面外ノードのコンテナが VisualTree から外れる。
@@ -596,8 +600,10 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
             playlistWorkspaceDialogService,
             historicalSourceContextFactory: viewModel.ResolvePlaylistLampHistoricalScoreSourceContext);
         chartPropertiesWindowManager = chartPropertiesManagerFactory?.Invoke(this) ?? new ChartPropertiesWindowManager(this);
+        audioInspectionWindows = new DuplicateAudioInspectionWindowManager(this);
         DataContext = viewModel;
         InitializeComponent();
+        viewModel.DeferredSettings.Start(Dispatcher);
         customTableView.ConfigureDialogs(dialogService);
         customTablePlaylistSummary.ConfigureDialogs(dialogService);
         ConnectDuplicateMergeCandidateList(viewModel);
@@ -1443,16 +1449,17 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         e.Handled = true;
     }
     /// <summary>
-    /// メインウィンドウ上でマウスの左ボタンが押し込まれた際の処理。
-    /// 一覧やツリーなどの操作可能要素以外をクリックしたと判定された場合、
-    /// ウィンドウ全体をドラッグ移動できるようにします (DragMove)。
+    /// 再生パネルの表示部分からだけ、メインウィンドウの移動を開始します。
     /// </summary>
-    private void Window_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    private void PlaybackPanel_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (!(customTableView?.IsMouseOver ?? false) && !(customTablePlaylistSummary?.IsMouseOver ?? false) && !(treeView?.IsMouseOver ?? false))
+        // モーダル表示を挟むと、押下イベントの処理中に左ボタンが離されることがあります。
+        if (!playbackPanelView.CanStartWindowDrag(e.OriginalSource, Mouse.LeftButton))
         {
-            DragMove();
+            return;
         }
+        e.Handled = true;
+        DragMove();
     }
     /// <summary>
     /// ウィンドウの表示状態（最大化、最小化、通常）が変更された際に呼び出され、
@@ -1496,10 +1503,31 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }
     }
 
-    private async Task CompleteCloseAfterShellRequestAsync(Task<ShellShutdownWorkflowCompletionReceipt> closeRequest)
+    private async Task CompleteWindowCloseRequestAsync(ShellShutdownWorkflowOwner shellShutdownWorkflow, TaskCompletionSource completion)
     {
-        await closeRequest.ConfigureAwait(true);
-        await CompleteTerminalShutdownOnDispatcherAsync().ConfigureAwait(true);
+        try
+        {
+            (bool close, bool discard) = await shellShutdownWorkflow.ResolveWindowCloseSettingsAsync(dialogService).ConfigureAwait(true);
+            if (close && !terminalWindowCloseAuthorized
+                && shellShutdownWorkflow.TryBeginWindowCloseRequest(out Task<ShellShutdownWorkflowCompletionReceipt> closeRequest, discard))
+            {
+                CancelPendingPlaylistFolderRename();
+                chartPropertiesWindowManager.BeginShutdown();
+                audioInspectionWindows.BeginShutdown();
+                // Pの実終端待ちより前にdialogに閉鎖を伝え、受理済みの適用は終端で回収します。
+                activePlaylistPropertyDialog?.CloseForOwnerShutdown();
+                activePlaylistSummaryBulkEditDialog?.CloseForOwnerShutdown();
+                CloseSettingsForOwnerShutdown();
+                activePlaylistImportDialog?.Close();
+                CancelRelatedDocumentRequest();
+                CloseContextMenuIfOpen(_lastOpenedContextMenu);
+                await closeRequest.ConfigureAwait(true);
+                await CompleteTerminalShutdownOnDispatcherAsync().ConfigureAwait(true);
+            }
+            completion.TrySetResult();
+        }
+        catch (OperationCanceledException exception) { completion.TrySetCanceled(exception.CancellationToken); }
+        catch (Exception exception) { completion.TrySetException(exception); }
     }
 
     private async Task CompleteTerminalShutdownOnDispatcherAsync()
@@ -1551,6 +1579,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         Task settingsAudioTask = viewModel?.SettingDialog.AudioSettingsCompletionTask ?? Task.CompletedTask;
         Task lampCleanupTask = playlistLampViewerWindowManager.DisposeAsync().AsTask();
         Task chartPropertiesReadTask = chartPropertiesWindowManager.CompleteShutdownAsync();
+        Task audioInspectionTask = audioInspectionWindows.CompleteShutdownAsync();
         // 描画スレッドの失敗は再生面の停止処理が診断へ記録済みです。回収の終端だけを待ち、失敗で終了を止めません。
         Task viewerCloseTask = playbackPanelView.CloseNativeViewerAsync()
             .ContinueWith(static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
@@ -1560,7 +1589,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         // reached their terminal signals.
         await Task.WhenAll(propertyOperationTask, bulkApplyTask, settingsAudioTask, settingsOperationTask,
             lampCleanupTask, propertyCleanupTask, bulkCleanupTask, chartPropertiesReadTask,
-            playlistImportDialogCleanupTask, viewerCloseTask).ConfigureAwait(true);
+            playlistImportDialogCleanupTask, viewerCloseTask, audioInspectionTask).ConfigureAwait(true);
 
         CaptureWindowStateForClosing();
         if (viewModel?.ShellShutdownWorkflow is { } shellShutdownWorkflow)
@@ -1583,41 +1612,32 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         activePlaylistSummaryBulkEditDialog?.CloseForOwnerShutdown();
         playlistLampViewerWindowManager.Dispose();
         chartPropertiesWindowManager.BeginShutdown();
+        audioInspectionWindows.BeginShutdown();
         CaptureWindowStateForClosing();
         UnsubscribeViewModelUiInteractions();
     }
 
     /// <summary>
-    /// ウィンドウが閉じられる直前に呼び出されます。
-    /// 現在のUI状態（TreeViewの幅、ウィンドウの配置や最大化状態など）を
-    /// MainWindow の view settings store に反映します。
+    /// 最初の閉鎖要求は保存と終了処理の完了を待つTaskへ渡し、認可後にウィンドウを閉じます。
     /// </summary>
     /// <param name="e">キャンセル可能なイベントデータ。</param>
     protected override void OnClosing(CancelEventArgs e)
     {
-        CancelPendingPlaylistFolderRename();
         var closingViewModel = base.DataContext as MainWindowViewModel;
         if (closingViewModel?.ShellShutdownWorkflow is { } shellShutdownWorkflow
             && !terminalWindowCloseAuthorized)
         {
             e.Cancel = true;
-            bool closeRequestStarted = shellShutdownWorkflow.TryBeginWindowCloseRequest(out Task<ShellShutdownWorkflowCompletionReceipt> closeRequest);
-            chartPropertiesWindowManager.BeginShutdown();
-            // Pの実終端待ちより前に所有dialogへcloseを伝えます。applyは捨てず、
-            // 後段で実Task・DataContext回収までjoinするため終了待ちとの循環を作りません。
-            activePlaylistPropertyDialog?.CloseForOwnerShutdown();
-            activePlaylistSummaryBulkEditDialog?.CloseForOwnerShutdown();
-            CloseSettingsForOwnerShutdown();
-            activePlaylistImportDialog?.Close();
-            CancelRelatedDocumentRequest();
-            CloseContextMenuIfOpen(_lastOpenedContextMenu);
-            if (closeRequestStarted)
+            if (closeCompletion.IsCompleted)
             {
-                closeCompletion = CompleteCloseAfterShellRequestAsync(closeRequest);
-                closeCompletion.ObserveFault("MainWindow.CompleteCloseAfterShellRequest");
+                var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                closeCompletion = completion.Task;
+                _ = CompleteWindowCloseRequestAsync(shellShutdownWorkflow, completion);
+                closeCompletion.ObserveFault("MainWindow.CompleteWindowCloseRequest");
             }
             return;
         }
+        CancelPendingPlaylistFolderRename();
         MainWindowViewModel viewModel = closingViewModel;
         if (_startupInitialSelectionReadyOwner != null && _startupInitialSelectionReadyHandler != null)
         {
@@ -1637,6 +1657,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         activePlaylistImportDialog?.Close();
         playlistLampViewerWindowManager.CloseAll();
         chartPropertiesWindowManager.BeginShutdown();
+        audioInspectionWindows.BeginShutdown();
         base.OnClosing(e);
         CaptureWindowStateForClosing();
     }
@@ -1679,6 +1700,25 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         {
             contextMenu.IsOpen = false;
         }
+    }
+
+    /// <summary>
+    /// 表の行・見出しの右クリックメニューを、要求元の表を基準に開きます。マウスからの要求はカーソル位置、キーボードからの要求は表の下に出します。
+    /// 開いたメニューは、次のメニューを開く前と終了要求の受理時に閉じる対象として記録します。
+    /// </summary>
+    /// <remarks>
+    /// <paramref name="contextMenu"/> は <c>x:Shared="False"</c> の資源から要求ごとに取得した新しいインスタンスにします。
+    /// メニューを開いたまま別の行を右クリックすると、その押下で閉じ始めた同じ Popup を同じ入力処理の中で開き直すことになり、
+    /// <see cref="PlacementMode.MousePoint"/> の位置が求まらず画面の原点に出るためです。
+    /// </remarks>
+    private void OpenCustomTableContextMenu(ContextMenu contextMenu, CustomTableView placementTarget, bool openAtMousePosition, object tag)
+    {
+        CloseContextMenuIfOpen(_lastOpenedContextMenu);
+        contextMenu.Tag = tag;
+        contextMenu.PlacementTarget = placementTarget;
+        contextMenu.Placement = openAtMousePosition ? PlacementMode.MousePoint : PlacementMode.Bottom;
+        _lastOpenedContextMenu = contextMenu;
+        contextMenu.IsOpen = true;
     }
 
     private bool ShouldBlockStartupUiInteraction(string action)
@@ -2125,11 +2165,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         {
             return;
         }
-        CloseContextMenuIfOpen(contextMenu);
-        contextMenu.Tag = new CustomTableContextMenuContext(e.Row, e.RowIndex);
-        contextMenu.PlacementTarget = customTableView;
-        contextMenu.Placement = e.OpenAtMousePosition ? PlacementMode.MousePoint : PlacementMode.Bottom;
-        contextMenu.IsOpen = true;
+        OpenCustomTableContextMenu(contextMenu, customTableView, e.OpenAtMousePosition, new CustomTableContextMenuContext(e.Row, e.RowIndex));
     }
 
     private sealed class PlaylistSummaryContextMenuContext(PlaylistSummaryRow row, int rowIndex, BMSTable[] selectedTables)
@@ -2152,7 +2188,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         {
             return;
         }
-        CloseContextMenuIfOpen(contextMenu);
         if (base.DataContext is MainWindowViewModel viewModel)
         {
             // 内蔵表など、外部で開けるページがない行では「ページを開く」を無効にし、押しても何も起きない項目にしない。
@@ -2164,11 +2199,9 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
                 }
             }
         }
-        contextMenu.Tag = new PlaylistSummaryContextMenuContext(row, e.RowIndex,
-            getSelectedPlaylistSummaryRows(row).Select(selected => selected.TableRef).ToArray());
-        contextMenu.PlacementTarget = customTablePlaylistSummary;
-        contextMenu.Placement = e.OpenAtMousePosition ? PlacementMode.MousePoint : PlacementMode.Bottom;
-        contextMenu.IsOpen = true;
+        OpenCustomTableContextMenu(contextMenu, customTablePlaylistSummary, e.OpenAtMousePosition,
+            new PlaylistSummaryContextMenuContext(row, e.RowIndex,
+                getSelectedPlaylistSummaryRows(row).Select(selected => selected.TableRef).ToArray()));
     }
 
     private void customTableView_HeaderContextMenuRequested(object sender, CustomTableHeaderRequestedEventArgs e)
@@ -2182,11 +2215,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         {
             return;
         }
-        CloseContextMenuIfOpen(contextMenu);
-        contextMenu.Tag = null;
-        contextMenu.PlacementTarget = customTableView;
-        contextMenu.Placement = e.OpenAtMousePosition ? PlacementMode.MousePoint : PlacementMode.Bottom;
-        contextMenu.IsOpen = true;
+        OpenCustomTableContextMenu(contextMenu, customTableView, e.OpenAtMousePosition, tag: null);
     }
 
     internal static string ResolveMainColumnHeaderContextMenuResourceKey(CustomTableColumnSettings columnSettings)
@@ -2206,11 +2235,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         {
             return;
         }
-        CloseContextMenuIfOpen(contextMenu);
-        contextMenu.Tag = null;
-        contextMenu.PlacementTarget = customTablePlaylistSummary;
-        contextMenu.Placement = e.OpenAtMousePosition ? PlacementMode.MousePoint : PlacementMode.Bottom;
-        contextMenu.IsOpen = true;
+        OpenCustomTableContextMenu(contextMenu, customTablePlaylistSummary, e.OpenAtMousePosition, tag: null);
     }
 
     private void customTablePlaylistSummary_CellEditBeginning(object sender, CustomTableCellEditBeginningEventArgs e)
@@ -2603,24 +2628,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
                 out snapshot);
     }
 
-    private static void ResetPlayHistoryDateSearchMenuItem(ContextMenu contextMenu)
-    {
-        if (contextMenu == null)
-        {
-            return;
-        }
-
-        foreach (Control item in (IEnumerable)contextMenu.Items)
-        {
-            if (item.Name == "playHistoryContextMenuItemAddDateRangeToSearch")
-            {
-                item.Visibility = Visibility.Collapsed;
-                item.IsEnabled = false;
-                break;
-            }
-        }
-    }
-
     private sealed class ConfiguredExternalActionMenuTag
     {
         internal ConfiguredExternalActionMenuTag(ConfiguredExternalActionKind kind, string actionId)
@@ -2878,7 +2885,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }
         else if (row is PlayHistoryRow)
         {
-            ResetPlayHistoryDateSearchMenuItem(TryFindResource("playHistoryContextMenu") as ContextMenu);
             return false;
         }
         else if (!TryResolveTableContextMenuPolicy(row, GetCurrentChartOperationSourceScope(), out usePlaylistMissingContextMenu))
@@ -6682,7 +6688,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         {
             return;
         }
-        _lastOpenedContextMenu = contextMenu;
         bool isPlaylistRow = GridRowResolver.IsPlaylistRow(row);
         MainChartListOperationContext operationContext = mainWindowViewModel.MainChartList.CurrentOperationContext;
         MainViewOperationSection effectiveSection = operationContext.OperationSection;
@@ -7177,7 +7182,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
             NLogWrapper.FileLogger?.Info("playlist_missing_context_menu rowResolve=False sourceType=" + sender?.GetType().FullName);
             return;
         }
-        _lastOpenedContextMenu = contextMenu;
         if (base.DataContext is not MainWindowViewModel mainWindowViewModel)
         {
             return;
@@ -7328,14 +7332,12 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
             return;
         }
 
-        playHistoryDateSearchSnapshot = null;
         bool hasContextMenuState = TryGetPlayHistoryContextMenuState(row, out PlayHistoryContextMenuState state);
         viewModel.PlayHistory.TryCreateDateSearchSnapshot(
             customTableView?.GetSelectedRowsSnapshot(),
-            out playHistoryDateSearchSnapshot);
+            out PlayHistoryDateSearchTerm dateSearchSnapshot);
 
         CancelRelatedDocumentRequest();
-        _lastOpenedContextMenu = contextMenu;
         RightClickActionResolutionInput configuredInput = null;
         if (hasContextMenuState)
         {
@@ -7381,26 +7383,22 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
                     }
                     break;
                 case "playHistoryContextMenuItemAddDateRangeToSearch":
-                    item.Visibility = playHistoryDateSearchSnapshot != null ? Visibility.Visible : Visibility.Collapsed;
-                    item.IsEnabled = playHistoryDateSearchSnapshot != null;
+                    // メニューは開くたびに新しく作られるため、開いた時点の期間を項目自身に持たせ、閉じた後の後片付けを不要にします。
+                    item.Tag = dateSearchSnapshot;
+                    item.Visibility = dateSearchSnapshot != null ? Visibility.Visible : Visibility.Collapsed;
+                    item.IsEnabled = dateSearchSnapshot != null;
                     break;
             }
         }
         CollapseRedundantTableContextMenuSeparators(contextMenu);
     }
 
-    private void playHistoryContextMenuClosed(object sender, RoutedEventArgs e)
-    {
-        playHistoryDateSearchSnapshot = null;
-        ResetPlayHistoryDateSearchMenuItem(sender as ContextMenu);
-    }
-
     private void playHistoryContextMenuItemAddDateRangeToSearchClick(object sender, RoutedEventArgs e)
     {
-        if (playHistoryDateSearchSnapshot == null
+        if (sender is not MenuItem { Tag: PlayHistoryDateSearchTerm dateSearchSnapshot }
             || base.DataContext is not MainWindowViewModel viewModel
             || !viewModel.PlayHistory.TryAppendDateSearchSnapshot(
-                playHistoryDateSearchSnapshot,
+                dateSearchSnapshot,
                 viewModel.ChartFilters.KeywordFilter,
                 out string updatedKeywordFilter))
         {

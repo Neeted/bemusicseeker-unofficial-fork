@@ -73,9 +73,6 @@ public partial class SettingsDialogViewModel
             bool changed = changes.Any(item => !Equals(ApplicationSettings[item.Name], item.Value));
             if (!changed) { return true; }
             ApplicationSettings.Commit(changes);
-            if (changed && changes.Any(item => item.Name is nameof(Settings.EnablePlaylistUrlCompletion) or nameof(Settings.OverwritePlaylistUrlsWithCompletion)
-                or nameof(Settings.EnableStellaFullPlaylistUrlCompletion) or nameof(Settings.PlaylistMd5UrlMappingTsvUri)))
-            { workspacePort.SchedulePlaylistUrlCompletionRefresh("settings item confirmation"); }
         }
         catch (Exception exception)
         {
@@ -83,11 +80,28 @@ public partial class SettingsDialogViewModel
             reportApplyFailure(exception);
             return false;
         }
-        // 項目保存の終端で確定値から不備の一覧を作り直します。保存は成功済みのため、作り直しの失敗は保存結果に混ぜず、
-        // 設定操作の失敗経路で別に通知します。
+        RefreshDeficienciesAfterAdoption();
+        return true;
+    }
+
+    private void ApplySetting(params (string Name, object Value)[] changes)
+    {
+        if (!changes.Any(item => !Equals(ApplicationSettings[item.Name], item.Value))) { return; }
+        ApplicationSettings.Apply(changes);
+        if (changes.Any(item => item.Name is nameof(Settings.EnablePlaylistUrlCompletion) or nameof(Settings.OverwritePlaylistUrlsWithCompletion)
+            or nameof(Settings.EnableStellaFullPlaylistUrlCompletion) or nameof(Settings.PlaylistMd5UrlMappingTsvUri)))
+        {
+            try { workspacePort.SchedulePlaylistUrlCompletionRefresh("settings item confirmation"); }
+            catch (Exception exception) { reportApplyFailure(exception); }
+        }
+        RefreshDeficienciesAfterAdoption();
+    }
+
+    private void RefreshDeficienciesAfterAdoption()
+    {
+        // 不備の一覧は実行中の確定値から作り直し、一覧更新の失敗は設定操作として通知します。
         try { RefreshDeficiencies(); }
         catch (Exception exception) { reportApplyFailure(exception); }
-        return true;
     }
 
     private bool refreshingSectionEditors;
@@ -225,36 +239,21 @@ public partial class SettingsDialogViewModel
         ScoreSelectionChanged?.Invoke(this, bmzSettingsChanged ? BmzScoreSettingsChangedEventArgs.Instance : EventArgs.Empty);
     }
 
-    /// <summary>音声出力の候補だけを確定し、現在の再生と譜面を維持します。</summary>
-    internal void CommitAudioSettings()
+    /// <summary>音声出力の有効な候補を採用し、現在の再生と譜面を維持します。</summary>
+    private void CommitAudioSettings()
     {
         if (!IsIndependentSectionEnabled || !audioDeviceTestWorkflow.CanCommitOutputSettings) { return; }
-        try { audioDeviceTestWorkflow.CommitOutputSettings(); }
-        catch (Exception exception) { if (!operationAdmission.IsAdmissionClosed) { reportApplyFailure(exception); } }
-        finally { RaisePropertyChanged(nameof(CanRetryAudioSettings)); }
+        audioDeviceTestWorkflow.CommitOutputSettings();
     }
 
-
-
-    /// <summary>成立した音声候補の保存が未完了であることを示します。</summary>
-    public bool CanRetryAudioSettings => audioDeviceTestWorkflow.CanCommitOutputSettings && audioDeviceTestWorkflow.IsOutputSettingsSaveRetryRequired;
-
-    /// <summary>成立した画像候補の保存が未完了であることを示します。</summary>
-    public bool CanRetryImageSettings => (!imageUseExternalPanelImage || IsStagefilePathValid(imageStagefilePath))
-        && (imageUseExternalPanelImage != ApplicationSettings.UseExternalPanelImage || imageStagefilePath != ApplicationSettings.StagefilePath);
-
-    /// <summary>外部画像の使用方針とパスを一組で保存し現在表示へ反映します。</summary>
-    internal void CommitImageSettings()
+    private void CommitImageSettings()
     {
-        if (!IsIndependentSectionEnabled) { return; }
-        if (!CanRetryImageSettings) { return; }
-        if (TryCommitSetting(nameof(UseExternalPanelImage),
-            (nameof(Settings.UseExternalPanelImage), imageUseExternalPanelImage),
-            (nameof(Settings.StagefilePath), imageStagefilePath))) { playbackRuntimePort.NotifySettingsChanged(); }
-        RaisePropertyChanged(nameof(CanRetryImageSettings));
+        if (!IsIndependentSectionEnabled || (imageUseExternalPanelImage && !IsStagefilePathValid(imageStagefilePath))) { return; }
+        if (imageUseExternalPanelImage == ApplicationSettings.UseExternalPanelImage && imageStagefilePath == ApplicationSettings.StagefilePath) { return; }
+        ApplySetting((nameof(Settings.UseExternalPanelImage), imageUseExternalPanelImage),
+            (nameof(Settings.StagefilePath), imageStagefilePath));
+        playbackRuntimePort.NotifySettingsChanged();
     }
-
-
 
     /// <summary>
     /// 保存済みの環境で一回初期化します。初期化を始めると決まった時点（読取り専用の準備と確認が終わり、最初の書込みの直前）で設定画面を閉じ、
@@ -856,7 +855,7 @@ public partial class SettingsDialogViewModel
 
     private void SettingsOperationAvailabilityChanged(object sender, EventArgs args) => RaiseEnvironmentAvailabilityChanged();
 
-    /// <summary>モードの実選択は未設定を含む保存済みLR2パスと保存します。パス確定・利用開始の必須検証とは分け、保存前の拒否は確定表示へ戻し、実保存失敗では今回入力を残します。</summary>
+    /// <summary>モードの実選択は未設定を含む保存済みLR2パスと保存します。パス確定・利用開始の必須検証とは分け、保存前の拒否は確定表示へ戻し、保存失敗では今回入力を残します。</summary>
     internal Task SelectOperationModeAsync(bool value)
     {
         if (!IsEnvironmentSelectionEnabled) { RestoreOperationModeSelection(); return Task.CompletedTask; }
@@ -868,15 +867,15 @@ public partial class SettingsDialogViewModel
     {
         if (!IsEnvironmentSelectionCoreEnabled) { return; }
         SetOperationModeSelection(value);
-        bool saveStarted = false;
+        bool keepModeSelection = false;
         try
         {
             await CommitEnvironmentChangeAsync(EnvironmentSettingsChange.Capture(ApplicationSettings) with { OperationModeLR2DB = value },
-                replaceDetails: true, modeOnly: true, onSaveStarted: () => saveStarted = true);
+                replaceDetails: true, modeOnly: true, preserveModeSelection: () => keepModeSelection = true);
         }
         finally
         {
-            if (!environmentTransitionInProgress) { SetOperationModeSelection(saveStarted ? value : ApplicationSettings.OperationModeLR2DB); }
+            if (!environmentTransitionInProgress) { SetOperationModeSelection(keepModeSelection ? value : ApplicationSettings.OperationModeLR2DB); }
         }
     }
 
@@ -904,8 +903,8 @@ public partial class SettingsDialogViewModel
 
     /// <summary>環境の今回入力を確認・最終検証し、実受付後に保存します。関係候補は採用点で破棄します。</summary>
     /// <param name="modeOnly">モードだけの選択では、確認後の最新確定パスを未設定・不正でもそのまま保存し、パス組の成立を要求しません。</param>
-    /// <param name="onSaveStarted">保存前の拒否と実保存の失敗を区別するため、保存を開始する採用点だけで呼びます。</param>
-    private async Task CommitEnvironmentChangeAsync(EnvironmentSettingsChange change, bool replaceDetails = false, bool modeOnly = false, Action onSaveStarted = null)
+    /// <param name="preserveModeSelection">保存失敗後の再操作に備え、今回のモード選択を表示に残します。</param>
+    private async Task CommitEnvironmentChangeAsync(EnvironmentSettingsChange change, bool replaceDetails = false, bool modeOnly = false, Action preserveModeSelection = null)
     {
         if (!IsEnvironmentSelectionCoreEnabled || !operationAdmission.CanEnter || !customFolderOutputPort.CanBeginOutputOperation) { return; }
         Lr2ConfigOwner candidateOwner = null;
@@ -928,6 +927,22 @@ public partial class SettingsDialogViewModel
         {
             SetOperationModeSelection(ApplicationSettings.OperationModeLR2DB);
             return;
+        }
+        if (statePort.HasActiveLibraryProfile)
+        {
+            // 通常項目の保存をL/Pの受付前に終え、待機後は今回の環境をもう一度検査します。
+            playbackRuntimePort.CompleteVolumeAdjustment();
+            while (DeferredSettings.HasPending)
+            {
+                if (!await DeferredSettings.FlushAsync())
+                {
+                    preserveModeSelection?.Invoke();
+                    return;
+                }
+                if (operationAdmission.IsAdmissionClosed) { return; }
+                // 保存Taskの帰還までに受け付けた通常項目と音量も保存します。
+                playbackRuntimePort.CompleteVolumeAdjustment();
+            }
         }
         if (!IsEnvironmentSelectionCoreEnabled || !operationAdmission.CanEnter || !customFolderOutputPort.CanBeginOutputOperation) { return; }
         change = modeOnly ? EnvironmentSettingsChange.Capture(ApplicationSettings) with { OperationModeLR2DB = change.OperationModeLR2DB }
@@ -965,7 +980,7 @@ public partial class SettingsDialogViewModel
             try
             {
                 DiscardConflictingCandidates(conflicts);
-                onSaveStarted?.Invoke();
+                preserveModeSelection?.Invoke();
                 change.Commit(ApplicationSettings);
                 // 同じ設定XMLのまま実効LR2ルートが変わる確定（song.db だけの変更、モードだけの確定）も、採用済みの所有者へ反映します。
                 string confirmedLr2RootPath = ConfirmedEffectiveLr2RootPath;
@@ -1007,7 +1022,7 @@ public partial class SettingsDialogViewModel
                     playHistoryDisplaySettingsStore.SelectedDisplayTargetIdentity, () =>
                     {
                         DiscardConflictingCandidates(conflicts);
-                        onSaveStarted?.Invoke();
+                        preserveModeSelection?.Invoke();
                     }));
             }
         }

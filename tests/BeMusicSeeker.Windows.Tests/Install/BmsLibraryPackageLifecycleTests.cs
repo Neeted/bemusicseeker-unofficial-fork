@@ -567,34 +567,16 @@ public sealed class BmsLibraryPackageLifecycleTests
     }
 
     /// <summary>既存UI境界へ全呼出しを転送し、ownerが投稿した実公開操作だけをテストの終端待機用に捕捉します。</summary>
-    private sealed class PublicationTrackingUiScheduler(IUiScheduler scheduler) : IUiScheduler
+    private sealed class PublicationTrackingUiScheduler(IUiScheduler scheduler) : ForwardingUiScheduler(scheduler)
     {
         internal IUiScheduledOperation? PublicationOperation { get; private set; }
 
-        public bool IsAvailable => scheduler.IsAvailable;
-
-        public bool CanExecuteInline => scheduler.CanExecuteInline;
-
-        public bool CheckAccess() => scheduler.CheckAccess();
-
-        public IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
+        public override IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
         {
-            IUiScheduledOperation operation = scheduler.Schedule(action, priority);
+            IUiScheduledOperation operation = Inner.Schedule(action, priority);
             PublicationOperation = operation;
             return operation;
         }
-
-        public void Invoke(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
-            => scheduler.Invoke(action, priority);
-
-        public T Invoke<T>(Func<T> action, UiSchedulePriority priority = UiSchedulePriority.Normal)
-            => scheduler.Invoke(action, priority);
-
-        public Task InvokeAsync(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
-            => scheduler.InvokeAsync(action, priority);
-
-        public Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal)
-            => scheduler.InvokeAsync(action, priority);
     }
 
     /// <summary>受理された公開操作が取消された場合はsubscriberを呼ばず取消失敗を報告し、受理だけで成功扱いする誤りを検出します。</summary>

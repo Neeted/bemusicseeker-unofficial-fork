@@ -32,7 +32,7 @@ internal sealed partial class ApplicationScenarioDialogs : IUiDialogService
     /// <summary>次の実property画面へ名前・シンボルまたは上下操作を一回渡します。</summary>
     internal void ArmProperty(string? name, string? symbol, string? moveFolder = null, bool moveDown = false)
         => Arm(new PropertyInput(name, symbol, moveFolder, moveDown));
-    /// <summary>次の実設定画面へ即時fontと未確定path候補を一回渡します。</summary>
+    /// <summary>次の実設定画面にフォントと環境パス候補を入力し、閉鎖時の保存を待ちます。</summary>
     internal Task<ScenarioSettingsEditObservation> ArmSettings(double fontSize, string candidatePath)
     {
         var input = new SettingsInput(fontSize, candidatePath);
@@ -86,9 +86,9 @@ internal sealed partial class ApplicationScenarioDialogs : IUiDialogService
                 }
             }
         }, request.CreateResult, request.Owner), cancellationToken);
-        // SQL・設定節の実Taskはmodal閉鎖後にも継続を持ちます。MainWindowの非同期のShowSettingsWindowAsyncへ先に帰還し、
+        // SQL・設定入力の実Taskはmodal閉鎖後にも継続を持ちます。MainWindowの非同期のShowSettingsWindowAsyncへ先に帰還し、
         // 同じ入力Taskの終端・元例外はExecuteAsyncが保持するCompletionで回収します。
-        if (input is SqlInput or SectionInput) { return result; }
+        if (input is SqlInput or SectionInput or SettingsInput) { return result; }
         // 入力の実終端回収だけをUIへ再配送しません。
         await inputTask.ConfigureAwait(false);
         if (inputFailure is not null) { throw new InvalidOperationException("The declared dialog input failed.", inputFailure); }
@@ -141,11 +141,18 @@ internal sealed partial class ApplicationScenarioDialogs : IUiDialogService
             if (!property.HasTerminalOutcome) { throw new InvalidOperationException("The property save did not complete and close."); }
             return;
         }
-        if (window is SettingsWindow && input is SettingsInput settings && window.DataContext is SettingsDialogViewModel settingsModel)
+        if (window is SettingsWindow settingsWindow && input is SettingsInput settings && window.DataContext is SettingsDialogViewModel settingsModel)
         {
             try
             {
                 settingsModel.CustomTableFontSize = settings.FontSize;
+                settingsModel.BeatorajaRootPath = settings.CandidatePath;
+                string candidateBeforeClose = settingsModel.BeatorajaRootPath;
+                settingsModel.CloseCommand.Execute();
+                if (settingsWindow.IsVisible || !await settingsWindow.ClosingSettingsSave)
+                {
+                    throw new InvalidOperationException("The settings window did not close with saved settings.");
+                }
                 var fresh = new Settings();
                 fresh.Reload();
                 var raw = XDocument.Load(PortableSettingsPath.UserConfigPath);
@@ -155,9 +162,6 @@ internal sealed partial class ApplicationScenarioDialogs : IUiDialogService
                 string savedPath = fresh.BeatorajaRootPath;
                 string rawFont = Read("CustomTableFontSize");
                 string rawPath = Read("BeatorajaRootPath");
-                settingsModel.BeatorajaRootPath = settings.CandidatePath;
-                string candidateBeforeClose = settingsModel.BeatorajaRootPath;
-                settingsModel.CloseCommand.Execute();
                 settings.Completion.SetResult(new(savedFont, savedPath, rawFont, rawPath,
                     candidateBeforeClose, settingsModel.BeatorajaRootPath));
             }

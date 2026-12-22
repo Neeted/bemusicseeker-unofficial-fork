@@ -8,14 +8,12 @@ namespace BeMusicSeeker.TestSupport.Components;
 /// <summary>
 /// Keeps headless tests deterministic without changing the production WPF scheduler contract.
 /// </summary>
-internal sealed class TestUiScheduler : IUiScheduler
+internal sealed class TestUiScheduler : ForwardingUiScheduler
 {
-    private readonly WpfUiScheduler scheduler;
-
     /// <summary>Dispatcherがない場合は本番アダプターのインライン実行契約で動くテスト窓口を作ります。</summary>
     internal TestUiScheduler(Func<Dispatcher?> dispatcherProvider)
+        : base(new WpfUiScheduler(dispatcherProvider ?? throw new ArgumentNullException(nameof(dispatcherProvider))))
     {
-        scheduler = new WpfUiScheduler(dispatcherProvider ?? throw new ArgumentNullException(nameof(dispatcherProvider)));
     }
 
     /// <summary>
@@ -33,27 +31,6 @@ internal sealed class TestUiScheduler : IUiScheduler
     /// </remarks>
     internal static Dispatcher? ResolveOwnedDispatcher()
         => Application.Current?.Dispatcher is { } dispatcher && dispatcher.CheckAccess() ? dispatcher : null;
-
-    public bool IsAvailable => scheduler.IsAvailable;
-
-    public bool CanExecuteInline => scheduler.CanExecuteInline;
-
-    public bool CheckAccess() => scheduler.CheckAccess();
-
-    public IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
-        => scheduler.Schedule(action, priority);
-
-    public void Invoke(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
-        => scheduler.Invoke(action, priority);
-
-    public T Invoke<T>(Func<T> action, UiSchedulePriority priority = UiSchedulePriority.Normal)
-        => scheduler.Invoke(action, priority);
-
-    public Task InvokeAsync(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
-        => scheduler.InvokeAsync(action, priority);
-
-    public Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal)
-        => scheduler.InvokeAsync(action, priority);
 }
 
 internal static class TestApplicationContext

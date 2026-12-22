@@ -98,6 +98,7 @@ public class BassAudioPlayer : IAudioPlayer, IDisposable
     private static float _prevMasterVolume;
 
     private FloatWaveSource? _floatWaveSource;
+    private TemporaryPcmReadException? temporaryPcmReadFailure;
 
     private FileProcedures _fileProcedures;
 
@@ -2507,6 +2508,13 @@ public class BassAudioPlayer : IAudioPlayer, IDisposable
     {
     }
 
+    /// <summary>アプリが完成させた一時PCMを、メモリへ展開せず同じ有限音源として開きます。</summary>
+    internal static BassAudioPlayer OpenTemporaryPcm(string name, FloatPcmFile source, BassAudioSession expectedSession)
+        => new(name, null, source ?? throw new ArgumentNullException(nameof(source)), expectedSession, new BassMixerSourceNativeBoundary(), null);
+
+    /// <summary>一時ファイルの短読・I/O異常を自然な再生末尾と区別するための状態です。</summary>
+    internal TemporaryPcmReadException? TemporaryPcmReadFailure => Volatile.Read(ref temporaryPcmReadFailure);
+
     /// <summary>共有復号PCMと任意の絶対source終端から独立voiceを作ります。開始cursorは予約前に設定します。</summary>
     internal BassAudioPlayer(
         string fileName,
@@ -2514,8 +2522,13 @@ public class BassAudioPlayer : IAudioPlayer, IDisposable
         BassAudioSession? expectedSession,
         IBassMixerSourceNativeBoundary mixerSourceNative,
         long? sourceEndFrame = null)
+        : this(fileName, source ?? throw new ArgumentNullException(nameof(source)), null, expectedSession, mixerSourceNative, sourceEndFrame)
     {
-        ArgumentNullException.ThrowIfNull(source);
+    }
+
+    private BassAudioPlayer(string fileName, DecodedAudio? source, FloatPcmFile? fileSource, BassAudioSession? expectedSession,
+        IBassMixerSourceNativeBoundary mixerSourceNative, long? sourceEndFrame)
+    {
         ArgumentNullException.ThrowIfNull(mixerSourceNative);
         mixerSourceController = new BassMixerSourceController(
             mixerSourceNative,
@@ -2579,7 +2592,7 @@ public class BassAudioPlayer : IAudioPlayer, IDisposable
         bool streamTracked = false;
         try
         {
-            _floatWaveSource = new FloatWaveSource(source, fileName, sourceEndFrame);
+            _floatWaveSource = fileSource == null ? new FloatWaveSource(source!, fileName, sourceEndFrame) : new FloatWaveSource(fileSource, fileName);
             isEmptySource = _floatWaveSource.IsEmpty;
             _fileProcedures = new FileProcedures
             {
@@ -2628,11 +2641,13 @@ public class BassAudioPlayer : IAudioPlayer, IDisposable
 
             ChannelInfo sourceInfo = Bass.ChannelGetInfo(_handle);
             long sourceLength = Bass.ChannelGetLength(_handle, PositionFlags.Bytes);
-            long expectedLength = checked(_floatWaveSource.FrameCount * source.ChannelCount * sizeof(float));
+            int channels = _floatWaveSource.ChannelLayout.ChannelCount;
+            int sampleRate = _floatWaveSource.SampleRate;
+            long expectedLength = checked(_floatWaveSource.FrameCount * channels * sizeof(float));
             bool unavailableEmptyLength = isEmptySource && sourceLength == -1;
             if ((sourceInfo.Flags & (BassFlags.Float | BassFlags.Decode)) != (BassFlags.Float | BassFlags.Decode)
-                || sourceInfo.Frequency != source.SampleRate
-                || sourceInfo.Channels != source.ChannelCount
+                || sourceInfo.Frequency != sampleRate
+                || sourceInfo.Channels != channels
                 || (sourceLength != expectedLength && !unavailableEmptyLength))
             {
                 throw CreatePlaybackException(
@@ -2645,7 +2660,7 @@ public class BassAudioPlayer : IAudioPlayer, IDisposable
                     Bass.LastError,
                     "The float WAVE source format or finite length does not match its decoded PCM.");
             }
-            Duration = TimeSpan.FromSeconds((double)_floatWaveSource.FrameCount / source.SampleRate);
+            Duration = TimeSpan.FromSeconds((double)_floatWaveSource.FrameCount / sampleRate);
             Volume = DefaultVolume;
             playState = PlayState.Stopped;
         }
@@ -2749,6 +2764,8 @@ public class BassAudioPlayer : IAudioPlayer, IDisposable
                 ReleaseInputSource();
             }
 
+            // nativeの生成中に読取りコールバックが失敗した場合も、出力機器の異常とは区別します。
+            if (TemporaryPcmReadFailure is { } readFailure) { throw readFailure; }
             throw;
         }
     }
@@ -2770,6 +2787,7 @@ public class BassAudioPlayer : IAudioPlayer, IDisposable
         }
         catch (Exception exception)
         {
+            RecordTemporaryPcmReadFailure(exception);
             TryLogPlayerCleanupFailure("BASS float WAVE source read failed", exception);
             return -1;
         }
@@ -2783,9 +2801,15 @@ public class BassAudioPlayer : IAudioPlayer, IDisposable
         }
         catch (Exception exception)
         {
+            RecordTemporaryPcmReadFailure(exception);
             TryLogPlayerCleanupFailure("BASS float WAVE source seek failed", exception);
             return false;
         }
+    }
+
+    private void RecordTemporaryPcmReadFailure(Exception failure)
+    {
+        if (failure is TemporaryPcmReadException readFailure) { Interlocked.CompareExchange(ref temporaryPcmReadFailure, readFailure, null); }
     }
 
     public void Pause()
@@ -3545,8 +3569,10 @@ public class BassAudioPlayer : IAudioPlayer, IDisposable
 
     private void ReleaseInputSource()
     {
+        FloatWaveSource? source = _floatWaveSource;
         _floatWaveSource = null;
         _fileProcedures = default;
+        source?.Dispose();
     }
 
     /// <summary>次曲を読む前にsourceを停止・解放し、未確認なら主失敗を作成します。</summary>

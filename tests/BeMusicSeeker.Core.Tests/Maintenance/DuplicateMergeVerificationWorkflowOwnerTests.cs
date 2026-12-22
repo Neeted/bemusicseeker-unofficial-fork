@@ -403,11 +403,11 @@ public sealed class DuplicateMergeVerificationWorkflowOwnerTests
     }
 
     /// <summary>
-    /// 保証：チェックに触れずに確認を実行すると、すべての要求で簡易チェックが無効（既定値）として検査器へ渡り、確認の実行では警告の案内を出さない。
-    /// 検出する誤り：既定のオンのまま検査器へ渡す、既定の値を確認の入力へ反映しない、確認で警告の案内を出す。
+    /// 保証：チェックに触れずに確認を実行すると、すべての要求で簡易チェックは無効、同等性検査は有効として検査器へ渡り、確認の実行では警告の案内を出さない。
+    /// 検出する誤り：既定の値を確認の入力へ反映しない、確認で警告の案内を出す。
     /// </summary>
     [TestMethod]
-    public async Task Verify_WithoutTouchingTheCheck_PassesTheDisabledDefaultToEveryRequest()
+    public async Task Verify_WithoutTouchingTheCheck_PassesBothDefaultsToEveryRequest()
     {
         var inspector = new ScriptedInspector();
         DuplicateGroup a = Group(@"C:\S\a1", @"C:\S\a2"), b = Group(@"C:\S\b1", @"C:\S\b2");
@@ -419,7 +419,7 @@ public sealed class DuplicateMergeVerificationWorkflowOwnerTests
         Assert.AreEqual(2, result.Checked);
         Assert.AreEqual(2, inspector.Calls.Count);
         Assert.IsTrue(inspector.Calls.All(call => !call.Request.SizeAndTimeOnly), "既定の無効をすべての要求へ渡します。");
-        Assert.IsTrue(inspector.Calls.All(call => !call.Request.AudioEquivalence), "同等性検査の既定の無効もすべての要求へ渡します。");
+        Assert.IsTrue(inspector.Calls.All(call => call.Request.AudioEquivalence), "同等性検査の既定の有効もすべての要求へ渡します。");
         Assert.IsFalse(
             fixture.Dialogs.Messages.Any(message => message.MessageBoxText == Resources.Duplicate_merge_candidate_quick_compare_notice),
             "確認の実行は注意の案内を出しません。");

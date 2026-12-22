@@ -11,6 +11,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using BeMusicSeeker.ViewModels;
+using Ribbit.Logging;
 using AppResources = BeMusicSeeker.Properties.Resources;
 
 namespace BeMusicSeeker.Views;
@@ -788,12 +789,20 @@ public partial class KeywordSearchEditor : UserControl
         };
         if (!result.Succeeded)
         {
+            TryLogActionFailure(result.Exception, action);
             RestoreInputFocusAfterKeyboardAction(restoreFocusAfterKeyboardActivation);
             return;
         }
         FocusInputTextBox();
         RefreshFromInput();
         RestoreInputFocusAfterKeyboardAction(restoreFocusAfterKeyboardActivation);
+    }
+
+    /// <summary>行内操作の失敗を操作名とともに記録します。利用者の入力である検索式は含めません。</summary>
+    private static void TryLogActionFailure(Exception exception, KeywordSearchEditorAction action)
+    {
+        try { NLogWrapper.FileLogger?.Warn(exception, "keyword_search_saved_query failed action=" + action); }
+        catch { /* 診断の失敗で、失敗後の候補表示とフォーカスの復元を妨げません。 */ }
     }
 
     private void RestoreInputFocusAfterKeyboardAction(bool restoreFocus)

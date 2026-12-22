@@ -537,7 +537,7 @@ public sealed class RegularChartFolderRenameTests
     }
 
     /// <summary>有効化中だけ予約を未受理で返し、必須の変更配送の失敗を本番の受付経路で起こします。他の操作は内側へ委譲します。</summary>
-    private sealed class RejectingUiScheduler(IUiScheduler inner) : IUiScheduler
+    private sealed class RejectingUiScheduler(IUiScheduler inner) : ForwardingUiScheduler(inner)
     {
         internal const string Reason = "test rejected the library change delivery";
         private int rejecting;
@@ -551,26 +551,12 @@ public sealed class RegularChartFolderRenameTests
 
         internal int RejectionCount => Volatile.Read(ref rejectionCount);
 
-        public bool IsAvailable => inner.IsAvailable;
-
-        public bool CanExecuteInline => inner.CanExecuteInline;
-
-        public bool CheckAccess() => inner.CheckAccess();
-
-        public IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
+        public override IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
         {
-            if (!Rejecting) { return inner.Schedule(action, priority); }
+            if (!Rejecting) { return Inner.Schedule(action, priority); }
             Interlocked.Increment(ref rejectionCount);
             return new RejectedOperation();
         }
-
-        public void Invoke(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.Invoke(action, priority);
-
-        public T Invoke<T>(Func<T> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.Invoke(action, priority);
-
-        public Task InvokeAsync(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.InvokeAsync(action, priority);
-
-        public Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.InvokeAsync(action, priority);
 
         private sealed class RejectedOperation : IUiScheduledOperation
         {

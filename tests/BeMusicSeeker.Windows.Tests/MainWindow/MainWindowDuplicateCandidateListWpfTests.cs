@@ -29,6 +29,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
     /// 保証：重複ツリーの子の先頭に統合候補一覧のノードが現れ、選ぶと専用の表へ切り替わる。表示中は譜面一覧の表・メインの検索欄・メインの件数表示・
     /// 保留譜面の操作バー・プレイログの集計バーを出さず、専用の検索欄と除外欄を出す。譜面一覧は行0件・選択なし、ツリーの選択表示は一つだけで、
     /// 件数表示は「表示中 n グループ／選択 m グループ」になる。専用の検索欄・除外欄への入力は束縛を通って一覧を絞り込み、件数表示へ反映する。
+    /// STATUSとKEEPの間にはグループ結合の衝突数と同等率があり、列の欠落・結合漏れを検出する。
     /// 表の操作で変えた列幅は一覧の列設定だけに入り、保存される側の列設定（設定の全列設定と、表示中の譜面一覧の列設定）を変えない。
     /// 別の画面へ移ると専用の表・検索欄を隠し、メインの表・検索欄・件数表示を移動先の元の条件で表示し、戻っても状態・並べ替え・検索語・除外語（欄の文字）・列幅を保つ。
     /// 検出する誤り：ノードの位置・欠落、切り替わらない表示、表示中に残るメインの件数表示・バー、検索欄・除外欄と一覧の束縛の欠落、
@@ -81,8 +82,14 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             Assert.AreEqual(4, table.ItemsSource.Count);
             Assert.AreEqual(string.Format(Resources.Duplicate_merge_candidate_summary, 2, 0), summary.Text);
             Assert.AreEqual(1, FindDescendants<TreeViewItem>(tree).Count(item => item.IsSelected), "選択表示は一つだけです。");
-            CollectionAssert.AreEqual(
-                new[] { "SELECT", "STATUS", "KEEP", "PATH", "FOLDER", "TITLE", "ARTIST" }, table.Columns.Select(column => column.Header).ToArray());
+            string[] headers = [.. table.Columns.Select(column => column.Header)];
+            CollectionAssert.AreEquivalent(new[] { "SELECT", "STATUS", "CONFLICTS", "EQUIV%", "KEEP", "PATH", "FOLDER", "TITLE", "ARTIST" }, headers);
+            CollectionAssert.AreEqual(new[] { "STATUS", "CONFLICTS", "EQUIV%", "KEEP" }, headers.Skip(Array.IndexOf(headers, "STATUS")).Take(4).ToArray());
+            foreach (CustomTableColumn column in table.Columns.Where(column => column.Header is "CONFLICTS" or "EQUIV%"))
+            {
+                Assert.IsTrue(column.MergesRowGroup);
+                Assert.AreEqual(TextAlignment.Right, column.Alignment);
+            }
 
             Click(table, 1, "Select");
             Assert.AreEqual(1, candidates.SelectedGroupCount);
@@ -394,24 +401,22 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             RaiseSpace(table);
             Assert.IsTrue(rows.All(row => !row.State.IsSelected), "すべてオンならすべてオフ");
 
-            // メニュー。
-            var menu = (ContextMenu)window.FindResource("duplicateCandidateContextMenu");
-            // 項目は見出しのリソースで特定する（並びは固定しない）。
-            MenuItem MenuItemOf(string header) => menu.Items.OfType<MenuItem>().Single(item => (string)item.Header == header);
-            MenuItem checkOn = MenuItemOf(Resources.Duplicate_merge_candidate_check_on);
-            MenuItem checkOff = MenuItemOf(Resources.Duplicate_merge_candidate_check_off);
-            MenuItem openExplorer = MenuItemOf(Resources.Open_file_explorer);
-            Assert.IsNotNull(MenuItemOf(Resources.Duplicate_merge_candidate_verify_group), "「このグループを確認」の項目があります。");
+            // メニュー：選択を決めてから表の実入力で開き、開いたメニューの項目を押す。項目は見出しのリソースで特定する（並びは固定しない）。
+            static MenuItem MenuItemOf(ContextMenu menu, string header) => menu.Items.OfType<MenuItem>().Single(item => (string)item.Header == header);
             table.SelectRowsByPredicate(row => row is DuplicateMergeCandidateRow { Index: 0 or 1 });
-            RaiseMenuClick(checkOn);
+            ContextMenu menu = OpenCandidateMenuByKeyboard(window, table);
+            Assert.IsNotNull(MenuItemOf(menu, Resources.Duplicate_merge_candidate_verify_group), "「このグループを確認」の項目があります。");
+            RaiseMenuClick(MenuItemOf(menu, Resources.Duplicate_merge_candidate_check_on));
             Assert.IsTrue(rows[0].State.IsSelected && !rows[2].State.IsSelected);
-            RaiseMenuClick(checkOff);
+            RaiseMenuClick(MenuItemOf(menu, Resources.Duplicate_merge_candidate_check_off));
             Assert.IsFalse(rows[0].State.IsSelected);
 
             // エクスプローラー：存在するフォルダごとに一度。
             Directory.Delete(rows[3].Path, recursive: true);
             table.SelectRowsByPredicate(row => true);
-            RaiseMenuClick(openExplorer);
+            menu = OpenCandidateMenuByKeyboard(window, table);
+            RaiseMenuClick(MenuItemOf(menu, Resources.Open_file_explorer));
+            menu.IsOpen = false;
             CollectionAssert.AreEquivalent(new[] { rows[0].Path, rows[1].Path, rows[2].Path }, gateway.OpenedDirectoryPaths.ToArray(),
                 "存在するフォルダだけを、一度ずつ開きます。");
 
@@ -425,6 +430,94 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             ClickButton(window, "duplicateCandidateClearVisibleButton");
             Assert.AreEqual(0, candidates.SelectedGroupCount);
         }, externalShellGateway: gateway);
+    }
+
+    /// <summary>
+    /// 保証：統合候補一覧・整理候補一覧で行メニューを開いたまま別の単位の行を右クリックすると、前回のメニューを閉じ、新しいインスタンスを表を基準にカーソル位置（MousePoint）で開く。
+    /// 項目は開いた時点の選択行に作用し、その後に表の選択が変わっても対象は変わらない。開いているメニューは終了要求の受理時に閉じる。
+    /// 検出する誤り：共有インスタンスの開き直し（開いたまま右クリックするとメニューが画面の原点に出る不具合の原因）、前回のメニューの残り、配置方式・配置先の取り違え、
+    /// クリック時点の選択を読む誤り、終了時に候補一覧のメニューが閉じない誤り。
+    /// </summary>
+    /// <remarks>
+    /// 共有ホストはPopupを画面外に置くため、実画面の座標は合否条件にできない。ここでは位置が正しく求まる前提（要求ごとの新しいインスタンスとMousePoint）を観測し、
+    /// メニューがカーソルの近くに出ること自体の確認は実機確認に分担する。IsOpenは要求の直後、キューを処理する前に表明し、外部入力で閉じることを合否条件にしない。
+    /// </remarks>
+    [TestMethod]
+    [DataRow("duplicate")]
+    [DataRow("audio")]
+    public void CandidateList_RowMenuReopensAsNewInstanceAtCursorActsOnRowsAtOpenAndClosesOnShutdown(string kind)
+    {
+        var dialogs = new ConversionTestSupport.RecordingDialogService(new ConversionTestSupport.EventLog());
+        RunDuplicateSelectionFixture((scope, viewModel, window, library, charts, navigation) =>
+        {
+            MainWindowPresentationTestHarness.ShowCompiledContent(scope, viewModel, window);
+            bool audio = kind == "audio";
+            CustomTableView table;
+            Func<object, object> unitOf;
+            Func<object, bool> isSelected;
+            if (audio)
+            {
+                CreateAudioDuplicatePair(charts[0].Directory);
+                CreateAudioDuplicatePair(charts[1].Directory);
+                SelectAudioDuplicateCandidateListNode(viewModel, (TreeViewItem)window.FindName("treeViewItemSearchAudioDuplicate"));
+                table = (CustomTableView)window.FindName("customTableAudioDuplicateCandidates");
+                unitOf = row => ((AudioDuplicateCandidateRow)row).State;
+                isSelected = row => ((AudioDuplicateCandidateRow)row).State.IsSelected;
+            }
+            else
+            {
+                SelectCandidateListAndAwaitView(viewModel, navigation, RealizeCandidateListNode((TreeViewItem)window.FindName("treeViewItemSearchDuplicated")));
+                table = (CustomTableView)window.FindName("customTableDuplicateCandidates");
+                unitOf = row => ((DuplicateMergeCandidateRow)row).State;
+                isSelected = row => ((DuplicateMergeCandidateRow)row).State.IsSelected;
+            }
+            object[] rows = [.. table.ItemsSource.Cast<object>()];
+            object rowA = rows[0];
+            int indexB = Array.FindIndex(rows, row => !ReferenceEquals(unitOf(row), unitOf(rowA)));
+            Assert.IsTrue(indexB > 0, "前提：別の単位の行があります。");
+            object rowB = rows[indexB];
+            Assert.IsFalse(isSelected(rowA) || isSelected(rowB), "前提：どちらの単位もSELECTはオフです。");
+
+            ContextMenu? first = null;
+            ContextMenu? second = null;
+            try
+            {
+                first = RightClickCandidateRow(window, table, 0);
+                second = RightClickCandidateRow(window, table, indexB);
+                Assert.AreNotSame(first, second, "要求ごとに新しいメニューを開きます。");
+                Assert.IsFalse(first.IsOpen, "前回のメニューは閉じています。");
+                Assert.IsTrue(second.IsOpen);
+
+                // 開いた後に表の選択を行Aの単位へ変えても、項目は開いた時点の選択（行Bの単位）に作用する。
+                table.SelectRowsByPredicate(row => ReferenceEquals(unitOf(row), unitOf(rowA)));
+                string checkOn = Resources.Duplicate_merge_candidate_check_on;
+                RaiseMenuClick(second.Items.OfType<MenuItem>().Single(item => Equals(item.Header, checkOn)));
+                Assert.IsTrue(isSelected(rowB), "開いた時点の選択行の単位をオンにします。");
+                Assert.IsFalse(isSelected(rowA), "開いた後に選んだ行の単位は変えません。");
+
+                // 終了要求の受理時に、開いている候補一覧のメニューを閉じる。受理では閉じる処理が取り消され、ウィンドウは残る。
+                Assert.IsTrue(second.IsOpen, "前提：終了要求の前はメニューが開いています。");
+                window.Close();
+                Assert.IsFalse(second.IsOpen, "終了要求の受理時にメニューを閉じます。");
+            }
+            finally
+            {
+                if (first != null) { first.IsOpen = false; }
+                if (second != null) { second.IsOpen = false; }
+            }
+        }, dialogService: dialogs, rootFileEnumerator: new FastRootFileEnumerator());
+    }
+
+    /// <summary>表の指定行のSELECTセルを、実の入力（ヒット判定とマウスの右ボタン押下）で右クリックし、開いた行メニューのインスタンスを返します。</summary>
+    private static ContextMenu RightClickCandidateRow(MainWindow window, CustomTableView table, int rowIndex)
+    {
+        CustomTableHitTestResult hit = HitCell(table, rowIndex, "Select", out Point point);
+        Assert.IsTrue(table.HandleCellMouseDown(hit, MouseButton.Right, ModifierKeys.None, 1, point));
+        ContextMenu menu = window.LastOpenedTableContextMenu ?? throw new AssertFailedException("行メニューが開きません。");
+        Assert.IsTrue(menu.IsOpen, "行メニューが開いています。");
+        Assert.AreSame(table, menu.PlacementTarget);
+        Assert.AreEqual(System.Windows.Controls.Primitives.PlacementMode.MousePoint, menu.Placement, "マウスからの要求はカーソル位置に出します。");
+        return menu;
     }
 
     /// <summary>
@@ -523,7 +616,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
     /// プレースホルダー、同等性検査のチェック、衝突整理の名前・説明・選択肢が現在の言語に追従し、チェックと選択の値は保たれる。
     /// 切替え先の言語で書き込んだ同等の結果（STATUSの付記とツールチップの最後の文）は、元の言語へ戻すと戻した言語で読める。終わったら元の言語へ戻す。
     /// 検出する誤り：画面内の旧スタイル（個別の配色・テンプレート・無効時の不透明度）の残り、標準部品のままのチェックボックス、
-    /// 「削除」のアクセシブル名・ツールチップ・選択肢（ごみ箱へ移動・完全に削除）も現在の言語に追従し、選択値（完全に削除）は保たれる。
+    /// 「削除」のアクセシブル名・ツールチップ・選択肢（ごみ箱へ移動・完全に削除）も現在の言語に追従し、選択値（ごみ箱へ移動）は保たれる。
     /// 起動時の言語のまま残る文言、書込み時点の言語で固定した付記・ツールチップ、固定文字列の付記・ツールチップ、言語の変更で一覧の状態（SELECT）や
     /// チェック・選択の値が失われる誤り。
     /// </summary>
@@ -570,11 +663,11 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                 [new DuplicateMergeVerificationReason(DuplicateMergeVerificationReasonKind.ParentReference, [new DuplicateMergeFinding(candidates.RowSet[0].Path, "c.bms", "../x.wav")])]);
             candidates.WriteVerifications([new DuplicateMergeVerificationWrite(candidates.RowSet[0].State.Group, cautionResult)]);
             Click(table, 0, "Select");
-            audioEquivalence.SetCurrentValue(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, true);
+            audioEquivalence.SetCurrentValue(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, false);
             collisionCleanup.SelectedItem = collisionCleanup.Items.Cast<ComboBoxItem>()
                 .Single(item => Equals(item.Content, Resources.Duplicate_merge_candidate_collision_cleanup_keep_wav));
             deleteMode.SelectedItem = deleteMode.Items.Cast<ComboBoxItem>()
-                .Single(item => Equals(item.Content, Resources.Duplicate_merge_candidate_delete_method_permanent));
+                .Single(item => Equals(item.Content, Resources.Duplicate_merge_candidate_delete_method_recycle_bin));
             string previous = Resources.Culture?.Name ?? "ja-JP";
             string other = previous == "en-US" ? "ja-JP" : "en-US";
             // 切替え先の言語で読んだ付記とツールチップの最後の文です。元の言語へ戻した後の文言と異なることで、言語の往復を判別できる前提を確かめます。
@@ -612,7 +705,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                         Resources.Duplicate_merge_candidate_collision_cleanup_keep_wav
                     },
                     collisionCleanup.Items.Cast<ComboBoxItem>().Select(item => item.Content).ToArray(), "衝突整理の選択肢は現在の言語です。");
-                Assert.IsTrue(audioEquivalence.IsChecked == true && candidates.AudioEquivalenceEnabled, "言語の変更で同等性検査の値は保たれます。");
+                Assert.IsTrue(audioEquivalence.IsChecked == false && !candidates.AudioEquivalenceEnabled, "言語の変更で同等性検査の値は保たれます。");
                 Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepWav, collisionCleanup.SelectedValue, "言語の変更で衝突整理の選択は保たれます。");
                 Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepWav, candidates.CollisionCleanupMode);
                 Assert.AreEqual(Resources.Duplicate_merge_candidate_delete_method, AutomationProperties.GetName(deleteMode), "削除のアクセシブル名は現在の言語です。");
@@ -620,8 +713,8 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                 CollectionAssert.AreEqual(
                     new[] { Resources.Duplicate_merge_candidate_delete_method_recycle_bin, Resources.Duplicate_merge_candidate_delete_method_permanent },
                     deleteMode.Items.Cast<ComboBoxItem>().Select(item => item.Content).ToArray(), "削除の選択肢は現在の言語です。");
-                Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, deleteMode.SelectedValue, "言語の変更で削除の選択は保たれます。");
-                Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, candidates.DeleteMethod);
+                Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, deleteMode.SelectedValue, "言語の変更で削除の選択は保たれます。");
+                Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, candidates.DeleteMethod);
                 Assert.AreEqual(Resources.Duplicate_merge_candidate_status_unverified, candidates.RowSet[2].StatusText, "未確認のグループは未確認のままです。");
                 // 未確認のグループへ、全衝突が同等の安全な結果を書き込み、付記とツールチップの最後の文も現在の言語で作られることを確かめる。
                 DuplicateMergeVerificationResult equivalentResult = new(
@@ -661,7 +754,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                     Resources.Duplicate_merge_candidate_collision_cleanup_keep_wav
                 },
                 collisionCleanup.Items.Cast<ComboBoxItem>().Select(item => item.Content).ToArray(), "衝突整理の選択肢は戻した言語です。");
-            Assert.IsTrue(audioEquivalence.IsChecked == true && candidates.AudioEquivalenceEnabled, "言語を戻しても同等性検査の値は保たれます。");
+            Assert.IsTrue(audioEquivalence.IsChecked == false && !candidates.AudioEquivalenceEnabled, "言語を戻しても同等性検査の値は保たれます。");
             Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepWav, collisionCleanup.SelectedValue, "言語を戻しても衝突整理の選択は保たれます。");
             Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepWav, candidates.CollisionCleanupMode);
             Assert.AreEqual(Resources.Duplicate_merge_candidate_delete_method, AutomationProperties.GetName(deleteMode), "削除のアクセシブル名は戻した言語です。");
@@ -669,8 +762,8 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             CollectionAssert.AreEqual(
                 new[] { Resources.Duplicate_merge_candidate_delete_method_recycle_bin, Resources.Duplicate_merge_candidate_delete_method_permanent },
                 deleteMode.Items.Cast<ComboBoxItem>().Select(item => item.Content).ToArray(), "削除の選択肢は戻した言語です。");
-            Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, deleteMode.SelectedValue, "言語を戻しても削除の選択は保たれます。");
-            Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, candidates.DeleteMethod);
+            Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, deleteMode.SelectedValue, "言語を戻しても削除の選択は保たれます。");
+            Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, candidates.DeleteMethod);
         });
     }
 
@@ -703,7 +796,6 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             var table = (CustomTableView)window.FindName("customTableDuplicateCandidates");
             var summary = (TextBlock)window.FindName("duplicateCandidateSummaryText");
             var quickCompare = (CheckBox)window.FindName("duplicateCandidateQuickCompareCheckBox");
-            var menu = (ContextMenu)window.FindResource("duplicateCandidateContextMenu");
             DuplicateMergeCandidateListOwner candidates = viewModel.DuplicateMergeCandidateList;
             SelectCandidateListAndAwaitView(viewModel, navigation, RealizeCandidateListNode(root));
             DuplicateMergeCandidateRow[] rows = [.. candidates.RowSet];
@@ -728,6 +820,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
 
             // 右クリックメニューの「検査結果の詳細をコピー」は、未確認のグループを選ぶと診断がなく、クリップボードを変えず案内を一件だけ出す（接続の確認）。
             table.SelectRowsByPredicate(row => row is DuplicateMergeCandidateRow { Index: 0 });
+            ContextMenu menu = OpenCandidateMenuByKeyboard(window, table);
             MenuItem copyDetails = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, Resources.Duplicate_merge_candidate_copy_details));
             AwaitHandler(() => RaiseMenuClick(copyDetails), "copy-details-without-diagnostics");
             Assert.AreEqual(messagesBefore + 1, dialogs.Messages.Count, "案内は一件です。");
@@ -773,9 +866,11 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             // 右クリックメニュー：衝突を解消してグループ1だけを再確認する。SELECTの状態によらず対象になり、安全になってもSELECTはオフのまま操作できる。
             File.WriteAllBytes(Path.Combine(rows[3].Path, "x.bin"), [1, 2, 3, 4]);
             table.SelectRowsByPredicate(row => row is DuplicateMergeCandidateRow { Index: 2 });
+            menu = OpenCandidateMenuByKeyboard(window, table);
             MenuItem verifyGroup = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, Resources.Duplicate_merge_candidate_verify_group));
             messagesBefore = dialogs.Messages.Count;
             AwaitHandler(() => RaiseMenuClick(verifyGroup), "verify-menu");
+            menu.IsOpen = false;
             Assert.AreEqual(Resources.Duplicate_merge_candidate_status_safe, rows[2].StatusText);
             Assert.IsFalse(rows[2].State.IsSelected, "再確認で安全になっても、SELECTはオフのままです。");
             Assert.IsTrue(rows[2].State.CanSelect, "再確認の後も操作できる状態です。");
@@ -802,12 +897,12 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
 
     /// <summary>
     /// 保証：実画面の同等性検査のチェックと衝突整理の選択が、実ファイル（実のWAVとOGG）・実の復号・実際の保存窓口を通る一連の操作として働く。
-    /// 初期はチェックなし・「両方残す」で、チェックを入れても案内は増えない。「選択グループを確認」でSTATUSが「安全（WAV/OGG同等）」になり、
+    /// 初期はチェックあり・「両方残す」で、検査をオフにした確認では衝突1件と再確認案内、オンで再確認すると同等率100%と内訳を示す。チェックを入れても案内は増えない。「選択グループを確認」でSTATUSが「安全（WAV/OGG同等）」になり、
     /// ツールチップの最後の文が1組を示す。三つの選択肢の選択は値へ届き、案内を出さず、STATUSを変えない。「OGGを残す」でSELECTを入れて整理すると、
     /// 確認文にOGGを残す行が1グループで出て、結果の案内に音源1件の行が出る。KEEP側にはOGGが元のバイト列で残りWAVはなくなり、ごみ箱へ送った音源はKEEP側のWAVだけで、移動元のフォルダは消える。
-    /// 「削除」は既定の「ごみ箱へ移動」のままで、削除の窓口へ渡った指定がすべて「ごみ箱へ送る」である（このテストはごみ箱のまま残す）。
+    /// 「削除」を「ごみ箱へ移動」に切り替えると、削除の窓口へ渡った指定がすべて「ごみ箱へ送る」である。
     /// 検出する誤り：チェック・選択の未接続、チェックの値が確認へ届かない、同等の付記・ツールチップの欠落、選択の切替えでの案内・STATUSの変化、
-    /// 選択の値が整理へ届かない、残す形式と削除する形式の取り違え、移動元の音源のごみ箱への誤送、結果の案内の欠落、既定で完全削除の指定が渡る誤り。
+    /// 選択の値が整理へ届かない、残す形式と削除する形式の取り違え、移動元の音源のごみ箱への誤送、結果の案内の欠落、ごみ箱を選んでも完全削除の指定が渡る誤り。
     /// </summary>
     [TestMethod]
     public void CandidateList_AudioEquivalenceCheckAndCollisionCleanupCarryRealWavOggFromVerificationToTrash()
@@ -844,14 +939,26 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                 File.WriteAllBytes(Path.Combine(keep, "shared.bin"), [9, 9, 9]);
                 File.WriteAllBytes(Path.Combine(source, "shared.bin"), [9, 9, 9]);
 
-                Assert.IsFalse(audioEquivalence.IsChecked, "初期はチェックなしです。");
+                Assert.IsTrue(audioEquivalence.IsChecked, "初期はチェックありです。");
                 Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepBoth, collisionCleanup.SelectedValue, "初期は「両方残す」です。");
-                Assert.AreEqual(
-                    DuplicateOrganizeDeleteMethod.MoveToRecycleBin,
-                    ((ComboBox)window.FindName("duplicateCandidateDeleteModeComboBox")).SelectedValue, "削除の初期の表示は「ごみ箱へ移動」です。");
+                var deleteMode = (ComboBox)window.FindName("duplicateCandidateDeleteModeComboBox");
+                Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, deleteMode.SelectedValue, "削除の初期の表示は「完全に削除」です。");
+                deleteMode.SelectedItem = deleteMode.Items.Cast<ComboBoxItem>()
+                    .Single(item => Equals(item.Content, Resources.Duplicate_merge_candidate_delete_method_recycle_bin));
+                audioEquivalence.SetCurrentValue(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, false);
+                Click(table, 0, "Select");
+                AwaitHandler(() => ClickButton(window, "duplicateCandidateVerifyButton"), "verify-without-audio-equivalence");
+                CustomTableHitTestResult conflicts = HitCell(table, 0, "Conflicts", out _);
+                Assert.AreEqual("1", conflicts.Column.GetText(conflicts.Row));
+                Assert.AreEqual(Resources.Duplicate_merge_candidate_conflicts_tooltip, table.ResolveCellToolTip(conflicts));
+                CustomTableHitTestResult percent = HitCell(table, 0, "EquivalentPercent", out _);
+                Assert.AreEqual("-", percent.Column.GetText(percent.Row));
+                Assert.AreEqual(string.Format(Resources.Duplicate_merge_candidate_equivalence_unchecked_format,
+                    Resources.Duplicate_merge_candidate_audio_equivalence), table.ResolveCellToolTip(percent));
+                Assert.AreEqual(1, dialogs.Messages.Count);
                 audioEquivalence.SetCurrentValue(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, true);
                 Assert.IsTrue(candidates.AudioEquivalenceEnabled);
-                Assert.AreEqual(0, dialogs.Messages.Count, "チェックを入れても案内は出ません。");
+                Assert.AreEqual(1, dialogs.Messages.Count, "チェックを入れても案内は増えません。");
 
                 Click(table, 0, "Select");
                 AwaitHandler(() => ClickButton(window, "duplicateCandidateVerifyButton"), "verify-audio-equivalence");
@@ -861,7 +968,11 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                     string.Format(Resources.Duplicate_merge_candidate_tooltip_audio_equivalent_format, 1),
                     ResolveStatusTooltip(table, 0).Split(Environment.NewLine)[^1]);
                 int messagesAfterVerify = dialogs.Messages.Count;
-                Assert.AreEqual(1, messagesAfterVerify, "確認の結果の案内だけが一件です。");
+                Assert.AreEqual(2, messagesAfterVerify, "確認ごとに結果の案内だけが一件です。");
+                percent = HitCell(table, 0, "EquivalentPercent", out _);
+                Assert.AreEqual("100%", percent.Column.GetText(percent.Row));
+                Assert.AreEqual(string.Format(Resources.Duplicate_merge_candidate_equivalence_tooltip_format, "100%", 1, 0, 1),
+                    table.ResolveCellToolTip(percent));
 
                 (string Label, DuplicateMergeCollisionCleanupMode Mode)[] choices =
                 [
@@ -894,7 +1005,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                 Assert.IsTrue(
                     mutations.FileRecycleOptions.Count > 0
                     && mutations.FileRecycleOptions.All(option => option == Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin),
-                    "既定の削除方法（ごみ箱へ移動）では、削除の窓口へ渡った指定がすべて「ごみ箱へ送る」です。");
+                    "ごみ箱へ移動を選んだときは、削除の窓口へ渡った指定がすべて「ごみ箱へ送る」です。");
             }, dialogService: dialogs, fileMutations: mutations);
         }
         finally { BassAudioRuntime.Shutdown(); }
@@ -1178,6 +1289,19 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
         return hit;
     }
 
+    /// <summary>
+    /// 表の実入力（Appsキー）で行メニューを開き、開いた実際のインスタンスを返します。表の選択は変えません。
+    /// 行メニューは要求ごとに新しいインスタンスで開き、項目は開いた時点の選択行に作用するため、資源から取り出したインスタンスでは操作しません。
+    /// </summary>
+    private static ContextMenu OpenCandidateMenuByKeyboard(MainWindow window, CustomTableView table)
+    {
+        Assert.IsTrue(table.HandleKeyDown(Key.Apps, ModifierKeys.None));
+        ContextMenu menu = window.LastOpenedTableContextMenu ?? throw new AssertFailedException("行メニューが開きません。");
+        Assert.IsTrue(menu.IsOpen, "行メニューが開いています。");
+        Assert.AreSame(table, menu.PlacementTarget);
+        return menu;
+    }
+
     private static void RaiseSpace(CustomTableView table)
     {
         var key = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(table), 0, Key.Space)
@@ -1309,10 +1433,11 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                 Assert.IsNotNull(dialogs.ConfirmationRequest, "承認の後に実行しています。");
                 BmsLibraryOptionsSnapshot options = composition.BmsLibraryOptionsProvider();
                 Assert.IsTrue(options.EnableSmartComponentOverwrite && !options.KeepSmartOverwriteProtectedFilesByRenaming, "前提：構成の設定はスマート上書きだけがオンです。");
-                // もう一方の整理対象は未確認なので、警告用の本文は［未確認の行、衝突の行］です。
+                // もう一方の整理対象は未確認なので、警告用の本文は［完全に削除の警告、未確認の行、衝突の行］です。
                 CollectionAssert.AreEqual(
                     new[]
                     {
+                        Resources.Duplicate_batch_organize_confirm_permanent_warning,
                         string.Format(Resources.Duplicate_batch_organize_confirm_unverified_format, 1),
                         Resources.Duplicate_batch_organize_confirm_collision_newer
                     },

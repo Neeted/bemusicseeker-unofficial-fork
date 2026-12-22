@@ -244,6 +244,9 @@ public sealed class AudioDeviceListRefreshTests
                 dialog.ShowRecommUpdatedMsg = !dialog.ShowRecommUpdatedMsg;
                 bool savedOtherValue = dialog.ShowRecommUpdatedMsg;
 
+                Task<bool> flush = settings.Deferred.FlushAsync();
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(flush, "save-other-setting");
+                Assert.IsTrue(flush.GetAwaiter().GetResult());
                 Settings reader = TestSettingsFactory.OpenSettings(settingsPath);
                 Assert.AreEqual(savedOtherValue, reader.ShowRecommUpdatedMsg);
                 Assert.AreEqual((int)selection.Backend, (int)reader.PlayerDriver);

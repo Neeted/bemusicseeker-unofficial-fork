@@ -162,6 +162,7 @@ public sealed class SettingsDialogBehaviorTests
                 float quality = values.EncoderQuality == 0.5f ? 0.6f : 0.5f;
                 dialog.EncoderQuality = quality;
                 Assert.AreEqual(quality, values.EncoderQuality);
+                Assert.IsTrue(await values.Deferred.FlushAsync());
                 Assert.AreEqual(quality, TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config")).EncoderQuality);
                 work.TrySetResult();
                 await cleanupEntered.Task;
@@ -640,7 +641,7 @@ public sealed class SettingsDialogBehaviorTests
         return root;
     }
 
-    /// <summary>音声候補だけの確定が実XMLと次回gateway入力を更新し、標準compositionの現再生Task・曲・playerと別セクション候補を維持します。</summary>
+    /// <summary>再生中の有効な音声変更は次回の出力設定へ即時に反映され、保存完了後に再読込みできます。現再生Task・曲・playerと別セクションの候補を維持します。</summary>
     [TestMethod]
     [DoNotParallelize]
     public void AudioConfirmationKeepsCurrentPlaybackAndPublishesOnlyNextOutputRequest()
@@ -670,15 +671,17 @@ public sealed class SettingsDialogBehaviorTests
                 owner.SettingDialog.PlayerFormat = SampleFormat.SAMPLE_FLOAT_32BIT;
                 owner.SettingDialog.PlayerBufferSize = 25;
                 owner.SettingDialog.UseExternalPanelImage = true;
-                Settings fresh = TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config"));
-                Assert.AreEqual(SampleRate.SAMPLE_RATE_48000Hz, fresh.PlayerSampleRate);
-                Assert.AreEqual(SampleFormat.SAMPLE_FLOAT_32BIT, fresh.PlayerFormat);
-                Assert.AreEqual(25, fresh.PlayerBufferSize);
-                Assert.IsFalse(fresh.UseExternalPanelImage);
                 PlayerSettingsSnapshot next = new SettingsPlayerSettingsGateway(() => values).CaptureSnapshot();
-                Assert.AreEqual(fresh.PlayerSampleRate, next.PlayerSampleRate);
-                Assert.AreEqual(fresh.PlayerFormat, next.PlayerFormat);
-                Assert.AreEqual(fresh.PlayerBufferSize, next.PlayerBufferSize);
+                Assert.AreEqual(SampleRate.SAMPLE_RATE_48000Hz, next.PlayerSampleRate);
+                Assert.AreEqual(SampleFormat.SAMPLE_FLOAT_32BIT, next.PlayerFormat);
+                Assert.AreEqual(25, next.PlayerBufferSize);
+                Assert.IsTrue(await values.Deferred.FlushAsync());
+                Settings fresh = TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config"));
+                Assert.AreEqual(next.PlayerSampleRate, fresh.PlayerSampleRate);
+                Assert.AreEqual(next.PlayerFormat, fresh.PlayerFormat);
+                Assert.AreEqual(next.PlayerBufferSize, fresh.PlayerBufferSize);
+                Assert.IsFalse(fresh.UseExternalPanelImage);
+                Assert.IsTrue(owner.SettingDialog.UseExternalPanelImage, "画像の未成立候補は設定画面に残します。");
                 Assert.AreSame(current, owner.PlaybackPanel.NowPlayingChart);
                 Assert.IsTrue(owner.PlaybackPanel.IsPlaying);
                 Assert.IsFalse(playing.Task.IsCompleted);
@@ -695,12 +698,12 @@ public sealed class SettingsDialogBehaviorTests
     }
 
     /// <summary>
-    /// 設定画面の「パネル拡大時の表示」と「自動でパネルを開閉する」を即時保存し、表示中の再生パネルの ViewModel へ値と変更通知を届けます。
-    /// 再生パネル側の切替は設定画面から読め、保存に失敗した場合は確定値・パネル・通知を変えません。
+    /// 設定画面の「パネル拡大時の表示」と「自動でパネルを開閉する」は現在値に即時反映し、再生パネル側での切替も設定画面へ届きます。
+    /// 保存に失敗しても両画面は新しい値を使い続け、再試行の完了後に両項目を再読込みできます。
     /// </summary>
     /// <remarks>実の設定ファイルと実の再生パネルを接続し、読取り専用の媒体で保存失敗を再現します。</remarks>
     [TestMethod]
-    public void PlayerPanelExpandedViewAndAutoToggleSavePerItemAndReachThePanel()
+    public async Task PlayerPanelExpandedViewAndAutoToggleReachThePanelAndPersistOnRetry()
     {
         string root = CaseWorkspace.RootDirectory;
         Settings values = OpenPersistedSettings(root);
@@ -716,7 +719,7 @@ public sealed class SettingsDialogBehaviorTests
         Assert.IsTrue(dialog.AutoTogglePlayerPanel);
 
         dialog.UseSoundOnlyExpandedView = true;
-        Assert.AreEqual(PlayerPanelExpandedView.SOUND_ONLY, TestSettingsFactory.OpenSettings(path).PlayerPanelExpandedView);
+        Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, TestSettingsFactory.OpenSettings(path).PlayerPanelExpandedView);
         Assert.AreEqual(PlayerPanelExpandedView.SOUND_ONLY, panel.PlayerPanelExpandedView);
         Assert.IsTrue(panelChanges.Contains(nameof(PlaybackPanelViewModel.PlayerPanelExpandedView)));
         Assert.IsTrue(dialog.UseSoundOnlyExpandedView && !dialog.UseBmsPlayerExpandedView);
@@ -725,8 +728,9 @@ public sealed class SettingsDialogBehaviorTests
         Assert.IsTrue(dialog.UseBmsPlayerExpandedView && !dialog.UseSoundOnlyExpandedView, "パネル側で切り替えた後の値を設定画面が表示します。");
 
         dialog.AutoTogglePlayerPanel = false;
-        Assert.IsFalse(TestSettingsFactory.OpenSettings(path).AutoTogglePlayerPanel);
         Assert.IsFalse(dialog.AutoTogglePlayerPanel);
+        Assert.IsTrue(await values.Deferred.FlushAsync());
+        Assert.IsFalse(TestSettingsFactory.OpenSettings(path).AutoTogglePlayerPanel);
 
         panelChanges.Clear();
         File.SetAttributes(path, FileAttributes.ReadOnly);
@@ -734,27 +738,37 @@ public sealed class SettingsDialogBehaviorTests
         {
             dialog.UseSoundOnlyExpandedView = true;
             dialog.AutoTogglePlayerPanel = true;
+            Assert.IsFalse(await values.Deferred.FlushAsync());
         }
         finally { File.SetAttributes(path, FileAttributes.Normal); }
-        Assert.AreEqual(2, failures.Count);
-        Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, panel.PlayerPanelExpandedView);
-        Assert.IsFalse(panelChanges.Contains(nameof(PlaybackPanelViewModel.PlayerPanelExpandedView)));
-        Assert.IsTrue(dialog.UseBmsPlayerExpandedView && !dialog.UseSoundOnlyExpandedView);
-        Assert.IsFalse(dialog.AutoTogglePlayerPanel);
-        Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, TestSettingsFactory.OpenSettings(path).PlayerPanelExpandedView);
+        Assert.IsEmpty(failures);
+        Assert.IsTrue(values.Deferred.HasFailure);
+        Assert.AreEqual(PlayerPanelExpandedView.SOUND_ONLY, panel.PlayerPanelExpandedView);
+        Assert.Contains(nameof(PlaybackPanelViewModel.PlayerPanelExpandedView), panelChanges);
+        Assert.IsTrue(dialog.UseSoundOnlyExpandedView && !dialog.UseBmsPlayerExpandedView);
+        Assert.IsTrue(dialog.AutoTogglePlayerPanel);
+        Settings beforeRetry = TestSettingsFactory.OpenSettings(path);
+        Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, beforeRetry.PlayerPanelExpandedView);
+        Assert.IsFalse(beforeRetry.AutoTogglePlayerPanel);
+
+        Assert.IsTrue(await values.Deferred.FlushAsync());
+        Assert.IsFalse(values.Deferred.HasFailure);
+        Settings saved = TestSettingsFactory.OpenSettings(path);
+        Assert.AreEqual(PlayerPanelExpandedView.SOUND_ONLY, saved.PlayerPanelExpandedView);
+        Assert.IsTrue(saved.AutoTogglePlayerPanel);
     }
 
     /// <summary>
-    /// 設定画面の描画方式は、再生パネルと同じ確定値を開いた時点で表示し、選ぶと即時に保存して再生パネルの確定値と変更通知へ届けます。
-    /// 再生パネルの次回方式が外部プレイヤーで、パネル自身の設定欄からは保存できない状態でも保存します。
-    /// 保存に失敗した場合は失敗を一回通知し、確定値・パネル・選択欄を元のままにします。
+    /// 設定画面の描画方式は、再生パネルと同じ確定値を表示し、選択を即時にパネルへ届けます。
+    /// 外部プレイヤー選択中に再生パネル側の変更が拒否される場合も、設定画面から確定できます。
+    /// 保存失敗後も両画面の新しい値を保ち、再試行の完了後に再読込みできます。
     /// </summary>
     /// <remarks>
     /// 実の設定ファイルと実の再生パネルを接続し、読取り専用の媒体で保存失敗を再現します。
-    /// 設定画面が独自に保存して再生パネルの保持値に上書きされる誤り、外部プレイヤーの選択中に保存を拒否する誤り、失敗時に選択欄だけ進む誤りを検出します。
+    /// 再生パネルが古い値で上書きする誤り、外部プレイヤー選択中の確定拒否、保存失敗後に両画面の値が分かれる誤りを検出します。
     /// </remarks>
     [TestMethod]
-    public void InternalViewerDrawStyleSavesRegardlessOfPlayerAndReachesThePanel()
+    public async Task InternalViewerDrawStyleReachesThePanelRegardlessOfPlayerAndPersistsOnRetry()
     {
         string root = CaseWorkspace.RootDirectory;
         Settings values = OpenPersistedSettings(root);
@@ -765,10 +779,10 @@ public sealed class SettingsDialogBehaviorTests
             Chart = PlaybackViewerPreferences.Default.Chart with { DrawStyle = PlaybackChartViewerDrawStyle.Bmz },
         };
         store.CommitViewerPreferences(initial);
-        var panelFailures = new List<Exception>();
+        Assert.IsTrue(await values.Deferred.FlushAsync());
         var panel = new PlaybackPanelViewModel(new FakeBmsPlayer(), new PlaybackPanelTestSupport.ImmediatePlaybackUiDispatcher(),
             new MainChartListPlaybackQueue(new MainChartListViewModel()), store, new PlaybackPanelTestSupport.FakePlaybackDialogService(), _ => { },
-            new ChartFileOperationSynchronizer(), reportSettingsSaveFailure: panelFailures.Add);
+            new ChartFileOperationSynchronizer());
         Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse("--play {filePath}", out ExternalProgramArgumentTemplate arguments, out _));
         panel.UseExternalProgramForNextPlayback(new ExternalPlaybackProgram(PlaybackPlayerKind.Mbmplay, Path.Combine(root, "mBMplay.exe"), arguments));
         Assert.IsFalse(panel.SupportsAbsoluteSeek, "前提: 外部プレイヤーの選択中は、再生パネルの設定欄から保存できません。");
@@ -786,27 +800,35 @@ public sealed class SettingsDialogBehaviorTests
         Assert.AreEqual(2, dialog.InternalViewerDrawStyleIndex, "開いた時点で確定値（BMZ）を表示します。");
 
         dialog.InternalViewerDrawStyleIndex = 1;
-        Assert.AreEqual(PlaybackChartViewerDrawStyle.OpenLr2,
-            new SettingsPlaybackSettingsStore(() => TestSettingsFactory.OpenSettings(path)).LoadViewerPreferences().Chart.DrawStyle);
         Assert.AreEqual(PlaybackChartViewerDrawStyle.OpenLr2, panel.ViewerPreferences.Chart.DrawStyle);
         Assert.AreEqual(initial.Chart with { DrawStyle = PlaybackChartViewerDrawStyle.OpenLr2 }, panel.ViewerPreferences.Chart, "描画方式以外は変えません。");
         Assert.Contains(nameof(PlaybackPanelViewModel.ViewerPreferences), panelChanges);
         Assert.AreEqual(1, dialog.InternalViewerDrawStyleIndex);
         Assert.Contains(nameof(SettingsDialogViewModel.InternalViewerDrawStyleIndex), dialogChanges);
+        Assert.IsTrue(await values.Deferred.FlushAsync());
+        var persistedStore = new SettingsPlaybackSettingsStore(() => TestSettingsFactory.OpenSettings(path));
+        Assert.AreEqual(PlaybackChartViewerDrawStyle.OpenLr2, persistedStore.LoadViewerPreferences().Chart.DrawStyle);
 
         panelChanges.Clear();
         dialogChanges.Clear();
         File.SetAttributes(path, FileAttributes.ReadOnly);
-        try { dialog.InternalViewerDrawStyleIndex = 0; }
+        try
+        {
+            dialog.InternalViewerDrawStyleIndex = 0;
+            Assert.IsFalse(await values.Deferred.FlushAsync());
+        }
         finally { File.SetAttributes(path, FileAttributes.Normal); }
-        Assert.HasCount(1, panelFailures, "保存の失敗は一回通知します。");
+        Assert.IsTrue(values.Deferred.HasFailure);
         Assert.IsEmpty(dialogFailures);
-        Assert.AreEqual(PlaybackChartViewerDrawStyle.OpenLr2, panel.ViewerPreferences.Chart.DrawStyle);
-        Assert.DoesNotContain(nameof(PlaybackPanelViewModel.ViewerPreferences), panelChanges);
-        Assert.AreEqual(1, dialog.InternalViewerDrawStyleIndex, "選択欄は確定値のままです。");
-        Assert.Contains(nameof(SettingsDialogViewModel.InternalViewerDrawStyleIndex), dialogChanges, "選択欄を確定値へ戻す通知を出します。");
-        Assert.AreEqual(PlaybackChartViewerDrawStyle.OpenLr2,
-            new SettingsPlaybackSettingsStore(() => TestSettingsFactory.OpenSettings(path)).LoadViewerPreferences().Chart.DrawStyle);
+        Assert.AreEqual(PlaybackChartViewerDrawStyle.Standard, panel.ViewerPreferences.Chart.DrawStyle);
+        Assert.Contains(nameof(PlaybackPanelViewModel.ViewerPreferences), panelChanges);
+        Assert.AreEqual(0, dialog.InternalViewerDrawStyleIndex);
+        Assert.Contains(nameof(SettingsDialogViewModel.InternalViewerDrawStyleIndex), dialogChanges);
+        Assert.AreEqual(PlaybackChartViewerDrawStyle.OpenLr2, persistedStore.LoadViewerPreferences().Chart.DrawStyle);
+
+        Assert.IsTrue(await values.Deferred.FlushAsync());
+        Assert.IsFalse(values.Deferred.HasFailure);
+        Assert.AreEqual(PlaybackChartViewerDrawStyle.Standard, persistedStore.LoadViewerPreferences().Chart.DrawStyle);
     }
 
     /// <summary>プレイヤー選択を自動保存しても現在曲の再生と早巻きを保ち、停止中は次回方式のHSを無効にします。次の曲をBMIIDXViewで起動し、HS操作を届けます。</summary>
@@ -1239,6 +1261,8 @@ public sealed class SettingsDialogBehaviorTests
             harness.Dialog.BeatorajaRootPath = Path.Combine(directory.Path, "unconfirmed");
             harness.Dialog.StartupSortCachePrewarmPriority = 3;
             harness.Dialog.RequireCompleteUsedResourcesForAutoInstall = true;
+            Assert.AreEqual(oldRate, new SettingsPlayerSettingsGateway(() => values).CaptureSnapshot().PlayerSampleRate);
+            Assert.IsTrue(await values.Deferred.FlushAsync());
             Settings fresh = TestSettingsFactory.OpenSettings(configPath);
             Assert.AreEqual(3, fresh.StartupSortCachePrewarmPriority);
             Assert.IsTrue(fresh.RequireCompleteUsedResourcesForAutoInstall);
@@ -1248,11 +1272,9 @@ public sealed class SettingsDialogBehaviorTests
             Assert.AreEqual(string.Empty, composition.StartupSettingsProvider().BeatorajaRootPath);
             Assert.IsFalse(composition.BeatorajaBmtOptionsProvider().EnableBeatorajaBmtOutput);
             Assert.IsTrue(composition.BmsLibraryOptionsProvider().RequireCompleteUsedResourcesForAutoInstall);
-            Assert.AreEqual(oldRate, new SettingsPlayerSettingsGateway(() => values).CaptureSnapshot().PlayerSampleRate);
             Assert.AreEqual(0, harness.State.InitializeCount);
             Assert.AreEqual(0, harness.State.FileDiffReloadCount);
             Assert.AreEqual(0, failures.Count);
-            await Task.CompletedTask;
         }, nameof(OrdinaryConfirmationDoesNotPublishOtherSectionCandidates));
     }
 
@@ -1325,22 +1347,23 @@ public sealed class SettingsDialogBehaviorTests
             CollectionAssert.AreEqual(savedMp3, File.ReadAllBytes(configPath), "拒否した形式と暗黙のWAVEを保存しません。");
 
             harness.Dialog.EncoderIndex = (int)EncoderType.WAVE;
-            Settings fresh = TestSettingsFactory.OpenSettings(configPath);
-            Assert.AreEqual(EncoderType.WAVE, fresh.Encoder);
             Assert.AreEqual(EncoderType.WAVE, values.Encoder);
             Assert.AreEqual((int)EncoderType.WAVE, harness.Dialog.EncoderIndex);
             Assert.AreEqual(EncoderType.WAVE, SelectedChartAudioConversionSettingsSnapshot.CreateCurrent(gateway.CaptureEncodingSettings()).Encoder);
+            Assert.AreEqual(EncoderType.MP3_LAME, TestSettingsFactory.OpenSettings(configPath).Encoder);
+            Assert.IsTrue(await values.Deferred.FlushAsync());
+            Settings fresh = TestSettingsFactory.OpenSettings(configPath);
+            Assert.AreEqual(EncoderType.WAVE, fresh.Encoder);
             Assert.IsFalse(fresh.EnableBeatorajaBmtOutput, "録音形式の保存へ別カテゴリの候補を便乗させません。");
             Assert.IsTrue(harness.Dialog.EnableBeatorajaBmtOutput, "別カテゴリの候補は画面で保持します。");
             Assert.AreEqual(1, dialogs.MessageCount);
-            await Task.CompletedTask;
         }, nameof(RecordingEncoderSelection_PreservesUnavailableSavedFormatAndCommitsExplicitWaveOnly));
     }
 
-    /// <summary>実ファイル置換失敗で当該項目の確定値と次回表示を旧値に保ち、別の成功項目と次の保存へ失敗候補を混ぜません。</summary>
+    /// <summary>重要な確認設定の保存に失敗すると旧値を保ち、別の重要設定の確定や通常設定の遅延保存に失敗候補を含めません。</summary>
     [TestMethod]
     [DoNotParallelize]
-    public void OrdinarySaveFailureKeepsOnlyThatItemsPreviousValue()
+    public void ImportantSaveFailureKeepsPreviousValueAndDoesNotAffectDeferredSave()
     {
         RunOnUiDispatcher(async () =>
         {
@@ -1358,13 +1381,17 @@ public sealed class SettingsDialogBehaviorTests
             Assert.AreEqual(previous, values.ShowDiffBMSInstallConfirmMsg);
             harness.Dialog.ShowNewPackageInstallConfirmMsg = false;
             Settings fresh = TestSettingsFactory.OpenSettings(configPath);
+            Assert.AreNotEqual(3, fresh.StartupSortCachePrewarmPriority, "重要設定の確定へ未保存の通常設定を含めません。");
             Assert.AreEqual(previous, fresh.ShowDiffBMSInstallConfirmMsg);
+            Assert.IsFalse(fresh.ShowNewPackageInstallConfirmMsg);
+            Assert.IsTrue(await values.Deferred.FlushAsync());
+            fresh = TestSettingsFactory.OpenSettings(configPath);
             Assert.AreEqual(3, fresh.StartupSortCachePrewarmPriority);
+            Assert.AreEqual(previous, fresh.ShowDiffBMSInstallConfirmMsg);
             Assert.IsFalse(fresh.ShowNewPackageInstallConfirmMsg);
             harness.Dialog.ShowDiffBMSInstallConfirmMsg = !previous;
             Assert.AreEqual(!previous, TestSettingsFactory.OpenSettings(configPath).ShowDiffBMSInstallConfirmMsg);
-            await Task.CompletedTask;
-        }, nameof(OrdinarySaveFailureKeepsOnlyThatItemsPreviousValue));
+        }, nameof(ImportantSaveFailureKeepsPreviousValueAndDoesNotAffectDeferredSave));
     }
 
     /// <summary>保存後の差分失敗を通知して終端し、次の別入力は保存から処理します。configロック下で旧保存を流用する再試行を検出します。</summary>
@@ -1705,6 +1732,7 @@ public sealed class SettingsDialogBehaviorTests
                 Assert.AreEqual(target, values.BMSInstallDir);
                 CollectionAssert.AreEqual(new[] { target }, StandaloneBmsRootPathSettings.Deserialize(values.StandaloneBmsRootPaths).ToArray());
                 Assert.AreEqual(1, harness.State.FileDiffReloadCount);
+                Assert.IsTrue(await values.Deferred.FlushAsync());
                 Assert.AreEqual(3, TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config")).StartupSortCachePrewarmPriority);
                 CollectionAssert.AreEqual(new[] { target }, dialog.AvailableBMSDirectories.ToArray(), "保存前に再表示しても、保存成功後の候補は最新確定一覧に揃います。");
                 Assert.IsFalse(dialog.CanCancelBmsRoots);
@@ -2332,7 +2360,7 @@ public sealed class SettingsDialogBehaviorTests
         _ => UiDialogResult.Failed(new InvalidOperationException("controlled confirmation display failure"))
     };
 
-    /// <summary>閉じる操作は局所候補だけを破棄し、再表示では確定値から作り、既に項目保存した通常設定を保持します。</summary>
+    /// <summary>閉じる操作で局所候補を破棄し、再表示で確定した通常設定を保持します。保存完了後も候補は再読込みされません。</summary>
     [TestMethod]
     [DoNotParallelize]
     public void ClosingDiscardsCandidatesAndKeepsConfirmedOrdinaryItems()
@@ -2379,8 +2407,10 @@ public sealed class SettingsDialogBehaviorTests
             Assert.AreEqual(0, harness.State.ScoreReloadCount);
             Assert.AreEqual(0, harness.Workspace.BmtRequests.Count);
             Assert.AreEqual(3, harness.Dialog.StartupSortCachePrewarmPriority);
-            Assert.IsFalse(TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config")).EnableBeatorajaBmtOutput);
-            await Task.CompletedTask;
+            Assert.IsTrue(await values.Deferred.FlushAsync());
+            Settings saved = TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config"));
+            Assert.AreEqual(3, saved.StartupSortCachePrewarmPriority);
+            Assert.IsFalse(saved.EnableBeatorajaBmtOutput);
         }, nameof(ClosingDiscardsCandidatesAndKeepsConfirmedOrdinaryItems));
     }
 
@@ -2823,7 +2853,7 @@ public sealed class SettingsDialogBehaviorTests
 
     /// <summary>
     /// 条件：通信設定の各整数欄で、下限・上限ちょうど・前後に空白を付けた値と、空・空白だけ・整数以外・範囲外（下限-1・上限+1・負数。下限が1以上の欄では0）・int64を超える桁を入力する。最後に、無効な入力を残したまま設定画面を表示し直す。
-    /// 期待結果：有効な値は項目ごとに即時保存し、新しく作った読取り口と確定値の両方で読み直しても同じになる。無効な値は保存せず例外も出さず、直前の保存値は両方の読取り口で変わらない。入力文字列は残り、欄は下限・上限を埋め込んだ文言のErrorになり、有効な値の確定でエラーが消える。表示し直すと保存値を表示してエラーが消える。
+    /// 期待結果：有効な値は即時に確定し、保存完了後は新しい読取り口から復元できます。無効な値は確定も保存もせず、入力文字列と下限・上限を含むエラーを表示します。再表示すると直前の確定値を表示します。
     /// 検出する誤り：範囲外の丸め、空・整数以外の保存、無効入力による保存値の巻き戻し、入力文字列の消去、上限・下限の取り違え、欄ごとの範囲の混同。
     /// </summary>
     [TestMethod]
@@ -2841,7 +2871,7 @@ public sealed class SettingsDialogBehaviorTests
     [DoNotParallelize]
     public void NetworkField_SavesValidIntegersAndKeepsSavedValueOnInvalidInput(string name, int defaultValue, int minimum, int maximum)
     {
-        RunOnUiDispatcher(() =>
+        RunOnUiDispatcher(async () =>
         {
             using var directory = new TemporaryDirectory(CaseWorkspace, "network-field-" + name);
             Settings values = OpenPersistedSettings(directory.Path);
@@ -2849,23 +2879,25 @@ public sealed class SettingsDialogBehaviorTests
             var failures = new List<Exception>();
             using var harness = SettingsDialogHarness.Create(values, reportApplyFailure: failures.Add);
             SettingsIntegerField field = GetNetworkField(harness.Dialog, name);
-            void AssertSaved(int expected, string condition)
+            void AssertAccepted(int expected, string condition)
             {
                 Assert.AreEqual(expected, ReadNetworkSetting(values, name), condition + "（確定値）");
-                Assert.AreEqual(expected, ReadNetworkSetting(TestSettingsFactory.OpenSettings(path), name), condition + "（新しい読取り口）");
                 Assert.AreEqual(expected.ToString(CultureInfo.InvariantCulture), field.Text.Trim(), condition + "（表示）");
             }
 
-            AssertSaved(defaultValue, "既定値");
+            AssertAccepted(defaultValue, "既定値");
             Assert.AreEqual(string.Empty, field.ValidationStatus);
             foreach (int accepted in new[] { minimum, maximum })
             {
                 field.Text = accepted.ToString(CultureInfo.InvariantCulture);
-                AssertSaved(accepted, "上限・下限ちょうど");
+                AssertAccepted(accepted, "上限・下限ちょうど");
             }
             int good = minimum + 1;
             field.Text = "  " + good.ToString(CultureInfo.InvariantCulture) + "  ";
-            AssertSaved(good, "前後の空白付き");
+            AssertAccepted(good, "前後の空白付き");
+            Assert.AreEqual(defaultValue, ReadNetworkSetting(TestSettingsFactory.OpenSettings(path), name));
+            Assert.IsTrue(await values.Deferred.FlushAsync());
+            Assert.AreEqual(good, ReadNetworkSetting(TestSettingsFactory.OpenSettings(path), name));
             // 照会間隔の0は有効値なので、範囲内の整数は無効値から外します。
             string[] invalidInputs = new[] { "", "   ", "abc", "1.5", (minimum - 1).ToString(CultureInfo.InvariantCulture), (maximum + 1).ToString(CultureInfo.InvariantCulture), "0", "-1", "99999999999999999999" }
                 .Where(text => !(int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int number) && number >= minimum && number <= maximum))
@@ -2878,7 +2910,7 @@ public sealed class SettingsDialogBehaviorTests
                 StringAssert.Contains(field.ValidationMessage, minimum.ToString(CultureInfo.InvariantCulture));
                 StringAssert.Contains(field.ValidationMessage, maximum.ToString(CultureInfo.InvariantCulture));
                 Assert.AreEqual(good, ReadNetworkSetting(values, name), "'" + invalid + "' は確定値を変えません。");
-                Assert.AreEqual(good, ReadNetworkSetting(TestSettingsFactory.OpenSettings(path), name), "'" + invalid + "' は保存値を変えません。");
+                Assert.IsFalse(values.Deferred.HasPending, "'" + invalid + "' は保存を要求しません。");
             }
             int recoveredValue = name == nameof(Settings.BmsCollectionConcurrency) ? defaultValue : maximum;
             field.Text = recoveredValue.ToString(CultureInfo.InvariantCulture);
@@ -2887,17 +2919,18 @@ public sealed class SettingsDialogBehaviorTests
             field.Text = "abc";
             harness.Dialog.SetPresentationActive(false);
             harness.Dialog.SetPresentationActive(true);
-            Assert.AreEqual(recoveredValue.ToString(CultureInfo.InvariantCulture), field.Text, "表示し直すと保存値を表示します。");
+            Assert.AreEqual(recoveredValue.ToString(CultureInfo.InvariantCulture), field.Text, "表示し直すと直前の確定値を表示します。");
             Assert.AreEqual(string.Empty, field.ValidationStatus, "表示し直すと入力エラーが消えます。");
             harness.Dialog.SetPresentationActive(false);
             Assert.AreEqual(0, failures.Count);
-            return Task.CompletedTask;
+            Assert.IsTrue(await values.Deferred.FlushAsync());
+            Assert.AreEqual(recoveredValue, ReadNetworkSetting(TestSettingsFactory.OpenSettings(path), name));
         }, nameof(NetworkField_SavesValidIntegersAndKeepsSavedValueOnInvalidInput) + "." + name);
     }
 
     /// <summary>
-    /// 条件：BMS SEARCH への照会間隔の確定値を599・0・600・10000にし、無効な入力もする。保存値が599の画面を開き直す。同時取得数は1と16にする。
-    /// 期待結果：599と0では警告文言（リソースの値）とWarning、600と10000では何も出さない。無効入力では範囲のError。保存値が599なら開き直してもWarning。同時取得数は警告を出さない。
+    /// 条件：BMS SEARCH への照会間隔の確定値を599・0・600・10000にし、無効な入力もする。確定値が599の画面を開き直す。同時取得数は1と16にする。
+    /// 期待結果：599と0では警告文言（リソースの値）とWarning、600と10000では何も出さない。無効入力では範囲のError。確定値が599なら開き直してもWarning。同時取得数は警告を出さない。
     /// 検出する誤り：警告の閾値の取り違え、0の拒否、開き直しでの警告の消失、同時取得数への警告の付与。
     /// </summary>
     [TestMethod]
@@ -2921,7 +2954,7 @@ public sealed class SettingsDialogBehaviorTests
             interval.Text = "599";
             harness.Dialog.SetPresentationActive(false);
             harness.Dialog.SetPresentationActive(true);
-            Assert.AreEqual("Warning", interval.ValidationStatus, "保存値が599なら開き直しても警告します。");
+            Assert.AreEqual("Warning", interval.ValidationStatus, "確定値が599なら開き直しても警告します。");
             Assert.AreEqual(Resources.Network_bmssearch_interval_warning, interval.ValidationMessage);
 
             SettingsIntegerField host = harness.Dialog.UrlDownloadHostConcurrencyField;
@@ -2945,7 +2978,7 @@ public sealed class SettingsDialogBehaviorTests
     [DoNotParallelize]
     public void NetworkFields_AreIndependentAndReopenShowsSavedValues()
     {
-        RunOnUiDispatcher(() =>
+        RunOnUiDispatcher(async () =>
         {
             using var directory = new TemporaryDirectory(CaseWorkspace, "network-field-independent");
             Settings values = OpenPersistedSettings(directory.Path);
@@ -2954,29 +2987,33 @@ public sealed class SettingsDialogBehaviorTests
             SettingsDialogViewModel dialog = harness.Dialog;
             dialog.ExternalTableHtmlLimitMiBField.Text = "512";
             dialog.ExternalTableJsonLimitMiBField.Text = "1";
-            Settings saved = TestSettingsFactory.OpenSettings(path);
-            Assert.AreEqual(512, saved.ExternalTableHtmlLimitMiB);
-            Assert.AreEqual(1, saved.ExternalTableJsonLimitMiB);
+            Assert.AreEqual(512, values.ExternalTableHtmlLimitMiB);
+            Assert.AreEqual(1, values.ExternalTableJsonLimitMiB);
 
             dialog.UrlDownloadIdleTimeoutSecondsField.Text = "4";
             dialog.UrlDownloadPageLimitMiBField.Text = "513";
             Assert.AreEqual("Error", dialog.UrlDownloadIdleTimeoutSecondsField.ValidationStatus);
             dialog.ExternalTableRequestTimeoutSecondsField.Text = "3600";
-            Assert.AreEqual(3600, ReadNetworkSetting(TestSettingsFactory.OpenSettings(path), "ExternalTableRequestTimeoutSeconds"), "別の欄の入力エラーは保存を妨げません。");
+            Assert.AreEqual(3600, values.ExternalTableRequestTimeoutSeconds, "別の欄の入力エラーは確定を妨げません。");
             Assert.AreEqual(string.Empty, dialog.ExternalTableRequestTimeoutSecondsField.ValidationStatus);
             Assert.AreEqual("Error", dialog.UrlDownloadIdleTimeoutSecondsField.ValidationStatus, "エラーは別の欄の確定で消えません。");
             Assert.AreEqual("Error", dialog.UrlDownloadPageLimitMiBField.ValidationStatus);
-            Assert.AreEqual(30, ReadNetworkSetting(TestSettingsFactory.OpenSettings(path), "UrlDownloadIdleTimeoutSeconds"));
 
             dialog.SetPresentationActive(false);
             dialog.SetPresentationActive(true);
-            Assert.AreEqual("30", dialog.UrlDownloadIdleTimeoutSecondsField.Text, "表示し直すと保存値を表示します。");
+            Assert.AreEqual("30", dialog.UrlDownloadIdleTimeoutSecondsField.Text, "表示し直すと確定値を表示します。");
             Assert.AreEqual(string.Empty, dialog.UrlDownloadIdleTimeoutSecondsField.ValidationStatus);
             Assert.AreEqual(string.Empty, dialog.UrlDownloadIdleTimeoutSecondsField.ValidationMessage);
             Assert.AreEqual("10", dialog.UrlDownloadPageLimitMiBField.Text);
             Assert.AreEqual(string.Empty, dialog.UrlDownloadPageLimitMiBField.ValidationStatus);
             dialog.SetPresentationActive(false);
-            return Task.CompletedTask;
+            Assert.IsTrue(await values.Deferred.FlushAsync());
+            Settings saved = TestSettingsFactory.OpenSettings(path);
+            Assert.AreEqual(512, saved.ExternalTableHtmlLimitMiB);
+            Assert.AreEqual(1, saved.ExternalTableJsonLimitMiB);
+            Assert.AreEqual(3600, saved.ExternalTableRequestTimeoutSeconds);
+            Assert.AreEqual(30, saved.UrlDownloadIdleTimeoutSeconds);
+            Assert.AreEqual(10, saved.UrlDownloadPageLimitMiB);
         }, nameof(NetworkFields_AreIndependentAndReopenShowsSavedValues));
     }
 

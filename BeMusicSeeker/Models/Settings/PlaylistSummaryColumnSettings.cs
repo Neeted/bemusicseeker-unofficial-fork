@@ -1,3 +1,4 @@
+using System;
 using System.Windows;
 
 namespace BeMusicSeeker.Models;
@@ -11,6 +12,9 @@ namespace BeMusicSeeker.Models;
 /// </summary>
 public class PlaylistSummaryColumnSettings : ObservableObject
 {
+    /// <summary>表示に適用した列の幅・表示順・表示状態が実際に変わったときに、保存先へ変更を知らせる窓口です。</summary>
+    internal Action LayoutChanged { get; set; }
+
     /// <summary>
     /// 一つの列の幅・表示位置・表示状態です。画面が購読するため、変更を同期で同じプロパティ名により通知します。
     /// プロパティ名は user.config の XML の要素名になるため、変えません。

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using BeMusicSeeker.Models.Utils;
 
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
@@ -55,14 +56,8 @@ internal static class DuplicateAudioCollisionCleaner
         {
             try
             {
-                string keepPath = System.IO.Path.Combine(folder, name + cleanup.KeepExtension);
-                string discardPath = System.IO.Path.Combine(folder, name + cleanup.DiscardExtension);
-                // 指定を作った後にファイルが変わっていても、残す形式が実在しない名前の音源を失わないよう、残す形式、捨てる形式の順に実在を確かめます。
-                // 確認できなかった名前は例外のまま下で失敗として数え、削除を試みません。
-                if (!ObserveAudioFileExists(keepPath) || !ObserveAudioFileExists(discardPath))
-                {
-                    continue;
-                }
+                string discardPath = SelectDiscardPath(folder, name, cleanup, ObserveAudioFileExists);
+                if (discardPath == null) { continue; }
                 fileMutationService.DeleteFileShell(
                     discardPath,
                     Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
@@ -80,13 +75,21 @@ internal static class DuplicateAudioCollisionCleaner
         return new DuplicateAudioCollisionCleanupOutcome(deleted, failed, stopwatch.ElapsedMilliseconds);
     }
 
+    /// <summary>残す形式、捨てる形式の順で観測し、両方あるときだけ選定します。実整理と仮想試聴で同じ規則を使います。</summary>
+    internal static string SelectDiscardPath(string folder, string name, DuplicateBatchAudioCollisionCleanup cleanup, Func<string, bool> exists)
+    {
+        string keepPath = Path.Combine(folder, name + cleanup.KeepExtension);
+        string discardPath = Path.Combine(folder, name + cleanup.DiscardExtension);
+        return exists(keepPath) && exists(discardPath) ? discardPath : null;
+    }
+
     /// <summary>
     /// 音源のパスが、ファイルとして実在するかを属性の取得で観測します。内容は読みません。
     /// ファイル・途中の親ディレクトリがない対象とディレクトリは「存在しない」として false を返します。
     /// 属性を取得できてディレクトリでない対象は true です。リンクはリンク先をたどらず、リンク自身の属性で判断するため、リンク先の有無によらずファイルとして存在すると扱います。
     /// </summary>
     /// <exception cref="Exception">属性の取得が、存在しない以外の理由（アクセス拒否・入出力の失敗・パスとして扱えない名前など）で失敗したとき。呼出し側が失敗として数えます。</exception>
-    private static bool ObserveAudioFileExists(string path)
+    internal static bool ObserveAudioFileExists(string path)
     {
         System.IO.FileAttributes attributes;
         try

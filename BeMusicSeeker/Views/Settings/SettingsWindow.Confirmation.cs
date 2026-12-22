@@ -29,7 +29,7 @@ public partial class SettingsWindow
     {
         if (e.OriginalSource is not Button { Tag: string tag } || !tag.Contains(':', StringComparison.Ordinal)) { return; }
         SettingsDialogViewModel settings = GetSettingDialogViewModel();
-        bool independentSection = tag[(tag.IndexOf(':') + 1)..] is "audio" or "image" or "player" or "web" or "program";
+        bool independentSection = tag[(tag.IndexOf(':') + 1)..] is "player" or "web" or "program";
         bool independentBmtCancellation = tag == "cancel:bmt";
         if (independentBmtCancellation ? !settings.CanCancelBmtSettings
             : independentSection ? !settings.IsIndependentSectionEnabled
@@ -55,9 +55,7 @@ public partial class SettingsWindow
             case "confirm:bms": return settings.CommitBmsRootsCoreAsync();
             case "confirm:bmt": return settings.CommitBmtSettingsCoreAsync();
             case "confirm:environment": return settings.CommitEnvironmentCoreAsync();
-            case "retry:audio": settings.CommitAudioSettings(); break;
             case "retry:player": settings.CommitExternalPlayerSettings(); break;
-            case "retry:image": settings.CommitImageSettings(); break;
             case "cancel:bms": settings.CancelBmsRoots(); break;
             case "cancel:bmt": settings.CancelBmtSettings(); break;
             case "cancel:environment": settings.CancelEnvironment(); break;

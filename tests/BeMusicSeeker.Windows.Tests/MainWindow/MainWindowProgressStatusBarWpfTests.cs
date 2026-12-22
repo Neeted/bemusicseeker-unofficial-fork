@@ -893,31 +893,17 @@ public sealed class MainWindowProgressStatusBarWpfTests
     /// 評価スレッドが複数ある場合、別の公開が先に版を進めた通知は従来どおり捨てられるので、最初の一件が届くことまでは保証しません。
     /// 製品の経路（標準構成、右クリックの入口、共有の進捗の所有者）はそのまま通し、通知の時機だけを決定的にします。
     /// </remarks>
-    private sealed class WorkerWaitsForDeliveryUiScheduler(IUiScheduler inner) : IUiScheduler
+    private sealed class WorkerWaitsForDeliveryUiScheduler(IUiScheduler inner) : ForwardingUiScheduler(inner)
     {
-        public bool IsAvailable => inner.IsAvailable;
-
-        public bool CanExecuteInline => inner.CanExecuteInline;
-
-        public bool CheckAccess() => inner.CheckAccess();
-
-        public IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
+        public override IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
         {
-            if (priority != UiSchedulePriority.Normal || inner.CheckAccess() || !inner.IsAvailable)
+            if (priority != UiSchedulePriority.Normal || Inner.CheckAccess() || !Inner.IsAvailable)
             {
-                return inner.Schedule(action, priority);
+                return Inner.Schedule(action, priority);
             }
-            inner.Invoke(action, priority);
+            Inner.Invoke(action, priority);
             return CompletedUiScheduledOperation.Instance;
         }
-
-        public void Invoke(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.Invoke(action, priority);
-
-        public T Invoke<T>(Func<T> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.Invoke(action, priority);
-
-        public Task InvokeAsync(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.InvokeAsync(action, priority);
-
-        public Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.InvokeAsync(action, priority);
     }
 
     /// <summary>更新ダイアログだけを宣言し、テストが選択結果を与える窓口です。それ以外の要求は数えて、失敗として表明します。</summary>

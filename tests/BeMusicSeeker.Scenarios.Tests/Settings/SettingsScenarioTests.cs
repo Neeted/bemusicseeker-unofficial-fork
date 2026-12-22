@@ -11,7 +11,7 @@ namespace BeMusicSeeker.Scenarios.Tests.SettingsScenarios;
 [TestClass]
 public sealed class SettingsScenarioTests
 {
-    /// <summary>保証: SC10A。root候補取消と同Taskの差分確定、即時font保存とClose取消、全終了後の一回の明示起動へ接続します。</summary>
+    /// <summary>保証: SC10A。root候補取消と同Taskの差分確定、フォントの即時反映と閉鎖時保存、環境候補の取消、全終了後の一回の明示起動へ接続します。</summary>
     /// <remarks>保存失敗・競合・再表示中の同owner保持の条件表は既存Settings Componentへ分担します。</remarks>
     [TestMethod(DisplayName = "[SC-10A] BMS節確定と即時保存を取消・通常終了・次回起動へ接続する")]
     [TestCategory("Full")]

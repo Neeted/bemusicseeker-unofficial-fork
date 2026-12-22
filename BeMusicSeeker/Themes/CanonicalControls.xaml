@@ -17,6 +17,8 @@
   </Style>
 
   <FontFamily x:Key="App.IconFontFamily">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+  <!-- 再生パネルと音声の比較で共通の再生操作記号。合字（play、pause、stopなど）で描きます。 -->
+  <FontFamily x:Key="App.PlaybackSymbolFontFamily">/BeMusicSeeker;component/Assets/Fonts/#LigatureSymbols</FontFamily>
   <s:String x:Key="App.IconGlyph.Filter">&#xE71C;</s:String>
   <s:String x:Key="App.IconGlyph.Search">&#xE721;</s:String>
   <s:String x:Key="App.IconGlyph.Error">&#xE783;</s:String>
@@ -1290,6 +1292,47 @@
         <DataTemplate>
           <TextBlock Text="{Binding}" TextWrapping="Wrap" />
         </DataTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key="App.Canonical.SegmentRadioButtonStyle" TargetType="{x:Type RadioButton}" BasedOn="{StaticResource App.Canonical.RadioButtonStyle}">
+    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="FocusVisualStyle" Value="{DynamicResource App.FocusVisualStyle}" />
+    <Setter Property="Padding" Value="8,2" />
+    <Setter Property="Background" Value="{DynamicResource App.ControlBackgroundBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource App.BorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="{x:Type RadioButton}">
+          <Border x:Name="ModeChrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter Property="Background" Value="{DynamicResource App.ControlHoverBrush}" />
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+              <Setter Property="Background" Value="{DynamicResource App.ControlPressedBrush}" />
+            </Trigger>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter Property="Background" Value="{DynamicResource App.AccentBrush}" />
+              <Setter Property="BorderBrush" Value="{DynamicResource App.AccentBrush}" />
+              <Setter Property="Foreground" Value="{DynamicResource App.AccentForegroundBrush}" />
+            </Trigger>
+            <MultiTrigger>
+              <MultiTrigger.Conditions><Condition Property="IsChecked" Value="True" /><Condition Property="IsMouseOver" Value="True" /></MultiTrigger.Conditions>
+              <Setter Property="Background" Value="{DynamicResource App.AccentHoverBrush}" />
+            </MultiTrigger>
+            <MultiTrigger>
+              <MultiTrigger.Conditions><Condition Property="IsChecked" Value="True" /><Condition Property="IsPressed" Value="True" /></MultiTrigger.Conditions>
+              <Setter Property="Background" Value="{DynamicResource App.AccentPressedBrush}" />
+            </MultiTrigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.55" /></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
       </Setter.Value>
     </Setter>
   </Style>

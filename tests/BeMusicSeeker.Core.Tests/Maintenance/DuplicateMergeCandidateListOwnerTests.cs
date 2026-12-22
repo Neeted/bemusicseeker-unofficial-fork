@@ -120,6 +120,108 @@ public sealed class DuplicateMergeCandidateListOwnerTests
     }
 
     /// <summary>
+    /// 最後の確認結果から同等名を含む衝突名を数え、検査を省略した場合だけ再確認を案内する。
+    /// 組数との混同、未検査を0%にする誤り、チェック変更やKEEP変更による値の消失、統合不可・単独の件数表示を検出する。
+    /// </summary>
+    [TestMethod]
+    public void AudioColumns_UseConfirmedNamesAndKeepTheLastInspection()
+    {
+        const string a = @"C:\S\a", b = @"C:\S\b", c = @"C:\S\c";
+        var fixture = new Fixture();
+        DuplicateGroup group = Group(a, b, c), single = Group(@"C:\S\single");
+        fixture.Adopt(group, single);
+        DuplicateMergeCandidateListOwner owner = fixture.Owner;
+        void Check(string count, string percent, string? tooltip)
+        {
+            foreach (DuplicateMergeCandidateRow row in fixture.Rows.Where(row => row.State.Group == group))
+            {
+                Assert.AreEqual(count, row.ConflictsText);
+                Assert.AreEqual(percent, row.EquivalentPercentText);
+                Assert.AreEqual(tooltip, row.EquivalentPercentTooltipText);
+            }
+        }
+
+        Check("-", "-", null);
+        owner.AudioEquivalenceEnabled = false;
+        var off = new DuplicateMergeVerificationResult(DuplicateMergeVerificationStage.Caution, [], WavOggCollisionNames: ["kick", "snare"]);
+        owner.WriteVerifications([new(group, off)]);
+        string notice = string.Format(Resources.Duplicate_merge_candidate_equivalence_unchecked_format, Resources.Duplicate_merge_candidate_audio_equivalence);
+        Check("2", "-", notice);
+        owner.AudioEquivalenceEnabled = true;
+        Check("2", "-", notice);
+
+        var inspection = new DuplicateMergeGroupInspection(
+            new Dictionary<DuplicateMergeVerificationReasonKind, IReadOnlyList<DuplicateMergeFinding>>
+            {
+                [DuplicateMergeVerificationReasonKind.AudioExtension] = [new(a, "snare.wav"), new(b, "snare.ogg")]
+            },
+            [], DuplicateMergeComparisonSummary.None, new Dictionary<string, DuplicateMergeKeepDependentFacts>(),
+            equivalentAudioNames: ["kick"], wavOggCollisionNames: ["kick", "snare"],
+            audioPairDiagnostics:
+            [
+                DuplicateMergeAudioDiagnosticTestSupport.Pair("kick", a, DuplicateMergeAudioPairResult.Equivalent, oggFolder: b),
+                DuplicateMergeAudioDiagnosticTestSupport.Pair("kick", c, DuplicateMergeAudioPairResult.Equivalent, oggFolder: b),
+                DuplicateMergeAudioDiagnosticTestSupport.Pair("snare", a, DuplicateMergeAudioPairResult.NonEquivalent, DuplicateMergeAudioPairReason.Volume, oggFolder: b)
+            ]);
+        DuplicateMergeVerificationResult result = inspection.Evaluate(a);
+        owner.WriteVerifications([new(group, result, inspection)]);
+        string details = string.Format(Resources.Duplicate_merge_candidate_equivalence_tooltip_format, "50%", 1, 1, 2);
+        Check("2", "50%", details);
+        Assert.IsTrue(owner.SetKeep(fixture.Row(b)));
+        owner.AudioEquivalenceEnabled = false;
+        Check("2", "50%", details);
+        owner.WriteVerifications([new(group, off)]);
+        Check("2", "-", notice);
+        owner.WriteVerifications([new(group, result with { Stage = DuplicateMergeVerificationStage.Unmergeable })]);
+        Check("-", "-", null);
+        var empty = new DuplicateMergeVerificationResult(DuplicateMergeVerificationStage.Safe, [], WavOggCollisionNames: []);
+        owner.WriteVerifications([new(group, empty), new(single, empty)]);
+        Check("0", "-", null);
+        Assert.AreEqual("-", fixture.Row(@"C:\S\single").ConflictsText);
+        Assert.AreEqual("-", fixture.Row(@"C:\S\single").EquivalentPercentText);
+    }
+
+    /// <summary>
+    /// 衝突数と丸め前の同等率でグループを並べ、確認直後も同値は既定順、値なしは末尾、グループ内はPATH順を保つ。
+    /// 数字の辞書順比較、丸め後の比較、降順での同値反転と確認後の並べ直し漏れを検出する。
+    /// </summary>
+    [TestMethod]
+    public void AudioColumns_SortWholeGroupsAndReorderOnVerification()
+    {
+        var fixture = new Fixture();
+        DuplicateGroup[] groups = [.. Enumerable.Range(0, 6).Select(i => Group($@"C:\S\{i}b", $@"C:\S\{i}a"))];
+        fixture.Adopt(groups);
+        void Order(params int[] indices) => CollectionAssert.AreEqual(
+            indices.SelectMany(i => new[] { $@"C:\S\{i}a", $@"C:\S\{i}b" }).ToArray(), fixture.Paths);
+
+        DuplicateMergeVerificationWrite Write(int index, int count, int equivalent)
+        {
+            string[] names = [.. Enumerable.Range(0, count).Select(n => n.ToString("D4"))];
+            return new(groups[index], new DuplicateMergeVerificationResult(
+                count == equivalent ? DuplicateMergeVerificationStage.Safe : DuplicateMergeVerificationStage.Caution, [],
+                EquivalentAudioNames: names[..equivalent], WavOggCollisionNames: names,
+                AudioPairDiagnostics: [.. names.Select((name, n) => n < equivalent
+                    ? DuplicateMergeAudioDiagnosticTestSupport.Equivalent(name, @"C:\S\a")
+                    : DuplicateMergeAudioDiagnosticTestSupport.NonEquivalent(name, @"C:\S\a", DuplicateMergeAudioPairReason.Volume))]));
+        }
+
+        DuplicateMergeCandidateListOwner owner = fixture.Owner;
+        owner.RequestSort("Conflicts", ListSortDirection.Ascending);
+        owner.WriteVerifications([Write(1, 2, 1), Write(2, 1001, 501), Write(3, 4, 2), Write(4, 0, 0), Write(5, 10, 0)]);
+        Order(4, 1, 3, 5, 2, 0);
+        owner.RequestSort("Conflicts", ListSortDirection.Descending);
+        Order(2, 5, 3, 1, 4, 0);
+        owner.RequestSort("EquivalentPercent", ListSortDirection.Ascending);
+        Order(5, 1, 3, 2, 0, 4);
+        owner.RequestSort("EquivalentPercent", ListSortDirection.Descending);
+        Order(2, 1, 3, 5, 0, 4);
+        owner.WriteVerifications([Write(0, 2, 2)]);
+        Order(0, 2, 1, 3, 5, 4);
+        owner.RequestSort("Conflicts", ListSortDirection.Descending);
+        Order(2, 5, 3, 0, 1, 4);
+    }
+
+    /// <summary>
     /// 保証：一行は一フォルダで、グループ内の行はPATHの昇順（大文字小文字を無視）、グループの既定の並びは重複検索結果の順になる。
     /// 一フォルダだけのグループも表示する。行グループの提供元は表示順で連続した範囲と0始まりの序数を返し、行ごとの問合せはグループの大きさに依存しない。
     /// TITLE・ARTISTは解決した値を行へ出し、有効なペアがないフォルダは両方空である。構築ごとの解決は一回で、UIスレッド外で行う。
@@ -1529,21 +1631,21 @@ public sealed class DuplicateMergeCandidateListOwnerTests
     }
 
     /// <summary>
-    /// 保証：同等性検査の値は既定でオフで、有効にして変更を一回通知し、ライブラリを交換しても有効を保つ（アプリの起動中だけの値）。
-    /// 検出する誤り：既定がオン、ライブラリの交換での値の消失、変更の通知の欠落・重複。
+    /// 保証：同等性検査の値は既定でオンで、無効にして変更を一回通知し、ライブラリを交換しても無効を保つ（アプリの起動中だけの値）。
+    /// 検出する誤り：既定がオフ、ライブラリの交換での値の消失、変更の通知の欠落・重複。
     /// </summary>
     [TestMethod]
-    public void AudioEquivalence_DefaultsOffAndKeepsEnabledValueAcrossLibraryExchange()
+    public void AudioEquivalence_DefaultsOnAndKeepsDisabledValueAcrossLibraryExchange()
     {
         var fixture = new Fixture();
         var changed = new List<string?>();
         fixture.Owner.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
-        Assert.IsFalse(fixture.Owner.AudioEquivalenceEnabled, "既定は無効です。");
+        Assert.IsTrue(fixture.Owner.AudioEquivalenceEnabled, "既定は有効です。");
 
-        fixture.Owner.AudioEquivalenceEnabled = true;
+        fixture.Owner.AudioEquivalenceEnabled = false;
         fixture.Owner.AttachLibrary(new object());
 
-        Assert.IsTrue(fixture.Owner.AudioEquivalenceEnabled, "ライブラリの交換後も有効のまま残ります。");
+        Assert.IsFalse(fixture.Owner.AudioEquivalenceEnabled, "ライブラリの交換後も無効のまま残ります。");
         Assert.AreEqual(1, changed.Count(name => name == nameof(DuplicateMergeCandidateListOwner.AudioEquivalenceEnabled)));
     }
 
@@ -1576,34 +1678,34 @@ public sealed class DuplicateMergeCandidateListOwnerTests
     }
 
     /// <summary>
-    /// 保証：「削除」の値は既定でごみ箱へ移動で、変わったときだけ変更を通知し（同じ値の設定では通知しない）、ライブラリを交換しても保つ。対象の捕捉は捕捉時点の値を持ち、以後の変更は捕捉した値へ影響しない。
+    /// 保証：「削除」の値は既定で完全に削除で、変わったときだけ変更を通知し（同じ値の設定では通知しない）、ライブラリを交換しても保つ。対象の捕捉は捕捉時点の値を持ち、以後の変更は捕捉した値へ影響しない。
     /// 「衝突整理」の値とは独立している。
-    /// 検出する誤り：既定がごみ箱へ移動以外、ライブラリの交換での値の消失・既定への復帰、変更の通知の欠落・重複、捕捉した値の後からの変化、衝突整理の値との連動。
+    /// 検出する誤り：既定が完全に削除以外、ライブラリの交換での値の消失・既定への復帰、変更の通知の欠落・重複、捕捉した値の後からの変化、衝突整理の値との連動。
     /// </summary>
     [TestMethod]
-    public void DeleteMethod_DefaultsToRecycleBinAndKeepsValueAcrossLibraryExchange()
+    public void DeleteMethod_DefaultsToPermanentDeletionAndKeepsValueAcrossLibraryExchange()
     {
         var fixture = new Fixture();
         var changed = new List<string?>();
         fixture.Owner.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
-        Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, fixture.Owner.DeleteMethod, "既定はごみ箱へ移動です。");
+        Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, fixture.Owner.DeleteMethod, "既定は完全に削除です。");
 
         fixture.Adopt(Group(@"C:\S\a1", @"C:\S\a2"));
         fixture.Owner.SelectVisible();
-        fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.MoveToRecycleBin;
+        fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.DeletePermanently;
         Assert.AreEqual(0, changed.Count(name => name == nameof(DuplicateMergeCandidateListOwner.DeleteMethod)), "既定と同じ値の設定では通知しません。");
-        fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.DeletePermanently;
-        fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.DeletePermanently;
-        IReadOnlyList<DuplicateMergeCandidateGroupTarget> captured = fixture.Owner.CaptureSelectedGroups();
         fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.MoveToRecycleBin;
-        Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, captured.Single().DeleteMethod, "捕捉した値は後の変更で変わりません。");
-        Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, fixture.Owner.CaptureSelectedGroups().Single().DeleteMethod);
+        fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.MoveToRecycleBin;
+        IReadOnlyList<DuplicateMergeCandidateGroupTarget> captured = fixture.Owner.CaptureSelectedGroups();
+        fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.DeletePermanently;
+        Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, captured.Single().DeleteMethod, "捕捉した値は後の変更で変わりません。");
+        Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, fixture.Owner.CaptureSelectedGroups().Single().DeleteMethod);
         Assert.AreEqual(DuplicateMergeCollisionCleanupMode.KeepBoth, fixture.Owner.CollisionCleanupMode, "衝突整理の値は連動しません。");
 
-        fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.DeletePermanently;
+        fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.MoveToRecycleBin;
         fixture.Owner.AttachLibrary(new object());
 
-        Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, fixture.Owner.DeleteMethod, "ライブラリの交換後も保ちます。");
+        Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, fixture.Owner.DeleteMethod, "ライブラリの交換後も保ちます。");
         Assert.AreEqual(3, changed.Count(name => name == nameof(DuplicateMergeCandidateListOwner.DeleteMethod)),
             "値が変わった三回だけ通知し、同じ値の設定と交換では通知しません。");
     }

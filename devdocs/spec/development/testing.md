@@ -107,7 +107,7 @@ dotnet run --project tools/BeMusicSeeker.Verify -- performance --suite scan-comm
 
 #### 直接MTP実行
 
-局所的な絞込みは、対象projectを直接実行します。
+局所的な絞込みは、対象projectを直接実行します。処理が完了する時機を変えた場合に実行する範囲は[完了する時機を変えるとき](test-completion-points.md#完了する時機を変えるとき)に従います。
 
 ```powershell
 dotnet run --project tests/BeMusicSeeker.Core.Tests -c Debug -p:Platform=x64 -- --filter 'FullyQualifiedName~FractionTests' --report-trx --minimum-expected-tests 1

@@ -219,6 +219,7 @@ public sealed class AudioDuplicateOrganizeWorkflowOwnerTests
     {
         Run(async fixture =>
         {
+            fixture.Ui(() => fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.MoveToRecycleBin);
             fixture.VerifyAndSelect(0, Inspection(AudioDuplicateInspectionStage.Safe, ["x", "y"]));
             fixture.VerifyAndSelect(1, Inspection(AudioDuplicateInspectionStage.Caution, ["z"], []));
             fixture.Dialogs.ConfirmResult = UiDialogResult.FromMessageBoxResult(System.Windows.MessageBoxResult.Cancel);
@@ -266,7 +267,7 @@ public sealed class AudioDuplicateOrganizeWorkflowOwnerTests
     }
 
     /// <summary>
-    /// 保証：「削除」が完全に削除のとき、要求の削除方法は完全に削除になり、確認文の残す形式の行は「完全に削除します」の文言（OGGを残す・WAVを残す）になる。
+    /// 保証：「削除」が既定のままのとき、要求の削除方法は完全に削除になり、確認文の残す形式の行は「完全に削除します」の文言（OGGを残す・WAVを残す）になる。
     /// 警告用の本文は先頭に「元に戻せない」旨の行を置き、要注意があるときはその後に従来の二行が続く。他の警告がなくても警告用の本文が出て、アイコンは常に警告。
     /// OKとキャンセルで既定はキャンセル。続行のチェックは要注意があるときだけで、完全に削除だけでは求めない。
     /// 確認の表示中に一覧の値をごみ箱へ移動へ変えても、要求と結果の案内は捕捉時点の完全に削除のまま。結果の案内の音源の行は「完全に削除しました」の文言。
@@ -284,11 +285,7 @@ public sealed class AudioDuplicateOrganizeWorkflowOwnerTests
         {
             fixture.VerifyAndSelect(0, Inspection(AudioDuplicateInspectionStage.Safe, ["x", "y"]));
             fixture.VerifyAndSelect(1, caution ? Inspection(AudioDuplicateInspectionStage.Caution, ["z"], []) : Inspection(AudioDuplicateInspectionStage.Safe, ["z"]));
-            fixture.Ui(() =>
-            {
-                fixture.Owner.CollisionCleanupMode = mode;
-                fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.DeletePermanently;
-            });
+            fixture.Ui(() => fixture.Owner.CollisionCleanupMode = mode);
             // 確認の表示中に、一覧の値をごみ箱へ移動へ変えます（その整理には影響しません）。
             fixture.Dialogs.ConfirmHandler = () =>
             {
@@ -337,6 +334,7 @@ public sealed class AudioDuplicateOrganizeWorkflowOwnerTests
     {
         Run(async fixture =>
         {
+            fixture.Ui(() => fixture.Owner.DeleteMethod = DuplicateOrganizeDeleteMethod.MoveToRecycleBin);
             Enumerable.Range(0, 3).ToList().ForEach(index => fixture.VerifyAndSelect(
                 index, Inspection(index == 1 ? AudioDuplicateInspectionStage.Caution : AudioDuplicateInspectionStage.Safe, ["n" + index, "m" + index], index == 1 ? ["n1"] : null)));
             bool? admissionFreeAtResult = null;

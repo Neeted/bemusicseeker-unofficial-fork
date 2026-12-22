@@ -95,6 +95,7 @@ This manual explains BeMusicSeeker Unofficial Fork, from registering your librar
     - [Duplicate File Check](#duplicate-file-check)
     - [Split Placement Check](#split-placement-check)
     - [Duplicate Audio Check](#duplicate-audio-check)
+    - [Compare WAV and OGG](#compare-wav-and-ogg)
     - [Resource Shortage Check](#resource-shortage-check)
 - [Play Log](#play-log)
     - [Displayed History](#displayed-history)
@@ -193,7 +194,9 @@ Once the first build is complete, later launches mainly use differential updates
 
 ## Settings Dialog
 
-Ordinary settings save when you select or check a value. Text fields save on Enter or when you leave the field, and sliders save when you finish the adjustment. Some settings, such as BMS directories, are saved when you press the confirmation button in their section after editing.
+Changes to appearance, volume, and network settings take effect as soon as you confirm them. BeMusicSeeker saves consecutive changes together and saves pending changes when you close Settings. Press Enter or leave a text field to confirm its value. Sliders confirm the value when you finish adjusting them.
+
+For settings with a confirmation button, such as BMS directories, press the button after editing to save your changes. If a save fails, see [When a settings operation cannot finish](#when-a-settings-operation-cannot-finish).
 
 ### Settings That Need Attention
 
@@ -495,9 +498,9 @@ If startup scanning is OFF, [reload the library](#library-reload) before estimat
 | Network | BMS SEARCH query interval | 600 milliseconds | Interval between queries sent to the BMS SEARCH API. Enter `0` to `10000`. |
 | Temporary folder | Temporary folder location | Blank (Windows temporary area) | Where downloaded files are stored and archives are extracted. See [Temporary Folder Location](#temporary-folder-location). Changes apply from the next application start. |
 
-Enter whole numbers in the `Network` number fields. A value is saved when you press Enter or move to another field. The up and down buttons adjust the value by 1. When the number field has keyboard focus, you can also use the Up and Down keys or the mouse wheel. If the input is invalid, the allowed range appears below the field and the previous saved value stays in effect.
+Enter a whole number in a `Network` field and press Enter or move to another field to confirm it. The up and down buttons adjust the value by 1. When the number field has keyboard focus, you can also use the Up and Down keys or the mouse wheel. If the input is invalid, the allowed range appears below the field and the last valid value stays in effect.
 
-The default collection priority is GingerRush (ON), Konmai (OFF), URL1/URL2 (ON), BMS SEARCH (ON), and LR2IR Archive (ON). Each change to a check box or the priority order is saved immediately. Changes apply to downloads started afterward.
+The default collection priority is GingerRush (ON), Konmai (OFF), URL1/URL2 (ON), BMS SEARCH (ON), and LR2IR Archive (ON). Changes to check boxes or priority order apply to downloads started afterward.
 
 > [!CAUTION]
 > Use 5 or fewer parallel tasks to reduce server load. A warning appears below the field if you set the automatic BMS collection concurrency to 6 or higher. LR2oraja Endless Dream and Ginger-Downloader both use a concurrency of 5. Keep the BMS SEARCH query interval at 600 milliseconds or more. A warning appears below the field if you set it below 600.
@@ -829,7 +832,7 @@ playlist:"Satellite Sub"
 
 ![Suggestions, history, and favorites in the search field](img/manual/en/search-suggestions.png)
 
-Choose search fields, playlist names, and values from the search-box suggestions. Select with Up / Down and apply with Enter or Tab. The 20 most recent searches are saved. Buttons in history rows add a search to favorites or delete it; favorites have no count limit.
+Choose search fields, playlist names, and values from the search-box suggestions. Select with Up / Down and apply with Enter or Tab. BeMusicSeeker saves the 20 most recent searches when you exit. Deleting a history entry saves the removal immediately. You can also add a search to favorites from its history row. There is no limit on the number of favorites.
 For detailed syntax, see the [Keyword Search Syntax Guide](keyword-search-syntax-guide.md).
 
 ## Playback / Recording
@@ -921,8 +924,8 @@ RANDOM, R-RANDOM, RANDOM(2356), and SPLIT keep a separate order for each side an
 
 **Enter key order** saves the order for each side and key count, even after you close the app. When you switch to it, you start with the order used by the chart on that side. If the chart has no keys on that side, or no chart is playing, you start with the random order shown there, if any. Otherwise you get your previously saved sequence, for example when switching from Normal or MIRROR before choosing a chart or on **DP right** during single play.
 
-- **Mouse:** Drag a numbered tile. Dropping it inserts it at that position and saves the new order. Press Esc before dropping to restore the original order.
-- **Keyboard:** Select a tile with the Left or Right arrow. Press Ctrl + Left or Ctrl + Right to move it one place, or Ctrl + Home or Ctrl + End to move it to the first or last position. Each move is saved.
+- **Mouse:** Drag a numbered tile. Dropping it inserts it at that position and applies the new order. Press Esc before dropping to restore the original order.
+- **Keyboard:** Select a tile with the Left or Right arrow. Press Ctrl + Left or Ctrl + Right to move it one place, or Ctrl + Home or Ctrl + End to move it to the first or last position. Each move takes effect immediately.
 - **Sequence:** Type the original key numbers in the order you want from left to right. Press Enter or leave the field to apply the order. For example, `1357246` places the original second key in the fifth lane on a seven-key chart. For 24 keys, the field is below the tiles; separate the numbers with spaces or commas.
 
 ### Adjusting the Chart Skin and Hit Effects
@@ -980,7 +983,7 @@ Zero and negative speeds appear in magenta at the bottom. The graph shows positi
 
 Export selected owned charts to audio files without waiting for real-time playback. Both BMS / bmson and their referenced audio resources are required.
 
-1. Configure file type, quality, volume, and filename in [Recording](#recording), Each item saves when its input is confirmed.
+1. Configure file type, quality, volume, and filename in [Recording](#recording).
 2. Select charts in the list. You can select several rows at once.
 3. Right-click and choose `Convert to audio file`, then select an output folder.
 4. Normal playback stops and conversion begins in selection order. You can cancel from the progress display.
@@ -1599,9 +1602,13 @@ Selecting `Merge candidates` at the top of the duplicate-file-check tree shows d
 | --- | --- |
 | `SELECT` | Check mark for the groups to verify or organize. One per group. |
 | `STATUS` | Result of the safety check. Hover to see the reasons and the files involved. |
+| `CONFLICTS` | The number of distinct names with WAV/OGG conflicts, including those judged equivalent. A hyphen (`-`) indicates an unchecked group, a group that cannot be merged, or a single folder. |
+| `EQUIV%` | The percentage of conflicting names for which every WAV/OGG pair was judged equivalent. Hover to see the counts of equivalent and non-equivalent names. A hyphen (`-`) means no percentage is available. |
 | `KEEP` | The folder to keep. Choose one per group. The default is the folder with the most charts. |
 | `PATH` / `FOLDER` | Folder path and folder name. |
 | `TITLE` / `ARTIST` | Representative title and artist of the folder. |
+
+Click `CONFLICTS` or `EQUIV%` to sort groups by that column. If you skipped the equivalence check, only the conflict count is available. To see the percentage for groups with conflicts, enable `Check WAV/OGG collisions for equivalence` and verify the groups again. Changing the checkbox alone leaves the last results in place.
 
 After the stage and reasons, `STATUS` shows supplementary notes that do not affect the safety rating or whether the group can be organized, all in one pair of parentheses. When there are several, they are separated by commas in the following order, as in `Caution: same audio name, different extension (Representative TITLE mismatch, .bmx/.txt collision)`. Notes appear whether the stage is `Safe`, `Caution`, or `Cannot merge`.
 
@@ -1653,7 +1660,7 @@ When comparing content, same-name files with different sizes are treated as diff
 > [!CAUTION]
 > Content comparison does not guarantee that whole files are identical. Partial comparisons can miss differences outside the sampled regions. While `Quick check for speed` is enabled, files with different content may be judged identical. Files with the same name, size, and modified time almost always have the same content, but a file whose content has changed through corruption is missed. With old BMS packages, mismatches that appear to be audio files corrupted by a single flipped bit have actually been found, depending on where the files were obtained. Leaving it disabled is recommended when you handle old BMS packages.
 
-`Check WAV/OGG collisions for equivalence` is a check below the search box row. It is disabled by default. When it is enabled and you press `Verify selected groups`, a same-name WAV and OGG that collide are both read and compared by waveform to judge whether the OGG was converted from the WAV. The files are decoded for the comparison, so verification takes longer. Only names that have just WAV and OGG are judged; a name that includes mp3 or flac is not judged.
+`Check WAV/OGG collisions for equivalence` is a check below the search box row. It is enabled by default. When it is enabled and you press `Verify selected groups`, a same-name WAV and OGG that collide are both read and compared by waveform to judge whether the OGG was converted from the WAV. The files are decoded for the comparison, so verification takes longer. Only names that have just WAV and OGG are judged; a name that includes mp3 or flac is not judged.
 
 A name judged equivalent is removed from `same audio name, different extension`. When every colliding WAV and OGG in a group was judged equivalent, `STATUS` gets the `WAV/OGG equivalent` note, and becomes `Safe (WAV/OGG equivalent)` if nothing else gets in the way. A group that still has even one collision that is not equivalent keeps `same audio name, different extension`. The `STATUS` tooltip shows how many names were judged equivalent.
 
@@ -1715,13 +1722,13 @@ The tolerance of the judgment is based on the change in sound caused by converti
 
 | Choice | Description |
 | --- | --- |
-| `Move to Recycle Bin` | The default. Deleted files are moved to the Recycle Bin. |
-| `Delete permanently` | Files are deleted without using the Recycle Bin. This is faster when you organize a large number of audio files. |
+| `Move to Recycle Bin` | Deleted files are moved to the Recycle Bin. |
+| `Delete permanently` | The default. Files are deleted without using the Recycle Bin. This can be faster when you organize a large number of audio files. |
 
 > [!CAUTION]
 > Files deleted with `Delete permanently` do not go to the Recycle Bin and cannot be restored. The confirmation dialog also shows a warning. Keep copies of any files you need before organizing.
 
-The values of `Check WAV/OGG collisions for equivalence`, `Collision cleanup`, and `Delete` are kept per list until you close the application. `Delete` returns to `Move to Recycle Bin` each time the application starts.
+The values of `Check WAV/OGG collisions for equivalence`, `Collision cleanup`, and `Delete` are kept per list until you close the application. `Delete` returns to `Delete permanently` each time the application starts.
 
 `Organize selected groups` processes the shown, checked groups in order. The confirmation before it runs is shown even when confirmation messages are turned off. For a group with two or more folders, every folder other than `KEEP` is merged into the `KEEP` folder. Files are moved and overwritten by the same rules as [Merge Duplicate Folders](#merge-duplicate-folders). Then, for duplicate charts in the same folder, one is kept and the rest are deleted by the method chosen with `Delete`. For a group with only one folder, only this duplicate-chart cleanup is performed. The chart to keep is chosen in the same way as in [Continuous Cleanup with `Ctrl + G`](#continuous-cleanup-with-ctrl--g).
 
@@ -1734,7 +1741,7 @@ Other operations are as follows.
 - Clicking a column header sorts by group. Rows inside a group are always in path order.
 - When you register folders with `Preferred destinations...` and confirm, for every group, a folder that is the same as or under one of them becomes `KEEP` when it is the only such folder in its group. The registered folders are kept until you close the application.
 - Double-clicking a row moves to that folder in the duplicate-file-check tree.
-- From the context menu, you can `Check`, `Uncheck`, `Verify this group`, or `Copy inspection details` for the groups of the selected rows, and `Open in Explorer` for the folders. The `Space` key also toggles the check mark. Clicking a `SELECT` or `STATUS` cell selects every row of that group.
+- From the context menu, you can `Check`, `Uncheck`, `Verify this group`, [`Audio comparison`](#compare-wav-and-ogg), or `Copy inspection details` for the groups of the selected rows, and `Open in Explorer` for the folders. The `Space` key also toggles the check mark. Clicking a `SELECT` or `STATUS` cell selects every row of that group.
 
 ### Split Placement Check
 
@@ -1795,15 +1802,19 @@ When the library changes, for example by deleting or moving charts or by install
 
 #### Organize Audio from Cleanup Candidates
 
-Selecting `Cleanup candidates` at the top of the tree lists the folders that were found, one per row. The search and exclude boxes and the check marks work the same way as in [Organize Multiple Groups from Merge Candidates](#organize-multiple-groups-from-merge-candidates) for duplicate file check. From the context menu, you can `Check`, `Uncheck`, `Check this folder`, or `Copy inspection details` for the selected rows, and `Open in Explorer` for the folders. Double-clicking a row moves to that folder in the tree. There is no `KEEP` column because folders are not merged.
+Selecting `Cleanup candidates` at the top of the tree lists the folders that were found, one per row. The search and exclude boxes and the check marks work the same way as in [Organize Multiple Groups from Merge Candidates](#organize-multiple-groups-from-merge-candidates) for duplicate file check. From the context menu, you can `Check`, `Uncheck`, `Check this folder`, [`Audio comparison`](#compare-wav-and-ogg), or `Copy inspection details` for the selected rows, and `Open in Explorer` for the folders. Double-clicking a row moves to that folder in the tree. There is no `KEEP` column because folders are not merged.
 
 | Column | Description |
 | --- | --- |
 | `SELECT` | The check mark for folders to check or organize. |
 | `STATUS` | The result of the check. It is `Unchecked` before you check the folder. |
 | `CONFLICTS` | The number of same-name WAV and OGG pairs. |
+| `EQUIV%` | The percentage of same-name WAV and OGG pairs judged equivalent. Click the heading to sort by percentage. Hover over a value to see the counts of equivalent and non-equivalent pairs and the total. A hyphen (`-`) means the folder is unchecked, cannot be organized, or has no conflicting pairs. |
 | `PATH`, `FOLDER` | The path and name of the folder. |
 | `TITLE`, `ARTIST` | The representative title and artist of the folder. |
+
+> [!CAUTION]
+> Organizing a folder marked `Caution: WAV/OGG not equivalent` keeps only one file of each pair, including pairs that were not judged equivalent, so a different sound may be lost. The confirmation dialog shows the number of folders marked as caution, and `OK` stays disabled until you tick the box to continue. Check the contents before organizing. Equivalence is judged by comparing waveforms, so a different sound that is too similar to tell apart by ear may also be judged equivalent. Files deleted with `Delete permanently` do not go to the Recycle Bin and cannot be restored.
 
 Organize in the following order.
 
@@ -1817,17 +1828,24 @@ Organize in the following order.
    | `Cannot organize: Link`, `Cannot organize: Unreadable` | The folder is a link, or the folder or its audio could not be read, so it cannot be organized. |
 
 3. Choose the format to keep with `Collision cleanup` (`Keep OGG` or `Keep WAV`). The default is `Keep OGG`.
-4. Choose how files are deleted with `Delete` (`Move to Recycle Bin` or `Delete permanently`). The default is `Move to Recycle Bin`.
+4. Choose how files are deleted with `Delete` (`Move to Recycle Bin` or `Delete permanently`). The default is `Delete permanently`.
 5. Check the folders to organize again and press `Organize selected folders`. When you press `OK` in the confirmation dialog, the files of the other format are deleted by the chosen method.
 
 The reasons for not being judged equivalent, the quality hints, and the columns written by `Copy inspection details` are the same as in the merge candidates list (see [Organize Multiple Groups from Merge Candidates](#organize-multiple-groups-from-merge-candidates)). The `FOLDER` column contains the folder of the row.
 
 Folders are unchecked when their check finishes. If you press `Organize selected folders` while a folder whose `STATUS` is `Unchecked` is checked, a message asks you to check it first and nothing is organized. Folders that have been organized disappear from the list.
 
-> [!CAUTION]
-> Organizing a folder marked `Caution: WAV/OGG not equivalent` keeps only one file of each pair, including pairs that were not judged equivalent, so a different sound may be lost. The confirmation dialog shows the number of folders marked as caution, and `OK` stays disabled until you tick the box to continue. Check the contents before organizing. Equivalence is judged by comparing waveforms, so a different sound that is too similar to tell apart by ear may also be judged equivalent. Files deleted with `Delete permanently` do not go to the Recycle Bin and cannot be restored.
+The check marks, check results, the conditions in the search and exclude boxes, and the values of `Collision cleanup` and `Delete` are kept separately from the merge candidates lists of duplicate file check and split placement check. The values of `Collision cleanup` and `Delete` are kept until you close the application, and `Delete` returns to `Delete permanently` each time the application starts.
 
-The check marks, check results, the conditions in the search and exclude boxes, and the values of `Collision cleanup` and `Delete` are kept separately from the merge candidates lists of duplicate file check and split placement check. The values of `Collision cleanup` and `Delete` are kept until you close the application, and `Delete` returns to `Move to Recycle Bin` each time the application starts.
+### Compare WAV and OGG
+
+After running a check in Duplicate File Check, Split Placement Check, or Duplicate Audio Check, choose `Audio comparison` from the context menu of a candidate row. The `Inspection results` table in the middle lists non-equivalent pairs first. Select a pair to load its audio and waveforms under `Sample comparison`. Expand `Inspection details` to view and copy file properties, inspection measurements, and full paths for WAV and OGG.
+
+To listen to a sample, select `A: WAV` or `B: OGG` and press `Play` (▶). While audio is playing, switch between A and B to hear the other side from the same position. Press the play button again to pause and hold the position. Press `Stop` (■) or let playback finish to return to the start. Choose `Side by side`, `Overlay`, or `Difference` to change the waveform display. To hear both sides at a similar level, turn on `Match volume`. This changes only the playback volume.
+
+In `Chart comparison` below the table, you can hear what the whole chart would sound like after keeping WAV or OGG. Select a chart, choose `A: Keep WAV` or `B: Keep OGG`, and press `Play`. The first time, both versions are prepared and the selected side starts playing. You can follow the progress and press `Stop` to cancel. Once prepared, the same chart is ready to play again after stopping. Preparing a long chart requires free space in the temporary folder.
+
+Selecting another sample in the same group keeps the chart playing. When the chart finishes, the last sample you selected loads. To hear the sample sooner, choose A or B under `Sample comparison` and press `Play`. Using this window leaves the original files and inspection results intact.
 
 ### Resource Shortage Check
 
@@ -1920,7 +1938,9 @@ Judgment count, play count, and playtime come from daily totals in `score.db` fo
 
 If BMS directories or output locations report an incomplete save, return to that section and apply it again. You can revise the paths there if a folder has moved or disappeared. Unrelated normal settings can still be saved. Closing and reopening Settings keeps the information needed to finish that operation; it does not undo completed changes.
 
-If audio settings cannot be saved, the Audio page shows `Retry saving audio settings`. Resolve the problem with the settings destination, then press it. Current playback continues, and successfully saved settings apply to the next playback. If processing is incomplete after a beatoraja change, retry from that same section.
+If BeMusicSeeker cannot save ordinary settings, your changes remain in effect while the app is running. Check that you can write to the `config` folder, then retry from the notice in Settings or the main window. If saving still fails when you exit, you can retry, exit without saving, or cancel the exit. If you exit without saving, the next session starts with the last saved values.
+
+If processing is incomplete after a beatoraja change, retry from that same section.
 
 ## Backup / Uninstall
 

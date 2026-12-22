@@ -1,0 +1,96 @@
+<UserControl x:Class="BeMusicSeeker.Views.DuplicateAudioDeck"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:v="clr-namespace:BeMusicSeeker.Views"
+    xmlns:vm="clr-namespace:BeMusicSeeker.ViewModels">
+  <StackPanel>
+    <WrapPanel>
+      <StackPanel Orientation="Horizontal" Margin="0,0,8,4">
+        <RadioButton x:Name="sideA" Style="{StaticResource App.Canonical.SegmentRadioButtonStyle}" />
+        <RadioButton x:Name="sideB" Style="{StaticResource App.Canonical.SegmentRadioButtonStyle}" Margin="-1,0,0,0" />
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+        <ToggleButton x:Name="playPause" Width="36" Margin="0,0,4,0">
+          <ToggleButton.Style>
+            <Style TargetType="ToggleButton">
+              <Setter Property="MinHeight" Value="24" />
+              <Setter Property="FontFamily" Value="{StaticResource App.PlaybackSymbolFontFamily}" />
+              <Setter Property="FontSize" Value="16" />
+              <Setter Property="Content" Value="play" />
+              <Setter Property="AutomationProperties.Name"
+                Value="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionPlay}" />
+              <Setter Property="ToolTip" Value="{Binding RelativeSource={RelativeSource Self}, Path=(AutomationProperties.Name)}" />
+              <Setter Property="FocusVisualStyle" Value="{DynamicResource App.FocusVisualStyle}" />
+              <Setter Property="Foreground" Value="{DynamicResource App.TextBrush}" />
+              <Setter Property="Background" Value="{DynamicResource App.ControlBackgroundBrush}" />
+              <Setter Property="Template">
+                <Setter.Value>
+                  <ControlTemplate TargetType="ToggleButton">
+                    <Border Background="{TemplateBinding Background}" BorderBrush="{DynamicResource App.BorderBrush}" BorderThickness="1">
+                      <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                  </ControlTemplate>
+                </Setter.Value>
+              </Setter>
+              <Style.Triggers>
+                <Trigger Property="IsChecked" Value="True">
+                  <Setter Property="Content" Value="pause" />
+                  <Setter Property="AutomationProperties.Name"
+                    Value="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionPause}" />
+                </Trigger>
+                <Trigger Property="IsMouseOver" Value="True">
+                  <Setter Property="Background" Value="{DynamicResource App.ControlHoverBrush}" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                  <Setter Property="Background" Value="{DynamicResource App.ControlPressedBrush}" />
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False">
+                  <Setter Property="Opacity" Value="0.55" />
+                </Trigger>
+              </Style.Triggers>
+            </Style>
+          </ToggleButton.Style>
+        </ToggleButton>
+        <Button x:Name="stop" Width="36" Margin="0,0,8,0" Content="stop"
+          Style="{StaticResource App.Canonical.CompactButtonStyle}"
+          FontFamily="{StaticResource App.PlaybackSymbolFontFamily}" FontSize="16"
+          ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionStop}"
+          AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionStop}" />
+        <TextBlock x:Name="clock" VerticalAlignment="Center" />
+      </StackPanel>
+    </WrapPanel>
+    <!-- 再生パネルと同じく、クリックはその位置へ移り、押したままの移動中は一時停止します。 -->
+    <Slider x:Name="seek" Style="{StaticResource App.Canonical.SliderStyle}" Minimum="0" Maximum="1" SmallChange="0.1" LargeChange="1"
+      IsMoveToPointEnabled="True" MouseMove="SeekMouseMove" PreviewMouseLeftButtonUp="SeekDragEnded"
+      MouseLeave="SeekDragEnded" LostMouseCapture="SeekDragEnded"
+      AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionPosition}" />
+    <WrapPanel Margin="0,4">
+      <StackPanel Orientation="Horizontal" Margin="0,0,8,4">
+        <RadioButton x:Name="separate" Style="{StaticResource App.Canonical.SegmentRadioButtonStyle}"
+          Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionSeparate}" />
+        <RadioButton x:Name="overlay" Style="{StaticResource App.Canonical.SegmentRadioButtonStyle}" Margin="-1,0,0,0"
+          Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionOverlay}" />
+        <RadioButton x:Name="difference" Style="{StaticResource App.Canonical.SegmentRadioButtonStyle}" Margin="-1,0,0,0"
+          Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionDifference}" />
+      </StackPanel>
+      <CheckBox x:Name="level" Style="{StaticResource App.Canonical.CheckBoxStyle}" Margin="0,0,0,4"
+        VerticalAlignment="Center"
+        Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionLevel}"
+        ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionLevelHint}" />
+    </WrapPanel>
+    <Border x:Name="waveBox" Height="94" Background="{DynamicResource App.BackgroundBrush}"
+      BorderBrush="{DynamicResource App.BorderBrush}" BorderThickness="1" ToolTipService.ShowDuration="30000">
+      <Border.ToolTip>
+        <TextBlock x:Name="waveHint" MaxWidth="480" TextWrapping="Wrap" />
+      </Border.ToolTip>
+      <ScrollViewer Style="{StaticResource App.Canonical.ScrollViewerStyle}"
+        VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <v:DuplicateAudioWaveSurface x:Name="wave" Height="92" IsHitTestVisible="False"
+          AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionPosition}" />
+      </ScrollViewer>
+    </Border>
+    <TextBox x:Name="actionError" Height="22" Style="{DynamicResource InspectionLine}"
+      Text="{Binding ActionError, RelativeSource={RelativeSource AncestorType=v:DuplicateAudioDeck}, Mode=OneWay}"
+      Foreground="{DynamicResource App.ErrorTextBrush}" AutomationProperties.LiveSetting="Polite" />
+  </StackPanel>
+</UserControl>

@@ -52,6 +52,16 @@ public partial class PlaybackPanelView : UserControl
     private bool isClosingOrClosed;
     private PopupPlacement settingsPlacement;
 
+    /// <summary>
+    /// 左ボタンを押している間、再生面と操作帯の余白・表示文字からウィンドウを移動できます。
+    /// 外部プレイヤーと操作部品には本来の入力を残します。
+    /// </summary>
+    internal bool CanStartWindowDrag(object originalSource, MouseButtonState leftButton)
+        => leftButton == MouseButtonState.Pressed
+            && (originalSource == gridBMSPlayerControls || originalSource == playerTimeTextBlock
+                || originalSource == gridBMSPlayerControlsTitle2 || originalSource == gridBMSPlayerBody
+                || originalSource is Visual visual && visual != externalPlayerHost && gridBMSPlayerBody.IsAncestorOf(visual));
+
     /// <summary>同じUI Dispatcher上の500msタイマーで前曲ボタンを判定するパネルを作成します。</summary>
     public PlaybackPanelView() : this(dispatcher => new PreviousButtonDispatcherTimer(dispatcher))
     {
@@ -300,10 +310,6 @@ public partial class PlaybackPanelView : UserControl
         {
             // 操作中の候補は双方向Bindingで反映済みです。終端では設定の確定だけを要求します。
             panel.CompleteVolumeAdjustment();
-            if (sender is Slider slider)
-            {
-                slider.GetBindingExpression(Slider.ValueProperty)?.UpdateTarget();
-            }
         }
     }
 

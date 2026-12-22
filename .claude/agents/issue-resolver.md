@@ -1,7 +1,7 @@
 ---
 name: issue-resolver
 description: 再計画後の実装単位で、実装担当と同じ契約で修正・再実装を行う担当。
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 permissionMode: default
 disallowedTools: Agent

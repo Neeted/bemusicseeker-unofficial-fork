@@ -307,27 +307,19 @@ public sealed partial class BmsLibraryInitializationInstallTests
     }
 
     /// <summary>このfixtureの必須InvokeAsyncだけを保持します。本物Actionは通常TestUiSchedulerへ渡し、拒否条件だけを明示faultとして返します。</summary>
-    private sealed class PendingPublicationGateUiScheduler(Exception? rejected) : IUiScheduler
+    private sealed class PendingPublicationGateUiScheduler(Exception? rejected) : ForwardingUiScheduler(new TestUiScheduler(() => null))
     {
-        private readonly TestUiScheduler inner = new(() => null);
         internal bool Armed { get; set; }
         internal TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public bool IsAvailable => inner.IsAvailable;
-        public bool CanExecuteInline => inner.CanExecuteInline;
-        public bool CheckAccess() => inner.CheckAccess();
-        public IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.Schedule(action, priority);
-        public void Invoke(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.Invoke(action, priority);
-        public T Invoke<T>(Func<T> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.Invoke(action, priority);
-        public Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.InvokeAsync(action, priority);
-        public Task InvokeAsync(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
-            => Armed ? InvokeRequiredAsync(action, priority) : inner.InvokeAsync(action, priority);
+        public override Task InvokeAsync(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
+            => Armed ? InvokeRequiredAsync(action, priority) : Inner.InvokeAsync(action, priority);
         private async Task InvokeRequiredAsync(Action action, UiSchedulePriority priority)
         {
             Reached.TrySetResult();
             await Release.Task.ConfigureAwait(false);
             if (rejected != null) { throw rejected; }
-            await inner.InvokeAsync(action, priority).ConfigureAwait(false);
+            await Inner.InvokeAsync(action, priority).ConfigureAwait(false);
         }
     }
 

@@ -91,22 +91,12 @@ internal sealed partial class BmsLibraryPackageInstallService
 
     private readonly BmsLibraryLibraryFileOperationsService libraryFileOperationsService = new();
 
-    private static readonly HashSet<string> smartOverwriteProtectedExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".txt",
-        ".bmx",
-        ".pmx"
-    };
+    public static bool IsSmartOverwriteProtectedExtension(string filePath)
+        => DuplicateMergeSafetyPolicy.Classify(filePath) == DuplicateMergeFileCategory.Protected;
 
-    public bool IsSmartOverwriteProtectedExtension(string filePath)
-    {
-        if (string.IsNullOrWhiteSpace(filePath))
-        {
-            return false;
-        }
-        string extension = Path.GetExtension(filePath);
-        return !string.IsNullOrWhiteSpace(extension) && smartOverwriteProtectedExtensions.Contains(extension);
-    }
+    /// <summary>宛先に同名ファイルがあるとき、保護設定で別名を必要とする衝突です。</summary>
+    internal static bool ShouldRenameProtectedCollision(string filePath, ComponentMoveDecision decision)
+        => decision != ComponentMoveDecision.SkipSame && IsSmartOverwriteProtectedExtension(filePath);
 
     /// <summary>
     /// 異なる宛先型を拒否した後、同じ型のコンポーネント衝突に対する既存ポリシーを決定します。
@@ -114,24 +104,29 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// <param name="srcFilePath">コンポーネントの元ファイル。</param>
     /// <param name="dstFilePath">コンポーネントの宛先ファイル。</param>
     public ComponentMoveDecision DecideComponentMove(string srcFilePath, string dstFilePath)
+        => DecideComponentMove(srcFilePath, dstFilePath, ObservePhysicalFile, hasEntry: null);
+
+    private static string ObservePhysicalFile(string path) => LongPathFileSystem.FileExists(path) ? path : null;
+
+    private static ComponentMoveDecision DecideComponentMove(string source, string destination,
+        Func<string, string> observeFile, Func<string, bool, bool> hasEntry)
     {
-        FileDbMutationDestinationTypeGuard.ValidatePath(
-            srcFilePath,
-            dstFilePath,
-            expectedIsDirectory: false);
-        if (!LongPathFileSystem.FileExists(dstFilePath))
-        {
-            return ComponentMoveDecision.Move;
-        }
-        LongPathFileSystem.FileMetadata sourceInfo = LongPathFileSystem.GetFileMetadata(srcFilePath);
-        LongPathFileSystem.FileMetadata destinationInfo = LongPathFileSystem.GetFileMetadata(dstFilePath);
-        DateTime sourceWriteTime = sourceInfo.LastWriteTimeUtc;
-        DateTime destinationWriteTime = destinationInfo.LastWriteTimeUtc;
-        if (sourceInfo.Length == destinationInfo.Length && Math.Abs((sourceWriteTime - destinationWriteTime).TotalSeconds) <= SmartComponentOverwriteTimeTolerance.TotalSeconds)
+        FileDbMutationDestinationTypeGuard.ValidatePath(source, destination, expectedIsDirectory: false, hasEntry);
+        return observeFile(destination) is { } existingFile
+            ? DecideSmartComponentOverwrite(LongPathFileSystem.GetFileMetadata(source), LongPathFileSystem.GetFileMetadata(existingFile))
+            : ComponentMoveDecision.Move;
+    }
+
+    /// <summary>同じ位置に存在する通常の同梱ファイルのスマート上書き。実ファイルの型確認は呼出元が担当します。</summary>
+    internal static ComponentMoveDecision DecideSmartComponentOverwrite(
+        LongPathFileSystem.FileMetadata source, LongPathFileSystem.FileMetadata destination)
+    {
+        if (source.Length == destination.Length
+            && (source.LastWriteTimeUtc - destination.LastWriteTimeUtc).Duration() <= SmartComponentOverwriteTimeTolerance)
         {
             return ComponentMoveDecision.SkipSame;
         }
-        return sourceWriteTime > destinationWriteTime ? ComponentMoveDecision.Overwrite : ComponentMoveDecision.SkipOlderOrEqual;
+        return source.LastWriteTimeUtc > destination.LastWriteTimeUtc ? ComponentMoveDecision.Overwrite : ComponentMoveDecision.SkipOlderOrEqual;
     }
 
     public bool IsSamePath(string path1, string path2)
@@ -226,9 +221,10 @@ internal sealed partial class BmsLibraryPackageInstallService
         return excludedPathSet;
     }
 
-    private static List<PackageChartEntry> SelectInstallTargetEntries(ChartPackage package, ISet<string> installComponentPathSet, string sourcePath, bool isSingleFile)
+    private static List<PackageChartEntry> SelectInstallTargetEntries(IEnumerable<PackageChartEntry> entries,
+        ISet<string> installComponentPathSet, string sourcePath, bool isSingleFile)
     {
-        List<PackageChartEntry> entries = package?.ChartEntries ?? [];
+        entries ??= [];
         if (isSingleFile)
         {
             return [.. entries.Where(entry => !string.IsNullOrWhiteSpace(entry?.Chart?.Path) && installComponentPathSet.Contains(entry.Chart.Path))];
@@ -240,30 +236,42 @@ internal sealed partial class BmsLibraryPackageInstallService
                 || entry.Chart.Path.StartsWith(normalizedSourceRoot, StringComparison.OrdinalIgnoreCase)))];
     }
 
-    private static string BuildDestinationChartPath(string sourceRootPath, string destinationDirectory, ChartFile chart)
+    /// <summary>導入対象と同梱元から除くパスを確定します。既に所持のため譜面を移さなくても、それを通常の同梱ファイルへ戻しません。</summary>
+    internal static (List<PackageChartEntry> Charts, ISet<string> ExcludedComponents) SelectPackagePlacementInputs(
+        IEnumerable<PackageChartEntry> entries, ISet<string> componentPaths, string sourcePath,
+        bool isSingleFile, IPrimaryHashLookup hashesToSkip, ISet<string> additionalExclusions = null)
     {
-        string relativePath = PackageInstallDestinationMap.GetRelativeChartPath(sourceRootPath, chart?.Path);
+        List<PackageChartEntry> selected = SelectInstallTargetEntries(entries, componentPaths, sourcePath, isSingleFile);
+        ISet<string> excluded = BuildComponentExclusionSet(additionalExclusions, selected);
+        if (hashesToSkip == null) { return (selected, excluded); }
+
+        var skipped = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (PackageChartEntry entry in selected)
+        {
+            if (ChartLookupKey.GetPrimaryHash(entry.Chart) is { Length: > 0 } key && hashesToSkip.ContainsPrimaryHash(key))
+            {
+                skipped.Add(entry.Chart.Path);
+            }
+        }
+        if (skipped.Count != 0) { selected = [.. selected.Where(entry => !skipped.Contains(entry.Chart.Path))]; }
+        return (selected, excluded);
+    }
+
+    private static string BuildDestinationChartPath(string sourceRootPath, string destinationDirectory, string chartPath)
+    {
+        string relativePath = PackageInstallDestinationMap.GetRelativeChartPath(sourceRootPath, chartPath);
         return string.IsNullOrWhiteSpace(relativePath) ? string.Empty : Path.Combine(destinationDirectory, relativePath);
     }
 
-    private static string ResolveChartDestinationPath(
-        string sourceRootPath,
-        string destinationDirectory,
-        ChartFile chart,
-        ISet<string> reservedDestinationPaths = null)
+    /// <summary>既に使用するファイル・ディレクトリを避けて、所持譜面の名前に「_」を順に付けます。存在の観測と書込みは行いません。</summary>
+    internal static string FindAvailableChartDestination(string destinationChartPath, Func<string, bool> isOccupied)
     {
-        string destinationChartPath = BuildDestinationChartPath(
-            sourceRootPath,
-            destinationDirectory,
-            chart);
-        while (!string.IsNullOrWhiteSpace(destinationChartPath)
-            && (LongPathFileSystem.EntryExists(destinationChartPath)
-                || reservedDestinationPaths?.Contains(destinationChartPath) == true))
+        while (!string.IsNullOrWhiteSpace(destinationChartPath) && isOccupied(destinationChartPath))
         {
             string fileName = Path.GetFileNameWithoutExtension(destinationChartPath);
             string extension = Path.GetExtension(destinationChartPath);
             destinationChartPath = Path.Combine(
-                Path.GetDirectoryName(destinationChartPath) ?? destinationDirectory,
+                Path.GetDirectoryName(destinationChartPath) ?? string.Empty,
                 fileName + "_" + extension);
         }
         return destinationChartPath;
@@ -292,50 +300,47 @@ internal sealed partial class BmsLibraryPackageInstallService
                 installComponentFiles,
                 destinationDirectory,
                 excludedComponentPaths);
-            foreach (ComponentMovePlanItem componentItem in componentPlan.PlanItems)
-            {
-                if (string.IsNullOrWhiteSpace(componentItem?.SourcePath))
-                {
-                    continue;
-                }
-                FileDbMutationDestinationTypeGuard.ValidatePath(
-                    componentItem.SourcePath,
-                    componentItem.DestinationPath,
-                    expectedIsDirectory: false);
-            }
+            ValidateComponentDestinationTypes(componentPlan.PlanItems);
         }
 
+        chartDestinationPaths = CaptureChartDestinationPaths(sourcePath, destinationDirectory, componentPlan?.PlanItems ?? [],
+            (installTargetEntries ?? []).Select(entry => entry?.Chart?.Path), isAutoNaming);
+        return componentPlan;
+    }
+
+    /// <summary>同梱ファイルとその親の型を、配置や書込みの前に検査します。</summary>
+    internal static void ValidateComponentDestinationTypes(IEnumerable<ComponentMovePlanItem> components, Func<string, bool, bool> hasEntry = null)
+    {
+        foreach (ComponentMovePlanItem component in components)
+        {
+            if (string.IsNullOrWhiteSpace(component?.SourcePath)) { continue; }
+            FileDbMutationDestinationTypeGuard.ValidatePath(component.SourcePath, component.DestinationPath, expectedIsDirectory: false, hasEntry);
+        }
+    }
+
+    /// <summary>元の同梱先とその親を先に予約してから、所持譜面の採番・宛先型の検査・予約を入力順に行います。</summary>
+    internal List<KeyValuePair<string, string>> CaptureChartDestinationPaths(string sourcePath, string destinationDirectory,
+        IEnumerable<ComponentMovePlanItem> components, IEnumerable<string> charts, bool isAutoNaming = false,
+        Func<string, bool> isOccupied = null, Func<string, bool, bool> hasEntry = null)
+    {
+        var result = new List<KeyValuePair<string, string>>();
         var chartReservations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (ComponentMovePlanItem component in componentPlan?.PlanItems ?? [])
+        foreach (ComponentMovePlanItem component in components)
         {
             AddPlannedDestinationAndParents(chartReservations, component.DestinationPath, destinationDirectory);
         }
-        foreach (PackageChartEntry entry in installTargetEntries ?? [])
+        foreach (string chart in charts)
         {
-            ChartFile chart = entry?.Chart;
-            string destinationChartPath = isAutoNaming
-                ? BuildDestinationChartPath(
-                    sourcePath,
-                    destinationDirectory,
-                    chart)
-                : ResolveChartDestinationPath(
-                    sourcePath,
-                    destinationDirectory,
-                    chart,
-                    chartReservations);
-            if (string.IsNullOrWhiteSpace(chart?.Path))
-            {
-                continue;
-            }
-            chartDestinationPaths.Add(new KeyValuePair<string, string>(chart.Path, destinationChartPath));
-            if (string.IsNullOrWhiteSpace(destinationChartPath)) { continue; }
-            FileDbMutationDestinationTypeGuard.ValidatePath(
-                chart.Path,
-                destinationChartPath,
-                expectedIsDirectory: false);
-            AddPlannedDestinationAndParents(chartReservations, destinationChartPath, destinationDirectory);
+            string requested = BuildDestinationChartPath(sourcePath, destinationDirectory, chart);
+            string destination = isAutoNaming ? requested : FindAvailableChartDestination(requested,
+                path => (isOccupied ?? LongPathFileSystem.EntryExists)(path) || chartReservations.Contains(path));
+            if (string.IsNullOrWhiteSpace(chart)) { continue; }
+            result.Add(new KeyValuePair<string, string>(chart, destination));
+            if (string.IsNullOrWhiteSpace(destination)) { continue; }
+            FileDbMutationDestinationTypeGuard.ValidatePath(chart, destination, expectedIsDirectory: false, hasEntry);
+            AddPlannedDestinationAndParents(chartReservations, destination, destinationDirectory);
         }
-        return componentPlan;
+        return result;
     }
 
     /// <summary>同じ型検査を通した捕捉済み候補・実譜面先と固定optionsから、一計画の最終component先と消費元を決めます。通常先・必要directory・譜面先・生成先を空き名に使わず、実在同内容の省略は保持します。譜面拡張子（.bms/.bme/.bml/.pms/.bmson）の同梱ファイルは、スマート上書き・保護改名の設定や更新日時によらず宛先の既存同名ファイルを上書きせず、同内容なら省略、異なれば空き名へ採番します。参照探索や候補の再列挙は行いません。</summary>
@@ -345,6 +350,30 @@ internal sealed partial class BmsLibraryPackageInstallService
         string destinationDirectory,
         BmsLibraryOptionsSnapshot options,
         Action<string> logInstallPerformance = null)
+        => BuildFinalComponentMovePlan(componentCandidates, chartDestinationPaths, destinationDirectory,
+            options?.EnableSmartComponentOverwrite == true, options?.KeepSmartOverwriteProtectedFilesByRenaming == true,
+            ObservePhysicalFile,
+            (component, category, isReserved) =>
+            {
+                FileCollisionResolutionResult resolution = libraryFileOperationsService.ResolveFileCollisionWithSuffix(
+                    component.SourcePath, component.DestinationPath, null, category, logInstallPerformance, isReserved);
+                return resolution.DuplicateMatched ? null : resolution.FinalPath;
+            });
+
+    /// <summary>
+    /// 同梱先の決定を共用します。仮想配置では、宛先の実ファイルの代わりに確定した採用元を観測し、
+    /// 内容や連番名に依存してまだ公開を確定できないものは、書込みや読取りに進めず保留できます。
+    /// </summary>
+    internal (IReadOnlyList<ComponentMovePlanItem> PlanItems, IReadOnlyList<string> SourceCleanupFiles) BuildFinalComponentMovePlan(
+        IReadOnlyList<ComponentMovePlanItem> componentCandidates,
+        IReadOnlyList<KeyValuePair<string, string>> chartDestinationPaths,
+        string destinationDirectory,
+        bool smartOverwrite,
+        bool keepProtectedByRenaming,
+        Func<string, string> observeFile,
+        Func<ComponentMovePlanItem, string, Func<string, bool>, string> resolveRename,
+        Func<string, bool, bool> hasEntry = null,
+        Func<ComponentMovePlanItem, bool> deferComponent = null)
     {
         ArgumentNullException.ThrowIfNull(componentCandidates);
         ArgumentNullException.ThrowIfNull(chartDestinationPaths);
@@ -364,53 +393,36 @@ internal sealed partial class BmsLibraryPackageInstallService
         var sourceCleanupFiles = new List<string>();
         foreach (ComponentMovePlanItem component in componentCandidates)
         {
-            if (string.IsNullOrWhiteSpace(component?.SourcePath)) { continue; }
+            if (string.IsNullOrWhiteSpace(component?.SourcePath) || deferComponent?.Invoke(component) == true) { continue; }
             if (!LongPathFileSystem.FileExists(component.SourcePath))
             {
                 throw new FileNotFoundException(Resources.Error_FileNotFound, component.SourcePath);
             }
             string finalPath = component.DestinationPath;
-            if (IsUnownedChartExtensionCollision(component.SourcePath, finalPath))
+            if (IsUnownedChartExtensionCollision(component.SourcePath, finalPath, observeFile))
             {
-                // 所持・導入対象として扱われない譜面拡張子のファイルは、スマート上書き・保護改名の設定や更新日時に関わらず
-                // 宛先の同名ファイルを上書きしません。内容が同じなら宛先を保ち、違えば空き名へ置いて双方のbytesを残します。
-                FileCollisionResolutionResult chartResolution = libraryFileOperationsService.ResolveFileCollisionWithSuffix(
-                    component.SourcePath, finalPath, null, "chart_extension_collision", logInstallPerformance, unavailableDestinations.Contains);
-                if (chartResolution.DuplicateMatched)
-                {
-                    sourceCleanupFiles.Add(component.SourcePath);
-                    continue;
-                }
-                finalPath = chartResolution.FinalPath;
+                // 所持・導入対象ではない譜面拡張子の衝突は、設定や更新日時によらず上書きしません。
+                finalPath = resolveRename(component, "chart_extension_collision", unavailableDestinations.Contains);
             }
-            else if (options?.EnableSmartComponentOverwrite == true)
+            else if (smartOverwrite)
             {
                 bool samePath = IsSamePath(component.SourcePath, finalPath);
-                ComponentMoveDecision decision = samePath ? ComponentMoveDecision.SkipSame : DecideComponentMove(component.SourcePath, finalPath);
-                bool keepByRename = options.KeepSmartOverwriteProtectedFilesByRenaming
-                    && LongPathFileSystem.FileExists(finalPath)
-                    && IsSmartOverwriteProtectedExtension(component.SourcePath)
-                    && decision != ComponentMoveDecision.SkipSame;
+                ComponentMoveDecision decision = samePath ? ComponentMoveDecision.SkipSame
+                    : DecideComponentMove(component.SourcePath, finalPath, observeFile, hasEntry);
+                bool keepByRename = keepProtectedByRenaming && observeFile(finalPath) != null
+                    && ShouldRenameProtectedCollision(component.SourcePath, decision);
                 if (keepByRename)
                 {
-                    FileCollisionResolutionResult resolution = libraryFileOperationsService.ResolveFileCollisionWithSuffix(
-                        component.SourcePath, finalPath, null, "smart_overwrite", logInstallPerformance, unavailableDestinations.Contains);
-                    if (resolution.DuplicateMatched)
-                    {
-                        // 同じ固定保護設定の後続componentも、実在する同内容先を上書きしません。
-                        // 消費元だけを確定後のcleanupへ渡し、現在のhash一致で先に削除しません。
-                        sourceCleanupFiles.Add(component.SourcePath);
-                        continue;
-                    }
-                    finalPath = resolution.FinalPath;
+                    finalPath = resolveRename(component, "smart_overwrite", unavailableDestinations.Contains);
                 }
-                else if (decision == ComponentMoveDecision.SkipSame || decision == ComponentMoveDecision.SkipOlderOrEqual)
+                else if (decision is ComponentMoveDecision.SkipSame or ComponentMoveDecision.SkipOlderOrEqual)
                 {
                     if (!samePath) { sourceCleanupFiles.Add(component.SourcePath); }
                     continue;
                 }
             }
             sourceCleanupFiles.Add(component.SourcePath);
+            if (finalPath == null) { continue; }
             EnsureMutationDestinationIsDistinct(component.SourcePath, finalPath);
             EnsureUniqueDestinationPath(finalDestinations, finalPath);
             unavailableDestinations.Add(finalPath);
@@ -420,12 +432,10 @@ internal sealed partial class BmsLibraryPackageInstallService
     }
 
     /// <summary>一般の同梱ファイルとして扱う譜面拡張子（.bms/.bme/.bml/.pms/.bmson）のファイルが、宛先の既存の通常ファイルと衝突するかを返します。保護拡張子の集合（<see cref="IsSmartOverwriteProtectedExtension"/>）とは別の規則で、設定に依存しません。宛先がない・ディレクトリ・同一pathは対象外（型の衝突は事前検査が拒否）です。</summary>
-    private bool IsUnownedChartExtensionCollision(string sourcePath, string destinationPath)
-    {
-        return ChartFileKindResolver.IsSupportedChartFilePath(sourcePath)
+    private bool IsUnownedChartExtensionCollision(string sourcePath, string destinationPath, Func<string, string> observeFile)
+        => ChartFileKindResolver.IsSupportedChartFilePath(sourcePath)
             && !IsSamePath(sourcePath, destinationPath)
-            && LongPathFileSystem.FileExists(destinationPath);
-    }
+            && observeFile(destinationPath) != null;
 
     /// <summary>既知の配置pathから必要directoryをrootまで辿り、未存在の親をfile採番で奪わないようにします。FS列挙・存在確認は行いません。</summary>
     private void AddPlannedDestinationAndParents(ISet<string> destinations, string path, string destinationDirectory)
@@ -1499,7 +1509,7 @@ internal sealed partial class BmsLibraryPackageInstallService
         bool isSingleFile = LongPathFileSystem.FileExists(package.path);
         if (!isSingleFile && !LongPathFileSystem.DirectoryExists(package.path))
         { return installationDirectory; }
-        List<PackageChartEntry> entries = SelectInstallTargetEntries(package,
+        List<PackageChartEntry> entries = SelectInstallTargetEntries(package?.ChartEntries,
             new HashSet<string>([package.path], StringComparer.OrdinalIgnoreCase), package.path, isSingleFile);
         return ResolveNewInstallDestination(entries.Select(entry => entry.Chart), options, createFolderPath, reservedDestinations);
     }
@@ -1657,41 +1667,9 @@ internal sealed partial class BmsLibraryPackageInstallService
                 ? [sourcePath]
                 : [.. LongPathFileSystem.EnumerateFileSystemEntries(sourcePath)];
             var installComponentPathSet = new HashSet<string>(installComponentFiles, StringComparer.OrdinalIgnoreCase);
-            List<PackageChartEntry> installTargetEntries = SelectInstallTargetEntries(
-                package,
-                installComponentPathSet,
-                sourcePath,
-                isSingleFile);
-            var skippedByInstalledHash = new List<PackageChartEntry>();
-            if (!string.IsNullOrWhiteSpace(installationDirectory))
-            {
-                IPrimaryHashLookup hashSnapshot = existingHashes ?? EmptyPrimaryHashLookup.Instance;
-                skippedByInstalledHash.AddRange(installTargetEntries.Where(entry =>
-                {
-                    string lookupKey = ChartLookupKey.GetPrimaryHash(entry?.Chart);
-                    return !string.IsNullOrWhiteSpace(lookupKey) && hashSnapshot.ContainsPrimaryHash(lookupKey);
-                }));
-                if (skippedByInstalledHash.Count > 0)
-                {
-                    var skippedPathSet = new HashSet<string>(
-                        skippedByInstalledHash.Select(entry => entry?.Chart?.Path)
-                            .Where(path => !string.IsNullOrWhiteSpace(path)),
-                        StringComparer.OrdinalIgnoreCase);
-                    installTargetEntries = [.. installTargetEntries.Where(entry =>
-                        !string.IsNullOrWhiteSpace(entry?.Chart?.Path)
-                        && !skippedPathSet.Contains(entry.Chart.Path))];
-                }
-            }
-            HashSet<string> componentExclusionPaths = new(
-                BuildComponentExclusionSet(excludedComponentPaths, installTargetEntries),
-                StringComparer.OrdinalIgnoreCase);
-            foreach (PackageChartEntry skippedEntry in skippedByInstalledHash)
-            {
-                if (!string.IsNullOrWhiteSpace(skippedEntry?.Chart?.Path))
-                {
-                    componentExclusionPaths.Add(skippedEntry.Chart.Path);
-                }
-            }
+            (List<PackageChartEntry> installTargetEntries, ISet<string> componentExclusionPaths) = SelectPackagePlacementInputs(
+                package.ChartEntries, installComponentPathSet, sourcePath, isSingleFile,
+                isAutoNaming ? null : existingHashes ?? EmptyPrimaryHashLookup.Instance, excludedComponentPaths);
 
             string destinationDirectory;
             if (isAutoNaming)
@@ -2287,16 +2265,18 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// <param name="ownership">所持譜面のパスを引く所持索引。</param>
     /// <param name="lookupHash">確認する主ハッシュ。</param>
     /// <param name="excludedBoundaryDirectories">削除され得る範囲。配下にあるコピーは裏付けにしません。</param>
+    /// <param name="observeFile">確定した仮想配置で照会するときの実ファイルの確認。省略時は所持パスそのものを確認します。</param>
     internal static bool HasExistingOwnedChartFile(
         IInstalledChartLookupIndex ownership,
         string lookupHash,
-        IEnumerable<string> excludedBoundaryDirectories)
+        IEnumerable<string> excludedBoundaryDirectories,
+        Func<string, bool> observeFile = null)
     {
         foreach (string path in ownership?.GetPathsByPrimaryHash(lookupHash) ?? [])
         {
             if (!string.IsNullOrWhiteSpace(path)
                 && !IsPathWithinAnyCleanupBoundary(path, excludedBoundaryDirectories)
-                && LongPathFileSystem.FileExists(path))
+                && (observeFile ?? LongPathFileSystem.FileExists)(path))
             {
                 return true;
             }
@@ -2313,12 +2293,14 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// <param name="existingHashes">既に所持している主ハッシュの判定（移動元の譜面を除いたもの）。</param>
     /// <param name="ownership">所持譜面のパスを引く所持索引。</param>
     /// <param name="excludedBoundaryDirectories">この操作で削除され得る移動元。配下にあるコピーは裏付けにしません。</param>
+    /// <param name="observeFile">仮想配置での譜面実在の確認。省略時は所持パスを確認します。</param>
     /// <returns>裏付けが取れなかった移動元側の譜面のうち、絶対パスの昇順（大文字小文字を無視）で先頭のパス。すべて裏付けがあれば null。</returns>
     internal static string FindUnverifiedAlreadyOwnedChartPath(
         IEnumerable<ChartFile> sourceCharts,
         IPrimaryHashLookup existingHashes,
         IInstalledChartLookupIndex ownership,
-        IEnumerable<string> excludedBoundaryDirectories)
+        IEnumerable<string> excludedBoundaryDirectories,
+        Func<string, bool> observeFile = null)
     {
         if (existingHashes == null)
         {
@@ -2338,7 +2320,7 @@ internal sealed partial class BmsLibraryPackageInstallService
             }
             if (!verifiedByHash.TryGetValue(hash, out bool verified))
             {
-                verifiedByHash[hash] = verified = HasExistingOwnedChartFile(ownership, hash, boundaries);
+                verifiedByHash[hash] = verified = HasExistingOwnedChartFile(ownership, hash, boundaries, observeFile);
             }
             if (!verified && (first == null || StringComparer.OrdinalIgnoreCase.Compare(chart.Path, first) < 0))
             {

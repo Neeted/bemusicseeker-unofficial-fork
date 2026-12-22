@@ -3108,18 +3108,11 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
     }
 
     /// <summary>UI配送した投影Taskの終端を、collectorとは別に呼出し側へ通知します。結果は変えず、配送もそのまま委譲します。</summary>
-    private sealed class ProjectionTerminalObservingScheduler(IUiScheduler inner, Action<Task> observe) : IUiScheduler
+    private sealed class ProjectionTerminalObservingScheduler(IUiScheduler inner, Action<Task> observe) : ForwardingUiScheduler(inner)
     {
-        public bool IsAvailable => inner.IsAvailable;
-        public bool CanExecuteInline => inner.CanExecuteInline;
-        public bool CheckAccess() => inner.CheckAccess();
-        public IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.Schedule(action, priority);
-        public void Invoke(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.Invoke(action, priority);
-        public T Invoke<T>(Func<T> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.Invoke(action, priority);
-        public Task InvokeAsync(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.InvokeAsync(action, priority);
-        public Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal)
+        public override Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal)
         {
-            Task terminal = inner.InvokeAsync(action, priority);
+            Task terminal = Inner.InvokeAsync(action, priority);
             observe(terminal);
             return terminal;
         }

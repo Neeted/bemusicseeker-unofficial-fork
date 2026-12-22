@@ -236,26 +236,27 @@ public partial class MainWindow
         {
             return;
         }
-        CloseContextMenuIfOpen(contextMenu);
-        contextMenu.PlacementTarget = customTableAudioDuplicateCandidates;
-        contextMenu.Placement = e.OpenAtMousePosition ? PlacementMode.MousePoint : PlacementMode.Bottom;
-        contextMenu.IsOpen = true;
+        OpenCustomTableContextMenu(contextMenu, customTableAudioDuplicateCandidates, e.OpenAtMousePosition,
+            new CandidateRowsContextMenuContext<AudioDuplicateCandidateRow>(e.Row, e.RowIndex, [.. GetSelectedAudioDuplicateCandidateRows()]));
     }
 
     private IEnumerable<AudioDuplicateCandidateRow> GetSelectedAudioDuplicateCandidateRows()
         => customTableAudioDuplicateCandidates.GetSelectedRowsSnapshot().OfType<AudioDuplicateCandidateRow>();
 
+    private static IReadOnlyList<AudioDuplicateCandidateRow> GetAudioDuplicateCandidateMenuRows(object menuItem)
+        => GetContextMenuCandidateRows<AudioDuplicateCandidateRow>(menuItem);
+
     private void audioDuplicateCandidateContextMenuCheckOnClick(object sender, RoutedEventArgs e)
-        => AudioDuplicateCandidates?.SetSelectOfRows(GetSelectedAudioDuplicateCandidateRows(), selected: true);
+        => AudioDuplicateCandidates?.SetSelectOfRows(GetAudioDuplicateCandidateMenuRows(sender), selected: true);
 
     private void audioDuplicateCandidateContextMenuCheckOffClick(object sender, RoutedEventArgs e)
-        => AudioDuplicateCandidates?.SetSelectOfRows(GetSelectedAudioDuplicateCandidateRows(), selected: false);
+        => AudioDuplicateCandidates?.SetSelectOfRows(GetAudioDuplicateCandidateMenuRows(sender), selected: false);
 
     private async void audioDuplicateCandidateContextMenuOpenExplorerClick(object sender, RoutedEventArgs e)
     {
         try
         {
-            AudioDuplicateCandidates?.OpenInExplorer(GetSelectedAudioDuplicateCandidateRows());
+            AudioDuplicateCandidates?.OpenInExplorer(GetAudioDuplicateCandidateMenuRows(sender));
         }
         catch (Exception exception)
         {
@@ -273,7 +274,7 @@ public partial class MainWindow
         }
         try
         {
-            await workflow.VerifyFoldersOfRowsAsync(GetSelectedAudioDuplicateCandidateRows(), this);
+            await workflow.VerifyFoldersOfRowsAsync(GetAudioDuplicateCandidateMenuRows(sender), this);
         }
         catch (Exception exception)
         {
@@ -293,7 +294,7 @@ public partial class MainWindow
         }
         try
         {
-            await CopyInspectionDetailsAsync(list.BuildInspectionDetailsTsv(GetSelectedAudioDuplicateCandidateRows()), customTableAudioDuplicateCandidates);
+            await CopyInspectionDetailsAsync(list.BuildInspectionDetailsTsv(GetAudioDuplicateCandidateMenuRows(sender)), customTableAudioDuplicateCandidates);
         }
         catch (Exception exception)
         {

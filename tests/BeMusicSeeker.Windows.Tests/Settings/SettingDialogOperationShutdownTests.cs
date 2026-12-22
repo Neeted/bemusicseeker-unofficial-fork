@@ -325,8 +325,7 @@ public sealed class SettingDialogOperationShutdownTests
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.ShellShutdownWorkflow.RequestWindowCloseAsync(), "manual-resync-shell-preparation-terminal");
                 Assert.IsTrue(owner.ShellShutdownWorkflow.IsShutdownPrepared);
                 // UI上の同期呼出しだけでは終了用Dispatcher操作がまだ始まらないため、実際に配送を進めます。
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(main.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle).Task,
-                    "manual-resync-shell-terminal-dispatch");
+                TestUiDispatcherHost.ProcessQueuedBackground();
                 Assert.IsFalse(main.CloseCompletion.IsCompleted);
                 Assert.IsFalse(lifetime.ShutdownRequested.Task.IsCompleted);
                 Assert.IsFalse(BassAudioRuntime.OperationGate.AdmissionClosed);

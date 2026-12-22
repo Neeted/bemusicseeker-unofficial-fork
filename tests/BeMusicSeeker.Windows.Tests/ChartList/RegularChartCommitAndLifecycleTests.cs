@@ -141,21 +141,14 @@ public sealed partial class RegularChartCommitAndLifecycleTests
     }
 
     /// <summary>UI配送の予約入口だけを制御し、実際の配送・スレッド判定は指定のスケジューラーに渡します。</summary>
-    private sealed class RefreshDispatchScheduler(IUiScheduler ui, Func<Task> beforeDispatch) : IUiScheduler
+    private sealed class RefreshDispatchScheduler(IUiScheduler ui, Func<Task> beforeDispatch) : ForwardingUiScheduler(ui)
     {
-        public bool IsAvailable => ui.IsAvailable;
-        public bool CanExecuteInline => ui.CanExecuteInline;
-        public bool CheckAccess() => ui.CheckAccess();
-        public IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => ui.Schedule(action, priority);
-        public void Invoke(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => ui.Invoke(action, priority);
-        public T Invoke<T>(Func<T> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => ui.Invoke(action, priority);
-        public Task InvokeAsync(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
+        public override Task InvokeAsync(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
             => DispatchAsync(beforeDispatch(), action, priority);
-        public Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => ui.InvokeAsync(action, priority);
         private async Task DispatchAsync(Task ready, Action action, UiSchedulePriority priority)
         {
             await ready.ConfigureAwait(false);
-            await ui.InvokeAsync(action, priority).ConfigureAwait(false);
+            await Inner.InvokeAsync(action, priority).ConfigureAwait(false);
         }
     }
 

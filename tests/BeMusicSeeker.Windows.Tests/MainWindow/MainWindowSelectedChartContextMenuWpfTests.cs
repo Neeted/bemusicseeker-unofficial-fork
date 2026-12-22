@@ -2451,6 +2451,8 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
         MainWindow? shell = null;
         int calls = 0;
         DirectoryInfo logDirectory = Directory.CreateDirectory(ownedWorkspace.GetPath("chart-properties-show-failure"));
+        // 共有ホストの起動時に検査の基準を取るため、ログ構成を差し替える前に起動します。
+        _ = TestUiDispatcherHost.Dispatcher;
         LoggingConfiguration? previousConfiguration = LogManager.Configuration;
         var capture = new MemoryTarget { Layout = "${message}|${exception:format=tostring}" };
         try

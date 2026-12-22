@@ -74,6 +74,8 @@ internal sealed class TestSettingsDialogPlaybackRuntimePort : ISettingsDialogPla
         sequence?.Add("apply");
     }
 
+    public void CompleteVolumeAdjustment() { }
+
     public void NotifySettingsChanged()
     {
         NotifyCount++;

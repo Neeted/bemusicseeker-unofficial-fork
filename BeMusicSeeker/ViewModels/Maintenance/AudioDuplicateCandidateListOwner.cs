@@ -75,7 +75,7 @@ public sealed class AudioDuplicateCandidateListOwner : ViewModel, ICandidateList
     private int visibleFolderCount;
     private int selectedFolderCount;
     private AudioDuplicateCollisionCleanupMode collisionCleanupMode;
-    private DuplicateOrganizeDeleteMethod deleteMethod;
+    private DuplicateOrganizeDeleteMethod deleteMethod = DuplicateOrganizeDeleteMethod.DeletePermanently;
 
     /// <param name="directoryExists">フォルダの存在を確認する窓口です。エクスプローラーで開く対象の判定に使います。</param>
     /// <param name="openDirectory">フォルダをエクスプローラーで開く窓口です。</param>
@@ -225,7 +225,7 @@ public sealed class AudioDuplicateCandidateListOwner : ViewModel, ICandidateList
     }
 
     /// <summary>
-    /// 整理で捨てる形式の音源を、ごみ箱へ移動するか完全に削除するか（削除）です。既定はごみ箱へ移動で、<see cref="CollisionCleanupMode"/> と同じく、アプリの起動中だけ保持し、ライブラリの交換後も残ります。
+    /// 整理で捨てる形式の音源を、ごみ箱へ移動するか完全に削除するか（削除）です。既定は完全に削除で、<see cref="CollisionCleanupMode"/> と同じく、アプリの起動中だけ保持し、ライブラリの交換後も残ります。
     /// 設定へは保存しません。整理の対象の捕捉と同じ時点で一度だけ読み、整理の途中の変更は進行中の整理へ影響しません。確認には使いません。切替えで案内は出しません。
     /// </summary>
     public DuplicateOrganizeDeleteMethod DeleteMethod
@@ -335,13 +335,13 @@ public sealed class AudioDuplicateCandidateListOwner : ViewModel, ICandidateList
     }
 
     /// <summary>
-    /// 列見出しの指定で並べ替えます。SELECTはオフが先、STATUSは表示文言、CONFLICTSは数値の比較で、同値は既定の結果順です。
+    /// 列見出しの指定で並べ替えます。SELECTはオフが先、STATUSは表示文言、CONFLICTSは数値、EQUIV%は丸め前の割合で比較します。割合なしは昇降順とも末尾、同値は既定の結果順です。
     /// </summary>
-    /// <param name="memberPath">列の並べ替えの識別子（<c>Select</c>、<c>Status</c>、<c>Conflicts</c>、<c>Path</c>、<c>Folder</c>、<c>Title</c>、<c>Artist</c>）。</param>
+    /// <param name="memberPath">列の並べ替えの識別子（<c>Select</c>、<c>Status</c>、<c>Conflicts</c>、<c>EquivalentPercent</c>、<c>Path</c>、<c>Folder</c>、<c>Title</c>、<c>Artist</c>）。</param>
     /// <param name="direction">方向です。</param>
     internal void RequestSort(string memberPath, ListSortDirection direction)
     {
-        if (memberPath is not ("Select" or "Status" or "Conflicts" or "Path" or "Folder" or "Title" or "Artist")) { return; }
+        if (memberPath is not ("Select" or "Status" or "Conflicts" or "EquivalentPercent" or "Path" or "Folder" or "Title" or "Artist")) { return; }
         sortColumnName = memberPath;
         sortDirection = direction;
         RaisePropertyChanged(nameof(SortColumnName));
@@ -435,6 +435,21 @@ public sealed class AudioDuplicateCandidateListOwner : ViewModel, ICandidateList
     /// </summary>
     /// <returns>TSV。対象に組の診断が一件もなければ <c>null</c> で、呼出し側はクリップボードを変えず案内を出します。</returns>
     internal string BuildInspectionDetailsTsv(IEnumerable<AudioDuplicateCandidateRow> targetRows)
+        => DuplicateMergeAudioDiagnosticPresentation.BuildTsv(InspectionRows(targetRows)
+            .Select(row => (row.State.Folder, row.State.Inspection?.PairDiagnostics)));
+
+    /// <summary>TSVと同じ選択行から、譜面と型付き診断を詳細窓用に捕捉します。</summary>
+    internal IReadOnlyList<DuplicateAudioInspectionTarget> CaptureInspectionDetails(IEnumerable<AudioDuplicateCandidateRow> targetRows)
+        => [.. InspectionRows(targetRows).Select(row =>
+        {
+            AudioDuplicateCandidateState state = row.State;
+            AudioDuplicateFolderInspection result = state.Inspection;
+            return new DuplicateAudioInspectionTarget(state.Group.Header, state.Folder, [],
+                [.. state.Group.ChartFiles], result?.CollisionNames ?? [], result?.PairDiagnostics ?? [],
+                result is { Stage: not AudioDuplicateInspectionStage.Unorganizable, CollisionNames.Count: > 0 });
+        })];
+
+    private IEnumerable<AudioDuplicateCandidateRow> InspectionRows(IEnumerable<AudioDuplicateCandidateRow> targetRows)
     {
         var seen = new HashSet<AudioDuplicateCandidateState>(ReferenceEqualityComparer.Instance);
         var ordered = new List<AudioDuplicateCandidateRow>();
@@ -442,8 +457,7 @@ public sealed class AudioDuplicateCandidateListOwner : ViewModel, ICandidateList
         {
             if (IsCurrent(row) && seen.Add(row.State)) { ordered.Add(row); }
         }
-        return DuplicateMergeAudioDiagnosticPresentation.BuildTsv(
-            ordered.OrderBy(row => row.Index).Select(row => (row.State.Folder, row.State.Inspection?.PairDiagnostics)));
+        return ordered.OrderBy(row => row.Index);
     }
 
     /// <summary>表示中でSELECTがオンのフォルダを、確認結果と、捕捉時点の衝突整理とともに、表示順に捕捉します。以後の状態の変更は影響しません。</summary>
@@ -469,7 +483,7 @@ public sealed class AudioDuplicateCandidateListOwner : ViewModel, ICandidateList
     /// <summary>
     /// 確認結果を、複数のフォルダ分まとめてUIスレッドで書き込みます。現在の状態表にないフォルダの結果は捨てます。
     /// 書き込んだフォルダのSELECTは、段階によらずオフにします（整理不可はオフで無効）。
-    /// 行集合の差し替えは、検索・除外・並べ替えがSTATUS・SELECT・CONFLICTSに依存するときだけ、全体で一回です。
+    /// 行集合の差し替えは、検索・除外・並べ替えがSTATUS・SELECT・CONFLICTS・EQUIV%に依存するときだけ、全体で一回です。
     /// </summary>
     /// <returns>書き込んだ結果。捨てた結果は含みません。</returns>
     internal IReadOnlyList<AudioDuplicateVerificationWrite> WriteVerifications(IEnumerable<AudioDuplicateVerificationWrite> writes)
@@ -485,7 +499,7 @@ public sealed class AudioDuplicateCandidateListOwner : ViewModel, ICandidateList
             accepted.Add(write);
         }
         if (accepted.Count == 0) { return accepted; }
-        if (searchQuery.HasTokens || excludeQuery.HasTokens || sortColumnName is "Status" or "Select" or "Conflicts") { RebuildView(); }
+        if (searchQuery.HasTokens || excludeQuery.HasTokens || sortColumnName is "Status" or "Select" or "Conflicts" or "EquivalentPercent") { RebuildView(); }
         else { NotifyStateChanged(); }
         return accepted;
     }
@@ -597,7 +611,11 @@ public sealed class AudioDuplicateCandidateListOwner : ViewModel, ICandidateList
         }
         if (sortColumnName == "Conflicts")
         {
-            return descending ? [.. source.OrderByDescending(state => state.ConflictCount)] : [.. source.OrderBy(state => state.ConflictCount)];
+            return [.. source.OrderBy(state => AudioCollisionSummary.SortKey(state.AudioCollisions.Conflicts, descending))];
+        }
+        if (sortColumnName == "EquivalentPercent")
+        {
+            return [.. source.OrderBy(state => AudioCollisionSummary.SortKey(state.AudioCollisions.Percent, descending))];
         }
         Func<AudioDuplicateCandidateState, string> key = sortColumnName switch
         {

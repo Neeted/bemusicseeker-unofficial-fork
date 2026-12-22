@@ -55,6 +55,12 @@ public sealed class SettingsWindowPresentationTests
     [TestCleanup]
     public void CleanupWorkspace() => ownedWorkspace?.Dispose();
 
+    private static void AssertSettingsSaved(Task<bool> save, string operationName)
+    {
+        TestUiDispatcherHost.AwaitTaskOnDispatcher(save, operationName);
+        Assert.IsTrue(save.GetAwaiter().GetResult(), operationName);
+    }
+
     /// <summary>このケースの準備とモデルで共有するDBの所有者です。</summary>
     private readonly ApplicationDatabaseScope databaseScope = new();
 
@@ -1005,6 +1011,7 @@ public sealed class SettingsWindowPresentationTests
 
                 Assert.AreEqual(accepted, settings.TableListURL, "公開した設定の値です。");
                 Assert.AreEqual(accepted, viewModel.TableListURL, "VMの公開値です。読取りの再検査で既定へ戻しません。");
+                AssertSettingsSaved(settings.Deferred.FlushAsync(), "表URLの保存");
                 Assert.AreEqual(accepted, TestSettingsFactory.OpenSettings(settingsPath).TableListURL, "保存先を読み直した値です。");
                 Assert.AreEqual(string.Empty, viewModel.TableListUriValidationMessage);
                 Assert.AreEqual(0, notifications.MessageCount);
@@ -3120,13 +3127,16 @@ public sealed class SettingsWindowPresentationTests
     {
         TestUiDispatcherHost.RunWindowTest(windowTest =>
         {
-            string previousTheme = Settings.Default.AppearanceTheme;
+            string previousTheme = GetAppliedApplicationTheme();
+            string settingsPath = Path.Combine(CaseWorkspace.RootDirectory, "user.config");
+            Settings values = TestSettingsFactory.OpenSettings(settingsPath);
             SettingsWindow? window = null;
             try
             {
-                Settings.Default.AppearanceTheme = AppThemeService.Light;
+                values.AppearanceTheme = AppThemeService.Light;
+                values.Save();
                 AppThemeService.ApplyTheme(AppThemeService.Light);
-                MainWindowViewModel mainViewModel = MainWindowViewModelTestFactory.Create(Settings.Default);
+                MainWindowViewModel mainViewModel = MainWindowViewModelTestFactory.Create(values);
                 using BeMusicSeeker.ViewModels.SettingsDialogViewModel mainViewModelSettingsLifetime = mainViewModel.SettingDialog;
                 SettingsDialogViewModel settings = mainViewModel.SettingDialog;
                 window = new SettingsWindow(UndeclaredDialogs.Create())
@@ -3135,6 +3145,7 @@ public sealed class SettingsWindowPresentationTests
                     Width = 820,
                     Height = 600
                 };
+                settings.AttachPresentationPort(new RecordingPresentationPort { CloseAction = window.CloseFromPresentation });
 
                 windowTest.ShowAndWaitForContentRendered(window);
                 var navigation = (TabControl)window.FindName("settingsNavigation");
@@ -3161,7 +3172,7 @@ public sealed class SettingsWindowPresentationTests
 
                 Assert.AreEqual(AppThemeService.GreenTerminal, selector.SelectedValue);
                 Assert.AreEqual(AppThemeService.GreenTerminal, settings.AppearanceTheme);
-                Assert.AreEqual(AppThemeService.GreenTerminal, Settings.Default.AppearanceTheme);
+                Assert.AreEqual(AppThemeService.GreenTerminal, values.AppearanceTheme);
                 Assert.AreEqual(AppThemeService.GreenTerminal, GetAppliedApplicationTheme());
                 Assert.IsTrue(BindingOperations.IsDataBound(selector, Selector.SelectedValueProperty));
 
@@ -3177,16 +3188,18 @@ public sealed class SettingsWindowPresentationTests
                 navigation.SelectedItem = window.FindName("navigationAppearance");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.AreSame(appearancePage, pageHost.Content);
+                Assert.AreEqual(AppThemeService.GreenTerminal, selector.SelectedValue);
+                Assert.IsTrue(BindingOperations.IsDataBound(selector, Selector.SelectedValueProperty));
+                Assert.AreEqual(BindingStatus.Active, selector.GetBindingExpression(Selector.SelectedValueProperty)?.Status);
 
                 ((Button)window.FindName("buttonCancel")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 TestUiDispatcherHost.ProcessQueuedPresentation();
 
                 Assert.AreEqual(AppThemeService.GreenTerminal, settings.AppearanceTheme);
-                Assert.AreEqual(AppThemeService.GreenTerminal, Settings.Default.AppearanceTheme);
+                Assert.IsFalse(window.IsVisible);
+                AssertSettingsSaved(window.ClosingSettingsSave, "設定閉鎖でテーマを保存");
+                Assert.AreEqual(AppThemeService.GreenTerminal, TestSettingsFactory.OpenSettings(settingsPath).AppearanceTheme);
                 Assert.AreEqual(AppThemeService.GreenTerminal, GetAppliedApplicationTheme());
-                Assert.AreEqual(AppThemeService.GreenTerminal, selector.SelectedValue);
-                Assert.IsTrue(BindingOperations.IsDataBound(selector, Selector.SelectedValueProperty));
-                Assert.AreEqual(BindingStatus.Active, selector.GetBindingExpression(Selector.SelectedValueProperty)?.Status);
             }
             finally
             {
@@ -3195,7 +3208,6 @@ public sealed class SettingsWindowPresentationTests
                     window.CloseForOwnerShutdown();
                 }
 
-                Settings.Default.AppearanceTheme = previousTheme;
                 AppThemeService.ApplyTheme(previousTheme);
             }
         });
@@ -3350,6 +3362,7 @@ public sealed class SettingsWindowPresentationTests
                 SettingsDialogViewModel settings = owner.SettingDialog;
                 double savedFontSize = settings.CustomTableFontSize;
                 window = new SettingsWindow(UndeclaredDialogs.Create()) { DataContext = settings };
+                settings.AttachPresentationPort(new RecordingPresentationPort { CloseAction = window.CloseFromPresentation });
                 windowTest.ShowAndWaitForContentRendered(window);
                 ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationAppearance");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
@@ -3430,6 +3443,7 @@ public sealed class SettingsWindowPresentationTests
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.AreEqual("Arial", settings.AppearanceFontFamily);
                 Assert.AreEqual("Times New Roman", settings.CustomTableFontFamily);
+                AssertSettingsSaved(settings.DeferredSettings.FlushAsync(), "表のフォントを保存");
                 Assert.AreEqual("Times New Roman", TestSettingsFactory.OpenSettings(settingsPath).CustomTableFontFamily);
                 AssertFonts("Arial", "Times New Roman");
                 AssertTableDimensions(14.5d, 31d, 37d);
@@ -3447,6 +3461,8 @@ public sealed class SettingsWindowPresentationTests
 
                 ((Button)window.FindName("buttonCancel")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.IsFalse(window.IsVisible);
+                AssertSettingsSaved(window.ClosingSettingsSave, "設定閉鎖でフォントと寸法を保存");
                 Settings saved = TestSettingsFactory.OpenSettings(settingsPath);
                 Assert.AreEqual("Arial", saved.AppearanceFontFamily);
                 Assert.AreEqual(string.Empty, saved.CustomTableFontFamily);
@@ -5726,11 +5742,12 @@ public sealed class SettingsWindowPresentationTests
                 FindDescendants<CheckBox>(appearance).Single(check => check.Name == "checkBoxUseExternalPanelImage")
                     .SetCurrentValue(ToggleButton.IsCheckedProperty, true);
                 Assert.IsTrue(values.UseExternalPanelImage);
-                Settings fresh = TestSettingsFactory.OpenSettings(configPath);
-                Assert.IsTrue(fresh.UseExternalPanelImage, "独立した局所確定はP待機中も実providerへ保存します。");
                 window.Close();
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsNull(window.DataContext);
+                AssertSettingsSaved(window.ClosingSettingsSave, "BMT処理中の設定閉鎖で画像設定を保存");
+                Assert.IsTrue(TestSettingsFactory.OpenSettings(configPath).UseExternalPanelImage,
+                    "独立した局所確定はP待機中も実providerへ保存します。");
                 Assert.IsFalse(join.IsCompleted, "表示の失効は受理済みTaskの終端ではありません。");
             }
             finally

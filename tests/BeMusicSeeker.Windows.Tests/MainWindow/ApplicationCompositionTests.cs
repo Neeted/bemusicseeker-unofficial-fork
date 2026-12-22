@@ -1048,8 +1048,7 @@ public sealed partial class ApplicationCompositionTests
                     IStartupLibraryApplicationPort applicationPort = viewModel;
                     applicationPort.AttachStartupLibrary(library);
                     applicationPort.AttachStartupServices(new StartupLibraryServices(profile, library, playlist));
-                    TestUiDispatcherHost.AwaitTaskOnDispatcher(
-                        scheduler.InvokeAsync(() => { }, UiSchedulePriority.ContextIdle), "summary-composition.attach");
+                    TestUiDispatcherHost.ProcessQueuedBackground();
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(
                         workspace.WaitForPlaylistSummaryDataBuildIdleAsync(), "summary-composition.attach-summary");
                     workspace.IsPlaylistSummaryMode = true;
@@ -1073,8 +1072,7 @@ public sealed partial class ApplicationCompositionTests
                     Assert.AreEqual(0, appliedCount, "同じUI turnの要求を同期適用しません。");
                     Assert.IsTrue(workspace.HasDeferredPlaylistSummaryRefresh());
                     // 小さい同期buildを含む予約を実Dispatcherで終え、通知が無い退行も待機停止せず表明します。
-                    TestUiDispatcherHost.AwaitTaskOnDispatcher(
-                        scheduler.InvokeAsync(() => { }, UiSchedulePriority.ContextIdle), "summary-composition.dispatch");
+                    TestUiDispatcherHost.ProcessQueuedBackground();
                     Assert.AreEqual(1, appliedCount, "Dataを優先し、前後のPresentation要求を別々に適用しません。");
                     Assert.AreEqual(TestUiDispatcherHost.Dispatcher.Thread.ManagedThreadId, appliedThreadId);
                     Assert.AreEqual(expectedGeneration, workspace.CurrentPlaylistSummaryDataRebuildGeneration);
@@ -1098,8 +1096,7 @@ public sealed partial class ApplicationCompositionTests
                         Assert.IsFalse(library.ChartPackagesInstalled.Contains(package));
                         Assert.IsFalse(composition.OperationAdmission.IsActive);
                         Assert.IsFalse(viewModel.IsLibraryOperationInProgress);
-                        TestUiDispatcherHost.AwaitTaskOnDispatcher(
-                            scheduler.InvokeAsync(() => { }, UiSchedulePriority.ContextIdle), "summary-composition.flush");
+                        TestUiDispatcherHost.ProcessQueuedBackground();
                         Assert.AreEqual(expectedGeneration, workspace.CurrentPlaylistSummaryDataRebuildGeneration,
                             "別一覧の抑制終了だけではサマリーデータを再構築しません。");
                     }
@@ -1467,6 +1464,18 @@ public sealed partial class ApplicationCompositionTests
         public string KeywordSearchHistory { get; set; } = string.Empty;
 
         public string PlaylistSummaryKeywordSearchHistory { get; set; } = string.Empty;
+
+        public void DeleteHistory(KeywordSearchSavedQueryScope scope, string normalizedQuery, string sessionHistory)
+        {
+            if (scope == KeywordSearchSavedQueryScope.PlaylistSummary)
+            {
+                PlaylistSummaryKeywordSearchHistory = sessionHistory;
+            }
+            else
+            {
+                KeywordSearchHistory = sessionHistory;
+            }
+        }
     }
 
     private sealed class FakeKeywordSearchFavoritesSettingsStore : IKeywordSearchFavoritesSettingsStore

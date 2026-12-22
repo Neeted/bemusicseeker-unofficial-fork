@@ -647,7 +647,7 @@ internal static class RightClickActionSettingsSerializer
 }
 
 /// <summary>
-/// right-click settings を既存 portable user.config へ接続する owner です。
+/// 保存済みの右クリック操作定義を設定から読み取ります。
 /// </summary>
 internal sealed class RightClickActionSettingsStore
 {
@@ -667,38 +667,5 @@ internal sealed class RightClickActionSettingsStore
     internal RightClickActionSettingsParseResult Load()
     {
         return RightClickActionSettingsSerializer.Parse(settingsProvider().RightClickActionsJson);
-    }
-
-    /// <summary>
-    /// 有効な aggregate を一つの JSON 値として settings に書き込みます。
-    /// </summary>
-    internal bool TrySave(
-        RightClickActionSettings settings,
-        out RightClickActionSettingsParseError error)
-    {
-        if (!RightClickActionSettingsSerializer.TrySerialize(settings, out string json, out error))
-        {
-            return false;
-        }
-        settingsProvider().RightClickActionsJson = json;
-        return true;
-    }
-
-    /// <summary>
-    /// aggregate を settings に書き込み、既存 settings provider の Save を実行します。
-    /// </summary>
-    internal bool TrySaveAndPersist(
-        RightClickActionSettings settings,
-        out RightClickActionSettingsParseError error)
-    {
-        if (!RightClickActionSettingsSerializer.TrySerialize(settings, out string json, out error))
-        {
-            return false;
-        }
-
-        Settings persistedSettings = settingsProvider();
-        persistedSettings.RightClickActionsJson = json;
-        persistedSettings.Save();
-        return true;
     }
 }

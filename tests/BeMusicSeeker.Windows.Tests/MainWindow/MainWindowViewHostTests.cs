@@ -28,7 +28,7 @@ using Ribbit.Media.Audio;
 namespace BeMusicSeeker.Tests;
 
 
-/// <remarks>実Close・描画後host接続・設定確認と終了の競合はWindowのイベント接続を通して検査します。通知判断と保存失敗後の終端はShellShutdownWorkflowOwnerTests、L/PのBusy条件はApplicationCompositionAdmissionTestsが分担します。</remarks>
+/// <remarks>実Closeでの未保存確認、描画後のhost接続、設定確認と終了の競合をWindowのイベント接続から検査します。不可逆な受付後の保存失敗はShellShutdownWorkflowOwnerTests、L/PのBusy条件はApplicationCompositionAdmissionTestsが分担します。</remarks>
 [TestClass]
 [TestCategory("Windows.Shell")]
 // 実WindowはApplication.Resourcesの画面VMを共有し、音声runtimeとログ構成も一時変更するため所有範囲を並列化しません。
@@ -65,6 +65,8 @@ public sealed partial class MainWindowViewHostTests
         int failureCount = 0;
         MainWindowViewModel? viewModel = null;
         ApplicationComposition? composition = null;
+        // 共有ホストの起動時に検査の基準を取るため、ログ構成を差し替える前に起動します。
+        _ = TestUiDispatcherHost.Dispatcher;
         LoggingConfiguration? previousConfiguration = LogManager.Configuration;
         try
         {
@@ -144,6 +146,97 @@ public sealed partial class MainWindowViewHostTests
             LogManager.Flush();
             LogManager.Configuration = previousConfiguration;
         }
+    }
+
+    /// <summary>音量操作中の実Closeで最終値を確定し、保存失敗時は受付を維持して三択を待ちます。再試行と破棄の結果および独立した画面幅保存を実ファイルで確認します。</summary>
+    [TestMethod]
+    [DataRow(MessageBoxResult.Yes)]
+    [DataRow(MessageBoxResult.No)]
+    [DataRow(MessageBoxResult.Cancel)]
+    public void MainWindowCloseWithUnsavedVolumeWaitsForDecision(MessageBoxResult decision)
+    {
+        const int initialVolume = 62;
+        const int adjustedVolume = 71;
+        const double closingTreeWidth = 347d;
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string settingsPath = workspace.GetPath("user.config");
+        var settings = (Settings)System.Configuration.SettingsBase.Synchronized(TestSettingsFactory.OpenSettings(settingsPath));
+        settings.uBMplayVolume = initialVolume;
+        settings.Save();
+        var session = new PersistentSettingsEditSession(settings);
+        var applicationLifetime = new RecordingApplicationLifetime();
+        var confirmation = new TaskCompletionSource<UiConfirmationRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var response = new TaskCompletionSource<UiDialogResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dialogs = new AcceptedModeDialogService
+        {
+            ConfirmationResponse = request =>
+            {
+                confirmation.SetResult(request);
+                return response.Task;
+            }
+        };
+        TestUiDispatcherHost.RunWindowTest(_ =>
+        {
+            ApplicationComposition composition = CreateComposition(session, applicationLifetime, dialogs);
+            MainWindowViewModel viewModel = composition.CreateMainWindowViewModel();
+            viewModel.StartupUpdateWorkflow.NotifyClosing();
+            var ownership = new MainWindowTestLifetime(viewModel, applicationLifetime.ShutdownRequested.Task);
+            ownership.Run(() =>
+            {
+                MainWindow window = ownership.CreateWindow(() => new MainWindow(viewModel));
+                GetNamedElement<ColumnDefinition>(window, "gridColumn0").Width = new GridLength(closingTreeWidth);
+                viewModel.PlaybackPanel.PlayerVolume = adjustedVolume;
+                Assert.AreEqual(initialVolume, settings.uBMplayVolume, "操作中は音量候補を設定へ確定しません。");
+                var settingsBlocker = new FileStream(settingsPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                try
+                {
+                    window.Close();
+                    Task request = window.CloseCompletion;
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(
+                        TestUiDispatcherHost.AwaitNotificationAsync(confirmation.Task, request, "unsaved-volume-confirmation"),
+                        "unsaved-volume-confirmation");
+                    UiConfirmationRequest shown = confirmation.Task.GetAwaiter().GetResult();
+                    Assert.AreEqual(Resources.SettingsExitUnsaved, shown.MessageBoxText);
+                    Assert.AreEqual(MessageBoxButton.YesNoCancel, shown.Button);
+                    Assert.AreEqual(MessageBoxResult.Cancel, shown.DefaultResult);
+                    Assert.AreEqual(adjustedVolume, settings.uBMplayVolume);
+                    Assert.IsTrue(viewModel.DeferredSettings.HasFailure);
+                    Assert.IsFalse(viewModel.ShellShutdownWorkflow.IsClosingOrClosed);
+                    Assert.IsTrue(composition.OperationAdmission.CanEnter);
+                    Assert.IsTrue(composition.PlaylistOperationAdmission.CanEnter);
+                    Assert.AreEqual(0, session.SaveCount);
+                    window.Close();
+                    Assert.AreSame(request, window.CloseCompletion);
+                    Assert.AreEqual(1, dialogs.ConfirmationCount);
+                }
+                finally
+                {
+                    settingsBlocker.Dispose();
+                    response.TrySetResult(UiDialogResult.FromMessageBoxResult(decision));
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(window.CloseCompletion, "unsaved-volume-decision");
+                }
+
+                if (decision == MessageBoxResult.Cancel)
+                {
+                    Assert.IsFalse(viewModel.ShellShutdownWorkflow.IsClosingOrClosed);
+                    Assert.IsTrue(composition.OperationAdmission.CanEnter);
+                    Assert.IsTrue(composition.PlaylistOperationAdmission.CanEnter);
+                    Assert.AreEqual(0, session.SaveCount);
+                    Assert.IsFalse(applicationLifetime.ShutdownRequested.Task.IsCompleted);
+                    Assert.IsTrue(viewModel.DeferredSettings.HasPending);
+                    Assert.AreEqual(adjustedVolume, viewModel.PlaybackPanel.PlayerVolume);
+                    Assert.AreEqual(initialVolume, TestSettingsFactory.OpenSettings(settingsPath).uBMplayVolume);
+                    window.Close();
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(window.CloseCompletion, "unsaved-volume-next-close");
+                }
+
+                Assert.IsTrue(applicationLifetime.ShutdownRequested.Task.IsCompletedSuccessfully);
+                Assert.AreEqual(1, session.SaveCount);
+                Settings persisted = TestSettingsFactory.OpenSettings(settingsPath);
+                Assert.AreEqual(decision == MessageBoxResult.No ? initialVolume : adjustedVolume, persisted.uBMplayVolume);
+                Assert.AreEqual(closingTreeWidth, persisted.TreeViewWidth);
+            });
+        });
     }
 
     private sealed class PackageNotificationFailureTarget : Target
@@ -334,7 +427,7 @@ public sealed partial class MainWindowViewHostTests
                     Assert.AreEqual(2, children.Count);
                     TestUiDispatcherHost.AwaitPresentationOnDispatcher(secondClosed.Task, "main-properties-second-closed");
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.ShellShutdownWorkflow.RequestWindowCloseAsync(), "main-properties-shell-prepared");
-                    TestUiDispatcherHost.AwaitTaskOnDispatcher(window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle).Task, "main-properties-terminal-dispatched");
+                    TestUiDispatcherHost.ProcessQueuedBackground();
                     Assert.IsFalse(window.CloseCompletion.IsCompleted);
                     Assert.IsFalse(lifetime.ShutdownRequested.Task.IsCompleted);
                     firstRelease.Set();
@@ -647,7 +740,8 @@ public sealed partial class MainWindowViewHostTests
 
     private static ApplicationComposition CreateComposition(
         ISettingsEditSession settingsSession,
-        IApplicationLifetimePort applicationLifetime)
+        IApplicationLifetimePort applicationLifetime,
+        IUiDialogService? dialogs = null)
     {
         return new ApplicationComposition(
             runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(),
@@ -655,7 +749,7 @@ public sealed partial class MainWindowViewHostTests
             uiScheduler: new WpfUiScheduler(() => Dispatcher.CurrentDispatcher),
             applicationLifetime: applicationLifetime,
             cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
-            dialogService: UndeclaredDialogs.Create());
+            dialogService: dialogs ?? UndeclaredDialogs.Create());
     }
 
     private static Settings CreateSettings(
@@ -1408,11 +1502,21 @@ public sealed partial class MainWindowViewHostTests
         RunMainWindowOperationModeRestartScenario(operationModeSaveFailure: true, retryAfterSaveFailure: true);
     }
 
+    /// <summary>通常設定の保存に失敗した再起動は環境保存より前に止まり、保存先の回復後に明示要求すると通常設定を保存して再起動します。</summary>
+    [TestMethod]
+    public void MainWindowOperationModeRestartDeferredSaveFailureLeavesRestartUnaccepted()
+    {
+        RunMainWindowOperationModeRestartScenario(
+            operationModeSaveFailure: true, retryAfterSaveFailure: true, deferredSaveFailure: true);
+    }
+
     private static void RunMainWindowOperationModeRestartScenario(
         bool closeDuringConfirmation = false,
         bool operationModeSaveFailure = false,
-        bool retryAfterSaveFailure = false)
+        bool retryAfterSaveFailure = false,
+        bool deferredSaveFailure = false)
     {
+        const int adjustedKeyVolume = 67;
         bool restartExpected = !closeDuringConfirmation && (!operationModeSaveFailure || retryAfterSaveFailure);
         using var directory = new TestTemporaryDirectory("main-window-mode-restart");
         string settingsPath = Path.Combine(directory.Path, "user.config");
@@ -1555,12 +1659,16 @@ public sealed partial class MainWindowViewHostTests
                         FileAccess.Read,
                         FileShare.ReadWrite);
                 }
+                if (deferredSaveFailure)
+                {
+                    viewModel.PlaybackPanel.KeyVolume = adjustedKeyVolume;
+                }
 
                 // 後続要求に先立つ受理済みL保守は上の準備で実work終端まで回収済みです。
                 Assert.IsFalse(composition.OperationAdmission.IsActive, "受理済み起動保守の準備終端後にmode保存を要求します。");
                 Task modeOperation = viewModel.SettingDialog.SelectOperationModeAsync(true);
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(modeOperation, "operation mode automatic confirmation");
-                if (operationModeSaveFailure)
+                if (operationModeSaveFailure && !deferredSaveFailure)
                 {
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(
                         TestUiDispatcherHost.AwaitNotificationAsync(settingsSaveFailureReported.Task, modeOperation, "mode-restart-save-failure"),
@@ -1578,7 +1686,8 @@ public sealed partial class MainWindowViewHostTests
                         + Environment.NewLine
                         + string.Join(Environment.NewLine, reportedSettingsFailures.Select(exception => exception.ToString())));
                 Assert.AreEqual(1, settingsDialogs.ConfirmationCount);
-                Assert.AreEqual(closeDuringConfirmation ? 0 : 1, settingsSession.ModeSaveCount);
+                int initialModeSaves = closeDuringConfirmation || deferredSaveFailure ? 0 : 1;
+                Assert.AreEqual(initialModeSaves, settingsSession.ModeSaveCount);
                 Assert.AreEqual(0, lifetime.RestartCount);
                 Assert.AreEqual(0, lifetime.RequestShutdownCount);
                 Assert.IsTrue(viewModel.HasActiveLibraryProfile, "モード保存で同一プロセスの稼働環境を差し替えません。");
@@ -1586,8 +1695,17 @@ public sealed partial class MainWindowViewHostTests
                 Assert.AreEqual(1, startupFactory.PlaylistCallCount);
                 if (operationModeSaveFailure)
                 {
-                    Assert.AreEqual(1, reportedSettingsFailures.Count);
-                    Assert.IsInstanceOfType<PortableSettingsException>(reportedSettingsFailures[0]);
+                    if (deferredSaveFailure)
+                    {
+                        Assert.IsTrue(viewModel.DeferredSettings.HasFailure);
+                        Assert.AreEqual(adjustedKeyVolume, settings.InternalPlayerKeyVolume);
+                        Assert.AreEqual(0, reportedSettingsFailures.Count);
+                    }
+                    else
+                    {
+                        Assert.AreEqual(1, reportedSettingsFailures.Count);
+                        Assert.IsInstanceOfType<PortableSettingsException>(reportedSettingsFailures[0]);
+                    }
                     Assert.AreEqual(0, lifetime.CoordinatedShutdownStartCount);
                     Assert.IsFalse(viewModel.ShellShutdownWorkflow.IsShutdownPreparationStarted);
                     Assert.IsFalse(viewModel.ShellShutdownWorkflow.IsClosingOrClosed);
@@ -1604,13 +1722,13 @@ public sealed partial class MainWindowViewHostTests
                 if (retryAfterSaveFailure)
                 {
                     TestUiDispatcherHost.ProcessQueuedPresentation();
-                    Assert.AreEqual(1, settingsSession.ModeSaveCount, "保存先の解放だけでは失敗した要求を再実行しません。");
+                    Assert.AreEqual(initialModeSaves, settingsSession.ModeSaveCount, "保存先の解放だけでは失敗した要求を再実行しません。");
                     Assert.IsFalse(settings.OperationModeLR2DB);
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.SettingDialog.SelectOperationModeAsync(true), "operation mode explicit retry after save failure");
-                    Assert.AreEqual(2, settingsSession.ModeSaveCount);
+                    Assert.AreEqual(initialModeSaves + 1, settingsSession.ModeSaveCount);
                     Assert.AreEqual(2, settingsDialogs.ConfirmationCount);
                     Assert.IsTrue(TestSettingsFactory.OpenSettings(settingsPath).OperationModeLR2DB);
-                    Assert.AreEqual(1, reportedSettingsFailures.Count, "明示再操作の成功は最初の保存失敗を重複報告しません。");
+                    Assert.AreEqual(deferredSaveFailure ? 0 : 1, reportedSettingsFailures.Count, "明示再操作の成功は最初の保存失敗を重複報告しません。");
                 }
                 observation = Task.Run(async () =>
                 {
@@ -1658,7 +1776,11 @@ public sealed partial class MainWindowViewHostTests
                 Assert.AreEqual(string.Empty, persisted.LR2SongDBPath);
                 Assert.AreEqual(string.Empty, persisted.LR2ConfigXmlPath);
                 Assert.AreEqual("history-initial", persisted.PlayHistorySelectedDisplayTargetIdentity);
-                Assert.IsTrue(persisted.ShowScoreViewerRegisterConfirmMsg);
+                Assert.IsFalse(persisted.ShowScoreViewerRegisterConfirmMsg, "直接変更した重要設定は終了時の状態保存の対象外です。");
+                if (deferredSaveFailure)
+                {
+                    Assert.AreEqual(adjustedKeyVolume, persisted.InternalPlayerKeyVolume);
+                }
 
                 if (!windowClosed)
                 {
@@ -1799,6 +1921,8 @@ public sealed partial class MainWindowViewHostTests
 
         internal Action? OnConfirmation { get; set; }
 
+        internal Func<UiConfirmationRequest, Task<UiDialogResult>>? ConfirmationResponse { get; init; }
+
         /// <summary>実際に表示した通知を記録し、Busyと再起動失敗の接続を区別します。</summary>
         internal List<UiMessageRequest> Messages { get; } = [];
 
@@ -1808,7 +1932,8 @@ public sealed partial class MainWindowViewHostTests
         {
             ConfirmationCount++;
             OnConfirmation?.Invoke();
-            return Task.FromResult(UiDialogResult.FromMessageBoxResult(MessageBoxResult.OK));
+            return ConfirmationResponse?.Invoke(request)
+                ?? Task.FromResult(UiDialogResult.FromMessageBoxResult(MessageBoxResult.OK));
         }
 
         public Task<UiDialogResult> ShowMessageAsync(

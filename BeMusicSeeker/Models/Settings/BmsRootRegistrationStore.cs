@@ -74,7 +74,7 @@ internal sealed class BmsRootRegistrationStore
         string[] pathNames = [nameof(Settings.BMSInstallDir), nameof(Settings.LR2CustomFolderOutputBaseDir),
             nameof(Settings.LR2CustomFolderOutputBaseDirRootType), nameof(Settings.LR2CustomFolderAdditionalOutputBaseDirs)];
         if (owner == null) { pathNames = [.. pathNames, nameof(Settings.StandaloneBmsRootPaths), nameof(Settings.BMSRootPath)]; }
-        settings.PersistTransformedPaths((name, path) => name switch
+        settings.PersistTransformedStrings((name, path) => name switch
         {
             nameof(Settings.BMSInstallDir) => ReplaceInstall(path),
             nameof(Settings.StandaloneBmsRootPaths) => ReplaceList(path,

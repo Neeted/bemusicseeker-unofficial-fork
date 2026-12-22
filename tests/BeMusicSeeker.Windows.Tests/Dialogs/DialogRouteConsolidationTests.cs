@@ -17,6 +17,7 @@ public sealed class DialogRouteConsolidationTests
             + @"|UiDialogLegacyAdapter\.ShowMessageBox"
             + @"|System\.Windows\.MessageBox\.Show"
             + @"|(?<!Themed)MessageBox\.Show\("
+            + @"|ThemedMessageBox\.Show(?:WithStatus)?\s*\("
             + @"|new ConfirmationMessage"
             + @"|InteractionMessageAction<FrameworkElement>"
             + @"|RaiseInteractionMessageOnUiThread"
@@ -199,14 +200,12 @@ public sealed class DialogRouteConsolidationTests
 
     private static IReadOnlyList<string> ReadDocumentedDirectSourceFiles(string inventory)
     {
-        string section = ExtractBetween(inventory, "### 直接表示を許可する実装", "### 要求と失敗の扱い");
-        MatchCollection matches = Regex.Matches(section, @"\| `([^`]+)` \|");
-        return matches
-            .Cast<Match>()
-            .Select(match => NormalizeRelativePath(match.Groups[1].Value))
-            .Where(path => path.StartsWith("BeMusicSeeker/", StringComparison.Ordinal))
-            .OrderBy(path => path, StringComparer.Ordinal)
-            .ToList();
+        // 識別子の間にある許可表のファイル欄だけを読み、章題・説明・コード装飾は照合しない。
+        string section = ExtractBetween(inventory, "<!-- direct-dialog-source-files -->", "<!-- /direct-dialog-source-files -->");
+        return Regex.Matches(section, @"(?m)^[ \t]*\|?[ \t]*(?<ticks>`*)[ \t]*(?<path>BeMusicSeeker/[^`\r\n|]+\.(?:cs|xaml))[ \t]*\k<ticks>[ \t]*\|")
+            .Select(match => NormalizeRelativePath(match.Groups["path"].Value))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
     }
 
     private static IReadOnlyList<string> FindLegacyDialogRouteFiles(string root)

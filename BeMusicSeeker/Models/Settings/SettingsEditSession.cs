@@ -12,7 +12,7 @@ internal interface ISettingsEditSession
     /// <summary>構成開始時に一度、保存済み設定を読み込みます。画面の再表示・局所確定・通常保存からは呼びません。</summary>
     void Reload();
 
-    /// <summary>画面外で変更済みの項目だけを保存します。</summary>
+    /// <summary>終了時の状態項目に限り、変更済みの値を保存します。</summary>
     void Save();
 
     /// <summary>既存の環境再起動要求の対象だけを保存し、成功後に公開します。</summary>
@@ -35,7 +35,7 @@ internal sealed class SettingsEditSession : ISettingsEditSession
 
     public void Reload() => values.Reload();
 
-    public void Save() => values.Save();
+    public void Save() => values.SaveSessionState();
 
     /// <inheritdoc />
     public void SaveEnvironmentForRestart(EnvironmentSettingsChange environment, string historyIdentity)

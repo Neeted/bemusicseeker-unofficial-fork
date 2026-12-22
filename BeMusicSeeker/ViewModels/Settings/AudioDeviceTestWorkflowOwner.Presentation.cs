@@ -67,13 +67,9 @@ internal sealed partial class AudioDeviceTestWorkflowOwner
     private SampleFormat candidatePlayerFormat;
     private float candidatePlayerBufferSize;
     private bool candidatePlayerWASAPIParam;
-    private bool outputSettingsSaveFailed;
-
-
 
     private List<AudioDeviceInfo> playerDeviceNames;
 
-    private Action<Exception> reportSettingsFailure;
     private Func<Settings> getSettings;
     private Settings ApplicationSettings => getSettings();
     private IAudioDeviceCatalog audioDeviceCatalog;
@@ -83,11 +79,10 @@ internal sealed partial class AudioDeviceTestWorkflowOwner
     private bool canPresentAudioDeviceTestResult;
     private bool IsEditCompletionInProgress;
 
-    /// <summary>保存担当から下書きへのアクセスと画面の依存を一度だけ接続します。</summary>
-    internal void ConfigurePresentation(Func<Settings> getSettings, IAudioDeviceCatalog catalog, Action<Exception> reportSettingsFailure = null)
+    /// <summary>設定と機器一覧へのアクセスを画面の下書きに一度だけ接続します。</summary>
+    internal void ConfigurePresentation(Func<Settings> getSettings, IAudioDeviceCatalog catalog)
     {
         this.getSettings = getSettings;
-        this.reportSettingsFailure = reportSettingsFailure;
         audioDeviceCatalog = catalog;
         ResetOutputCandidatesToConfirmedSettings();
         OperationReleased += AudioWorkflowOperationReleased;
@@ -97,7 +92,6 @@ internal sealed partial class AudioDeviceTestWorkflowOwner
     /// <summary>表示開始・取消時に音声出力の候補だけを確定値へ戻します。</summary>
     internal void ResetOutputCandidatesToConfirmedSettings()
     {
-        outputSettingsSaveFailed = false;
         candidatePlayerSampleRate = ApplicationSettings.PlayerSampleRate;
         candidatePlayerFormat = ApplicationSettings.PlayerFormat;
         candidatePlayerBufferSize = ApplicationSettings.PlayerBufferSize;
@@ -108,18 +102,6 @@ internal sealed partial class AudioDeviceTestWorkflowOwner
         RaisePropertyChanged(nameof(PlayerFormat));
         RaisePropertyChanged(nameof(PlayerBufferSize));
         RaisePropertyChanged(nameof(PlayerWASAPIParam));
-    }
-
-    private bool SaveIndependentAudioSetting(string name, int value)
-    {
-        try { ApplicationSettings.Commit((name, value)); return true; }
-        catch (Exception failure)
-        {
-            RaisePropertyChanged(name);
-            if (reportSettingsFailure != null) { reportSettingsFailure(failure); }
-            else { Ribbit.Logging.NLogWrapper.FileLogger?.Warn(failure, "Audio setting save failed"); }
-            return false;
-        }
     }
 
     /// <summary>選択UIで成立した音声の組だけを保存対象にします。保存済みの利用不能値は編集されるまで保持します。</summary>
@@ -133,28 +115,19 @@ internal sealed partial class AudioDeviceTestWorkflowOwner
         || candidatePlayerSampleRate != ApplicationSettings.PlayerSampleRate || candidatePlayerFormat != ApplicationSettings.PlayerFormat
         || candidatePlayerBufferSize != ApplicationSettings.PlayerBufferSize || candidatePlayerWASAPIParam != ApplicationSettings.PlayerWASAPIParam;
 
-    /// <summary>実際の保存失敗があり、同じ意味の確定値へ復帰していない場合だけ再試行を表示します。</summary>
-    internal bool IsOutputSettingsSaveRetryRequired => outputSettingsSaveFailed && HasOutputSettingsChanges;
-
-    /// <summary>音声の関連組だけを保存します。現再生のTaskやnative playerは切り替えません。</summary>
+    /// <summary>成立した音声出力の組をまとめて採用し、保存を依頼します。現在の再生は継続します。</summary>
     internal void CommitOutputSettings()
     {
-        if (!HasOutputSettingsChanges) { outputSettingsSaveFailed = false; return; }
-        if (!CanCommitOutputSettings) { return; }
+        if (!HasOutputSettingsChanges || !CanCommitOutputSettings) { return; }
         AudioOutputSelection selection = AudioDriverPolicy.NormalizePersistedSelection(audioOutputSelectionDraft);
-        try
-        {
-            ApplicationSettings.Commit(
-                (nameof(Settings.PlayerDriver), BassAudioMapping.ToBassDriver(selection.Backend)),
-                (nameof(Settings.PlayerDevice), selection.DeviceIdentity),
-                (nameof(Settings.PlayerDeviceName), selection.DeviceName),
-                (nameof(Settings.PlayerSampleRate), candidatePlayerSampleRate),
-                (nameof(Settings.PlayerFormat), candidatePlayerFormat),
-                (nameof(Settings.PlayerBufferSize), candidatePlayerBufferSize),
-                (nameof(Settings.PlayerWASAPIParam), candidatePlayerWASAPIParam));
-            outputSettingsSaveFailed = false;
-        }
-        catch { outputSettingsSaveFailed = true; throw; }
+        ApplicationSettings.Apply(
+            (nameof(Settings.PlayerDriver), BassAudioMapping.ToBassDriver(selection.Backend)),
+            (nameof(Settings.PlayerDevice), selection.DeviceIdentity),
+            (nameof(Settings.PlayerDeviceName), selection.DeviceName),
+            (nameof(Settings.PlayerSampleRate), candidatePlayerSampleRate),
+            (nameof(Settings.PlayerFormat), candidatePlayerFormat),
+            (nameof(Settings.PlayerBufferSize), candidatePlayerBufferSize),
+            (nameof(Settings.PlayerWASAPIParam), candidatePlayerWASAPIParam));
     }
 
     /// <summary>保存・取消後に受け渡す現在の出力先です。</summary>
@@ -834,7 +807,7 @@ internal sealed partial class AudioDeviceTestWorkflowOwner
         {
             if (AudioResamplingQuality.IsValid(value) && ApplicationSettings.PlayerResamplingQuality != value)
             {
-                if (!SaveIndependentAudioSetting(nameof(Settings.PlayerResamplingQuality), value)) { return; }
+                ApplicationSettings.Apply((nameof(Settings.PlayerResamplingQuality), value));
                 RaisePropertyChanged(nameof(PlayerResamplingQuality));
                 InvalidateAudioDeviceTestResult();
             }
@@ -867,7 +840,7 @@ internal sealed partial class AudioDeviceTestWorkflowOwner
         {
             if (BassMixerThreadConfigurator.IsValidRealtimeThreadCount(value) && ApplicationSettings.PlayerMixerThreadCount != value)
             {
-                if (!SaveIndependentAudioSetting(nameof(Settings.PlayerMixerThreadCount), value)) { return; }
+                ApplicationSettings.Apply((nameof(Settings.PlayerMixerThreadCount), value));
                 RaisePropertyChanged(nameof(PlayerMixerThreadCount));
                 InvalidateAudioDeviceTestResult();
             }

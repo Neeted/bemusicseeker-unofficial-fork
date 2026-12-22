@@ -99,7 +99,7 @@ public partial class SettingsDialogViewModel : ViewModel
     public ViewModelCommand OpenCommand => openCommand ??= new ViewModelCommand(() => RequestOpen());
 
     /// <summary>
-    /// 保存済み値を保ち、残る局所候補を破棄して画面を閉じる要求です。
+    /// 確定値を保ち、残る局所候補を破棄して画面を閉じる要求です。
     /// </summary>
     public ViewModelCommand CloseCommand => closeCommand ??= new ViewModelCommand(ExecuteCloseCommand);
 
@@ -234,7 +234,7 @@ public partial class SettingsDialogViewModel : ViewModel
         presentationPort?.CloseSettingsDialog();
     }
 
-    /// <summary>通常閉鎖では候補を最新公開値へ戻し、配置自体が同じでも編集中の追加先名を破棄します。保存済み値と受理済みTaskは変更しません。</summary>
+    /// <summary>通常閉鎖では候補を最新公開値へ戻し、配置自体が同じでも編集中の追加先名を破棄します。確定値と受理済みTaskを引き継ぎます。</summary>
     private void ExecuteCloseCommand()
     {
         if (!IsEditCancellationEnabled)
@@ -314,6 +314,9 @@ public partial class SettingsDialogViewModel : ViewModel
     }
 
     private Settings ApplicationSettings => settingsEditSession.Values;
+
+    /// <summary>通常項目の遅延保存状態と、設定閉鎖時の保存要求を共有します。</summary>
+    internal DeferredSettingsWriter DeferredSettings => ApplicationSettings.Deferred;
 
     private readonly EventHandler libraryOperationAvailabilityChangedHandler;
 
@@ -613,7 +616,6 @@ public partial class SettingsDialogViewModel : ViewModel
     private void RaiseValidationStateChanged()
     {
         RaiseEnvironmentAvailabilityChanged();
-        RaisePropertyChanged(nameof(CanRetryImageSettings));
         RaisePropertyChanged(nameof(CanRetryExternalPlayerSettings));
         RaisePropertyChanged(nameof(Lr2RootPathValidationMessage));
         RaisePropertyChanged(nameof(Lr2RootPathValidationStatus));
@@ -704,7 +706,7 @@ public partial class SettingsDialogViewModel : ViewModel
         }
         set
         {
-            TryCommitSetting(nameof(LR2bodyResolution), (nameof(Settings.LR2bodyResolution), new System.Windows.Point(value.Width, value.Height)));
+            ApplySetting((nameof(Settings.LR2bodyResolution), new System.Windows.Point(value.Width, value.Height)));
         }
     }
 
@@ -1844,7 +1846,7 @@ public partial class SettingsDialogViewModel : ViewModel
         {
             if (ApplicationSettings.IsSaveLR2bodyWindowPosition != value)
             {
-                if (!TryCommitSetting(nameof(IsSaveLR2bodyWindowPosition), (nameof(Settings.IsSaveLR2bodyWindowPosition), value))) { return; }
+                ApplySetting((nameof(Settings.IsSaveLR2bodyWindowPosition), value));
                 RaisePropertyChanged("IsSaveLR2bodyWindowPosition");
             }
         }
@@ -2132,7 +2134,7 @@ public partial class SettingsDialogViewModel : ViewModel
         int nextValue = (int)BMSPlaylist.NormalizeNewPlaylistIgnoreFolderOutputDefault((int)mask);
         if (ApplicationSettings.PlaylistDefaultIgnoreFolderOutput != nextValue)
         {
-            if (!TryCommitSetting(propertyName, (nameof(Settings.PlaylistDefaultIgnoreFolderOutput), nextValue))) { return; }
+            ApplySetting((nameof(Settings.PlaylistDefaultIgnoreFolderOutput), nextValue));
             RaisePropertyChanged(propertyName);
         }
     }
@@ -2438,7 +2440,7 @@ public partial class SettingsDialogViewModel : ViewModel
             {
                 if (IsTableListURLValid(value))
                 {
-                    if (!TryCommitSetting(nameof(TableListURL), (nameof(Settings.TableListURL), value))) { return; }
+                    ApplySetting((nameof(Settings.TableListURL), value));
                     tableListUriRejected = false;
                 }
                 else
@@ -2465,7 +2467,7 @@ public partial class SettingsDialogViewModel : ViewModel
         {
             if (ApplicationSettings.EnablePlaylistUrlCompletion != value)
             {
-                if (!TryCommitSetting(nameof(EnablePlaylistUrlCompletion), (nameof(Settings.EnablePlaylistUrlCompletion), value))) { return; }
+                ApplySetting((nameof(Settings.EnablePlaylistUrlCompletion), value));
                 RaisePropertyChanged("EnablePlaylistUrlCompletion");
                 RaiseValidationStateChanged();
             }
@@ -2482,7 +2484,7 @@ public partial class SettingsDialogViewModel : ViewModel
         {
             if (ApplicationSettings.OverwritePlaylistUrlsWithCompletion != value)
             {
-                if (!TryCommitSetting(nameof(OverwritePlaylistUrlsWithCompletion), (nameof(Settings.OverwritePlaylistUrlsWithCompletion), value))) { return; }
+                ApplySetting((nameof(Settings.OverwritePlaylistUrlsWithCompletion), value));
                 RaisePropertyChanged("OverwritePlaylistUrlsWithCompletion");
             }
         }
@@ -2498,7 +2500,7 @@ public partial class SettingsDialogViewModel : ViewModel
         {
             if (ApplicationSettings.EnableStellaFullPlaylistUrlCompletion != value)
             {
-                if (!TryCommitSetting(nameof(EnableStellaFullPlaylistUrlCompletion), (nameof(Settings.EnableStellaFullPlaylistUrlCompletion), value))) { return; }
+                ApplySetting((nameof(Settings.EnableStellaFullPlaylistUrlCompletion), value));
                 RaisePropertyChanged("EnableStellaFullPlaylistUrlCompletion");
             }
         }
@@ -2523,7 +2525,7 @@ public partial class SettingsDialogViewModel : ViewModel
             }
             if (IsPlaylistMd5UrlMappingTsvUriValid(normalizedValue))
             {
-                if (!TryCommitSetting(nameof(PlaylistMd5UrlMappingTsvUri), (nameof(Settings.PlaylistMd5UrlMappingTsvUri), normalizedValue))) { return; }
+                ApplySetting((nameof(Settings.PlaylistMd5UrlMappingTsvUri), normalizedValue));
                 playlistMd5UrlMappingTsvUriRejected = false;
             }
             else
@@ -2601,6 +2603,7 @@ public partial class SettingsDialogViewModel : ViewModel
         }
     }
 
+    /// <summary>外部画像を使う候補です。有効なパスと組が成立すると現在の画像へ反映します。</summary>
     public bool UseExternalPanelImage
     {
         get
@@ -2735,7 +2738,7 @@ public partial class SettingsDialogViewModel : ViewModel
             string normalizedTheme = AppThemeService.NormalizeTheme(value);
             if (ApplicationSettings.AppearanceTheme != normalizedTheme)
             {
-                if (!TryCommitSetting(nameof(AppearanceTheme), (nameof(Settings.AppearanceTheme), normalizedTheme))) { return; }
+                ApplySetting((nameof(Settings.AppearanceTheme), normalizedTheme));
                 AppThemeService.ApplyTheme(normalizedTheme);
                 RaisePropertyChanged("AppearanceTheme");
             }
@@ -2807,14 +2810,14 @@ public partial class SettingsDialogViewModel : ViewModel
         }
     }
 
-    /// <summary>通常UIのフォント名です。選択時にこの項目だけを保存し、保存の成功後に適用します。</summary>
+    /// <summary>通常UIのフォント名です。選択時に適用し、この項目を遅延保存します。</summary>
     public string AppearanceFontFamily
     {
         get => ApplicationSettings.AppearanceFontFamily;
         set => SetAppearanceFontFamily(value, AppearanceFontFamily, AppFontRole.Ui, nameof(AppearanceFontFamily));
     }
 
-    /// <summary>主画面の一覧のフォント名です。選択時にこの項目だけを保存し、保存の成功後に適用します。</summary>
+    /// <summary>主画面の一覧のフォント名です。選択時に適用し、この項目を遅延保存します。</summary>
     public string CustomTableFontFamily
     {
         get => ApplicationSettings.CustomTableFontFamily;
@@ -2825,13 +2828,14 @@ public partial class SettingsDialogViewModel : ViewModel
     {
         if (value == null)
         {
-            // 選択欄が候補の入替え中に渡す一時的な未選択では、保存済みのフォントを既定へ戻さない。
+            // 選択欄が候補の入替え中に渡す一時的な未選択では、確定済みのフォントを既定へ戻さない。
             RaisePropertyChanged(propertyName);
             return;
         }
         string normalizedName = AppFontService.NormalizeFontFamilyName(value);
-        if (currentName != normalizedName && TryCommitSetting(propertyName, (propertyName, normalizedName)))
+        if (currentName != normalizedName)
         {
+            ApplySetting((propertyName, normalizedName));
             AppFontService.ApplyFontFamily(normalizedName, role);
             RaisePropertyChanged(propertyName);
         }
@@ -2848,7 +2852,7 @@ public partial class SettingsDialogViewModel : ViewModel
             double normalizedValue = Settings.NormalizeRange(value, Settings.MinCustomTableFontSize, Settings.MaxCustomTableFontSize, Settings.DefaultCustomTableFontSize);
             if (!ApplicationSettings.CustomTableFontSize.Equals(normalizedValue))
             {
-                if (!TryCommitSetting(nameof(CustomTableFontSize), (nameof(Settings.CustomTableFontSize), normalizedValue))) { return; }
+                ApplySetting((nameof(Settings.CustomTableFontSize), normalizedValue));
                 RaisePropertyChanged("CustomTableFontSize");
             }
         }
@@ -2865,7 +2869,7 @@ public partial class SettingsDialogViewModel : ViewModel
             double normalizedValue = Settings.NormalizeRange(value, Settings.MinCustomTableRowHeight, Settings.MaxCustomTableRowHeight, Settings.DefaultCustomTableRowHeight);
             if (!ApplicationSettings.CustomTableRowHeight.Equals(normalizedValue))
             {
-                if (!TryCommitSetting(nameof(CustomTableRowHeight), (nameof(Settings.CustomTableRowHeight), normalizedValue))) { return; }
+                ApplySetting((nameof(Settings.CustomTableRowHeight), normalizedValue));
                 RaisePropertyChanged("CustomTableRowHeight");
             }
         }
@@ -2882,7 +2886,7 @@ public partial class SettingsDialogViewModel : ViewModel
             double normalizedValue = Settings.NormalizeRange(value, Settings.MinCustomTableHeaderHeight, Settings.MaxCustomTableHeaderHeight, Settings.DefaultCustomTableHeaderHeight);
             if (!ApplicationSettings.CustomTableHeaderHeight.Equals(normalizedValue))
             {
-                if (!TryCommitSetting(nameof(CustomTableHeaderHeight), (nameof(Settings.CustomTableHeaderHeight), normalizedValue))) { return; }
+                ApplySetting((nameof(Settings.CustomTableHeaderHeight), normalizedValue));
                 RaisePropertyChanged("CustomTableHeaderHeight");
             }
         }
@@ -2972,7 +2976,7 @@ public partial class SettingsDialogViewModel : ViewModel
         {
             if (ApplicationSettings.ShowRecommUpdatedMsg != value)
             {
-                if (!TryCommitSetting(nameof(ShowRecommUpdatedMsg), (nameof(Settings.ShowRecommUpdatedMsg), value))) { return; }
+                ApplySetting((nameof(Settings.ShowRecommUpdatedMsg), value));
                 RaisePropertyChanged("ShowRecommUpdatedMsg");
             }
         }
@@ -2998,7 +3002,7 @@ public partial class SettingsDialogViewModel : ViewModel
                     return;
                 }
             }
-            if (!TryCommitSetting(nameof(ScanBmsFilesOnStartup), (nameof(Settings.ScanBmsFilesOnStartup), value))) { return; }
+            ApplySetting((nameof(Settings.ScanBmsFilesOnStartup), value));
             RaisePropertyChanged("ScanBmsFilesOnStartup");
         }
     }
@@ -3023,7 +3027,7 @@ public partial class SettingsDialogViewModel : ViewModel
                     return;
                 }
             }
-            if (!TryCommitSetting(nameof(SkipInitPlaylistLoad), (nameof(Settings.SkipInitPlaylistLoad), value))) { return; }
+            ApplySetting((nameof(Settings.SkipInitPlaylistLoad), value));
             RaisePropertyChanged("SkipInitPlaylistLoad");
         }
     }
@@ -3038,7 +3042,7 @@ public partial class SettingsDialogViewModel : ViewModel
         {
             if (ApplicationSettings.StartupSelectInstallPending != value)
             {
-                if (!TryCommitSetting(nameof(StartupSelectInstallPending), (nameof(Settings.StartupSelectInstallPending), value))) { return; }
+                ApplySetting((nameof(Settings.StartupSelectInstallPending), value));
                 RaisePropertyChanged("StartupSelectInstallPending");
             }
         }
@@ -3054,7 +3058,7 @@ public partial class SettingsDialogViewModel : ViewModel
         {
             if (ApplicationSettings.EnableReadOptimizedPragmas != value)
             {
-                if (!TryCommitSetting(nameof(EnableReadOptimizedPragmas), (nameof(Settings.EnableReadOptimizedPragmas), value))) { return; }
+                ApplySetting((nameof(Settings.EnableReadOptimizedPragmas), value));
                 RaisePropertyChanged("EnableReadOptimizedPragmas");
             }
         }
@@ -3079,7 +3083,7 @@ public partial class SettingsDialogViewModel : ViewModel
                     return;
                 }
             }
-            if (!TryCommitSetting(nameof(UpdateLr2IrRankingCacheOnStartup), (nameof(Settings.UpdateLr2IrRankingCacheOnStartup), value))) { return; }
+            ApplySetting((nameof(Settings.UpdateLr2IrRankingCacheOnStartup), value));
             RaisePropertyChanged("UpdateLr2IrRankingCacheOnStartup");
         }
     }
@@ -3178,7 +3182,7 @@ public partial class SettingsDialogViewModel : ViewModel
         {
             if (value is >= 0 and <= 3 && ApplicationSettings.StartupSortCachePrewarmPriority != value.Value)
             {
-                if (!TryCommitSetting(nameof(StartupSortCachePrewarmPriority), (nameof(Settings.StartupSortCachePrewarmPriority), value.Value))) { return; }
+                ApplySetting((nameof(Settings.StartupSortCachePrewarmPriority), value.Value));
                 RaisePropertyChanged(nameof(StartupSortCachePrewarmPriority));
                 RaisePropertyChanged(nameof(StartupSortCachePrewarmWarning));
                 RaiseValidationStateChanged();
@@ -3323,6 +3327,7 @@ public partial class SettingsDialogViewModel : ViewModel
         }
     }
 
+    /// <summary>外部画像パスです。有効な入力は外部画像の使用方針と組で確定します。</summary>
     public string StagefilePath
     {
         get => imageStagefilePath;
@@ -3356,11 +3361,11 @@ public partial class SettingsDialogViewModel : ViewModel
                 value = value.RemoveInvalidFileNameChars();
                 if (IsFolderNameFormatValid(value))
                 {
-                    if (!TryCommitSetting(nameof(FolderNameFormat), (nameof(Settings.FolderNameFormat), value))) { return; }
+                    ApplySetting((nameof(Settings.FolderNameFormat), value));
                 }
                 else
                 {
-                    if (!TryCommitSetting(nameof(FolderNameFormat), (nameof(Settings.FolderNameFormat), defaultFolderNameFormat))) { return; }
+                    ApplySetting((nameof(Settings.FolderNameFormat), defaultFolderNameFormat));
                     ShowUiMessage(BeMusicSeeker.Properties.Resources.Error_InvalidFolderNameFormat, BeMusicSeeker.Properties.Resources.Warning, MessageBoxImage.Exclamation);
                 }
                 RaisePropertyChanged("FolderNameFormat");
@@ -3383,7 +3388,7 @@ public partial class SettingsDialogViewModel : ViewModel
                 {
                     ShowUiMessage(BeMusicSeeker.Properties.Resources.Warn_DisableShiftJisFolderNames, BeMusicSeeker.Properties.Resources.Warning, MessageBoxImage.Exclamation);
                 }
-                if (!TryCommitSetting(nameof(UseOnlyShiftJISChars), (nameof(Settings.UseOnlyShiftJISChars), value))) { return; }
+                ApplySetting((nameof(Settings.UseOnlyShiftJISChars), value));
                 RaisePropertyChanged("UseOnlyShiftJISChars");
             }
         }
@@ -3456,7 +3461,7 @@ public partial class SettingsDialogViewModel : ViewModel
         {
             if (ApplicationSettings.EncoderSampleRate != value)
             {
-                if (!TryCommitSetting(nameof(EncoderSampleRate), (nameof(Settings.EncoderSampleRate), value))) { return; }
+                ApplySetting((nameof(Settings.EncoderSampleRate), value));
                 RaisePropertyChanged("EncoderSampleRate");
             }
         }
@@ -3475,7 +3480,7 @@ public partial class SettingsDialogViewModel : ViewModel
             {
                 if (EncoderChecker((EncoderType)value))
                 {
-                    if (!TryCommitSetting(nameof(EncoderIndex), (nameof(Settings.Encoder), (EncoderType)value))) { return; }
+                    ApplySetting((nameof(Settings.Encoder), (EncoderType)value));
                 }
                 else
                 {
@@ -3528,7 +3533,7 @@ public partial class SettingsDialogViewModel : ViewModel
         {
             if (ApplicationSettings.EncoderFormat != value)
             {
-                if (!TryCommitSetting(nameof(EncoderFormat), (nameof(Settings.EncoderFormat), value))) { return; }
+                ApplySetting((nameof(Settings.EncoderFormat), value));
                 RaisePropertyChanged("EncoderFormat");
             }
         }
@@ -3560,7 +3565,7 @@ public partial class SettingsDialogViewModel : ViewModel
         {
             if (audioSettingsGateway.EncoderNormalization != value)
             {
-                if (!TryCommitSetting(nameof(EncoderNormalization), (nameof(Settings.EncoderNormalization), BassAudioMapping.ToBassNormalization(value)))) { return; }
+                ApplySetting((nameof(Settings.EncoderNormalization), BassAudioMapping.ToBassNormalization(value)));
                 RaisePropertyChanged("EncoderNormalization");
             }
         }
@@ -3576,7 +3581,7 @@ public partial class SettingsDialogViewModel : ViewModel
         {
             if (ApplicationSettings.EncoderQuality != value)
             {
-                if (!TryCommitSetting(nameof(EncoderQuality), (nameof(Settings.EncoderQuality), value))) { return; }
+                ApplySetting((nameof(Settings.EncoderQuality), value));
                 RaisePropertyChanged("EncoderQuality");
             }
         }
@@ -3592,7 +3597,7 @@ public partial class SettingsDialogViewModel : ViewModel
         {
             if (ApplicationSettings.EncoderAmplifier != value)
             {
-                if (!TryCommitSetting(nameof(EncoderAmplifier), (nameof(Settings.EncoderAmplifier), value))) { return; }
+                ApplySetting((nameof(Settings.EncoderAmplifier), value));
                 RaisePropertyChanged("EncoderAmplifier");
             }
         }
@@ -3634,7 +3639,7 @@ public partial class SettingsDialogViewModel : ViewModel
                     value = defaultEncodeFileNameFormat;
                 }
                 value = value.RemoveInvalidFileNameChars();
-                if (!TryCommitSetting(nameof(EncodeFileNameFormat), (nameof(Settings.EncodeFileNameFormat), value))) { return; }
+                ApplySetting((nameof(Settings.EncodeFileNameFormat), value));
                 RaisePropertyChanged("EncodeFileNameFormat");
             }
         }
@@ -3726,7 +3731,7 @@ public partial class SettingsDialogViewModel : ViewModel
             {
                 return;
             }
-            if (!TryCommitSetting(nameof(Language), (nameof(Settings.Lang), text), (nameof(Settings.LangDisplayName), value))) { return; }
+            ApplySetting((nameof(Settings.Lang), text), (nameof(Settings.LangDisplayName), value));
             ResourceService.Current.ChangeCulture(text);
             RaisePropertyChanged("Language");
         }
@@ -3818,7 +3823,7 @@ public partial class SettingsDialogViewModel : ViewModel
             ?? throw new ArgumentNullException(nameof(applicationDataUninstallWorkflow));
         this.audioDeviceTestWorkflow = audioDeviceTestWorkflow
             ?? throw new ArgumentNullException(nameof(audioDeviceTestWorkflow));
-        this.audioDeviceTestWorkflow.ConfigurePresentation(() => ApplicationSettings, this.audioDeviceCatalog, this.reportApplyFailure);
+        this.audioDeviceTestWorkflow.ConfigurePresentation(() => ApplicationSettings, this.audioDeviceCatalog);
         this.audioDeviceTestWorkflow.PropertyChanged += AudioSettingsPropertyChanged;
         appearanceThemeOptions = AppThemeService.AvailableThemes.Select(theme => new AppearanceThemeOption(theme)).ToArray();
         beatorajaBmtHashOutputModeOptions =
@@ -5397,7 +5402,6 @@ public partial class SettingsDialogViewModel : ViewModel
     private void AudioSettingsPropertyChanged(object sender, PropertyChangedEventArgs args)
     {
         RaisePropertyChanged(args.PropertyName);
-        RaisePropertyChanged(nameof(CanRetryAudioSettings));
         if (args.PropertyName == nameof(IsAudioDeviceTestInProgress))
         {
             RaisePropertyChanged(nameof(IsEditCompletionEnabled));

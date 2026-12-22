@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
+using BeMusicSeeker.Properties;
 using BeMusicSeeker.Views;
 
 namespace BeMusicSeeker.ViewModels;
@@ -14,7 +15,7 @@ internal sealed class DuplicateMergeCandidateListNode
 
 /// <summary>
 /// 一つのグループの状態です。<see cref="DuplicateGroup"/> のインスタンスに対応付けて保持し、UIスレッドだけで読み書きします。
-/// 行は不変で、SELECT・STATUS・KEEPはこの状態から読みます。
+/// 行は不変で、SELECT・STATUS・衝突数・同等率・KEEPはこの状態から読みます。
 /// </summary>
 internal sealed class DuplicateMergeCandidateGroupState
 {
@@ -61,6 +62,15 @@ internal sealed class DuplicateMergeCandidateGroupState
 
     /// <summary>表示・検索・除外・並べ替えが共用する、現在の表示言語のSTATUSです。</summary>
     internal string StatusText => Verification.FormatStatus(RepresentativeMismatch);
+
+    /// <summary>
+    /// 最後の確認で確定したWAV・OGGの衝突名を集計します。単独・未確認・統合不可では件数も表示しません。
+    /// 検査の実施有無は、次回の確認用のチェック状態にかかわらず、確認結果の診断の有無で区別します。
+    /// </summary>
+    internal AudioCollisionSummary AudioCollisions
+        => Folders.Count > 1 && Verification.Stage is DuplicateMergeVerificationStage.Safe or DuplicateMergeVerificationStage.Caution
+            ? new(Verification.WavOggCollisionNames?.Count, Verification.AudioPairDiagnostics == null ? null : Verification.EquivalentAudioNames?.Count)
+            : default;
 
     /// <summary>SELECTを操作できるかです。統合不可のグループはオンにできません。</summary>
     internal bool CanSelect => Verification.Stage != DuplicateMergeVerificationStage.Unmergeable;
@@ -164,6 +174,20 @@ internal sealed class DuplicateMergeCandidateRow
 
     /// <summary>グループのSTATUSのツールチップです。読取りのたびに現在の表示言語と現在の上書きの設定で作ります。未確認はnullです。</summary>
     internal string StatusTooltipText => State.Verification.FormatTooltip(overwriteSettings());
+
+    /// <summary>同等を含むWAV・OGGの衝突名の数です。</summary>
+    internal string ConflictsText => State.AudioCollisions.ConflictsText;
+
+    /// <summary>グループの同等率です。</summary>
+    internal string EquivalentPercentText => State.AudioCollisions.PercentText;
+
+    /// <summary>検査済みなら内訳、検査を省略した衝突があれば再確認の案内を表示します。</summary>
+    internal string EquivalentPercentTooltipText => State.AudioCollisions switch
+    {
+        { Conflicts: > 0, Equivalent: null } => string.Format(Resources.Duplicate_merge_candidate_equivalence_unchecked_format,
+            Resources.Duplicate_merge_candidate_audio_equivalence),
+        var summary => summary.FormatTooltip(Resources.Duplicate_merge_candidate_equivalence_tooltip_format)
+    };
 }
 
 /// <summary>

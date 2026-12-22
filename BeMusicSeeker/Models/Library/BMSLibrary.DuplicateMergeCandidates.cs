@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 
@@ -85,6 +86,35 @@ public partial class BMSLibrary : IDuplicateMergeCandidateListSource, IDuplicate
                     includeWarningSnapshot: false,
                     includeResourceReferences: true,
                     includeScoreSnapshot: false);
+            }
+        }
+    }
+
+    /// <summary>指定グループの移動元の所持譜面と、移動元を除いた判定基準を、同じ読み取り境界で捕捉します。</summary>
+    internal DuplicateAudioMergeInputs CaptureDuplicateAudioMergeInputs(IReadOnlyList<string> sources)
+    {
+        using (rwlockBMSFilesInitializedAll.GetReaderGuard())
+        using (rwlockBMSFiles.GetReaderGuard())
+        {
+            lock (ownedInputSnapshotGate)
+            {
+                var charts = new Dictionary<string, (IReadOnlyList<ChartFile> Charts, IReadOnlyList<ChartFile> DirectCharts)>(StringComparer.Ordinal);
+                lock (lockOwnedChartCollection)
+                {
+                    OwnedChartCollectionState collection = catalogOwnedCollectionOwner.Collection;
+                    LibraryChartRefIndexSnapshot index = collection.CreateLibraryChartRefIndexSnapshot();
+                    foreach (string source in sources)
+                    {
+                        charts.Add(source, (Resolve(index.GetChartRefsUnderRealPath(source)), Resolve(index.GetDirectChartRefsInRealPaths([source]))));
+                    }
+
+                    IReadOnlyList<ChartFile> Resolve(IEnumerable<LibraryChartRef> refs)
+                        => [.. refs.Select(collection.ResolveCurrentChart).Where(chart => chart != null)];
+                }
+                IPrimaryHashLookup hashes = CreateInstalledChartKeySnapshotExcludingChartsUnsafe(charts.Values.SelectMany(group => group.Charts));
+                var independent = new SourceExcludingInstalledChartLookup(
+                    CreateInstalledChartLookupVersionedSnapshotUnderOwnedInputGateUnsafe().Snapshot, sources);
+                return new(charts, independent, hashes);
             }
         }
     }

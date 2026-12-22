@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
@@ -5,11 +6,12 @@ using System.Runtime.InteropServices;
 namespace Ribbit.Media.Audio;
 
 /// <summary>変更不能な復号音源をシーク可能なIEEE float32 WAVEとして公開します。</summary>
-internal sealed class FloatWaveSource
+internal sealed class FloatWaveSource : IDisposable
 {
     private const int HeaderLength = 80;
     private readonly byte[] header;
-    private readonly DecodedAudio audio;
+    private readonly DecodedAudio? memory;
+    private readonly FloatPcmFile.Reader? file;
     private readonly int[] sourceChannelIndexesInWaveOrder;
     private readonly bool hasIdentityChannelOrder;
     private long position;
@@ -19,9 +21,23 @@ internal sealed class FloatWaveSource
     /// <param name="path">失敗診断に使う入力pathです。</param>
     /// <param name="endFrame">絶対source終端です。nullは元のEOFを維持します。</param>
     internal FloatWaveSource(DecodedAudio audio, string path, long? endFrame = null)
+        : this(new AudioPcmFormat((audio ?? throw new ArgumentNullException(nameof(audio))).SampleRate, audio.ChannelLayout, audio.FrameCount), path, endFrame)
     {
-        this.audio = audio ?? throw new ArgumentNullException(nameof(audio));
-        ChannelLayout = audio.ChannelLayout.ToWaveOrder(out sourceChannelIndexesInWaveOrder);
+        memory = audio;
+    }
+
+    /// <summary>完成PCMを全量読み込まず、同じ仮想WAVEの本文としてシーク可能にします。</summary>
+    internal FloatWaveSource(FloatPcmFile source, string path)
+        : this(source.Format, path, null)
+    {
+        if (!hasIdentityChannelOrder) { throw new ArgumentException("Temporary PCM must be stored in WAVE channel order.", nameof(source)); }
+        file = source.OpenRead();
+    }
+
+    private FloatWaveSource(AudioPcmFormat format, string path, long? endFrame)
+    {
+        SampleRate = format.SampleRate;
+        ChannelLayout = format.ChannelLayout.ToWaveOrder(out sourceChannelIndexesInWaveOrder);
         hasIdentityChannelOrder = true;
         for (int channel = 0; channel < sourceChannelIndexesInWaveOrder.Length; channel++)
         {
@@ -32,13 +48,13 @@ internal sealed class FloatWaveSource
             }
         }
 
-        FrameCount = endFrame ?? audio.FrameCount;
-        if (FrameCount < 0 || FrameCount > audio.FrameCount)
+        FrameCount = endFrame ?? format.FrameCount;
+        if (FrameCount < 0 || FrameCount > format.FrameCount)
         {
             throw new ArgumentOutOfRangeException(nameof(endFrame));
         }
 
-        long dataLength = checked(FrameCount * audio.ChannelCount * sizeof(float));
+        long dataLength = checked(FrameCount * format.ChannelCount * sizeof(float));
         long riffLength = checked(HeaderLength - 8L + dataLength);
         if (dataLength > uint.MaxValue || riffLength > uint.MaxValue || FrameCount > uint.MaxValue)
         {
@@ -48,8 +64,8 @@ internal sealed class FloatWaveSource
                 "The decoded audio is too large for the WAVE container used by BASS.");
         }
 
-        long blockAlign = checked((long)audio.ChannelCount * sizeof(float));
-        long averageBytesPerSecond = checked((long)audio.SampleRate * blockAlign);
+        long blockAlign = checked((long)format.ChannelCount * sizeof(float));
+        long averageBytesPerSecond = checked((long)SampleRate * blockAlign);
         if (blockAlign > ushort.MaxValue || averageBytesPerSecond > uint.MaxValue)
         {
             throw new AudioSourceLoadException(
@@ -60,7 +76,7 @@ internal sealed class FloatWaveSource
 
         TotalLength = checked(HeaderLength + dataLength);
         header = CreateHeader(
-            audio,
+            format,
             ChannelLayout,
             FrameCount,
             checked((uint)dataLength),
@@ -71,6 +87,11 @@ internal sealed class FloatWaveSource
 
     /// <summary>仮想WAVE全体のバイト長を取得します。</summary>
     internal long TotalLength { get; }
+
+    internal int SampleRate { get; }
+
+    /// <summary>native streamの実解放後に、専用の読取りハンドルを閉じます。</summary>
+    public void Dispose() => file?.Dispose();
 
     /// <summary>復号されたPCMが0フレームかを取得します。</summary>
     internal bool IsEmpty => FrameCount == 0;
@@ -88,7 +109,7 @@ internal sealed class FloatWaveSource
     {
         return AudioFrameMath.CeilingOutputFrameCount(
             FrameCount,
-            audio.SampleRate,
+            SampleRate,
             outputSampleRate);
     }
 
@@ -140,8 +161,15 @@ internal sealed class FloatWaveSource
         return true;
     }
 
-    private void CopyPcmBytes(IntPtr destination, long sourceByteOffset, int byteCount)
+    private unsafe void CopyPcmBytes(IntPtr destination, long sourceByteOffset, int byteCount)
     {
+        if (file != null)
+        {
+            file.ReadExactly(sourceByteOffset, new Span<byte>(destination.ToPointer(), byteCount));
+            return;
+        }
+
+        DecodedAudio audio = memory!;
         int copied = 0;
         int remainder = (int)(sourceByteOffset & (sizeof(float) - 1));
         if (remainder != 0)
@@ -149,7 +177,7 @@ internal sealed class FloatWaveSource
             int leadingBytes = System.Math.Min(sizeof(float) - remainder, byteCount);
             for (int index = 0; index < leadingBytes; index++)
             {
-                WritePcmByte(destination, index, sourceByteOffset + index);
+                WritePcmByte(audio, destination, index, sourceByteOffset + index);
             }
             copied += leadingBytes;
             sourceByteOffset += leadingBytes;
@@ -187,11 +215,11 @@ internal sealed class FloatWaveSource
         int trailingBytes = byteCount - copied;
         for (int index = 0; index < trailingBytes; index++)
         {
-            WritePcmByte(destination, copied + index, sourceByteOffset + index);
+            WritePcmByte(audio, destination, copied + index, sourceByteOffset + index);
         }
     }
 
-    private void WritePcmByte(IntPtr destination, int destinationOffset, long sourceByteOffset)
+    private void WritePcmByte(DecodedAudio audio, IntPtr destination, int destinationOffset, long sourceByteOffset)
     {
         int sampleIndex = checked((int)(sourceByteOffset / sizeof(float)));
         int frameIndex = sampleIndex / audio.ChannelCount;
@@ -204,7 +232,7 @@ internal sealed class FloatWaveSource
     }
 
     private static byte[] CreateHeader(
-        DecodedAudio audio,
+        AudioPcmFormat format,
         AudioChannelLayout channelLayout,
         long frameCount,
         uint dataLength,
@@ -219,8 +247,8 @@ internal sealed class FloatWaveSource
         WriteFourCc(bytes, 12, "fmt ");
         BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(16), 40);
         BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(20), 0xFFFE);
-        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(22), checked((ushort)audio.ChannelCount));
-        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(24), checked((uint)audio.SampleRate));
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(22), checked((ushort)format.ChannelCount));
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(24), checked((uint)format.SampleRate));
         BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(28), averageBytesPerSecond);
         BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(32), blockAlign);
         BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(34), 32);

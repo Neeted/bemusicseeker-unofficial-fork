@@ -3,7 +3,9 @@ using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Properties;
 using BeMusicSeeker.Views.Dialogs;
 
 namespace BeMusicSeeker.ViewModels;
@@ -113,6 +115,8 @@ internal sealed class ShellShutdownWorkflowOwner
     private readonly PlaybackPanelViewModel playbackPanel;
 
     private readonly ISettingsEditSession settingsEditSession;
+    private DeferredSettingsWriter DeferredSettings => settingsEditSession.Values.Deferred;
+    private Task discardedSettingsCompletion;
 
     private readonly ChartFileOperationSynchronizer operationAdmission;
 
@@ -329,7 +333,7 @@ internal sealed class ShellShutdownWorkflowOwner
     }
 
     /// <summary>
-    /// 終了資源の実完了を共有し、player の drain 後に UI 上で設定を保存する。
+    /// 終了資源の実完了を共有し、再生の停止後に設定保存と終了時の状態保存を回収します。
     /// 多重要求も同じ Task を待ち、owner lock 中には処理を開始しない。
     /// </summary>
     internal Task CompleteTerminalShutdownAsync()
@@ -379,6 +383,15 @@ internal sealed class ShellShutdownWorkflowOwner
         // 非同期停止も最初の await までは呼出元で動くため、player lock を待つ前から worker へ移します。
         try { await Task.Run(playbackPanel.CloseForShutdown).ConfigureAwait(true); }
         catch (Exception exception) { TryShutdownStep("player_close", () => System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception).Throw()); }
+        try
+        {
+            await (discardedSettingsCompletion ?? DeferredSettings.StopAsync(discard: false)).ConfigureAwait(true);
+        }
+        catch (Exception exception)
+        {
+            LogWarningSafely(exception, "deferred_settings_save_failed");
+            TryShutdownStep("settings_save_notification", () => reportSettingsSaveFailure?.Invoke(exception));
+        }
         try
         {
             settingsEditSession.Save();
@@ -695,8 +708,43 @@ internal sealed class ShellShutdownWorkflowOwner
         }
     }
 
-    internal bool TryBeginWindowCloseRequest(out Task<ShellShutdownWorkflowCompletionReceipt> request)
+    /// <summary>
+    /// 通常終了の受付前に音量操作を確定し、未保存設定の保存を待ちます。
+    /// 保存失敗時は利用者の再試行・破棄・取消を待ち、先に受理済みの終端があればその処理へ合流します。
+    /// </summary>
+    internal async Task<(bool Close, bool Discard)> ResolveWindowCloseSettingsAsync(IUiDialogService dialogs)
     {
+        while (!HasAcceptedShutdown())
+        {
+            playbackPanel.CompleteVolumeAdjustment();
+            if (!DeferredSettings.HasPending) { return (true, false); }
+            if (await DeferredSettings.FlushAsync().ConfigureAwait(true)) { continue; }
+            if (HasAcceptedShutdown()) { return (true, false); }
+
+            UiDialogResult result = await dialogs.ConfirmAsync(new UiConfirmationRequest(
+                Resources.SettingsExitUnsaved, Resources.Confirm,
+                MessageBoxButton.YesNoCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel)).ConfigureAwait(true);
+            if (HasAcceptedShutdown()) { return (true, false); }
+            UiDialogRoute.ThrowIfNotShown(result, "Unsaved settings exit confirmation");
+            if (result.Status == UiDialogStatus.Rejected) { return (true, true); }
+            if (result.Status != UiDialogStatus.Accepted) { return (false, false); }
+        }
+        return (true, false);
+    }
+
+    private bool HasAcceptedShutdown()
+    {
+        lock (syncRoot)
+        {
+            return closingOrClosed || operationModeRestartAccepted || terminalShutdownTask != null
+                || startupUpdateWorkflow.IsShutdownPreparationStarted;
+        }
+    }
+
+    /// <summary>終了の受付を閉じ、同じ準備Taskを返します。明示破棄は受付時に遅延保存を停止します。</summary>
+    internal bool TryBeginWindowCloseRequest(out Task<ShellShutdownWorkflowCompletionReceipt> request, bool discardSettings = false)
+    {
+        TaskCompletionSource<ShellShutdownWorkflowCompletionReceipt> completion;
         lock (syncRoot)
         {
             if (windowCloseTask != null)
@@ -707,12 +755,13 @@ internal sealed class ShellShutdownWorkflowOwner
 
             closingOrClosed = true;
             CloseOperationAdmissions();
-            var completion = new TaskCompletionSource<ShellShutdownWorkflowCompletionReceipt>(TaskCreationOptions.RunContinuationsAsynchronously);
+            completion = new TaskCompletionSource<ShellShutdownWorkflowCompletionReceipt>(TaskCreationOptions.RunContinuationsAsynchronously);
             windowCloseTask = completion.Task;
-            _ = CompleteWindowCloseAsync(completion);
             request = windowCloseTask;
-            return true;
         }
+        if (discardSettings) { discardedSettingsCompletion = DeferredSettings.StopAsync(discard: true); }
+        _ = CompleteWindowCloseAsync(completion);
+        return true;
     }
 
     private async Task CompleteWindowCloseAsync(TaskCompletionSource<ShellShutdownWorkflowCompletionReceipt> completion)

@@ -1178,6 +1178,8 @@ public sealed class CustomTableRenderingTests
     public async Task GpuCreationFailure_DrawsWithTheCpuBitmapAndLogsTheSwitchOnce(string pointName, double dpi)
     {
         CustomTableDisplayFaultPoint point = Enum.Parse<CustomTableDisplayFaultPoint>(pointName);
+        // 共有ホストの起動時に検査の基準を取るため、ログ構成を差し替える前に起動します。
+        _ = TestUiDispatcherHost.Dispatcher;
         await ApplicationLoggingTestScope.RunAsync(scope =>
         {
             string logPath = scope.ConfigureFileLog();

@@ -17,6 +17,13 @@ public partial class InstallSettingsPage : UserControl
         InitializeComponent();
     }
 
+    /// <summary>設定画面の閉鎖時に、自動導入関連の二つの閾値の未確定な選択を確定または破棄します。</summary>
+    internal void CompleteNumericSelections(bool discard)
+    {
+        autoNewInstallMinAudioHealthComboBox.CompleteSelection(discard);
+        installDestinationAutoApplyMinAudioHealthComboBox.CompleteSelection(discard);
+    }
+
     private async void installDirectorySelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (sender is not ComboBox { SelectedItem: string path } || Window.GetWindow(this) is not SettingsWindow window) { return; }

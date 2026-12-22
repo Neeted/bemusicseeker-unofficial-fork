@@ -1,7 +1,7 @@
 ---
 name: implementation-worker
 description: 承認された契約と許可パス内で実装・差し戻し修正・局所検証を行う担当。
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: medium
 permissionMode: default
 disallowedTools: Agent

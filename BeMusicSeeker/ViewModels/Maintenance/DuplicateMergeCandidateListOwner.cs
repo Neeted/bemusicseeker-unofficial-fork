@@ -68,9 +68,9 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateList
     private int visibleGroupCount;
     private int selectedGroupCount;
     private bool quickCompareEnabled;
-    private bool audioEquivalenceEnabled;
+    private bool audioEquivalenceEnabled = true;
     private DuplicateMergeCollisionCleanupMode collisionCleanupMode;
-    private DuplicateOrganizeDeleteMethod deleteMethod;
+    private DuplicateOrganizeDeleteMethod deleteMethod = DuplicateOrganizeDeleteMethod.DeletePermanently;
     private IReadOnlyList<string> preferredDestinations = [];
 
     /// <param name="directoryExists">フォルダの存在を確認する窓口です。エクスプローラーで開く対象の判定に使います。</param>
@@ -87,7 +87,7 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateList
     /// <summary>統合が使う現在の上書きの設定です。読むたびに取得し、STATUSのツールチップと一括整理の確認文の衝突の説明に使います。</summary>
     internal DuplicateMergeOverwriteSettings OverwriteSettings => overwriteSettings();
 
-    /// <summary>表示内容（SELECT・STATUS・KEEP）が変わり、表が再描画する必要があるときに通知します。行集合は変わりません。</summary>
+    /// <summary>表示内容（SELECT・STATUS・衝突数・同等率・KEEP）が変わり、表が再描画する必要があるときに通知します。行集合は変わりません。</summary>
     internal event EventHandler DisplayInvalidated;
 
     /// <summary>列の幅・順序です。起動中だけ保持し、設定へ保存しません。</summary>
@@ -235,7 +235,7 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateList
 
     /// <summary>
     /// 安全性の確認で、同名のWAVとOGGの波形が同等かを検査し、同等な名前を「同名音源の拡張子違い」から外すか（衝突WAV/OGGの同等性を検査）です。
-    /// 既定はオフで、<see cref="QuickCompareEnabled"/> と同じく、アプリの起動中だけ保持し、ライブラリの交換後も残ります。
+    /// 既定はオンで、<see cref="QuickCompareEnabled"/> と同じく、アプリの起動中だけ保持し、ライブラリの交換後も残ります。
     /// 確認の開始時に一度だけ読み、確認の途中の変更は進行中の確認へ影響しません。
     /// 画面のチェックから直接書き込みます（切替えで案内は出しません）。
     /// </summary>
@@ -266,7 +266,7 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateList
     }
 
     /// <summary>
-    /// 一括整理で削除するファイル（重複した譜面と、衝突整理の音源）を、ごみ箱へ移動するか完全に削除するか（削除）です。既定はごみ箱へ移動で、<see cref="CollisionCleanupMode"/> と同じく、
+    /// 一括整理で削除するファイル（重複した譜面と、衝突整理の音源）を、ごみ箱へ移動するか完全に削除するか（削除）です。既定は完全に削除で、<see cref="CollisionCleanupMode"/> と同じく、
     /// アプリの起動中だけ保持し、ライブラリの交換後も残ります。設定へは保存しません。対象の捕捉と同じ時点で一度だけ読み、整理の途中の変更は進行中の整理へ影響しません。切替えで案内は出さず、安全性の確認には使いません。
     /// </summary>
     public DuplicateOrganizeDeleteMethod DeleteMethod
@@ -471,9 +471,9 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateList
 
     /// <summary>
     /// 列見出しの指定で、グループの先頭行（PATH昇順の先頭）の値を使ってグループ単位に並べ替えます。
-    /// SELECTとSTATUSはグループの値を使います。KEEPなど並べ替えの対象外の列は無視します。
+    /// SELECT・STATUS・CONFLICTS・EQUIV%はグループの値を使い、件数と割合の値なしは昇降順とも末尾に置きます。KEEPなど並べ替えの対象外の列は無視します。
     /// </summary>
-    /// <param name="memberPath">列の並べ替えの識別子（<c>Select</c>、<c>Status</c>、<c>Path</c>、<c>Folder</c>、<c>Title</c>、<c>Artist</c>）。</param>
+    /// <param name="memberPath">列の並べ替えの識別子（<c>Select</c>、<c>Status</c>、<c>Conflicts</c>、<c>EquivalentPercent</c>、<c>Path</c>、<c>Folder</c>、<c>Title</c>、<c>Artist</c>）。</param>
     /// <param name="direction">方向です。</param>
     internal void RequestSort(string memberPath, ListSortDirection direction)
     {
@@ -486,7 +486,7 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateList
     }
 
     private static bool IsSortable(string memberPath)
-        => memberPath is "Select" or "Status" or "Path" or "Folder" or "Title" or "Artist";
+        => memberPath is "Select" or "Status" or "Conflicts" or "EquivalentPercent" or "Path" or "Folder" or "Title" or "Artist";
 
     /// <summary>SELECTのセルの操作です。そのグループのオン・オフを切り替えます。統合不可は変わりません。</summary>
     internal bool ToggleSelect(DuplicateMergeCandidateRow row)
@@ -646,6 +646,23 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateList
     /// </summary>
     /// <returns>TSV。対象に組の診断が一件もなければ <c>null</c> で、呼出し側はクリップボードを変えず案内を出します。</returns>
     internal string BuildInspectionDetailsTsv(IEnumerable<DuplicateMergeCandidateRow> targetRows)
+        => DuplicateMergeAudioDiagnosticPresentation.BuildTsv(InspectionRows(targetRows)
+            .Select(row => (row.State.KeepFolder, row.State.Verification?.AudioPairDiagnostics)));
+
+    /// <summary>TSVと同じ選択行から、譜面と型付き診断を詳細窓用に捕捉します。</summary>
+    internal IReadOnlyList<DuplicateAudioInspectionTarget> CaptureInspectionDetails(IEnumerable<DuplicateMergeCandidateRow> targetRows)
+        => [.. InspectionRows(targetRows).Select(row =>
+        {
+            DuplicateMergeCandidateGroupState state = row.State;
+            DuplicateMergeVerificationResult result = state.Verification;
+            string[] sources = [.. DuplicateBatchOrganizePresentation.EnumerateMergeSources(state.Folders, state.KeepFolder)];
+            IReadOnlyList<string> names = result.WavOggCollisionNames ?? [];
+            return new DuplicateAudioInspectionTarget(state.Group.Header, state.KeepFolder, sources,
+                [.. state.Group.ChartFiles], names, result.AudioPairDiagnostics ?? [],
+                sources.Length > 0 && (result.Stage is DuplicateMergeVerificationStage.Safe or DuplicateMergeVerificationStage.Caution) && names.Count > 0);
+        })];
+
+    private IEnumerable<DuplicateMergeCandidateRow> InspectionRows(IEnumerable<DuplicateMergeCandidateRow> targetRows)
     {
         var seen = new HashSet<DuplicateMergeCandidateGroupState>(ReferenceEqualityComparer.Instance);
         var ordered = new List<DuplicateMergeCandidateRow>();
@@ -653,9 +670,7 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateList
         {
             if (IsCurrent(row) && seen.Add(row.State)) { ordered.Add(row); }
         }
-        return DuplicateMergeAudioDiagnosticPresentation.BuildTsv(
-            ordered.OrderBy(row => row.GroupIndex).ThenBy(row => row.Index)
-                .Select(row => (row.State.KeepFolder, row.State.Verification?.AudioPairDiagnostics)));
+        return ordered.OrderBy(row => row.GroupIndex).ThenBy(row => row.Index);
     }
 
     /// <summary>
@@ -694,7 +709,7 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateList
     /// 確認結果を、複数のグループ分まとめてUIスレッドで書き込みます。現在の状態表にないグループの結果は捨てます。
     /// 書き込んだグループのSELECTは、段階によらずオフにします（統合不可はオフで無効）。SELECTは確認の対象を指定する状態で、確認を終えると消費され、
     /// 安全なグループを自動ではオンにしません。解析不能で統合不可だったグループが再確認で統合不可でなくなれば、オフのまま操作できる状態に戻ります。
-    /// 行集合の差し替えは、検索・除外・並べ替えがSTATUS・SELECTに依存するときだけ、全体で一回です。
+    /// 行集合の差し替えは、検索・除外・並べ替えがSTATUS・SELECT・CONFLICTS・EQUIV%に依存するときだけ、全体で一回です。
     /// </summary>
     /// <returns>書き込んだ結果。捨てた結果は含みません。</returns>
     internal IReadOnlyList<DuplicateMergeVerificationWrite> WriteVerifications(IEnumerable<DuplicateMergeVerificationWrite> writes)
@@ -711,8 +726,7 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateList
             accepted.Add(write);
         }
         if (accepted.Count == 0) { return accepted; }
-        // STATUSは検索・除外・並べ替えの対象のため、それらが有効なときは新しい値で行集合を当て直す。
-        if (searchQuery.HasTokens || excludeQuery.HasTokens || sortColumnName is "Status" or "Select") { RebuildView(); }
+        if (searchQuery.HasTokens || excludeQuery.HasTokens || sortColumnName is "Status" or "Select" or "Conflicts" or "EquivalentPercent") { RebuildView(); }
         else { NotifyStateChanged(); }
         return accepted;
     }
@@ -827,6 +841,14 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateList
             return descending
                 ? [.. source.OrderByDescending(state => state.IsSelected)]
                 : [.. source.OrderBy(state => state.IsSelected)];
+        }
+        if (sortColumnName == "Conflicts")
+        {
+            return [.. source.OrderBy(state => AudioCollisionSummary.SortKey(state.AudioCollisions.Conflicts, descending))];
+        }
+        if (sortColumnName == "EquivalentPercent")
+        {
+            return [.. source.OrderBy(state => AudioCollisionSummary.SortKey(state.AudioCollisions.Percent, descending))];
         }
         Func<DuplicateMergeCandidateGroupState, string> key = sortColumnName switch
         {

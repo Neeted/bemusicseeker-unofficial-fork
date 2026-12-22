@@ -65,6 +65,9 @@ public partial class SettingsWindow : ThemedWindow, IComponentConnector
     /// </summary>
     internal SettingsWindowCloseReason CloseReason => closeReason;
 
+    /// <summary>実際の閉鎖で要求した保存の結果を表します。閉鎖自体は保存を待ちません。</summary>
+    internal Task<bool> ClosingSettingsSave { get; private set; } = Task.FromResult(true);
+
     public PlaybackPanelViewModel PlaybackPanel
     {
         get => (PlaybackPanelViewModel)GetValue(PlaybackPanelProperty);
@@ -266,7 +269,7 @@ public partial class SettingsWindow : ThemedWindow, IComponentConnector
     }
 
     /// <summary>
-    /// modal lifetime の終了を ViewModel へ通知します。close reason に関係なく必ず presentation を解除します。
+    /// 表示を解除し、通常閉鎖では確定済み設定の保存を促します。所有者の終了では終了処理が保存と破棄を管理します。
     /// </summary>
     /// <param name="e">closed event data。</param>
     protected override void OnClosed(EventArgs e)
@@ -274,6 +277,7 @@ public partial class SettingsWindow : ThemedWindow, IComponentConnector
         presentationClosed = true;
         try
         {
+            CompleteNumericSelections(discard: closeReason == SettingsWindowCloseReason.OwnerShutdown);
             PlaybackPanel?.CompleteVolumeAdjustment();
             if (presentationActivated && base.DataContext is SettingsDialogViewModel settingDialogViewModel)
             {
@@ -285,6 +289,11 @@ public partial class SettingsWindow : ThemedWindow, IComponentConnector
         {
             try
             {
+                if (closeReason != SettingsWindowCloseReason.OwnerShutdown
+                    && DataContext is SettingsDialogViewModel settings)
+                {
+                    ClosingSettingsSave = settings.DeferredSettings.FlushAsync();
+                }
                 base.OnClosed(e);
             }
             finally
@@ -316,7 +325,14 @@ public partial class SettingsWindow : ThemedWindow, IComponentConnector
     internal void CloseForOwnerShutdown()
     {
         closeReason = SettingsWindowCloseReason.OwnerShutdown;
+        CompleteNumericSelections(discard: true);
         Close();
+    }
+
+    private void CompleteNumericSelections(bool discard)
+    {
+        (categoryPages[(int)SettingsCategory.Install] as InstallSettingsPage)?.CompleteNumericSelections(discard);
+        (categoryPages[(int)SettingsCategory.Backup] as BackupSettingsPage)?.CompleteNumericSelections(discard);
     }
 
     private void CloseForManualResync()
@@ -1262,7 +1278,7 @@ internal enum SettingsWindowCloseReason
     /// <summary>No close has been requested.</summary>
     None,
 
-    /// <summary>利用者が保存済み値を保って閉じました。</summary>
+    /// <summary>利用者が確定済み値を保って閉じました。</summary>
     UserClose,
 
     /// <summary>The ViewModel requested a close outside a view-originated completion handler.</summary>

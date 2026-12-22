@@ -13,6 +13,7 @@ using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.Models.Utils;
+using BeMusicSeeker.Properties;
 using BeMusicSeeker.Runtime;
 using BeMusicSeeker.Views.Dialogs;
 using Livet;
@@ -134,6 +135,9 @@ public partial class MainWindowViewModel : ViewModel,
     internal ShellActivationWorkflowOwner ShellActivationWorkflow { get; private set; }
 
     internal ShellShutdownWorkflowOwner ShellShutdownWorkflow { get; private set; }
+
+    /// <summary>画面の保存状況と終了処理で共有する、構成固有の設定保存を取得します。</summary>
+    internal DeferredSettingsWriter DeferredSettings => applicationComposition.SettingsEditSession.Values.Deferred;
 
     /// <summary>
     /// Gets playback adapter state and telemetry while chart-row traversal remains on the shell ViewModel.
@@ -358,6 +362,20 @@ public partial class MainWindowViewModel : ViewModel,
 
     /// <summary>構成が全体で共有する通知・確認の窓口をshellへ渡します。更新案内・更新失敗・表の通知・プレイ履歴の取得失敗の通知がこの窓口へ届きます。プレイリスト系とシェルの操作失敗の通知は <see cref="PlaylistWorkspaceDialogService"/> へ届き、一部の同期経路は移行まで固定の窓口を使います。</summary>
     internal IUiDialogService DialogService => applicationComposition.DialogService;
+
+    /// <summary>元ファイルを読む間は既存のライブラリ変更受付を共有し、指定移動元だけの所持譜面を同じ索引から捕捉します。</summary>
+    internal DuplicateAudioPreview CreateAudioInspectionPreview(DuplicateAudioTemporaryStorage storage) => new(applicationComposition.OperationAdmission,
+        createTemporaryWorkspace: (target, budget) => DuplicateAudioTemporaryWorkspace.ForApplication(
+            target, applicationComposition.BmsRootRegistrations.CaptureUserRoots, budget),
+        captureMergeInputs: files.CaptureDuplicateAudioMergeInputs, temporaryStorage: storage);
+
+    /// <summary>仮想整理用の上書き設定と内蔵再生の確定値を捕捉します。設定を変更しません。</summary>
+    internal (PlayerSettingsSnapshot Player, bool Smart, bool KeepProtected) CaptureAudioInspectionSettings()
+    {
+        Settings values = applicationComposition.SettingsEditSession.Values;
+        return (applicationComposition.CapturePlayerSettings(), values.EnableSmartComponentOverwrite,
+            values.KeepSmartOverwriteProtectedFilesByRenaming);
+    }
 
     /// <summary>構成で選ばれたプレイリスト作業領域の通知・確認の窓口をshellへ渡します。専用の指定がなければ共通の窓口と同じです。プレイリスト系の通知・確認と、シェル全般の操作失敗の通知がこの窓口へ届きます。</summary>
     internal IUiDialogService PlaylistWorkspaceDialogService => applicationComposition.PlaylistWorkspaceDialogService;
@@ -3448,6 +3466,8 @@ public partial class MainWindowViewModel : ViewModel,
             if (result.Failure != null)
             {
                 CompleteStartupFailureAfterAdmission(result.OperationToken, result.Failure);
+                await RefreshAfterLimitedFailureAsync(result);
+                // 再表示を待つ間に終了や新しい操作が始まり得るため、案内と後続の開始はここで判定する。
                 if (IsStartupCompletionTokenCurrent(result.OperationToken) && !IsRequiredInitializationShutdownRequested)
                 {
                     MarkNonStartupBackgroundSchedulingComplete();
@@ -3501,13 +3521,7 @@ public partial class MainWindowViewModel : ViewModel,
             {
                 if (IsRequiredInitializationShutdownRequested) { throw new OperationCanceledException(); }
                 if (!IsStartupCompletionTokenCurrent(operationToken)) { return Task.CompletedTask; }
-                UiRefreshChannel channels = result.OperationKind switch
-                {
-                    StartupProgressOperationKind.ScoreOnly => UiRefreshChannel.LibraryMainView,
-                    StartupProgressOperationKind.ReloadTables => UiRefreshChannel.LibraryMainView | UiRefreshChannel.PlaylistTree,
-                    _ => UiRefreshChannel.LibraryMainView | UiRefreshChannel.LibraryFolderTree | UiRefreshChannel.InstallTree | UiRefreshChannel.PlaylistTree | UiRefreshChannel.DuplicateTree
-                };
-                return FlushRequiredUiRefreshAsync(channels, operationToken, logReadiness: true);
+                return FlushRequiredUiRefreshAsync(GetRequiredUiRefreshChannels(result.OperationKind), operationToken, logReadiness: true);
             });
             if (IsRequiredInitializationShutdownRequested) { throw new OperationCanceledException(); }
             if (!IsStartupCompletionTokenCurrent(operationToken)) { return result; }
@@ -3594,6 +3608,34 @@ public partial class MainWindowViewModel : ViewModel,
             CompleteStartupFailureAfterAdmission(result.OperationToken, primaryFailure);
             return result with { Outcome = result.CompletionPublished ? result.Outcome : StartupInitializationOutcome.OperationFailed, Failure = primaryFailure };
         }
+    }
+
+    /// <summary>操作の終端で必ず反映する表示の範囲を、操作の種別から選びます。成功と失敗の終端で共用します。</summary>
+    private static UiRefreshChannel GetRequiredUiRefreshChannels(StartupProgressOperationKind operationKind) => operationKind switch
+    {
+        StartupProgressOperationKind.ScoreOnly => UiRefreshChannel.LibraryMainView,
+        StartupProgressOperationKind.ReloadTables => UiRefreshChannel.LibraryMainView | UiRefreshChannel.PlaylistTree,
+        _ => UiRefreshChannel.LibraryMainView | UiRefreshChannel.LibraryFolderTree | UiRefreshChannel.InstallTree | UiRefreshChannel.PlaylistTree | UiRefreshChannel.DuplicateTree
+    };
+
+    /// <summary>限定操作の処理が失敗した場合も、失敗までに確定した変更を配送し、選択中の画面を成功時と同じ範囲で再表示します。</summary>
+    /// <remarks>
+    /// 処理中の表示更新は抑止とともに破棄され、確定後の失敗では変更通知が公開されないこともあるため、保留や通知の有無では判定しません。
+    /// 通常起動の失敗は表示の準備が完了していないため対象外です。再表示の失敗は診断だけに残し、元の失敗を置き換えません。
+    /// </remarks>
+    private async Task RefreshAfterLimitedFailureAsync(StartupInitializationResult result)
+    {
+        if (result.OperationKind == StartupProgressOperationKind.Startup || !CanRefresh()) { return; }
+        try
+        {
+            await uiScheduler.InvokeAsync(() => CanRefresh()
+                ? FlushRequiredUiRefreshAsync(GetRequiredUiRefreshChannels(result.OperationKind), result.OperationToken, logReadiness: false)
+                : Task.CompletedTask);
+        }
+        catch (OperationCanceledException) when (!CanRefresh()) { }
+        catch (Exception refreshFailure) { ReportStartupLibraryInitializationFailurePresentationFailure(result.Failure, refreshFailure); }
+
+        bool CanRefresh() => IsStartupCompletionTokenCurrent(result.OperationToken) && !IsRequiredInitializationShutdownRequested;
     }
 
     /// <summary>親解放後に元の失敗とcleanupを既存進捗へ確定します。通知から再入した新tokenは変更しません。</summary>

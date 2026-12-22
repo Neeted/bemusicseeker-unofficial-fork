@@ -14,7 +14,7 @@ internal sealed class BmsAudioResource
         SourceGain = sourceGain;
     }
 
-    /// <summary>入力path単位で正規化された識別pathです。</summary>
+    /// <summary>復号に使った入力の正規化パスです。仮想配置のときは曲内の共有キーである候補パスと異なります。</summary>
     internal string Path { get; }
 
     /// <summary>native player間で共有する不変の復号PCMです。</summary>

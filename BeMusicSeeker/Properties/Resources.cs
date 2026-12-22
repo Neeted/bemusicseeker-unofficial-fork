@@ -3452,10 +3452,10 @@ public class Resources
     public static string Settings_open_bms_roots => ResourceManager.GetString("Settings_open_bms_roots", resourceCulture);
     /// <summary>未完了の設定保存・処理を明示的に再試行する文言です。</summary>
     public static string Settings_retry => ResourceManager.GetString(nameof(Settings_retry), resourceCulture);
-    /// <summary>音声設定の保存を再試行</summary>
-    public static string Settings_retry_audio_save => ResourceManager.GetString(nameof(Settings_retry_audio_save), resourceCulture);
-    /// <summary>音声設定を保存できませんでした。現在の再生は続行します。再試行して次回再生の設定を保存してください。</summary>
-    public static string Settings_audio_save_retry_description => ResourceManager.GetString(nameof(Settings_audio_save_retry_description), resourceCulture);
+    /// <summary>採用済みの通常設定を保存できなかった場合に、主画面と設定画面で表示する案内です。</summary>
+    public static string SettingsSaveFailure => ResourceManager.GetString(nameof(SettingsSaveFailure), resourceCulture);
+    /// <summary>通常設定を保存できなかった場合に、終了前の再試行・破棄・取消を確認する文言です。</summary>
+    public static string SettingsExitUnsaved => ResourceManager.GetString(nameof(SettingsExitUnsaved), resourceCulture);
     /// <summary>JSON出力の保存先と結果の表示文言です。</summary>
     public static string Playlist_json_export_title => ResourceManager.GetString("Playlist_json_export_title", resourceCulture);
 
@@ -3601,6 +3601,12 @@ public class Resources
     public static string Duplicate_merge_candidate_status_audio_equivalent => ResourceManager.GetString("Duplicate_merge_candidate_status_audio_equivalent", resourceCulture);
     /// <summary>STATUSのツールチップの末尾に、同等と判定した同名のWAVとOGGの組数を示す書式です。</summary>
     public static string Duplicate_merge_candidate_tooltip_audio_equivalent_format => ResourceManager.GetString("Duplicate_merge_candidate_tooltip_audio_equivalent_format", resourceCulture);
+    /// <summary>統合候補一覧の衝突名数の説明です。</summary>
+    public static string Duplicate_merge_candidate_conflicts_tooltip => ResourceManager.GetString("Duplicate_merge_candidate_conflicts_tooltip", resourceCulture);
+    /// <summary>統合候補一覧の同等率の内訳です。{0}は同等率、{1}は同等、{2}は非同等、{3}は衝突の名前数です。</summary>
+    public static string Duplicate_merge_candidate_equivalence_tooltip_format => ResourceManager.GetString("Duplicate_merge_candidate_equivalence_tooltip_format", resourceCulture);
+    /// <summary>同等性検査を省略した場合の案内です。{0}はチェック欄のラベルです。</summary>
+    public static string Duplicate_merge_candidate_equivalence_unchecked_format => ResourceManager.GetString("Duplicate_merge_candidate_equivalence_unchecked_format", resourceCulture);
     /// <summary>統合候補一覧の「衝突WAV/OGGの同等性を検査」のチェックの文言です。</summary>
     public static string Duplicate_merge_candidate_audio_equivalence => ResourceManager.GetString("Duplicate_merge_candidate_audio_equivalence", resourceCulture);
     /// <summary>「衝突WAV/OGGの同等性を検査」のチェックのツールチップです。</summary>
@@ -3867,8 +3873,121 @@ public class Resources
     public static string Audio_duplicate_candidate_reason_non_equivalent => ResourceManager.GetString("Audio_duplicate_candidate_reason_non_equivalent", resourceCulture);
     /// <summary>整理候補一覧のSTATUSのツールチップで、同等と判定されていない衝突名の見出しです。</summary>
     public static string Audio_duplicate_candidate_non_equivalent_description => ResourceManager.GetString("Audio_duplicate_candidate_non_equivalent_description", resourceCulture);
+    /// <summary>整理候補一覧の同等率の内訳です。{0}は同等率、{1}は同等、{2}は非同等、{3}は衝突の組数です。</summary>
+    public static string Audio_duplicate_candidate_equivalence_tooltip_format => ResourceManager.GetString("Audio_duplicate_candidate_equivalence_tooltip_format", resourceCulture);
     /// <summary>統合候補一覧と整理候補一覧の右クリックメニューで、選択行の検査結果の詳細（WAVとOGGの組ごとの結果・理由・測定値）をTSVでコピーする項目の文言です。</summary>
     public static string Duplicate_merge_candidate_copy_details => ResourceManager.GetString("Duplicate_merge_candidate_copy_details", resourceCulture);
+
+    /// <summary>音声を比較するウィンドウのタイトルと表示メニューの文言です。</summary>
+    public static string AudioInspectionTitle => ResourceManager.GetString("AudioInspectionTitle", resourceCulture);
+    /// <summary>検査対象の素材を試聴・比較する領域の見出しです。</summary>
+    public static string AudioInspectionMaterials => ResourceManager.GetString("AudioInspectionMaterials", resourceCulture);
+    /// <summary>検査結果の一覧の見出しです。</summary>
+    public static string AudioInspectionPairs => ResourceManager.GetString("AudioInspectionPairs", resourceCulture);
+    /// <summary>譜面の仮想整理結果を試聴・比較する領域の見出しです。</summary>
+    public static string AudioInspectionCharts => ResourceManager.GetString("AudioInspectionCharts", resourceCulture);
+    /// <summary>音声検査詳細窓の「判定」です。</summary>
+    public static string AudioInspectionResult => ResourceManager.GetString("AudioInspectionResult", resourceCulture);
+    /// <summary>検査結果一覧の素材名列の見出しです。</summary>
+    public static string AudioInspectionName => ResourceManager.GetString("AudioInspectionName", resourceCulture);
+    /// <summary>検査結果一覧の判定理由列の見出しです。</summary>
+    public static string AudioInspectionReason => ResourceManager.GetString("AudioInspectionReason", resourceCulture);
+    /// <summary>音声検査詳細窓の「音質の目安」です。</summary>
+    public static string AudioInspectionHint => ResourceManager.GetString("AudioInspectionHint", resourceCulture);
+    /// <summary>音声検査詳細窓の「対象フォルダ／KEEP」です。</summary>
+    public static string AudioInspectionGroup => ResourceManager.GetString("AudioInspectionGroup", resourceCulture);
+    /// <summary>検査値と素材のパスを表示する領域を展開するための見出しです。</summary>
+    public static string AudioInspectionRaw => ResourceManager.GetString("AudioInspectionRaw", resourceCulture);
+    /// <summary>素材の比較表で諸元の名前を表示する列の見出しです。</summary>
+    public static string AudioInspectionItem => ResourceManager.GetString("AudioInspectionItem", resourceCulture);
+    /// <summary>素材の比較表で再生時間を表示する項目名です。</summary>
+    public static string AudioInspectionDuration => ResourceManager.GetString("AudioInspectionDuration", resourceCulture);
+    /// <summary>素材の比較表でサンプルレートを表示する項目名です。</summary>
+    public static string AudioInspectionRate => ResourceManager.GetString("AudioInspectionRate", resourceCulture);
+    /// <summary>素材の比較表でチャンネル数を表示する項目名です。</summary>
+    public static string AudioInspectionChannels => ResourceManager.GetString("AudioInspectionChannels", resourceCulture);
+    /// <summary>素材の比較表でファイルサイズを表示する項目名です。</summary>
+    public static string AudioInspectionSize => ResourceManager.GetString("AudioInspectionSize", resourceCulture);
+    /// <summary>素材の比較表でサンプルフレーム数を表示する項目名です。</summary>
+    public static string AudioInspectionFrames => ResourceManager.GetString("AudioInspectionFrames", resourceCulture);
+    /// <summary>素材の比較表で音声形式を表示する項目名です。</summary>
+    public static string AudioInspectionFormat => ResourceManager.GetString("AudioInspectionFormat", resourceCulture);
+    /// <summary>素材の比較表でビット深度を表示する項目名です。</summary>
+    public static string AudioInspectionBitDepth => ResourceManager.GetString("AudioInspectionBitDepth", resourceCulture);
+    /// <summary>素材の比較表でビットレートを表示する項目名です。</summary>
+    public static string AudioInspectionBitrate => ResourceManager.GetString("AudioInspectionBitrate", resourceCulture);
+    /// <summary>長さについての検査値です。{0} は OGG から WAV を引いたフレーム数差、{1} は超過部分が無音かどうかです。</summary>
+    public static string AudioInspectionLengthStats => ResourceManager.GetString("AudioInspectionLengthStats", resourceCulture);
+    /// <summary>音量と相関についての検査値です。{0} は相関係数、{1} は全帯域の音量比、{2} は低域の音量比です。</summary>
+    public static string AudioInspectionLevelStats => ResourceManager.GetString("AudioInspectionLevelStats", resourceCulture);
+    /// <summary>低域の波形と区間ごとの音量についての検査値です。{0} と {1} は 1 kHz と 4 kHz の低域誤差比、{2} は区間最小音量比です。</summary>
+    public static string AudioInspectionErrorStats => ResourceManager.GetString("AudioInspectionErrorStats", resourceCulture);
+    /// <summary>素材の比較で WAV 側を選択するラベルです。</summary>
+    public static string AudioInspectionListenA => ResourceManager.GetString("AudioInspectionListenA", resourceCulture);
+    /// <summary>素材の比較で OGG 側を選択するラベルです。</summary>
+    public static string AudioInspectionListenB => ResourceManager.GetString("AudioInspectionListenB", resourceCulture);
+    /// <summary>譜面の比較で WAV を残す側を選択するラベルです。</summary>
+    public static string AudioInspectionKeepA => ResourceManager.GetString("AudioInspectionKeepA", resourceCulture);
+    /// <summary>譜面の比較で OGG を残す側を選択するラベルです。</summary>
+    public static string AudioInspectionKeepB => ResourceManager.GetString("AudioInspectionKeepB", resourceCulture);
+    /// <summary>素材または譜面の試聴を開始する操作名です。</summary>
+    public static string AudioInspectionPlay => ResourceManager.GetString("AudioInspectionPlay", resourceCulture);
+    /// <summary>音声検査詳細窓の「一時停止」です。</summary>
+    public static string AudioInspectionPause => ResourceManager.GetString("AudioInspectionPause", resourceCulture);
+    /// <summary>試聴を停止するか、試聴用の譜面音声の準備を取り消す操作名です。</summary>
+    public static string AudioInspectionStop => ResourceManager.GetString("AudioInspectionStop", resourceCulture);
+    /// <summary>音声検査詳細窓の「比較の再生位置」です。</summary>
+    public static string AudioInspectionPosition => ResourceManager.GetString("AudioInspectionPosition", resourceCulture);
+    /// <summary>波形を左右に並べて表示するための選択肢です。</summary>
+    public static string AudioInspectionSeparate => ResourceManager.GetString("AudioInspectionSeparate", resourceCulture);
+    /// <summary>音声検査詳細窓の「重ね合わせ」です。</summary>
+    public static string AudioInspectionOverlay => ResourceManager.GetString("AudioInspectionOverlay", resourceCulture);
+    /// <summary>共通区間の差分波形を表示するための選択肢です。</summary>
+    public static string AudioInspectionDifference => ResourceManager.GetString("AudioInspectionDifference", resourceCulture);
+    /// <summary>比較試聴の音量補正を切り替えるラベルです。</summary>
+    public static string AudioInspectionLevel => ResourceManager.GetString("AudioInspectionLevel", resourceCulture);
+    /// <summary>音声検査詳細窓の「同じ再生区間の平均音量（RMS）で大きい側を下げます。波形と判定は補正しません。」です。</summary>
+    public static string AudioInspectionLevelHint => ResourceManager.GetString("AudioInspectionLevelHint", resourceCulture);
+    /// <summary>音声検査詳細窓の「曲を準備中」です。</summary>
+    public static string AudioInspectionProgress => ResourceManager.GetString("AudioInspectionProgress", resourceCulture);
+    /// <summary>音声検査詳細窓の「他の音声またはライブラリ操作が実行中です。終了後に再操作してください。」です。</summary>
+    public static string AudioInspectionBusy => ResourceManager.GetString("AudioInspectionBusy", resourceCulture);
+    /// <summary>音声検査詳細窓の「音源を読み取れないか、復号できません。」です。</summary>
+    public static string AudioInspectionMissing => ResourceManager.GetString("AudioInspectionMissing", resourceCulture);
+    /// <summary>曲の比較で「見つからず省略した音源：{0}」を表示します。</summary>
+    public static string AudioInspectionOmittedMissing => ResourceManager.GetString("AudioInspectionOmittedMissing", resourceCulture);
+    /// <summary>曲の比較で「読み取れず省略した音源：{0}」を表示します。</summary>
+    public static string AudioInspectionOmittedUnreadable => ResourceManager.GetString("AudioInspectionOmittedUnreadable", resourceCulture);
+    /// <summary>曲の比較で「残す予定の音源が見つかりません：{0}」を表示します。</summary>
+    public static string AudioInspectionMissingKept => ResourceManager.GetString("AudioInspectionMissingKept", resourceCulture);
+    /// <summary>音声検査詳細窓の「この配置では仮想整理を作れません。候補を再確認してください。」です。</summary>
+    public static string AudioInspectionPlacement => ResourceManager.GetString("AudioInspectionPlacement", resourceCulture);
+    /// <summary>音声検査詳細窓の「再生できる発音がありません。」です。</summary>
+    public static string AudioInspectionNoAudio => ResourceManager.GetString("AudioInspectionNoAudio", resourceCulture);
+    /// <summary>音声検査詳細窓の「PCMが比較上限を超えます。必要量／残り上限：」です。</summary>
+    public static string AudioInspectionTooLong => ResourceManager.GetString("AudioInspectionTooLong", resourceCulture);
+    /// <summary>音声検査詳細窓の「一時PCMを保存または読み取りできません。一時フォルダーと空き容量を確認してください。」です。</summary>
+    public static string AudioInspectionTemporary => ResourceManager.GetString("AudioInspectionTemporary", resourceCulture);
+    /// <summary>音声検査詳細窓の「比較の準備ができませんでした。」です。</summary>
+    public static string AudioInspectionPrepareFailed => ResourceManager.GetString("AudioInspectionPrepareFailed", resourceCulture);
+    /// <summary>音声検査詳細窓の「試聴できませんでした。」です。</summary>
+    public static string AudioInspectionPlaybackFailed => ResourceManager.GetString("AudioInspectionPlaybackFailed", resourceCulture);
+    /// <summary>波形の時間軸、振幅軸、網掛けと差分の説明です。{0} は共通振幅の上限です。</summary>
+    public static string AudioInspectionWaveHint => ResourceManager.GetString("AudioInspectionWaveHint", resourceCulture);
+    /// <summary>音声検査詳細窓の「この組の差分を表示できません（片側が未取得、またはレート・チャンネル配置が非対応）。」です。</summary>
+    public static string AudioInspectionUnavailable => ResourceManager.GetString("AudioInspectionUnavailable", resourceCulture);
+    /// <summary>音声検査詳細窓の「差分だけOGGを48 kHzに変換。検査時の判定には反映しません。」です。</summary>
+    public static string AudioInspectionResampled => ResourceManager.GetString("AudioInspectionResampled", resourceCulture);
+    /// <summary>波形比較の要約です。{0} は共通区間の残差 RMS の値です。</summary>
+    public static string AudioInspectionDelta => ResourceManager.GetString("AudioInspectionDelta", resourceCulture);
+    /// <summary>音声検査詳細窓の「片側だけの末尾 … 秒、ピーク … dBFS。」です。</summary>
+    public static string AudioInspectionTail => ResourceManager.GetString("AudioInspectionTail", resourceCulture);
+    /// <summary>音声検査詳細窓の「現在のファイルサイズが検査時と異なります。必要なら再検査してください。」です。</summary>
+    public static string AudioInspectionChanged => ResourceManager.GetString("AudioInspectionChanged", resourceCulture);
+    /// <summary>音声検査詳細窓の「選んだうち … グループに組の診断がありません。」です。</summary>
+    public static string AudioInspectionNoDiagnostics => ResourceManager.GetString("AudioInspectionNoDiagnostics", resourceCulture);
+    /// <summary>音声検査詳細窓の「両版で採用元が変わる音源」です。</summary>
+    public static string AudioInspectionSources => ResourceManager.GetString("AudioInspectionSources", resourceCulture);
     /// <summary>検査結果の詳細をコピーする対象に、組の診断が一件もないときの案内です。</summary>
     public static string Duplicate_merge_candidate_copy_details_none => ResourceManager.GetString("Duplicate_merge_candidate_copy_details_none", resourceCulture);
     /// <summary>検査結果の詳細で、同名のWAVとOGGの組を同等と判定した結果の名前です。</summary>

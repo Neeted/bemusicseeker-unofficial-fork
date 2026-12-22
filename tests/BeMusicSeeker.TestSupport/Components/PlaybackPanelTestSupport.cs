@@ -208,8 +208,6 @@ internal static class PlaybackPanelTestSupport
     /// <summary>確認・通知の結果と故障をケースから制御し、配送回数を観測します。</summary>
     internal sealed class FakePlaybackDialogService : IPlaybackDialogService
     {
-        /// <summary>この代替通知で想定しない設定保存失敗を表明失敗として返します。</summary>
-        public void NotifySettingsSaveFailure(Exception exception) => throw new AssertFailedException("Unexpected volume save failure.", exception);
         /// <summary>一時ファイル残留通知の完了・故障を指定します。</summary>
         internal Func<string, Task>? TemporaryFilesRemainNotification { get; set; }
         /// <summary>一時ファイル残留通知の呼出し回数です。</summary>

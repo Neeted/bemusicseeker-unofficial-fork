@@ -205,11 +205,14 @@ internal interface ISettingsDialogPlaybackRuntimePort : IAudioDeviceTestPlayback
     /// <summary>現在の再生を維持し、以降の明示開始に別窓の起動方式を使います。</summary>
     void UseExternalProgramForNextPlayback(ExternalPlaybackProgram program);
 
+    /// <summary>操作中の音量を確定し、再起動前の通常項目の保存に含めます。</summary>
+    void CompleteVolumeAdjustment();
+
     void NotifySettingsChanged();
 
-    /// <summary>内蔵プレイヤーの譜面表示で使う、保存済みの描画方式です。</summary>
+    /// <summary>内蔵プレイヤーの譜面表示で使う、確定済みの描画方式です。</summary>
     PlaybackChartViewerDrawStyle ViewerDrawStyle { get; }
 
-    /// <summary>描画方式だけを保存し、対応する現在の再生へ即時に適用します。保存に失敗した場合は通知し、確定値を変えません。</summary>
+    /// <summary>描画方式を現在の再生へ適用し、遅延保存します。</summary>
     void CommitViewerDrawStyle(PlaybackChartViewerDrawStyle value);
 }

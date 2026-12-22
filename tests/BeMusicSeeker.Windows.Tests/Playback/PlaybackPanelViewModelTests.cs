@@ -36,6 +36,13 @@ public sealed class PlaybackPanelViewModelTests
 {
     private readonly BeMusicSeeker.Properties.Settings testSettings = TestSettingsFactory.CreateIsolatedSettings();
 
+    private static void FlushSettings(Settings settings, bool expectedSuccess = true)
+    {
+        Task<bool> flush = settings.Deferred.FlushAsync();
+        TestUiDispatcherHost.AwaitTaskOnDispatcher(flush, "playback-settings-flush");
+        Assert.AreEqual(expectedSuccess, flush.GetAwaiter().GetResult());
+    }
+
     /// <summary>再生設定の小節移動で一時停止中の再生位置を変え、ボタンで指定したA・B点を有効にすると範囲外からA点に戻ります。</summary>
     /// <remarks>実Popupのボタンとチェックから内蔵プレイヤーまでの接続を確認します。小節境界・反復条件の組合せはCoreの再生テストが扱います。</remarks>
     [TestMethod]
@@ -169,6 +176,8 @@ public sealed class PlaybackPanelViewModelTests
                     slider.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0,
                         System.Windows.Input.MouseButton.Left)
                     { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent });
+                    Assert.AreEqual(37, values.uBMplayVolume);
+                    FlushSettings(values);
                     Assert.AreEqual(37, TestSettingsFactory.OpenSettings(path).uBMplayVolume);
                     ((IToggleProvider)new ToggleButtonAutomationPeer(repeat)).Toggle();
                     TestUiDispatcherHost.ProcessQueuedPresentation();
@@ -178,6 +187,7 @@ public sealed class PlaybackPanelViewModelTests
                     slider.SetCurrentValue(Slider.ValueProperty, 44d);
                     Assert.AreEqual(37, values.uBMplayVolume);
                     panel.BeginShutdown();
+                    FlushSettings(values);
                     Assert.AreEqual(44, TestSettingsFactory.OpenSettings(path).uBMplayVolume);
                 }
                 finally
@@ -212,11 +222,9 @@ public sealed class PlaybackPanelViewModelTests
             Settings settings = TestSettingsFactory.OpenSettings(path);
             settings.Commit((nameof(Settings.uBMplayVolume), 38),
                 (nameof(Settings.InternalPlayerKeyVolume), 67), (nameof(Settings.InternalPlayerBgmVolume), 82));
-            var saveFailures = new List<Exception>();
             var panel = new PlaybackPanelViewModel(PlaybackPracticeTestSupport.CreatePlayer(), new ImmediatePlaybackUiDispatcher(),
                 new MainChartListPlaybackQueue(new MainChartListViewModel()), new SettingsPlaybackSettingsStore(() => settings),
-                new FakePlaybackDialogService(), _ => Assert.Fail("再生失敗"), new ChartFileOperationSynchronizer(),
-                reportSettingsSaveFailure: saveFailures.Add);
+                new FakePlaybackDialogService(), _ => Assert.Fail("再生失敗"), new ChartFileOperationSynchronizer());
             var view = new PlaybackPanelView { DataContext = panel };
             var window = new Window { Content = view, Width = 640, Height = 360, ShowInTaskbar = false };
             var popup = (Popup)view.FindName("playerSettingsPopup");
@@ -259,7 +267,7 @@ public sealed class PlaybackPanelViewModelTests
                 toggleLink.Toggle();
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.AreEqual(true, link.IsChecked);
-                Assert.IsTrue(TestSettingsFactory.OpenSettings(path).InternalPlayerLinkSpeedAndPitch);
+                Assert.IsTrue(settings.InternalPlayerLinkSpeedAndPitch);
                 Assert.AreEqual(1.10d, panel.PlaybackSpeed, 1e-12);
                 Assert.AreEqual(1.6500422849992202d, panel.PlaybackPitch, 1e-12);
                 Assert.AreEqual(panel.PlaybackPitch, pitch.Value, 1e-12);
@@ -278,7 +286,7 @@ public sealed class PlaybackPanelViewModelTests
                 toggleLink.Toggle();
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.AreEqual(false, link.IsChecked);
-                Assert.IsFalse(TestSettingsFactory.OpenSettings(path).InternalPlayerLinkSpeedAndPitch);
+                Assert.IsFalse(settings.InternalPlayerLinkSpeedAndPitch);
                 Slider.DecreaseSmall.Execute(null, pitch);
                 Assert.AreEqual(0d, panel.PlaybackPitch);
                 Assert.AreEqual(1.0594630943592953d, panel.PlaybackSpeed, 1e-12);
@@ -290,37 +298,40 @@ public sealed class PlaybackPanelViewModelTests
                 {
                     toggleLink.Toggle();
                     TestUiDispatcherHost.ProcessQueuedPresentation();
-                    Assert.IsInstanceOfType<PortableSettingsException>(saveFailures.Single());
-                    Assert.AreEqual(false, link.IsChecked);
-                    Assert.AreEqual(0d, pitch.Value);
+                    FlushSettings(settings, expectedSuccess: false);
+                    Assert.IsTrue(settings.Deferred.HasFailure);
+                    Assert.AreEqual(true, link.IsChecked);
+                    Assert.AreEqual(1d, pitch.Value, 1e-12);
                     Assert.AreEqual(1.0594630943592953d, speed.Value, 1e-12);
                 }
                 finally { File.SetAttributes(path, attributes); }
+                FlushSettings(settings);
+                Assert.IsTrue(TestSettingsFactory.OpenSettings(path).InternalPlayerLinkSpeedAndPitch);
 
                 key.SetCurrentValue(Slider.ValueProperty, 43d);
                 Assert.AreEqual(43, panel.KeyVolume);
-                Assert.AreEqual(67, TestSettingsFactory.OpenSettings(path).InternalPlayerKeyVolume);
+                Assert.AreEqual(67, settings.InternalPlayerKeyVolume);
                 key.RaiseEvent(new DragCompletedEventArgs(0, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
-                Assert.AreEqual(43, TestSettingsFactory.OpenSettings(path).InternalPlayerKeyVolume);
+                Assert.AreEqual(43, settings.InternalPlayerKeyVolume);
                 Assert.IsTrue(popup.IsOpen);
 
                 Slider.DecreaseSmall.Execute(null, bgm);
                 Assert.AreEqual(81, panel.BgmVolume);
-                Assert.AreEqual(82, TestSettingsFactory.OpenSettings(path).InternalPlayerBgmVolume);
+                Assert.AreEqual(82, settings.InternalPlayerBgmVolume);
                 PresentationSource source = PresentationSource.FromVisual(bgm) ?? throw new AssertFailedException("再生設定が表示されていません。");
                 bgm.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Left) { RoutedEvent = Keyboard.PreviewKeyUpEvent });
-                Assert.AreEqual(81, TestSettingsFactory.OpenSettings(path).InternalPlayerBgmVolume);
+                Assert.AreEqual(81, settings.InternalPlayerBgmVolume);
                 Assert.IsTrue(popup.IsOpen);
 
                 // ホイールの1段階は操作の終端と同じで、閉じる・フォーカス移動なしで保存値が新しい値になる。
                 Assert.IsTrue(SliderWheelBehavior.Step(bgm, 120, hasKeyboardFocus: true));
                 Assert.AreEqual(82, panel.BgmVolume);
-                Assert.AreEqual(82, TestSettingsFactory.OpenSettings(path).InternalPlayerBgmVolume);
+                Assert.AreEqual(82, settings.InternalPlayerBgmVolume);
                 Assert.IsTrue(popup.IsOpen);
 
                 bgm.SetCurrentValue(Slider.ValueProperty, 57d);
                 Assert.AreEqual(57, panel.BgmVolume);
-                Assert.AreEqual(82, TestSettingsFactory.OpenSettings(path).InternalPlayerBgmVolume);
+                Assert.AreEqual(82, settings.InternalPlayerBgmVolume);
                 var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 EventHandler onClosed = (_, _) => closed.TrySetResult();
                 popup.Closed += onClosed;
@@ -332,6 +343,7 @@ public sealed class PlaybackPanelViewModelTests
                 }
                 finally { popup.Closed -= onClosed; }
                 Assert.IsFalse(popup.IsOpen);
+                FlushSettings(settings);
                 Settings saved = TestSettingsFactory.OpenSettings(path);
                 Assert.AreEqual(39, saved.uBMplayVolume);
                 Assert.AreEqual(43, saved.InternalPlayerKeyVolume);

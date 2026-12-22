@@ -1800,9 +1800,9 @@ internal sealed partial class RegularChartListOwner : IDisposable
         }
         if (!playlistDetail && mainChartList.Rows is ChartListVirtualView normal && normal.NormalInput != null
             && ReferenceEquals(normal.NormalInput.Library, library) && !batch.ResetsPriorNotifications
-            && (normal.HasPendingReferenceChanges || batch.CatalogCommits.All(commit => commit.Revision <= normal.NormalInput.Snapshot.CatalogRevision)))
+            && (normal.IsAwaitingReplacement || normal.HasPendingReferenceChanges || batch.CatalogCommits.All(commit => commit.Revision <= normal.NormalInput.Snapshot.CatalogRevision)))
         {
-            // カタログ差分は配送時にすでに対象だけへ反映済みです。ここでは画面公開だけを接続します。
+            // カタログ差分は配送時にすでに対象だけへ反映済みか、全置換の通知が予約した再表示で反映します。ここでは画面公開だけを接続します。
             mainChartList.UpdateSummaryText(normal);
             mainChartList.RequestDisplayRefresh();
             return MainViewRefreshAction.RefreshDisplay;
@@ -1849,10 +1849,9 @@ internal sealed partial class RegularChartListOwner : IDisposable
             {
                 ClearVirtualSourceRowsUnsafe();
             }
-            return;
         }
         ApplyIncrementalCatalogNotification(library, notification);
-        if (notification.CatalogCommits.Count > 0) { return; }
+        if (notification.ResetsPriorNotifications || notification.CatalogCommits.Count > 0) { return; }
         rowCache.ApplyChanges(notification.ChangedCharts, notification.DeletedTokens,
             (row, chart) =>
             {
@@ -2799,13 +2798,13 @@ internal sealed partial class RegularChartListOwner : IDisposable
         InvalidatePendingRequest();
     }
 
+    /// <summary>初回の表示先へ、保存済みの列設定を適用します。</summary>
     internal void InitializeColumnPresentation(MainViewUpdateMode currentTreeMode)
     {
         ApplyColumnPresentation(
             mainChartList.LoadColumnSetting(
                 MainViewUpdateMode.TreeViewFilterNotChanged,
-                currentTreeMode,
-                isInit: true));
+                currentTreeMode));
     }
 
     internal void ResetCurrentColumnPresentation()

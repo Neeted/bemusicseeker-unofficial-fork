@@ -19,23 +19,11 @@ namespace BeMusicSeeker.Windows.Tests.Infrastructure;
 [TestClass]
 public sealed class UndeclaredUiDialogServiceTests
 {
-    private static readonly string[] Members =
-    [
-        nameof(IUiDialogService.ShowMessageAsync),
-        nameof(IUiDialogService.ConfirmAsync),
-        nameof(IUiDialogService.ShowWindowAsync),
-        nameof(IUiDialogService.PickFileAsync),
-        nameof(IUiDialogService.PickFolderAsync),
-        nameof(IUiDialogService.PickSaveFileAsync),
-        nameof(IUiDialogService.RunWithProgressAsync),
-    ];
-
     /// <summary>
-    /// 条件：境界が有効なmoduleで、七つのメンバーをOwner省略で呼び、題名と本文に改行を含めます。
-    /// 期待結果：呼出しが戻った時点（Taskを待つ前）で、自分の <c>D</c> がちょうど一件あり、キーが規定の順に並び、題名・本文が規定の表記で、
-    /// <c>owner=null</c> です。結果はFailedで原因の例外を持ち、Window生成・結果生成・進捗の処理は呼ばれません。
-    /// 検出する誤り：一部のメンバーで記録しない・二重に記録する・待った後に記録する、題名と本文の取り違え、ピッカーの本文や
-    /// <c>ShowWindowAsync</c> の題名・本文が <c>-</c> でない、要約しない、OwnerUnavailableや成功を返す、factoryやoperationを実行する。
+    /// 条件：共有ホスト上で作った未表示のWindowを、七つの窓口それぞれの要求のOwnerに指定します。
+    /// 期待結果：呼出し直後（Taskの待機・次のDispatcher処理の前）で、自分の <c>D</c> が一件あり、要求の種類・題名・本文と指定したOwnerの型を持ちます。
+    /// 結果はFailedで原因の例外を持ち、Window生成・結果生成・進捗の処理は呼ばれず、後片付けでWindowとMainWindowの状態を戻します。
+    /// 検出する誤り：記録の欠落・重複・遅延、題名や本文の取り違え、要求のOwnerではなく既定の所有者を記録する、表示失敗以外の結果を返す、処理を実行する。
     /// </summary>
     [TestMethod]
     [DoNotParallelize]
@@ -52,18 +40,42 @@ public sealed class UndeclaredUiDialogServiceTests
         var callbacks = new CallbackFlags();
         string tag = "t1-" + member;
 
-        Invocation invocation = Call(member, service, null, tag, callbacks);
-        IReadOnlyList<HostObservation> records = HostObservationLog.TakeCurrentCase("D", invocation.IsMine);
-        (UiDialogStatus status, Exception? error) = await invocation.Result;
+        Invocation? invocation = null;
+        IReadOnlyList<HostObservation> records = [];
+        TestUiDispatcherHost.Invoke(() =>
+        {
+            Application application = Application.Current ?? throw new InvalidOperationException("The shared host application is unavailable.");
+            Window? previousMain = application.MainWindow;
+            var owner = new DialogOwnerProbeWindow();
+            try
+            {
+                // 明示OwnerとApplicationの既定の所有者を区別できる状態で呼び出す。
+                if (!ReferenceEquals(application.MainWindow, previousMain)) { application.MainWindow = previousMain; }
+                invocation = Call(member, service, owner, tag, callbacks);
+                records = HostObservationLog.TakeCurrentCase("D", invocation.IsMine);
+            }
+            finally
+            {
+                try { owner.Close(); }
+                finally
+                {
+                    if (!ReferenceEquals(application.MainWindow, previousMain)) { application.MainWindow = previousMain; }
+                }
+            }
+            Assert.IsFalse(application.Windows.Cast<Window>().Contains(owner), "未表示のWindowはCloseで Application.Windows から外れます。");
+            Assert.AreSame(previousMain, application.MainWindow, "MainWindowを呼出し前の状態に戻します。");
+        });
+
+        Assert.IsNotNull(invocation);
+        (UiDialogStatus status, Exception? error) = await invocation.ReadResult();
 
         Assert.HasCount(1, records, "呼出しが戻った時点で、自分のDがちょうど一件あります。");
         var fields = Fields.Parse(records[0].Detail);
-        AssertKeyOrder(fields, member);
         Assert.AreEqual(member, fields.Get("method"));
         StringAssert.Contains(fields.Get("request"), invocation.RequestTypeSimpleName);
         Assert.AreEqual(invocation.ExpectedTitle, fields.Get("title"));
         Assert.AreEqual(invocation.ExpectedText, fields.Get("text"));
-        Assert.AreEqual("null", fields.Get("owner"));
+        StringAssert.Contains(fields.Get("owner"), nameof(DialogOwnerProbeWindow), records[0].Detail);
         if (member == nameof(IUiDialogService.ShowWindowAsync)) { StringAssert.Contains(fields.Get("result"), nameof(WindowResultProbe)); }
         Assert.AreEqual(UiDialogStatus.Failed, status);
         Assert.IsNotNull(error, "表示に失敗した原因の例外を持ちます。");
@@ -71,65 +83,15 @@ public sealed class UndeclaredUiDialogServiceTests
     }
 
     /// <summary>
-    /// 条件：共有ホストのスレッドで作った未表示のWindowを、七つのメンバーの要求のOwnerへ渡して呼びます。
-    /// 期待結果：各メンバーの <c>D</c> が一件ずつあり、<c>owner</c> はそのWindowの型を含みます。<c>method</c> の集合は七つのメンバー名と一致します。
-    /// WindowはClose後に <c>Application.Windows</c> から外れ、<c>MainWindow</c> は基準（null）に戻ります。
-    /// 検出する誤り：ownerを常にnullにする、要求の型ごとのOwnerの取り出しを誤る・抜かす、要求のOwnerではなく解決後の所有者を書く。
-    /// </summary>
-    [TestMethod]
-    [DoNotParallelize]
-    public async Task EachMember_RecordsTheRequestOwnerType()
-    {
-        var service = new UndeclaredUiDialogService();
-        var callbacks = new CallbackFlags();
-        List<Invocation> invocations = [];
-        bool listedAfterClose = true;
-        Window? mainWindowAfter = null;
-
-        TestUiDispatcherHost.Invoke(() =>
-        {
-            Application application = Application.Current ?? throw new InvalidOperationException("The shared host application is unavailable.");
-            Window? previousMain = application.MainWindow;
-            var probe = new DialogOwnerProbeWindow();
-            try
-            {
-                if (!ReferenceEquals(application.MainWindow, previousMain)) { application.MainWindow = previousMain; }
-                foreach (string member in Members) { invocations.Add(Call(member, service, probe, "t2-" + member, callbacks)); }
-            }
-            finally
-            {
-                probe.Close();
-                listedAfterClose = application.Windows.Cast<Window>().Contains(probe);
-                if (!ReferenceEquals(application.MainWindow, previousMain)) { application.MainWindow = previousMain; }
-                mainWindowAfter = application.MainWindow;
-            }
-        });
-
-        List<HostObservation> records = [];
-        foreach (Invocation invocation in invocations) { records.AddRange(HostObservationLog.TakeCurrentCase("D", invocation.IsMine)); }
-        foreach (Invocation invocation in invocations) { await invocation.Result; }
-
-        Assert.HasCount(Members.Length, records);
-        CollectionAssert.AreEquivalent(Members, records.Select(record => Fields.Parse(record.Detail).Get("method")).ToArray());
-        foreach (HostObservation record in records) { StringAssert.Contains(Fields.Parse(record.Detail).Get("owner"), nameof(DialogOwnerProbeWindow), record.Detail); }
-        Assert.IsFalse(listedAfterClose, "未表示のWindowはCloseで Application.Windows から外れます。");
-        Assert.IsNull(mainWindowAfter, "MainWindowは共有ホストの基準（null）に戻ります。");
-        Assert.IsFalse(callbacks.Any);
-    }
-
-    /// <summary>
-    /// 条件：<c>ShowMessageAsync</c> の題名と本文へ同じ入力（LF・CR・CRLF・連続LF・長さ200/201・CRLFをまたぐ切詰め・200文字目が高位サロゲートの入力）を渡し、nullは題名を省略したピッカーの要求で確かめます。
+    /// 条件：<c>ShowMessageAsync</c> の題名と本文へ同じ入力（複数種の改行、長さ200/201、CRLFをまたぐ切詰め、サロゲートペア）を渡し、nullは題名とOwnerを省略したピッカーで確かめます。
     /// 期待結果：改行はそれぞれ空白一つ（連続は畳まない）、200文字ちょうどはそのまま、201文字は先頭200文字と <c>…</c>、
-    /// 置換が切詰めより先、サロゲートペアは分断せず199文字と <c>…</c>、nullは <c>-</c> です。題名と本文の両方に同じ規則が働きます。
+    /// 置換が切詰めより先、サロゲートペアは分断せず199文字と <c>…</c>、題名・本文がnullなら <c>-</c>、Owner省略時は <c>owner=null</c> です。
     /// 検出する誤り：改行を置換しない・<c> / </c> にする、CRLFを二つに数える、連続を畳む、199/201文字で切る、<c>...</c> を付ける・付けない、
     /// 置換より前に切る、サロゲートペアを分断する、題名だけ・本文だけに適用する、nullを <c>-</c> にしない。
     /// </summary>
     [TestMethod]
     [DoNotParallelize]
-    [DataRow("LF")]
-    [DataRow("CR")]
-    [DataRow("CRLF")]
-    [DataRow("LFLF")]
+    [DataRow("LineBreaks")]
     [DataRow("Len200")]
     [DataRow("Len201")]
     [DataRow("CrlfCut")]
@@ -140,10 +102,7 @@ public sealed class UndeclaredUiDialogServiceTests
         string marker = "S-" + row + ":";
         (string input, string? expected) = row switch
         {
-            "LF" => (marker + "a\nb", marker + "a b"),
-            "CR" => (marker + "a\rb", marker + "a b"),
-            "CRLF" => (marker + "a\r\nb", marker + "a b"),
-            "LFLF" => (marker + "a\n\nb", marker + "a  b"),
+            "LineBreaks" => (marker + "a\nb\rc\r\n\nd", marker + "a b c  d"),
             "Len200" => (Fill(marker, 200), Fill(marker, 200)),
             "Len201" => (Fill(marker, 201), Fill(marker, 200) + "…"),
             "CrlfCut" => (Fill(marker, 198) + "\r\nb", Fill(marker, 198) + " b"),
@@ -152,8 +111,13 @@ public sealed class UndeclaredUiDialogServiceTests
         };
         var service = new UndeclaredUiDialogService();
         Func<HostObservation, bool> isMine = row == "Null"
-            ? record => record.Detail.StartsWith("method=PickFileAsync | ", StringComparison.Ordinal) && record.Detail.Contains(" | title=- | text=- | ", StringComparison.Ordinal)
-            : record => Fields.Parse(record.Detail).Get("title") == expected;
+            ? record =>
+            {
+                var fields = Fields.Parse(record.Detail);
+                return fields.Get("method") == nameof(IUiDialogService.PickFileAsync)
+                    && fields.Get("title") == "-" && fields.Get("text") == "-";
+            }
+        : record => Fields.Parse(record.Detail).Get("title").StartsWith(marker, StringComparison.Ordinal);
 
         Task task = row == "Null"
             ? service.PickFileAsync(new UiFilePickerRequest(title: null))
@@ -165,6 +129,10 @@ public sealed class UndeclaredUiDialogServiceTests
         var fields = Fields.Parse(records[0].Detail);
         Assert.AreEqual(expected ?? "-", fields.Get("title"));
         Assert.AreEqual(expected ?? "-", fields.Get("text"));
+        if (row == "Null")
+        {
+            Assert.AreEqual("null", fields.Get("owner"));
+        }
     }
 
     /// <summary>
@@ -219,32 +187,19 @@ public sealed class UndeclaredUiDialogServiceTests
         StringAssert.Contains(records[0].Detail, "caller=");
     }
 
-    private static void AssertKeyOrder(Fields fields, string member)
+    private static Invocation Call(string member, UndeclaredUiDialogService service, Window owner, string tag, CallbackFlags callbacks)
     {
-        string[] keys = [.. fields.Keys];
-        if (member == nameof(IUiDialogService.ShowWindowAsync))
-        {
-            Assert.HasCount(1, keys.Where(key => key == "result").ToArray(), "resultはちょうど一回現れます。");
-            keys = [.. keys.Where(key => key != "result")];
-        }
-        CollectionAssert.AreEqual(new[] { "method", "request", "title", "text", "owner" }, keys);
-    }
-
-    private static Invocation Call(string member, UndeclaredUiDialogService service, Window? owner, string tag, CallbackFlags callbacks)
-    {
-        string title = tag + "-title\nl2";
-        string text = tag + "-text\nl2";
-        string expectedTitle = tag + "-title l2";
-        string expectedText = tag + "-text l2";
-        Func<HostObservation, bool> byTitle = record => Fields.Parse(record.Detail).Get("title") == expectedTitle;
+        string title = tag + "-title";
+        string text = tag + "-text";
+        Func<HostObservation, bool> byTitle = record => Fields.Parse(record.Detail).Get("title") == title;
         switch (member)
         {
             case nameof(IUiDialogService.ShowMessageAsync):
                 return new(Map(service.ShowMessageAsync(new UiMessageRequest(text, title, UiDialogButton.OK, UiDialogIcon.Information, owner: owner)), r => (r.Status, r.Exception)),
-                    byTitle, nameof(UiMessageRequest), expectedTitle, expectedText);
+                    byTitle, nameof(UiMessageRequest), title, text);
             case nameof(IUiDialogService.ConfirmAsync):
                 return new(Map(service.ConfirmAsync(new UiConfirmationRequest(text, title, UiDialogButton.OKCancel, UiDialogIcon.Question, owner: owner)), r => (r.Status, r.Exception)),
-                    byTitle, nameof(UiConfirmationRequest), expectedTitle, expectedText);
+                    byTitle, nameof(UiConfirmationRequest), title, text);
             case nameof(IUiDialogService.ShowWindowAsync):
                 return new(Map(service.ShowWindowAsync(new UiWindowDialogRequest<Window, WindowResultProbe>(
                         () => { callbacks.WindowCreated = true; throw new InvalidOperationException("createWindow must not run."); },
@@ -254,27 +209,27 @@ public sealed class UndeclaredUiDialogServiceTests
                     nameof(UiWindowDialogRequest<Window, WindowResultProbe>), "-", "-");
             case nameof(IUiDialogService.PickFileAsync):
                 return new(Map(service.PickFileAsync(new UiFilePickerRequest(title: title, owner: owner)), r => (r.Status, r.Error)),
-                    byTitle, nameof(UiFilePickerRequest), expectedTitle, "-");
+                    byTitle, nameof(UiFilePickerRequest), title, "-");
             case nameof(IUiDialogService.PickFolderAsync):
                 return new(Map(service.PickFolderAsync(new UiFolderPickerRequest(title: title, owner: owner)), r => (r.Status, r.Error)),
-                    byTitle, nameof(UiFolderPickerRequest), expectedTitle, "-");
+                    byTitle, nameof(UiFolderPickerRequest), title, "-");
             case nameof(IUiDialogService.PickSaveFileAsync):
                 return new(Map(service.PickSaveFileAsync(new UiSaveFilePickerRequest(title: title, owner: owner)), r => (r.Status, r.Error)),
-                    byTitle, nameof(UiSaveFilePickerRequest), expectedTitle, "-");
+                    byTitle, nameof(UiSaveFilePickerRequest), title, "-");
             case nameof(IUiDialogService.RunWithProgressAsync):
                 return new(Map(service.RunWithProgressAsync(new UiProgressRequest(title, text, owner: owner),
                         _ => { callbacks.OperationRan = true; return Task.CompletedTask; }), r => (r.Status, r.Error)),
-                    byTitle, nameof(UiProgressRequest), expectedTitle, expectedText);
+                    byTitle, nameof(UiProgressRequest), title, text);
             default:
                 throw new ArgumentOutOfRangeException(nameof(member), member, null);
         }
     }
 
-    private static async Task<(UiDialogStatus Status, Exception? Error)> Map<T>(Task<T> task, Func<T, (UiDialogStatus, Exception?)> select)
-        => select(await task);
+    private static Func<Task<(UiDialogStatus Status, Exception? Error)>> Map<T>(Task<T> task, Func<T, (UiDialogStatus, Exception?)> select)
+        => async () => select(await task);
 
     private sealed record Invocation(
-        Task<(UiDialogStatus Status, Exception? Error)> Result,
+        Func<Task<(UiDialogStatus Status, Exception? Error)>> ReadResult,
         Func<HostObservation, bool> IsMine,
         string RequestTypeSimpleName,
         string ExpectedTitle,
@@ -291,12 +246,10 @@ public sealed class UndeclaredUiDialogServiceTests
         internal bool Any => WindowCreated || ResultCreated || OperationRan;
     }
 
-    /// <summary>記録の内容（<c>key=value</c> を <c> | </c> で並べた一行）を、鍵の出現順を保って読みます。値は最初の <c>=</c> より後です。</summary>
+    /// <summary>記録の内容（<c>key=value</c> を <c> | </c> で並べた一行）から名前で読みます。値は最初の <c>=</c> より後です。</summary>
     private sealed class Fields
     {
         private readonly List<KeyValuePair<string, string>> pairs = [];
-
-        internal IEnumerable<string> Keys => pairs.Select(pair => pair.Key);
 
         internal static Fields Parse(string detail)
         {

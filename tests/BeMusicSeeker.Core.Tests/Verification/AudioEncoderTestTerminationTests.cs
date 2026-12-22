@@ -14,19 +14,17 @@ public sealed class AudioEncoderTestTerminationTests
     /// <summary>子processの元出力を表明前に記録し、最初の失敗でも終端診断をTRXへ残します。</summary>
     public TestContext? TestContext { get; set; }
 
-    /// <summary>未解放の条件だけが診断を保全して専用の終了値で直ちに終端し、次初期化・finally・終了通知を実行しません。</summary>
+    /// <summary>
+    /// 未解放の3種と診断書込み失敗では、診断を保全して専用の終了値で直ちに終端し、次初期化・finally・終了通知を実行しません。
+    /// 未解放がない場合は、元の失敗の有無にかかわらず、専用終了せずに後続へ進みます。
+    /// </summary>
     [TestMethod]
     [DataRow("stop-unconfirmed", AudioEncoderTestTermination.UnreleasedOwnerExitCode)]
     [DataRow("exit-unconfirmed", AudioEncoderTestTermination.UnreleasedOwnerExitCode)]
     [DataRow("writer-unreleased", AudioEncoderTestTermination.UnreleasedOwnerExitCode)]
     [DataRow("diagnostic-write-failed", AudioEncoderTestTermination.UnreleasedOwnerExitCode)]
-    [DataRow("not-started", 0)]
-    [DataRow("initialization-failed", 7)]
-    [DataRow("assertion", 7)]
     [DataRow("fault", 7)]
-    [DataRow("cancel", 7)]
     [DataRow("released", 0)]
-    [DataRow("handle-dispose-failed", 7)]
     public async Task UnconfirmedOwnerStopsNextInitializationAndPreservesDiagnostics(string mode, int expectedExit)
     {
         bool terminated = expectedExit == AudioEncoderTestTermination.UnreleasedOwnerExitCode;

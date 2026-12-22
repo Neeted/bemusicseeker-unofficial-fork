@@ -25,6 +25,7 @@ public sealed class SettingsControlPresentationTests
 {
     /// <summary>実 navigation を Automation と named 項目で選択し、単一選択・ページと見出しの配送・カテゴリ切替でのスクロール復帰と本文末尾到達・固定見出し/操作の不動を確認します。</summary>
     /// <remarks>
+    /// 実際に選んだ縦タブ一つで、共通のキーボードフォーカス枠が表示できることも確認します。
     /// 見出しは、ウィンドウの peer の木でちょうど一つのコントロール要素として公開され、Name が選択中のタブ項目の Name に追随することも確認します。
     /// テンプレート内の素の TextBlock のようにコントロールビューから消える見出しや、Name が最初のタブ名のまま変わらない見出しを検出します。
     /// 外部の UI Automation クライアントからのコントロールビュー検索は Desktop E2E の [SC-16] が分担します。
@@ -71,6 +72,7 @@ public sealed class SettingsControlPresentationTests
                 Assert.IsInstanceOfType<PlaybackSettingsPage>(pageHost.Content);
                 Assert.AreEqual(((TabItem)navigation.SelectedItem).Header, header.Text);
                 Assert.IsTrue(playbackSelection.IsSelected);
+                FocusVisualAssert.AssertKeyboardFocusRing((TabItem)navigation.SelectedItem);
                 AssertHeaderNamesSelectedCategory(window, navigation, "Automation の Select の後");
 
                 navigation.SelectedItem = window.FindName("navigationAppearance");
@@ -1242,6 +1244,12 @@ public sealed class SettingsControlPresentationTests
                 host.Children.Add(combo);
                 window = new Window { Content = host, Width = 360, Height = 160 };
                 windowTest.ShowAndWaitForContentRendered(window);
+                // 作業幅に対して十分狭い選択欄を作り、広がる候補と上限に達する候補を区別する。
+                DpiScale anchorDpi = VisualTreeHelper.GetDpi(combo);
+                Rect anchorWorkArea = MonitorGeometry.WorkAreaAt(
+                    combo.PointToScreen(new Point(combo.ActualWidth / 2, combo.ActualHeight / 2)));
+                combo.Width = Math.Min(combo.Width, anchorWorkArea.Width / anchorDpi.DpiScaleX / 3d);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
                 combo.ApplyTemplate();
                 var popup = (Popup)combo.Template.FindName("PART_Popup", combo);
                 windowTest.TrackPopup(popup);
@@ -1278,24 +1286,43 @@ public sealed class SettingsControlPresentationTests
                 double pixel = Pixel();
                 Assert.AreEqual(AnchorWidth(), narrow, pixel, "候補が狭い間は、一覧の外側の幅は選択欄の実測幅です。");
                 Assert.AreEqual(0d, narrowList.ScrollableWidth, pixel);
+                double workWidth = WorkWidth();
                 Close();
 
-                string wideText = new('W', 60);
+                var probe = new TextBlock
+                {
+                    FontFamily = combo.FontFamily,
+                    FontSize = combo.FontSize,
+                    FontStretch = combo.FontStretch,
+                    FontStyle = combo.FontStyle,
+                    FontWeight = combo.FontWeight,
+                };
+                double TextWidth(string text)
+                {
+                    probe.Text = text;
+                    probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                    return probe.DesiredSize.Width;
+                }
+
+                double glyphWidth = TextWidth("W");
+                string wideText = new('W', (int)Math.Ceiling((narrow + workWidth) / (2 * glyphWidth)));
+                double wideTextWidth = TextWidth(wideText);
                 combo.ItemsSource = new[] { "A", wideText };
                 TestUiDispatcherHost.ProcessQueuedPresentation();
-                (double wide, ScrollViewer wideList) = Open("広い候補");
-                double workWidth = WorkWidth();
+                (double wide, ScrollViewer wideList) = Open("作業領域に収まる広い候補");
                 Assert.IsGreaterThan(AnchorWidth() + pixel, wide, "候補が広ければ、選択欄より広げます。");
-                Assert.IsLessThan(workWidth, wide, "前提: 60文字の候補は作業領域に収まります。");
+                Assert.IsLessThan(workWidth, wide, "収まる候補に作業領域の全幅は使いません。");
                 Assert.AreEqual(0d, wideList.ScrollableWidth, pixel, "広げた一覧に横スクロールは出ません。");
-                var wideItem = (FrameworkElement)combo.ItemContainerGenerator.ContainerFromIndex(1);
-                Assert.IsGreaterThanOrEqualTo(wideItem.DesiredSize.Width - pixel, wideItem.ActualWidth, "候補の文字は欠けません。");
+                var item = (ComboBoxItem)combo.ItemContainerGenerator.ContainerFromIndex(1);
+                TextBlock caption = FindDescendant<TextBlock>(item) ?? throw new AssertFailedException("候補の文字がありません。");
+                var viewport = (ScrollContentPresenter)wideList.Template.FindName("PART_ScrollContentPresenter", wideList);
+                double visibleLeft = caption.TranslatePoint(new Point(), viewport).X;
+                Assert.AreEqual(wideText, caption.Text);
+                Assert.IsTrue(visibleLeft >= -pixel && wideTextWidth <= caption.ActualWidth + pixel
+                    && visibleLeft + wideTextWidth <= viewport.ActualWidth + pixel, "候補の末尾まで表示します。");
                 Close();
 
-                string hugeText = new('W', 3000);
-                var probe = new TextBlock { Text = hugeText, FontFamily = combo.FontFamily, FontSize = combo.FontSize };
-                probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                Assert.IsGreaterThan(workWidth, probe.DesiredSize.Width, "前提: 候補は作業領域より広い。");
+                string hugeText = new('W', (int)Math.Ceiling(2 * workWidth / glyphWidth));
                 combo.ItemsSource = new[] { "A", hugeText };
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 (double huge, _) = Open("作業領域を超える候補");
@@ -1307,7 +1334,7 @@ public sealed class SettingsControlPresentationTests
                 Close();
 
                 combo.ItemsSource = new[] { "A", "B" };
-                combo.Width = 150;
+                combo.Width *= 0.75d;
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 (double reopened, _) = Open("幅の変更後");
                 Assert.AreEqual(AnchorWidth(), reopened, Pixel(), "閉じて幅を変えた後は、新しい実測幅に追随します。");

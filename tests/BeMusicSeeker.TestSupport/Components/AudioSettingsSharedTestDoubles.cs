@@ -52,11 +52,6 @@ internal sealed class TestAudioSettingsGateway : IAudioSettingsGateway
 
     public AudioOutputSelection CaptureOutputSelection() => OutputSelection;
 
-    public void ApplyOutputSelection(AudioOutputSelection selection)
-    {
-        OutputSelection = selection;
-    }
-
     public AudioNormalization EncoderNormalization { get; set; } = AudioNormalization.None;
 
     internal int SampleRateConversionQuality { get; set; } = AudioResamplingQuality.Default;

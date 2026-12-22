@@ -1,7 +1,7 @@
 ---
 name: design-advisor
 description: 責任者の未決の設計判断に、根拠と選択肢の影響を助言する担当。
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 permissionMode: plan
 tools: Read, Grep, Glob, PowerShell
