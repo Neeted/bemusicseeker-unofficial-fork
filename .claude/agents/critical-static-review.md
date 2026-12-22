@@ -1,7 +1,7 @@
 ---
 name: critical-static-review
 description: 凍結した重大変更を、共通の合格基準で独立レビューする担当。
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: xhigh
 permissionMode: plan
 tools: Read, Grep, Glob, PowerShell

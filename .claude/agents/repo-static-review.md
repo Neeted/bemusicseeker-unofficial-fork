@@ -1,7 +1,7 @@
 ---
 name: repo-static-review
 description: 凍結した通常変更を、共通の合格基準で独立レビューする担当。
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 permissionMode: plan
 tools: Read, Grep, Glob, PowerShell

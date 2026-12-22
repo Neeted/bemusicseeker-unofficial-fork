@@ -1,7 +1,7 @@
 ---
 name: test-contract-designer
 description: 独立した判定基準を先に定め、検証境界・保証の分担・配置を設計する担当。
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 permissionMode: plan
 tools: Read, Grep, Glob, PowerShell
