@@ -503,6 +503,7 @@ public sealed class MainWindowCatalogProjectionTests
     /// 起動直後の候補が、全置換の版の公開と確定結果の登録の間に採用を試みて、UIディスパッチャー上の例外でアプリを終了へ広げた故障の統合側の保証です。
     /// 版の公開と登録の順序そのものは Core の確定のケースが分担し、このケースは修正前でも通る統合と収束の保証として標準構成の接続・Dispatcher・終了処理を通します。
     /// 全置換は先行要求の行差し替えの途中で一回だけ同期的に行い、先行要求の候補が全置換前の入力を持つ状態を作ります。
+    /// 全置換に取って代わられた先行要求は取消で終わることがあり、どちらの待機が回収するかも時機で変わるため、二つの投影の待機では取消だけを正常な終端とします。
     /// </remarks>
     [TestMethod]
     public void FullReplacementDuringRegularRequest_ConvergesWithoutUnhandledDispatcherException()
@@ -576,14 +577,14 @@ public sealed class MainWindowCatalogProjectionTests
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(replacedSignal.Task, "full-replacement-during-rows-replacing");
                     TestUiDispatcherHost.AssertNoUnhandledExceptions("全置換の途中");
                     Assert.IsTrue(replacedSignal.Task.IsCompleted);
-                    TestUiDispatcherHost.AwaitTaskOnDispatcher(tasks.DrainPriorAsync(), "full-replacement-prior-request-terminal");
+                    AwaitSupersededProjections(tasks, "full-replacement-prior-request-terminal");
                     TestUiDispatcherHost.AssertNoUnhandledExceptions("先行要求の終端");
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.RegularChartList.DeliverPendingLibraryChangesAsync(library, CancellationToken.None),
                         "full-replacement-delivery");
                     CheckConverged();
                     TestUiDispatcherHost.AwaitPresentationOnDispatcher(converged.Task, "full-replacement-final-adoption");
                     TestUiDispatcherHost.AssertNoUnhandledExceptions("最終採用");
-                    TestUiDispatcherHost.AwaitTaskOnDispatcher(tasks.DrainPriorAsync(), "full-replacement-presentation-drain");
+                    AwaitSupersededProjections(tasks, "full-replacement-presentation-drain");
                     TestUiDispatcherHost.AssertNoUnhandledExceptions("表示の消化");
                     CollectionAssert.AreEquivalent(expected, viewModel.MainChartList.Rows.Cast<LibraryChartRow>().Select(row => row.path).ToArray());
                 });
@@ -599,6 +600,18 @@ public sealed class MainWindowCatalogProjectionTests
     }
 
     private static void Await(Task task, string reason) => TestUiDispatcherHost.AwaitTaskOnDispatcher(task, reason);
+    /// <summary>後発の要求に取って代わられた投影の取消だけを正常な終端とし、それ以外の失敗はそのまま返します。</summary>
+    /// <remarks>待機中に記録された画面側の未処理例外は、取消例外であっても失敗にするため、取消は投影のTaskだけから受け取ります。</remarks>
+    private static void AwaitSupersededProjections(RegularChartNavigationTestFixture.ProjectionTaskCollector tasks, string reason)
+    {
+        Await(DrainAsync(), reason);
+
+        async Task DrainAsync()
+        {
+            try { await tasks.DrainPriorAsync(); }
+            catch (OperationCanceledException) { }
+        }
+    }
     private static T Field<T>(object target, string name) => (T)(target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(target)
         ?? throw new AssertFailedException(name));
 

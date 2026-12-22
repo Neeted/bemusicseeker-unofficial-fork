@@ -28,6 +28,10 @@ internal sealed partial class RegularChartListOwner
     private long pendingNormalReferenceRequiredRevision = -1;
 
     /// <summary>確定rootの対象だけを入力・行・派生順序へ反映し、同じbatchを受ける構築中要求にも渡します。</summary>
+    /// <remarks>
+    /// 全置換を含むbatchも渡します。全置換後の入力で作った一覧と構築中要求は後続の差分を必要とし、参照の変更は再送されないためです。
+    /// 全置換前の入力を持つ通常一覧は、差分を当てずに再表示を待ちます。
+    /// </remarks>
     private void ApplyIncrementalCatalogNotification(BMSLibrary library, NormalLibraryRefreshNotificationBatch batch)
     {
         var displayed = mainChartList.Rows as ChartListVirtualView;
@@ -53,6 +57,7 @@ internal sealed partial class RegularChartListOwner
                     virtualSourceRows = step.After;
                     if (step.Catalog != null) { ApplyCommittedRowCache(step.After, step.Catalog); }
                 }
+                if (cachedNormalChanges.IsReplaced) { ClearVirtualSourceRowsUnsafe(); }
             }
         }
         if (mainChartList.Rows is ChartListVirtualView view && view.NormalInput is NormalLibrarySourceRows input
@@ -76,15 +81,23 @@ internal sealed partial class RegularChartListOwner
             lock (syncRoot)
             {
                 if (ReferenceEquals(mainChartList.Rows, view) && ReferenceEquals(virtualSourceRowsLibrary, library))
-                { virtualSourceRows = view.NormalInput; cachedNormalChanges.Clear(); }
+                {
+                    // 再表示を待つ旧い入力は次の一覧の元データにせず、再表示用に作られた別の入力とその保留も残す。
+                    if (!view.IsAwaitingReplacement)
+                    {
+                        virtualSourceRows = view.NormalInput;
+                        cachedNormalChanges.Clear();
+                    }
+                }
             }
-            if (!ready) { QueueLatestNormalLibraryRefreshNotification("normal_reference_boundary", library); }
+            if (!ready && !view.IsAwaitingReplacement) { QueueLatestNormalLibraryRefreshNotification("normal_reference_boundary", library); }
         }
         else if (mainChartList.Rows is ChartListVirtualView subset && ReferenceEquals(subset.ScoreLibrary, library))
         {
             using IDisposable selection = subset.PreserveSelection();
             int selected = subset.GetSubsetSourceIndexAt(mainChartList.SelectedIndex);
-            bool ready = subset.TryApplySubsetLibraryChanges(batch.CatalogCommits, batch.ReferenceCommits, out bool changed, InvalidateReferenceOrderKeys);
+            // 全置換は対象集合を作り直すため、旧い対象集合へは独立に進む参照の変更だけを反映する。
+            bool ready = subset.TryApplySubsetLibraryChanges(batch.ResetsPriorNotifications ? [] : batch.CatalogCommits, batch.ReferenceCommits, out bool changed, InvalidateReferenceOrderKeys);
             mainChartList.RowProjection.CaptureVersions(library);
             changed |= subset.RefreshKeyDependencies(batch.ChangedDetailMd5s, batch.ChangedDetailSha256s,
                 row => row.RefreshDisplayForDataDependency(MainViewDataDependency.ChartInfo));

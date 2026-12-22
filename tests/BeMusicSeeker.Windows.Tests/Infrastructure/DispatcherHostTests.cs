@@ -130,6 +130,104 @@ public sealed class DispatcherHostTests
         Assert.IsTrue(followingCompleted);
     }
 
+    /// <summary>健全なホストで要求の本体が取消例外を投げたとき、同じ例外を呼出し側へ返して後続の要求も実行することを確認し、取消をホストの終了と取り違えて待ち続ける誤りを検出します。</summary>
+    /// <param name="derived">派生型の <see cref="TaskCanceledException"/> を投げるか。</param>
+    /// <param name="onUiThread">UIスレッド上から、Sendより低い優先度で要求するか。</param>
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    public void OwnedDispatcher_ActionCancellationReturnsOriginalAndKeepsHost(bool derived, bool onUiThread)
+    {
+        using var ready = new ManualResetEventSlim();
+        using var completed = new ManualResetEventSlim();
+        OperationCanceledException original = derived ? new TaskCanceledException("action canceled") : new OperationCanceledException("action canceled");
+        Dispatcher? dispatcher = null;
+        Exception? terminalFailure = null;
+        var thread = new Thread(() =>
+        {
+            dispatcher = Dispatcher.CurrentDispatcher;
+            ready.Set();
+            try { Dispatcher.Run(); }
+            catch (Exception exception) { terminalFailure = exception; }
+            finally { TestUiDispatcherHost.CompleteOwnedDispatcher(dispatcher, completed, exception => terminalFailure ??= exception); }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        try
+        {
+            ready.Wait();
+            Dispatcher target = dispatcher ?? throw new AssertFailedException("The owned dispatcher was not created.");
+            void Request(Action action, DispatcherPriority priority)
+                => TestUiDispatcherHost.InvokeOnOwnedDispatcher(target, thread, completed, () => terminalFailure, action, priority);
+            Exception? observed = null;
+            void RequestCanceled(DispatcherPriority priority)
+            {
+                try { Request(() => throw original, priority); }
+                catch (Exception exception) { observed = exception; }
+            }
+            if (onUiThread) { target.Invoke(() => RequestCanceled(DispatcherPriority.Loaded)); }
+            else { RequestCanceled(DispatcherPriority.Send); }
+            Assert.AreSame(original, observed);
+            bool followingCompleted = false;
+            Request(() => followingCompleted = true, DispatcherPriority.Send);
+            Assert.IsTrue(followingCompleted);
+            Assert.IsFalse(completed.IsSet);
+            Assert.IsNull(terminalFailure);
+        }
+        finally
+        {
+            dispatcher?.BeginInvokeShutdown(DispatcherPriority.Send);
+            completed.Wait();
+            thread.Join();
+        }
+    }
+
+    /// <summary>受理済みの要求の本体の中でホストの停止が始まり、その本体が取消例外を投げたとき、所有スレッドの合流後に元のホスト例外を同じ参照で返すことを確認し、取消例外を先に返してホストの失敗を隠す誤りを検出します。</summary>
+    /// <remarks>ホストの失敗は、本体が終わった後の停止処理で実際のDispatcher.Runから発生させます。合流より前に失敗を読む誤りも検出します。</remarks>
+    [TestMethod]
+    public void OwnedDispatcher_ActionCancellationDuringHostFailureReturnsHostFailure()
+    {
+        using var ready = new ManualResetEventSlim();
+        using var completed = new ManualResetEventSlim();
+        var original = new InvalidOperationException("host failure");
+        Dispatcher? dispatcher = null;
+        Exception? terminalFailure = null;
+        var thread = new Thread(() =>
+        {
+            dispatcher = Dispatcher.CurrentDispatcher;
+            dispatcher.ShutdownFinished += (_, _) => throw original;
+            ready.Set();
+            try { Dispatcher.Run(); }
+            catch (Exception exception) { terminalFailure = exception; }
+            finally { TestUiDispatcherHost.CompleteOwnedDispatcher(dispatcher, completed, exception => terminalFailure ??= exception); }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        try
+        {
+            ready.Wait();
+            Dispatcher target = dispatcher ?? throw new AssertFailedException("The owned dispatcher was not created.");
+            Exception? observed = null;
+            try
+            {
+                TestUiDispatcherHost.InvokeOnOwnedDispatcher(target, thread, completed, () => terminalFailure, () =>
+                {
+                    target.InvokeShutdown();
+                    throw new OperationCanceledException("action canceled");
+                });
+            }
+            catch (Exception exception) { observed = exception; }
+            Assert.AreSame(original, observed);
+            Assert.IsFalse(thread.IsAlive, "The target recovery must join its thread before returning the failure.");
+        }
+        finally
+        {
+            dispatcher?.BeginInvokeShutdown(DispatcherPriority.Send);
+            completed.Wait();
+            thread.Join();
+        }
+    }
     /// <summary>正常なDispatcher停止の回収から戻った時点で専有STAスレッドが終了していることを確認し、終了通知だけで回収を終える誤りを検出します。</summary>
     [TestMethod]
     public void OwnedDispatcher_NormalRecoveryJoinsBeforeReturning()

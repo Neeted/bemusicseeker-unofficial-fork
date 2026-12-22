@@ -211,6 +211,7 @@ internal sealed class ChartListVirtualView : IList, IChartListViewMetadata, INot
         => TryApplyLibraryChanges(commits, [], update, out orderChanged);
 
     /// <summary>参照の確定境界と構造差分を同じ元集合へ順次適用します。新hashの未配送境界では入力を保留します。</summary>
+    /// <returns>渡された範囲をすべて反映できた場合はtrue。保留が残る場合と、全置換により再表示を待つ場合はfalse。</returns>
     internal bool TryApplyLibraryChanges(IReadOnlyList<CatalogCommitReceipt> commits,
         IReadOnlyList<PlaylistReferenceCommitReceipt> references,
         Action<LibraryChartRow, ChartListSourceRow> update, out bool orderChanged,
@@ -246,8 +247,11 @@ internal sealed class ChartListVirtualView : IList, IChartListViewMetadata, INot
             }
             if (step.Catalog != null) { afterCatalog?.Invoke(NormalInput, step.Catalog); }
         }
-        return !pendingNormalChanges.HasPending;
+        return !pendingNormalChanges.HasPending && !pendingNormalChanges.IsReplaced;
     }
+
+    /// <summary>入力より新しい全置換が確定し、予約済みの再表示を待つ旧い通常一覧かを返します。</summary>
+    internal bool IsAwaitingReplacement => pendingNormalChanges.IsReplaced;
 
     /// <summary>採用前に解消する必要がある、短命の新hash/参照境界待ちです。</summary>
     internal bool HasPendingReferenceChanges => pendingNormalChanges.HasPending || subsetReferences?.HasPending == true;

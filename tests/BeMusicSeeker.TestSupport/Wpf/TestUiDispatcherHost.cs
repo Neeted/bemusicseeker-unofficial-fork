@@ -52,7 +52,12 @@ internal static class TestUiDispatcherHost
     }
 
     /// <summary>実Dispatcher要求か所有ホストの終端を観測し、元ホスト例外とthread回収を保持します。</summary>
-    /// <remarks>専用STAの検査も共有Applicationと同じ受付・終端処理を使います。状態の再起動は行いません。</remarks>
+    /// <remarks>
+    /// 専用STAの検査も共有Applicationと同じ受付・終端処理を使います。状態の再起動は行いません。
+    /// Actionの取消例外は元の例外のまま呼出し側へ返します。WPFは取消例外で終わった要求をホスト停止と同じAbortedにするため、
+    /// ここで受け取って区別しないと、健全なホストの終了を待ち続けます。
+    /// テストスレッドからの要求で、取消とホストの停止が重なった場合は、所有threadを合流させてホスト側の失敗を返します。
+    /// </remarks>
     internal static void InvokeOnOwnedDispatcher(Dispatcher dispatcher, Thread thread, ManualResetEventSlim completed,
         Func<Exception?> terminalFailure, Action action, DispatcherPriority priority = DispatcherPriority.Send)
     {
@@ -61,13 +66,20 @@ internal static class TestUiDispatcherHost
             JoinOwnedDispatcher(thread, completed, terminalFailure);
             throw new InvalidOperationException("The owned test dispatcher has completed.");
         }
+        ExceptionDispatchInfo? cancellation = null;
+        void Run()
+        {
+            try { action(); }
+            catch (OperationCanceledException exception) { cancellation = ExceptionDispatchInfo.Capture(exception); }
+        }
         if (dispatcher.CheckAccess())
         {
-            dispatcher.Invoke(action, priority);
+            dispatcher.Invoke(Run, priority);
+            cancellation?.Throw();
             return;
         }
 
-        DispatcherOperation operation = dispatcher.InvokeAsync(action, priority);
+        DispatcherOperation operation = dispatcher.InvokeAsync(Run, priority);
         int outcome = WaitHandle.WaitAny([((IAsyncResult)operation.Task).AsyncWaitHandle, completed.WaitHandle]);
         if (outcome == 1 || operation.Status == DispatcherOperationStatus.Aborted)
         {
@@ -77,6 +89,13 @@ internal static class TestUiDispatcherHost
             throw new InvalidOperationException("The owned test dispatcher ended before completing its request.");
         }
         operation.Task.GetAwaiter().GetResult();
+        // 停止開始の通知が失敗するとHasShutdownStartedは立たないため、所有ホストの終端通知も確認します。
+        if (cancellation != null && (dispatcher.HasShutdownStarted || completed.IsSet))
+        {
+            JoinOwnedDispatcher(thread, completed, terminalFailure);
+            throw new InvalidOperationException("The owned test dispatcher ended while its request was being canceled.", cancellation.SourceException);
+        }
+        cancellation?.Throw();
     }
 
     /// <summary>Dispatcher停止の二次失敗を記録し、所有threadの終端通知を必ず発行します。</summary>
