@@ -32,6 +32,7 @@
 | 依頼の区分と適用する工程、委譲、統合、レビュー | [エージェント運用](devdocs/spec/development/agent-workflow.md)、[工程の適用範囲](devdocs/spec/development/agent-workflow.md#工程の適用範囲) |
 | リリースノート、ユーザーマニュアルなど利用者向け文書 | [利用者向け文書の編集方針](devdocs/README.md#利用者向け文書の編集方針) |
 | テストの追加・変更・削除、保証の分担 | [テスト設計](devdocs/spec/development/test-authoring.md)、[テスト配下の指針](tests/AGENTS.md) |
+| テストで待つ対象と共通補助の選択、処理が完了する時機の変更 | [テストの完了条件と共通補助](devdocs/spec/development/test-completion-points.md) |
 | 検証の実行範囲・期限・結果判定 | [テスト検証](devdocs/spec/development/testing.md) |
 | テストの実行基盤（並列実行、資源の分離、待機、外部プロセス） | [テストの実行基盤](devdocs/spec/development/test-runtime.md) |
 | 画面を扱うテストの書き方（共有ホスト、表示入力と待機、ダイアログ窓口） | [画面テストの分離](devdocs/spec/development/ui-test-isolation.md) |

@@ -12,4 +12,6 @@
 
 反復は対象moduleの直接MTP、通常コミット・dev統合はverify、公開候補はfullを使います。選択ゼロ・skip・回収失敗を成功にしません。Desktopの実入力はFullに含め、既存session leaseの下で単一workerが所有入力と資源の回収まで担当します。
 
+テストを書く前に、操作の後に待つ対象と使う補助を[テストの完了条件と共通補助](../devdocs/spec/development/test-completion-points.md)で確認し、操作前の状態を[前提状態の確認](../devdocs/spec/development/test-authoring.md#前提状態の確認)に従って表明します。
+
 UIスケジューラーの既定、ダイアログ窓口の注入、終端後の表示の表明は[画面テストの分離](../devdocs/spec/development/ui-test-isolation.md)の規則に従います。
