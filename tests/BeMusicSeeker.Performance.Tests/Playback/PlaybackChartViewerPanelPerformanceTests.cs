@@ -367,7 +367,7 @@ public sealed class PlaybackChartViewerPanelPerformanceTests
                     PlaybackPcmSnapshot pcm = Wait(pending, phase, observationDeadline.Token);
                     long observedAt = Stopwatch.GetTimestamp();
                     Assert.AreEqual(SampleRateHz, pcm.SampleRate);
-                    // 最初の非zeroがnativeブロックの末尾なら、一つの完全なフレームで取得が終わります。
+                    // 窓の長さは観測側の契約です。ここでは完全なフレーム単位であることだけを確認します。
                     Assert.IsTrue(pcm.Channels > 0 && pcm.Samples.Length >= pcm.Channels
                         && pcm.Samples.Length % pcm.Channels == 0, $"{phase} channels={pcm.Channels}, samples={pcm.Samples.Length}");
                     Assert.IsTrue(pcm.Samples.All(float.IsFinite), phase);

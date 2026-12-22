@@ -495,6 +495,7 @@ public sealed class NullOutputPlaybackRuntimeTests
         PlaybackPcmSnapshot snapshot = await observed.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.AreEqual(48000, snapshot.SampleRate);
         Assert.AreEqual(2, snapshot.Channels);
+        Assert.AreEqual(64 * 2, snapshot.Samples.Length);
         CollectionAssert.AreEqual(pcm.Take(snapshot.Samples.Length).ToArray(), snapshot.Samples.ToArray(),
             "受動観測は追加pullせず、成功した同一取得のPCMを返します。");
         AssertWave(pcm, frame => 0.25d);
@@ -503,6 +504,57 @@ public sealed class NullOutputPlaybackRuntimeTests
         Assert.AreEqual(4096, BassAudioPlayer.ReadNullOutputFrames(session, pcm, 4096));
         int rampFrames = (int)Math.Round((int)settings.PlayerSampleRate * 0.005d, MidpointRounding.ToEven);
         AssertWave(pcm, frame => 0.25d + 0.25d * Math.Min(frame + 1, rampFrames) / rampFrames);
+    }
+
+    /// <summary>
+    /// 保証: 受動観測は、最初の非ゼロのフレームから連続する64フレームを、実取得の区切りに左右されず一件の窓で返します。
+    /// 検出する誤り: 取得末尾での打切り、窓の途中のゼロの欠落、補充時の重複・欠落・超過、完成時の時刻の記録、途中で解除した窓の成功。
+    /// </summary>
+    [TestMethod]
+    public async Task ObservePcm_CompletesSixtyFourFramesAcrossPullBoundaries()
+    {
+        const int firstFrame = 46;
+        const int windowFrames = 64;
+        NullOutputPlaybackRuntime output = Output;
+        output.Initialize(Snapshot);
+        await output.WaitForOutputReadyAsync();
+        BassAudioSession session = Session;
+        // 初回Readyの取得で波形を消費しないよう、完了後に差し替えます。
+        var native = new FrameNumberedPcmNative(firstFrame);
+        InstallRenderer(session, native);
+        float[] pcm = new float[windowFrames * 2];
+        void Pull(int frames) => Assert.AreEqual(frames, BassAudioPlayer.ReadNullOutputFrames(session, pcm, frames));
+
+        using (output.ObservePcm(session, out Task<PlaybackPcmSnapshot> observed))
+        {
+            Assert.IsFalse(observed.IsCompleted);
+            Pull(32);
+            Assert.IsFalse(observed.IsCompleted, "無音だけの取得では窓を始めません。");
+            long beforeFirst = Stopwatch.GetTimestamp();
+            Pull(32);
+            long afterFirst = Stopwatch.GetTimestamp();
+            Assert.IsFalse(observed.IsCompleted, "取得の末尾18フレームだけでは窓を確定しません。");
+            Pull(8);
+            Assert.IsFalse(observed.IsCompleted, "窓の途中のゼロだけの取得でも確定しません。");
+            Pull(64);
+            PlaybackPcmSnapshot snapshot = await observed.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.AreEqual(48000, snapshot.SampleRate);
+            Assert.AreEqual(2, snapshot.Channels);
+            float[] expected = Enumerable.Range(firstFrame, windowFrames)
+                .SelectMany(frame => new[] { native.Sample(frame, 0) * 0.25f, native.Sample(frame, 1) * 0.25f }).ToArray();
+            CollectionAssert.AreEqual(expected, snapshot.Samples.ToArray());
+            Assert.IsTrue(snapshot.CapturedAtTimestamp >= beforeFirst && snapshot.CapturedAtTimestamp <= afterFirst,
+                "時刻は窓の先頭を捕捉した取得の時点です。");
+            Assert.AreEqual(136, native.FramesRead, "観測は追加の取得をしません。");
+        }
+
+        Task<PlaybackPcmSnapshot> interrupted;
+        using (output.ObservePcm(session, out interrupted))
+        {
+            Pull(8);
+            Assert.IsFalse(interrupted.IsCompleted);
+        }
+        Assert.IsTrue(interrupted.IsCanceled, "揃う前の解除は、途中の窓を返さず取消で終わります。");
     }
 
     /// <summary>0秒/2秒の発音位置を入力定義から算出し、既定parser・decoder・予約・共通gain後の全frameを照合します。</summary>
@@ -929,6 +981,31 @@ public sealed class NullOutputPlaybackRuntimeTests
             double right = frame < 2048 ? -4096d / 32768 : 8192d / 32768;
             Assert.AreEqual((float)(left * gain(frame)), actual[frame * 2], 1e-7f, $"left frame {frame}");
             Assert.AreEqual((float)(right * gain(frame)), actual[frame * 2 + 1], 1e-7f, $"right frame {frame}");
+        }
+    }
+
+    /// <summary>通しフレーム番号から一意に決まる波形を供給し、供給したフレーム数を数えます。先頭の無音と64〜71フレームのゼロを含みます。</summary>
+    private sealed class FrameNumberedPcmNative(int firstFrame) : IAudioPcmNative
+    {
+        internal int FramesRead { get; private set; }
+        public Errors LastError => Errors.OK;
+
+        internal float Sample(int frame, int channel)
+        {
+            if (frame < firstFrame || frame is >= 64 and < 72 || (frame == firstFrame && channel == 0)) { return 0f; }
+            return channel == 0 ? frame / 1024f : -frame / 2048f;
+        }
+
+        public int ChannelGetData(int channel, float[] buffer, int lengthBytes)
+        {
+            int frames = lengthBytes / (2 * sizeof(float));
+            for (int index = 0; index < frames; index++)
+            {
+                buffer[index * 2] = Sample(FramesRead + index, 0);
+                buffer[index * 2 + 1] = Sample(FramesRead + index, 1);
+            }
+            FramesRead += frames;
+            return lengthBytes;
         }
     }
 

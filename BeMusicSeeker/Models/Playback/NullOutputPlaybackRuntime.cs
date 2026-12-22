@@ -51,7 +51,11 @@ internal sealed class NullOutputPlaybackRuntime : IAudioPlaybackRuntime, IPlayba
     private sealed class PcmRegistration(NullOutputPlaybackRuntime owner, BassAudioSession session) : IDisposable
     {
         internal readonly TaskCompletionSource<PlaybackPcmSnapshot> Completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private const int WindowFrames = 64;
         private readonly object gate = new();
+        // 一回の取得の末尾で窓が途切れると、音の立上り前の微小な部分だけになり得ます。続く取得から補い、窓の長さを取得の区切りに依存させません。
+        private readonly List<float> window = [];
+        private long capturedAt;
         private bool disposed;
         internal PlaybackPcmCallback Callback;
 
@@ -69,10 +73,16 @@ internal sealed class NullOutputPlaybackRuntime : IAudioPlaybackRuntime, IPlayba
                         if (!float.IsFinite(samples[index])) { throw new InvalidOperationException("Nonfinite observed PCM."); }
                         if (samples[index] != 0 && first < 0) { first = index / channels * channels; }
                     }
-                    if (first < 0) { return; }
-                    int count = Math.Min(64 * channels, samples.Length - first);
-                    long capturedAt = Stopwatch.GetTimestamp();
-                    Completion.TrySetResult(new(rate, channels, ImmutableArray.Create(samples.Slice(first, count).ToArray()), capturedAt));
+                    if (window.Count == 0)
+                    {
+                        if (first < 0) { return; }
+                        capturedAt = Stopwatch.GetTimestamp();
+                    }
+                    else { first = 0; }
+                    int count = Math.Min(WindowFrames * channels - window.Count, samples.Length - first);
+                    window.AddRange(samples.Slice(first, count));
+                    if (window.Count < WindowFrames * channels) { return; }
+                    Completion.TrySetResult(new(rate, channels, ImmutableArray.Create(window.ToArray()), capturedAt));
                 }
                 catch (Exception failure) { Completion.TrySetException(failure); }
             }
