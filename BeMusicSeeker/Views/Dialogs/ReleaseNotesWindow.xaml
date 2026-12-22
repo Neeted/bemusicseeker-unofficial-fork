@@ -39,6 +39,29 @@
 </FrameworkContentElement.Resources>
 <List>
 <ListItem>
+<Paragraph FontWeight="Bold">3.6.2.0:</Paragraph>
+<List MarkerStyle="Box">
+<ListItem>
+<Paragraph>「統合候補一覧」と「整理候補一覧」で、削除方法の既定値を「完全に削除」に変更しました。完全に削除したファイルはごみ箱から復元できません。ごみ箱を使う場合は、起動するたびに各一覧の「削除」で「ごみ箱へ移動」を選んでください。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>「統合候補一覧」で、同名のWAVとOGGの同等性検査を既定で有効にし、衝突数と同等率を表示するようにしました。「整理候補一覧」にも同等率を表示します。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>候補行の右クリックメニューに「音声の比較」を追加しました。WAVとOGGを切り替えて聴き比べたり、波形を比較したりできます。どちらかを残した場合の曲全体も試聴できます。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>設定の変更をすぐに反映し、まとめて自動保存するようにしました。保存に失敗しても、画面の案内から再試行できます。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>「重複音源チェック」や「分裂配置チェック」の実行中に別のウィンドウへ切り替えると、探索完了時に異常終了することがある問題を修正しました。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>右クリックメニューがカーソルから離れた位置に表示されることがある問題と、起動時に一覧の列幅・並び順・表示設定が初期設定に戻ることがある問題を修正しました。</Paragraph>
+</ListItem>
+</List>
+</ListItem>
+<ListItem>
 <Paragraph FontWeight="Bold">3.6.1.0:</Paragraph>
 <List MarkerStyle="Box">
 <ListItem>
