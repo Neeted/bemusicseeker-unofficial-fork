@@ -6,7 +6,7 @@
 
 ## 表示と素材の確認
 
-- 上段の「素材の比較」に、選択した組の素材名と判定、共通の再生・波形操作、要約と折りたたみ式の「検査の詳細」を表示します。詳細では検査時のWAV・OGGの諸元を表で横に並べ、検査値とフルパスも表示します。諸元・測定値が不明な項目は半角の `-` で示し、コピー用TSVの未測定欄は空にします。詳細の諸元・検査値・フルパス、比較の要約、準備・試聴の結果や警告は選んでコピーできます。
+- 上段の「素材の比較」に、選択した組の素材名と判定、共通の再生・波形操作、要約と折りたたみ式の「検査の詳細」を表示します。詳細では検査時のWAV・OGGの諸元を表で横に並べ、検査値とフルパスも表示します。諸元・測定値が不明な項目は半角の `-` で示し、コピー用TSVの未測定欄は空にします。詳細の諸元・検査値・フルパス・要約の全文、下段の比較の要約、準備・試聴の結果や警告は選んでコピーできます。
 - 中段の「検査結果」は、SELECTの状態にかかわらず、表示中の候補一覧の選択行を対象にします。選択行のグループまたはフォルダごとに一回、検査で記録した全WAV×OGGの組を載せます。初期順は非同等、読取り失敗、同等の順。同順位では元のTSVと同じ順です。非同等は警告色と文字、読取り失敗は別の文言で示します。診断が一件もない対象は新しく検査せず、案内します。
 - 「検査結果」は素材名と判定理由を優先して表示します。長いパスは末尾が残るように省略し、ツールチップに全体を出します。素材の選択・読込み・エラーによって、表の画面上の位置は変わりません。「検査の詳細」を開いたままの場合も同様です。
 - 「検査結果」の表は、上段と下段の枠を除いた残りの高さを使います。十分な高さでは、下段の要約や採用元が増えると下段の枠は内側をスクロールさせずに内容に合わせて伸び、その分だけ表が縮みます。高さが足りないときは次の順に縮め、どの段も重ねず消しません。
@@ -23,7 +23,7 @@
 - 停止中と一時停止中はA/Bで選択だけを変え、再生中は同じ秒で反対側へ切り替えます。短い側の末尾以降ではその側を選べず、再生中の側や位置を変える操作も発生しません。シーク先が選択側の範囲外なら、その側は再生できず、再生できる長い側を選べます。一時停止は位置を保ち、停止と自然終端はその比較の再生位置を先頭に戻します。停止中の比較の位置を戻しても、もう一方の比較の再生には影響しません。
 - シークをクリックすると、再生を止めずにその位置へ移ります。マウスで押したまま動かす間は一時停止として出力を解放し、ボタンを離すか捕捉を失うと、離した位置から一回だけ再開します。ドラッグ前から止まっていた場合、離した位置が選択側の範囲外の場合、その間に別の操作で試聴が変わった場合は再開せず、反対側へも切り替えません。キーボードによる移動は再生を止めずにその位置へ移ります。
 - 波形は「並列」「重ね合わせ」「差分」を切り替え、選択側を見出しで示します。線の太さはA/Bで変えず、重ね合わせでは選択側を前面に描きます。波形の表示モードとA/Bは独立して選べます。両側の時刻・振幅は同じ尺度で示し、短い側の範囲外は重ね合わせでも網掛けします。各スピーカーのPCMを混ぜず、差分は B−A を計算してから表示幅へ最小・最大を集約します。共通の振幅目盛りと網掛けの意味、差分の方向、差分を表示できない理由と比較用のレート変換は、波形のツールチップで説明します。位置合わせ・伸縮はしません。差分は同じチャンネル配置とレートの共通区間だけを使います。WAVが48 kHz、OGGが44.1 kHzなら、比較表示用にだけ既存と同じ補間でOGGを変換します。片側の末尾だけにある長さ・音は共通区間の測定値から分けて示します。
-- 上段の波形の下は固定1行の要約欄とし、残差RMSより警告を優先します。長い警告も全文を確認できます。下段の波形の下では、残差RMSや警告を複数行で表示できます。
+- 上段の波形の下は固定1行の要約欄とし、残差RMSより警告を優先します。複数の診断は ` | ` で区切って1行にまとめ、収まらない分は末尾を省略記号で示します。改行付きの全文は、要約欄のツールチップと「検査の詳細」で確認できます。下段の波形の下では、残差RMSや警告を複数行で表示できます。
 - 「音量をそろえる」は初期オフです。共通区間にある全チャンネルのサンプルから各側のRMSを求め、大きい側の全チャンネルだけを同じ倍率で下げます。片側が欠けるか共通区間が無音なら補正は使えません。生PCMのピークが可聴出力範囲を超える場合は両側に同じクリップ対策の減衰をかけます。いずれも元の波形・残差RMS・検査判定には影響しません。
 
 ## 選択した譜面の仮想整理
@@ -43,7 +43,7 @@
 | 境界 | 実装 | 確認 |
 | --- | --- | --- |
 | 選択行・診断の捕捉と非モーダル表示 | `MainWindow.AudioInspection`、両候補一覧の `CaptureInspectionDetails`、`DuplicateAudioInspectionWindowManager` | `AudioInspectionMenuUsesSelectedRowsWithoutChangingTsv`。テーマ・配置・波形の見た目は作業時の画面外目視。 |
-| 表の位置・詳細のコピー、素材と譜面の独立したA/B、再生と準備の操作 | `DuplicateAudioInspectionWindow`、`DuplicateAudioDeck`、`DuplicateAudioWaveSurface`、`ViewportFillStackPanel` | `DuplicateAudioPreviewWindowsTests`（Windows）。素材変更・読込み前後の表の位置、実PCMによる再生・切替・停止・終端、進捗中の取消、失効後の出力、完成後の再利用を確認する。`MouseSeekPausesWhileDraggingAndResumesFromTheReleasedPosition` はシークの値の変更・ドラッグ中の一時停止・離した位置からの一回の再開・範囲外での見送り、`SectionsShrinkInOrderWithoutOverlappingWhenTheWindowIsLowered` は段の位置で重なりがないことと表の4行を確かめ、十分な高さでの下段の伸長、表・下段の内側・全体の順に縮むこと、固定部が内側のスクロールで動かないこと、最小の高さでも内側の表示域が残り採用元の最後の行へ届くことを確認する。`LanguageChangeRelocalizesTheOpenWindowWithoutRedoingWorkOrReordering` は英語・仏語・英語の切替で、実体化済みの表のセル・素材の判定・検査の詳細・上下の要約・配置の案内・診断なしの案内・波形の案内・試聴欄の競合の案内が現在の言語になること、素材・曲・出力・選択・再生・行の順が変わらないこと、理由の列は次の並べ替えで現在の言語の文言を使うこと、閉じた窓を書き換えないことを確認する。初期の高さ、再生記号の書体、波形の線と描画順は作業時の画面外描画で確認する。 |
+| 表の位置・詳細のコピー、素材と譜面の独立したA/B、再生と準備の操作 | `DuplicateAudioInspectionWindow`、`DuplicateAudioDeck`、`DuplicateAudioWaveSurface`、`ViewportFillStackPanel` | `DuplicateAudioPreviewWindowsTests`（Windows）。素材変更・読込み前後の表の位置、実PCMによる再生・切替・停止・終端、進捗中の取消、失効後の出力、完成後の再利用を確認する。`MouseSeekPausesWhileDraggingAndResumesFromTheReleasedPosition` はシークの値の変更・ドラッグ中の一時停止・離した位置からの一回の再開・範囲外での見送り、`SectionsShrinkInOrderWithoutOverlappingWhenTheWindowIsLowered` は段の位置で重なりがないことと表の4行を確かめ、十分な高さでの下段の伸長、表・下段の内側・全体の順に縮むこと、固定部が内側のスクロールで動かないこと、最小の高さでも内側の表示域が残り採用元の最後の行へ届くことを確認する。`InspectionTableKeepsItsPositionAsMaterialDiagnosisChanges` は複数の診断や診断内の改行があっても上段の要約が1行になること、ツールチップと検査の詳細に全文があること、読込み前と未選択で要約を表示しないことも確認する。`LanguageChangeRelocalizesTheOpenWindowWithoutRedoingWorkOrReordering` は英語・仏語・英語の切替で、実体化済みの表のセル・素材の判定・検査の詳細・上下の要約・上段の要約の全文・配置の案内・診断なしの案内・波形の案内・試聴欄の競合の案内が現在の言語になること、素材・曲・出力・選択・再生・行の順が変わらないこと、理由の列は次の並べ替えで現在の言語の文言を使うこと、閉じた窓を書き換えないことを確認する。初期の高さ、再生記号の書体、波形の線と描画順、要約の省略表記は作業時の画面外描画で確認する。 |
 | 同じ位置の波形・残差、仮想の資源配置 | `DuplicateAudioWaveforms`、`DuplicateAudioPreviewPlacement`、`BmsLibraryPackageInstallService`、`DuplicateAudioCollisionCleaner` | `DuplicateAudioPreviewContractTests`（Core）、曲PCMと実整理の照合は `DuplicateAudioPreviewWindowsTests`、ジャンクションは `DuplicateAudioPreviewJunctionTests`（Compatibility）。 |
 | 実復号・正規化前の合成・試聴終了時の失効 | `DuplicateAudioPreview`、`PreparedBmsSong`、`BMSAutoPlayWriter.RenderRawPcm` | `DuplicateAudioPreviewWindowsTests` と既存の `BMSAutoPlayWriterTests`（Windows）。 |
 | 一時PCMの保存先と容量 | `DuplicateAudioTemporaryWorkspace` | `DuplicateAudioPreviewContractTests`（Core）、`DuplicateAudioPreviewWindowsTests`（Windows）、`DuplicateAudioPreviewJunctionTests`（Compatibility）。 |

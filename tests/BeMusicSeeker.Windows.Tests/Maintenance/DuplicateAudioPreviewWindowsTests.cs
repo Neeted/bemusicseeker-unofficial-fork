@@ -94,11 +94,11 @@ public sealed class DuplicateAudioPreviewWindowsTests
                 {
                     window.ShowTargets([target]);
                     Wait(window, "同じPCMの素材を準備");
-                    AssertZeroResidual((DuplicateAudioDeck)window.FindName("materials"), (TextBox)window.FindName("materialSummary"));
+                    AssertZeroResidual((DuplicateAudioDeck)window.FindName("materials"), ((TextBlock)window.FindName("materialSummary")).Text);
                     var song = (DuplicateAudioDeck)window.FindName("song");
                     Click(PlayPause(song));
                     Wait(window, "保持形式だけが異なる曲の準備");
-                    AssertZeroResidual(song, (TextBox)window.FindName("songSummary"));
+                    AssertZeroResidual(song, ((TextBox)window.FindName("songSummary")).Text);
                 }
                 finally
                 {
@@ -107,12 +107,12 @@ public sealed class DuplicateAudioPreviewWindowsTests
                 }
             });
 
-            void AssertZeroResidual(DuplicateAudioDeck deck, TextBox summary)
+            void AssertZeroResidual(DuplicateAudioDeck deck, string summary)
             {
                 DuplicateAudioPreviewPair pair = deck.Pair ?? throw new AssertFailedException("比較結果が必要です。");
                 Assert.IsTrue(pair.Waves.Duration > 0);
                 Assert.IsTrue(pair.Waves.Residual is { Rms: 0, SameLength: true, Resampled: false });
-                StringAssert.Contains(summary.Text, zeroResidual);
+                StringAssert.Contains(summary, zeroResidual);
             }
         }
         finally { BassAudioRuntime.Shutdown(); }
@@ -2317,7 +2317,8 @@ public sealed class DuplicateAudioPreviewWindowsTests
         }
     }
 
-    /// <summary>素材名と警告の長さ、読み込み中の表示、詳細欄の内容が変わっても検査結果の表は画面上で動かない。展開した検査値とフルパスを選択してコピーできる。</summary>
+    /// <summary>素材名と警告の長さ、読み込み中の表示、詳細欄の内容が変わっても検査結果の表は画面上で動かない。展開した検査値とフルパスを選択してコピーできる。
+    /// 上段の要約は複数の診断や診断内の改行があっても1行で、改行付きの全文をツールチップと検査の詳細で確認できる。読込み前と未選択では表示しない。</summary>
     /// <remarks>実窓の配置確定後に同じ座標系で表の位置を比較する。曲の合成を待ち合わせ、読み込み前と欠落警告の反映後を区別する。</remarks>
     [TestMethod]
     [DataRow(false)]
@@ -2334,6 +2335,9 @@ public sealed class DuplicateAudioPreviewWindowsTests
         File.Copy(OggFixture, ogg);
         AudioDuplicateFolderInspection inspection = new AudioDuplicateFolderInspector().Inspect(new AudioDuplicateInspectionRequest(target.Folder, null));
         File.Delete(ogg);
+        // 検査後にWAVを書き直し、短い素材はサイズ変更・残差・末尾、長い名前の素材は欠落・サイズ変更の診断を同時に出す。
+        WriteWave(Path.Combine(target.Folder, "test.wav"), 44100, 1, Noise(20000, seed: 16));
+        WriteWave(wav, 32000, 1, Noise(2049, seed: 7));
         target = target with
         {
             Diagnostics = inspection.PairDiagnostics,
@@ -2363,7 +2367,8 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     var pairs = (DataGrid)window.FindName("pairs");
                     var details = (Expander)window.FindName("inspectionDetails");
                     var title = (TextBox)window.FindName("materialTitle");
-                    var summary = (TextBox)window.FindName("materialSummary");
+                    var summary = (TextBlock)window.FindName("materialSummary");
+                    var fullSummary = (TextBox)window.FindName("materialSummaryDetails");
                     var measurement = (DataGrid)window.FindName("measurementGrid");
                     var paths = (TextBox)window.FindName("materialPaths");
                     var material = (DuplicateAudioDeck)window.FindName("materials");
@@ -2378,6 +2383,8 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     StringAssert.Contains(title.Text, "test");
                     string firstPaths = paths.Text;
                     Assert.IsNotNull(material.Pair?.B.Audio);
+                    Assert.IsTrue(material.Pair is { A.SizeChanged: true, Waves.Residual.SameLength: false }, "前提: 三つの診断が同時に出る。");
+                    AssertOneLineSummary(Resources.AudioInspectionChanged, Fixed(Resources.AudioInspectionDelta), Fixed(Resources.AudioInspectionTail));
                     Click(Side(material, true));
                     Click(PlayPause(song));
                     TestUiDispatcherHost.AwaitPresentationOnDispatcher(reachedPreparation.Task, "曲合成が確保に到達");
@@ -2386,6 +2393,8 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     AssertTableOrigin(before, "長い素材名や準備中の表示で表が移動しない。");
                     StringAssert.Contains(title.Text, longName);
                     Assert.IsNull(material.Pair);
+                    Assert.AreEqual(string.Empty, material.ActionError, "前提: 試聴欄の案内で要約欄が隠れていない。");
+                    AssertNoSummary("読込み前");
                     Assert.AreNotEqual(firstPaths, paths.Text);
                     StringAssert.Contains(paths.Text, wav);
                     StringAssert.Contains(paths.Text, ogg);
@@ -2408,7 +2417,53 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     Assert.AreEqual(DuplicateAudioPreviewFailure.MissingResource, material.Pair?.B.Failure);
                     Assert.IsTrue(Side(material, false).IsChecked == true && !Side(material, true).IsEnabled);
                     StringAssert.Contains(summary.Text, ogg);
+                    Assert.IsTrue(material.Pair?.A.SizeChanged, "前提: 欠落とサイズ変更が同時に出る。");
+                    AssertOneLineSummary(Resources.AudioInspectionMissing, Resources.AudioInspectionChanged);
+                    Assert.AreEqual(fullSummary.Text, ReadWrappedToolTip(scope, summary), "ツールチップは改行付きの全文を示す。");
+                    if (expanded)
+                    {
+                        Assert.IsTrue(fullSummary.IsVisible && fullSummary.IsReadOnly);
+                        fullSummary.Select(fullSummary.Text.IndexOf(Resources.AudioInspectionChanged, StringComparison.Ordinal), Resources.AudioInspectionChanged.Length);
+                        Assert.AreEqual(Resources.AudioInspectionChanged, fullSummary.SelectedText);
+                        Assert.IsTrue(System.Windows.Input.ApplicationCommands.Copy.CanExecute(null, fullSummary));
+                    }
                     Assert.IsNull(BassAudioPlayer.ActiveSession);
+
+                    // 比較の上限を超えた素材の診断は、一件の中にパスと容量の改行を含む。
+                    WriteWave(wav, 32000, 1, new float[200_000]);
+                    pairs.SelectedItem = FindRow("test");
+                    Wait(window, "短い素材の再準備");
+                    pairs.SelectedItem = FindRow(longName);
+                    Wait(window, "上限を超えた素材の警告を反映");
+                    Assert.AreEqual(DuplicateAudioPreviewFailure.TooLong, material.Pair?.A.Failure);
+                    Assert.IsGreaterThanOrEqualTo(3, fullSummary.Text.ReplaceLineEndings("\n").Split('\n').Length, "前提: 診断の中にも改行がある。");
+                    Assert.IsFalse(summary.Text.AsSpan().ContainsAny('\r', '\n'), "診断の中の改行も1行にまとめる。");
+                    StringAssert.Contains(summary.Text, wav);
+                    StringAssert.Contains(summary.Text, ogg);
+
+                    window.ShowTargets([]);
+                    Wait(window, "選択の解除");
+                    AssertNoSummary("未選択");
+
+                    void AssertOneLineSummary(params string[] diagnoses)
+                    {
+                        TestUiDispatcherHost.ProcessQueuedPresentation();
+                        string[] lines = fullSummary.Text.Split(Environment.NewLine);
+                        Assert.HasCount(diagnoses.Length, lines, "全文は診断ごとに改行する。");
+                        for (int index = 0; index < lines.Length; index++) { StringAssert.Contains(lines[index], diagnoses[index]); }
+                        Assert.AreEqual(string.Join(" | ", lines), summary.Text, "要約は全文と同じ順の1行にする。");
+                        Assert.IsTrue(summary.IsVisible);
+                        Assert.AreEqual(TextWrapping.NoWrap, summary.TextWrapping);
+                        Assert.AreEqual(TextTrimming.CharacterEllipsis, summary.TextTrimming);
+                    }
+
+                    void AssertNoSummary(string state)
+                    {
+                        TestUiDispatcherHost.ProcessQueuedPresentation();
+                        Assert.AreEqual(string.Empty, summary.Text, state);
+                        Assert.AreEqual(string.Empty, fullSummary.Text, state);
+                        Assert.IsFalse(summary.IsVisible, state + "は要約欄を表示しない。");
+                    }
 
                     DuplicateAudioInspectionWindow.PairRow FindRow(string name)
                         => pairs.Items.Cast<DuplicateAudioInspectionWindow.PairRow>().Single(row => row.Name == name);
@@ -2501,7 +2556,8 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     var charts = (ListBox)window.FindName("charts");
                     var materialResult = (TextBox)window.FindName("materialResult");
                     var materialDetails = (TextBox)window.FindName("materialDetails");
-                    var materialSummary = (TextBox)window.FindName("materialSummary");
+                    var materialSummary = (TextBlock)window.FindName("materialSummary");
+                    var materialSummaryDetails = (TextBox)window.FindName("materialSummaryDetails");
                     var songSummary = (TextBox)window.FindName("songSummary");
                     var noDiagnostics = (TextBox)window.FindName("noDiagnostics");
                     var material = (DuplicateAudioDeck)window.FindName("materials");
@@ -2528,7 +2584,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
                         Resources.Duplicate_merge_candidate_audio_result_non_equivalent, Resources.Duplicate_merge_candidate_audio_reason_volume,
                         Resources.Duplicate_merge_candidate_audio_hint_wav_8bit, Resources.AudioInspectionBusy, Fixed(Resources.AudioInspectionDelta),
                         Fixed(Resources.AudioInspectionNoDiagnostics), Fixed(Resources.AudioInspectionWaveHint), Fixed(Resources.AudioInspectionLengthStats),
-                        Resources.AudioInspectionDuration, Resources.AudioInspectionPlacement
+                        Resources.AudioInspectionDuration, Resources.AudioInspectionPlacement, Resources.AudioInspectionMissing
                     ];
                     string materialResultBefore = materialResult.Text;
                     object selected = pairs.SelectedItem, chosenChart = charts.SelectedItem;
@@ -2546,7 +2602,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
                         Resources.Duplicate_merge_candidate_audio_result_non_equivalent, Resources.Duplicate_merge_candidate_audio_reason_volume,
                         Resources.Duplicate_merge_candidate_audio_hint_wav_8bit, Resources.AudioInspectionBusy, Fixed(Resources.AudioInspectionDelta),
                         Fixed(Resources.AudioInspectionNoDiagnostics), Fixed(Resources.AudioInspectionWaveHint), Fixed(Resources.AudioInspectionLengthStats),
-                        Resources.AudioInspectionDuration, Resources.AudioInspectionPlacement
+                        Resources.AudioInspectionDuration, Resources.AudioInspectionPlacement, Resources.AudioInspectionMissing
                     ];
                     for (int index = 0; index < english.Length; index++)
                     {
@@ -2560,6 +2616,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     Assert.AreNotEqual(materialResultBefore, materialResult.Text, "素材の判定を現在の言語にする。");
                     AssertCurrent(material.ActionError, 3, "試聴欄の競合の案内");
                     AssertCurrent(materialSummary.Text, 4, "上段の要約");
+                    AssertCurrent(materialSummaryDetails.Text, 4, "検査の詳細の要約の全文");
                     AssertCurrent(songSummary.Text, 4, "下段の要約");
                     AssertCurrent(noDiagnostics.Text, 5, "診断なしの案内");
                     AssertCurrent(songHint.Text, 6, "波形の案内");
@@ -2583,10 +2640,17 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     pairs.SelectedItem = Row("channels");
                     Wait(window, "試聴できない候補の素材");
                     AssertCurrent(songSummary.Text, 9, "配置の案内");
+                    Assert.IsTrue(material.Pair is { A.Failure: DuplicateAudioPreviewFailure.MissingResource, B.Failure: DuplicateAudioPreviewFailure.MissingResource },
+                        "前提: 両側の欠落を要約に出す。");
                     ResourceService.Current.ChangeCulture("en-US");
                     TestUiDispatcherHost.ProcessQueuedBackground();
                     TestUiDispatcherHost.ProcessQueuedPresentation();
                     Assert.AreEqual(english[9], songSummary.Text, "英語へ戻すと配置の案内も英語になる。");
+                    foreach (string text in new[] { materialSummary.Text, materialSummaryDetails.Text, ReadWrappedToolTip(scope, materialSummary) })
+                    {
+                        StringAssert.Contains(text, english[10], "英語へ戻すと上段の要約・全文・ツールチップも英語になる。");
+                        Assert.IsFalse(text.Contains(french[10], StringComparison.Ordinal), "上段の要約に旧言語の文言を残さない。");
+                    }
                     Assert.AreEqual(english[0], Cell(resultColumn, "channels").TrimStart('!', ' '), "英語へ戻すと表の判定も英語になる。");
 
                     window.Close();
@@ -2639,9 +2703,6 @@ public sealed class DuplicateAudioPreviewWindowsTests
         DuplicateMergeAudioPairDiagnostic Synthetic(string name, DuplicateMergeAudioPairReason reason) => new(name, placed, name + ".wav", placed, name + ".ogg",
             new(DuplicateMergeAudioPairResult.NonEquivalent, reason, DuplicateMergeAudioQualityHints.Wav8Bit,
                 new(1, 8, 22050, 2, 22050, 44144), new(44100, 2, 44100, 20000), null, null, null));
-
-        // 書式文字列の最初の引数より前の固定部分。引数の値に依存せずに文言の役割を判定する。
-        static string Fixed(string format) => format[..format.IndexOf('{', StringComparison.Ordinal)].Trim();
 
         static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
         {
@@ -2876,6 +2937,26 @@ public sealed class DuplicateAudioPreviewWindowsTests
             session.RemoveAllAsync().GetAwaiter().GetResult();
             BassAudioRuntime.Shutdown();
         }
+    }
+
+    /// <summary>書式文字列の最初の引数より前の固定部分。引数の値に依存せずに文言の役割を判定する。</summary>
+    private static string Fixed(string format) => format[..format.IndexOf('{', StringComparison.Ordinal)].Trim();
+
+    /// <summary>ツールチップを実際に開き、折り返して表示する文字列を返す。</summary>
+    private static string ReadWrappedToolTip(TestWindowPresentationScope scope, FrameworkElement owner)
+    {
+        var tip = (ToolTip)owner.ToolTip;
+        scope.TrackToolTip(tip);
+        tip.PlacementTarget = owner;
+        try
+        {
+            tip.IsOpen = true;
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+            var text = (TextBlock)tip.Content;
+            Assert.AreEqual(TextWrapping.Wrap, text.TextWrapping);
+            return text.Text;
+        }
+        finally { tip.IsOpen = false; }
     }
 
     private static (DuplicateAudioInspectionTarget Target, string Chart) CreateSpillFixture(TestWorkspace workspace)

@@ -154,7 +154,24 @@
                 </Style.Triggers>
               </Style>
             </Grid.Style>
-            <TextBox x:Name="materialSummary" Style="{StaticResource InspectionLine}" AutomationProperties.LiveSetting="Polite" />
+            <!-- 複数の診断も1行にまとめ、収まらない分は省略する。改行付きの全文はツールチップと検査の詳細で示す。 -->
+            <TextBlock x:Name="materialSummary" Margin="2,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+              Tag="{Binding ElementName=materialSummaryDetails, Path=Text}"
+              ToolTipService.ShowDuration="30000" AutomationProperties.LiveSetting="Polite">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                  <Style.Triggers>
+                    <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed" /></Trigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+              <TextBlock.ToolTip>
+                <ToolTip>
+                  <TextBlock MaxWidth="480" TextWrapping="Wrap"
+                    Text="{Binding RelativeSource={RelativeSource AncestorType=ToolTip}, Path=PlacementTarget.Tag}" />
+                </ToolTip>
+              </TextBlock.ToolTip>
+            </TextBlock>
           </Grid>
           <Expander x:Name="inspectionDetails" Margin="0,3,0,0"
             Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioInspectionRaw}">
@@ -175,8 +192,7 @@
               <ScrollViewer Grid.Column="1" Margin="10,0,0,0" Style="{StaticResource App.Canonical.ScrollViewerStyle}"
                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel>
-                  <TextBox Style="{StaticResource InspectionMessage}" Margin="0,0,0,5"
-                    Text="{Binding ElementName=materialSummary, Path=Text, Mode=OneWay}" />
+                  <TextBox x:Name="materialSummaryDetails" Style="{StaticResource InspectionMessage}" Margin="0,0,0,5" />
                   <TextBox x:Name="materialDetails" Style="{StaticResource InspectionMessage}" />
                   <TextBox x:Name="materialPaths" Style="{StaticResource InspectionMessage}" Margin="0,5,0,0" />
                 </StackPanel>

@@ -202,9 +202,10 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         if (closed) { return; }
         if (pairs.SelectedItem is not PairRow row)
         {
-            materialTitle.Text = materialResult.Text = materialDetails.Text = materialPaths.Text = materialSummary.Text = string.Empty;
+            materialTitle.Text = materialResult.Text = materialDetails.Text = materialPaths.Text = string.Empty;
             measurementGrid.ItemsSource = null;
             materials.ShowPair(null);
+            UpdateMaterialSummary();
             materialToLoad = null;
             activeGroup = null;
             updatingRows = true;
@@ -248,8 +249,17 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
         ShowMeasurement(row.Pair);
     }
 
-    /// <summary>上段の要約を、上段に表示中の準備結果から作ります。未準備なら空にします。</summary>
-    private void UpdateMaterialSummary() => materialSummary.Text = materials.Pair is { } pair ? Describe(pair) : string.Empty;
+    /// <summary>
+    /// 上段の要約を、上段に表示中の準備結果から作ります。未準備なら空にします。
+    /// 検査の詳細には改行付きの全文を、波形の下の固定1行の欄には改行を区切りに替えた文字列を示します。
+    /// </summary>
+    private void UpdateMaterialSummary()
+    {
+        string full = materials.Pair is { } pair ? Describe(pair) : string.Empty;
+        materialSummaryDetails.Text = full;
+        // 上限超過など、一つの診断の中にも改行があるため、行ではなく全文の改行をまとめて置き換えます。
+        materialSummary.Text = full.ReplaceLineEndings(" | ");
+    }
 
     /// <summary>下段の要約を、下段に表示中の準備結果から作ります。未準備で試聴できないグループなら配置の案内を示します。</summary>
     private void UpdateSongSummary() => songSummary.Text = song.Pair is { } pair ? Describe(pair)
