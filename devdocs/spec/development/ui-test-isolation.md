@@ -18,6 +18,8 @@
 
 WPFは `BeMusicSeeker.TestSupport.Wpf` の `TestUiDispatcherHost` にある一つの `Application` と専用のSTA Dispatcherをプロセス内で共有します。最初の `Dispatcher` / `Invoke` / `ProcessQueuedPresentation` / `RunWindowTest` の利用時に遅延起動し、テストごとに作りません。TestSupportを参照するだけではWPF・設定を初期化せず、画面を使わないmoduleでは起動しません。ウィンドウなしの操作は `Invoke`、実ウィンドウ・Popupは `RunWindowTest` と `TestWindowPresentationScope` を使います。
 
+プロセス共通のログ構成（`LogManager.Configuration`）を差し替えて共有ホストも使うテストは、元の構成を退避する前、または `ApplicationLoggingTestScope.RunAsync` を呼ぶ前に `_ = TestUiDispatcherHost.Dispatcher;` でホストを起動します。残留の検査はホストの起動時に基準を取るため、差替えの後に起動するとテスト用の構成が[基準](ui-test-host-observation.md#e-fnlogの構成)になり、正しく復元しても失敗します。この失敗は、そのケースがプロセス内で最初にホストを起動する場合（単独実行や絞り込んだ実行など）にだけ表れます。
+
 テストごとの `Application`・STAスレッド・独自のDispatcher待機ループは作りません。直接の `Dispatcher.PushFrame` や `HwndSource` は、共通基盤か明示された例外に限ります。
 
 #### 要求の受付と終端

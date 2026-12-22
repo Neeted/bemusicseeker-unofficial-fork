@@ -680,6 +680,8 @@ public sealed class MainWindowViewModelStartupProgressTests
         string directory = Path.Combine(migrationWorkspace.RootDirectory, "startup-notification-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         var log = new MemoryTarget { Layout = "${message}|${exception:format=tostring}" };
+        // 共有ホストの起動時に検査の基準を取るため、ログ構成を差し替える前に起動します。
+        _ = TestUiDispatcherHost.Dispatcher;
         LoggingConfiguration? previousConfiguration = LogManager.Configuration;
         try
         {
@@ -691,7 +693,8 @@ public sealed class MainWindowViewModelStartupProgressTests
             {
                 var failure = new IOException("initial completion notice failed");
                 var recorded = new List<StartupLibraryInitializationFailurePresentation>();
-                using var fixture = new CompletionFixture(new CallbackFailurePresenter(recorded.Add));
+                // 案内の表示中は、起動の後続の保守処理も同じ受付を取得します。保留して、必須初期化が受付を解放したことだけを観測します。
+                using var fixture = new CompletionFixture(new CallbackFailurePresenter(recorded.Add), isolateSortWarmup: true);
                 UseOwnedEmptyCatalog(fixture);
                 var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

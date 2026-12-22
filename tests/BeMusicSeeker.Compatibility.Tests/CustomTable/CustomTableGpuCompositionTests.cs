@@ -45,6 +45,8 @@ public sealed class CustomTableGpuCompositionTests
     private static async Task<int> RunAndCountSwitchLogsAsync(Action body)
     {
         int count = 0;
+        // 共有ホストの起動時に検査の基準を取るため、ログ構成を差し替える前に起動します。
+        _ = TestUiDispatcherHost.Dispatcher;
         await ApplicationLoggingTestScope.RunAsync(scope =>
         {
             string logPath = scope.ConfigureFileLog();
@@ -60,6 +62,8 @@ public sealed class CustomTableGpuCompositionTests
     {
         int switches = 0;
         int timeouts = 0;
+        // 共有ホストの起動時に検査の基準を取るため、ログ構成を差し替える前に起動します。
+        _ = TestUiDispatcherHost.Dispatcher;
         await ApplicationLoggingTestScope.RunAsync(scope =>
         {
             string logPath = scope.ConfigureFileLog();

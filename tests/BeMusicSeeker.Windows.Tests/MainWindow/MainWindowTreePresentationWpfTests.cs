@@ -86,6 +86,8 @@ public sealed class MainWindowTreePresentationWpfTests
     [DataRow(true, true)] // 実Window終了で所有された取消だけを通知しません。
     public void LibraryContextMenusRouteReloadAndReinitializeThroughTypedTerminal(bool cancel, bool shutdown)
     {
+        // 共有ホストの起動時に検査の基準を取るため、ログ構成を差し替える前に起動します。
+        _ = TestUiDispatcherHost.Dispatcher;
         Logger logger = NLogWrapper.GetLogger(typeof(MainWindowTreePresentationWpfTests));
         FieldInfo? fileLoggerProvider = typeof(NLogWrapper).GetField("_FileLogger", BindingFlags.Static | BindingFlags.NonPublic);
         Assert.IsNotNull(fileLoggerProvider);

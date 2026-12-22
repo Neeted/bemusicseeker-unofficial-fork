@@ -65,6 +65,8 @@ public sealed partial class MainWindowViewHostTests
         int failureCount = 0;
         MainWindowViewModel? viewModel = null;
         ApplicationComposition? composition = null;
+        // 共有ホストの起動時に検査の基準を取るため、ログ構成を差し替える前に起動します。
+        _ = TestUiDispatcherHost.Dispatcher;
         LoggingConfiguration? previousConfiguration = LogManager.Configuration;
         try
         {

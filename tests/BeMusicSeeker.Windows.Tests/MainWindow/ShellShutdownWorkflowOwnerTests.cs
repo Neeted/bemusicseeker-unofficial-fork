@@ -1520,6 +1520,8 @@ public sealed partial class ShellShutdownWorkflowOwnerTests
     [TestMethod]
     public async Task PlaylistNoticeAfterShutdownRequest_IsNotRequestedAndIsLogged()
     {
+        // 共有ホストの起動時に検査の基準を取るため、ログ構成を差し替える前に起動します。
+        _ = TestUiDispatcherHost.Dispatcher;
         await ApplicationLoggingTestScope.RunAsync(async loggingScope =>
         {
             string logPath = loggingScope.ConfigureFileLog();
