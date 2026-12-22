@@ -747,23 +747,13 @@ public sealed class StartupRequiredInitializationTests
     }
 
     /// <summary>非WPFモデルの実collection適用へ、到達・失敗を観測する保持点だけを接続します。</summary>
-    private sealed class HeaderPublicationScheduler : IUiScheduler
+    private sealed class HeaderPublicationScheduler() : ForwardingUiScheduler(new TestUiScheduler(() => null))
     {
-        private readonly TestUiScheduler actual = new(() => null);
         internal Action? BeforeInvoke { get; set; }
-        public bool IsAvailable => actual.IsAvailable;
-        public bool CanExecuteInline => actual.CanExecuteInline;
-        public bool CheckAccess() => actual.CheckAccess();
-        public IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
-            => actual.Schedule(action, priority);
-        public void Invoke(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
-        { BeforeInvoke?.Invoke(); actual.Invoke(action, priority); }
-        public T Invoke<T>(Func<T> action, UiSchedulePriority priority = UiSchedulePriority.Normal)
-        { BeforeInvoke?.Invoke(); return actual.Invoke(action, priority); }
-        public Task InvokeAsync(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
-            => actual.InvokeAsync(action, priority);
-        public Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal)
-            => actual.InvokeAsync(action, priority);
+        public override void Invoke(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
+        { BeforeInvoke?.Invoke(); Inner.Invoke(action, priority); }
+        public override T Invoke<T>(Func<T> action, UiSchedulePriority priority = UiSchedulePriority.Normal)
+        { BeforeInvoke?.Invoke(); return Inner.Invoke(action, priority); }
     }
 
     /// <summary>要求ごとに今回の物理入力を捕捉し、実Scanの保持点だけをfixtureが制御します。</summary>

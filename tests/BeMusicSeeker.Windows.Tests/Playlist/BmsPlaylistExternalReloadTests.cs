@@ -914,10 +914,8 @@ public sealed class BmsPlaylistExternalReloadTests
         Faulted
     }
 
-    private sealed class ControlledUiScheduler : IUiScheduler
+    private sealed class ControlledUiScheduler : ForwardingUiScheduler
     {
-        private readonly TestUiScheduler inner;
-
         private readonly object synchronization = new();
 
         private readonly TaskCompletionSource<IUiScheduledOperation> scheduled =
@@ -928,8 +926,8 @@ public sealed class BmsPlaylistExternalReloadTests
         private PendingUiScheduledOperation? pendingOperation;
 
         internal ControlledUiScheduler(Dispatcher dispatcher)
+            : base(new TestUiScheduler(() => dispatcher ?? throw new ArgumentNullException(nameof(dispatcher))))
         {
-            inner = new TestUiScheduler(() => dispatcher ?? throw new ArgumentNullException(nameof(dispatcher)));
         }
 
         internal Task<IUiScheduledOperation> Scheduled => scheduled.Task;
@@ -966,7 +964,7 @@ public sealed class BmsPlaylistExternalReloadTests
                     ?? throw new InvalidOperationException("No pending UI operation is available.");
             }
 
-            IUiScheduledOperation dispatch = inner.Schedule(operation.Run);
+            IUiScheduledOperation dispatch = Inner.Schedule(operation.Run);
             if (dispatch == null || !dispatch.IsAccepted)
             {
                 operation.Fail(new InvalidOperationException(
@@ -983,7 +981,7 @@ public sealed class BmsPlaylistExternalReloadTests
                 operation = pendingOperation
                     ?? throw new InvalidOperationException("No pending UI operation is available.");
             }
-            return inner.InvokeAsync(operation.RunWithoutCompletion);
+            return Inner.InvokeAsync(operation.RunWithoutCompletion);
         }
 
         /// <summary>保持したscheduler完了Taskを解放します。未到達のcleanupでは何もしません。</summary>
@@ -992,13 +990,7 @@ public sealed class BmsPlaylistExternalReloadTests
             lock (synchronization) { pendingOperation?.Complete(); }
         }
 
-        public bool IsAvailable => inner.IsAvailable;
-
-        public bool CanExecuteInline => inner.CanExecuteInline;
-
-        public bool CheckAccess() => inner.CheckAccess();
-
-        public IUiScheduledOperation Schedule(
+        public override IUiScheduledOperation Schedule(
             Action action,
             UiSchedulePriority priority = UiSchedulePriority.Normal)
         {
@@ -1010,7 +1002,7 @@ public sealed class BmsPlaylistExternalReloadTests
             }
             if (!outcome.HasValue)
             {
-                return inner.Schedule(action, priority);
+                return Inner.Schedule(action, priority);
             }
 
             IUiScheduledOperation operation = outcome.Value switch
@@ -1046,18 +1038,6 @@ public sealed class BmsPlaylistExternalReloadTests
             }
             return operation;
         }
-
-        public void Invoke(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
-            => inner.Invoke(action, priority);
-
-        public T Invoke<T>(Func<T> action, UiSchedulePriority priority = UiSchedulePriority.Normal)
-            => inner.Invoke(action, priority);
-
-        public Task InvokeAsync(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
-            => inner.InvokeAsync(action, priority);
-
-        public Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal)
-            => inner.InvokeAsync(action, priority);
     }
 
     private sealed class PendingUiScheduledOperation : IUiScheduledOperation

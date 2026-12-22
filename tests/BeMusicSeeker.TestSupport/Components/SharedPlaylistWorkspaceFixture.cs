@@ -217,15 +217,10 @@ internal static class SharedPlaylistWorkspaceFixture
     /// <param name="modelUiScheduler">既存callbackの内側でcollectionへ適用する配送境界。省略時だけ共有Dispatcherを選びます。</param>
     internal sealed class RestoreUiScheduler(
         Func<Action, Task>? schedule,
-        Func<bool>? threadCheck, IUiScheduler? modelUiScheduler = null) : IUiScheduler
+        Func<bool>? threadCheck, IUiScheduler? modelUiScheduler = null)
+        : ForwardingUiScheduler(modelUiScheduler ?? new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher))
     {
-        private readonly IUiScheduler inner = modelUiScheduler ?? new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher);
-
-        public bool IsAvailable => inner.IsAvailable;
-        public bool CanExecuteInline => inner.CanExecuteInline;
-        public bool CheckAccess() => inner.CheckAccess();
-
-        public IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
+        public override IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
         {
             async Task ApplyAsync()
             {
@@ -236,11 +231,11 @@ internal static class SharedPlaylistWorkspaceFixture
                         throw new InvalidOperationException("Controlled restore UI thread rejection.");
                     }
                     // 注入 callback は受付/完了を制御し、collection event は選択したモデル配送境界へ渡す。
-                    inner.Invoke(action, priority);
+                    Inner.Invoke(action, priority);
                 }
                 if (schedule == null)
                 {
-                    await inner.InvokeAsync(Apply, priority);
+                    await Inner.InvokeAsync(Apply, priority);
                 }
                 else
                 {
@@ -249,11 +244,6 @@ internal static class SharedPlaylistWorkspaceFixture
             }
             return new RestoreUiOperation(ApplyAsync());
         }
-
-        public void Invoke(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.Invoke(action, priority);
-        public T Invoke<T>(Func<T> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.Invoke(action, priority);
-        public Task InvokeAsync(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.InvokeAsync(action, priority);
-        public Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.InvokeAsync(action, priority);
     }
 
     internal sealed class RestoreUiOperation(Task completion) : IUiScheduledOperation

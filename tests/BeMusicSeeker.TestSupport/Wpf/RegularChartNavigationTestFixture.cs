@@ -83,7 +83,7 @@ internal static class RegularChartNavigationTestFixture
             ?? throw new AssertFailedException(missing);
 
     /// <summary>UI配送が返したTaskと処理内で返されたTaskを記録し、入れ子の開始済み処理も完了まで回収します。</summary>
-    internal sealed class ProjectionTaskCollector(IUiScheduler scheduler) : IUiScheduler
+    internal sealed class ProjectionTaskCollector(IUiScheduler scheduler) : ForwardingUiScheduler(scheduler)
     {
         private sealed class Projection { internal Task? Outer; internal Task? Inner; }
         private readonly object gate = new();
@@ -139,17 +139,10 @@ internal static class RegularChartNavigationTestFixture
                 ? System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(next)
                 : current;
 
-        public bool IsAvailable => scheduler.IsAvailable;
-        public bool CanExecuteInline => scheduler.CanExecuteInline;
-        public bool CheckAccess() => scheduler.CheckAccess();
-        public IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => scheduler.Schedule(action, priority);
-        public void Invoke(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => scheduler.Invoke(action, priority);
-        public T Invoke<T>(Func<T> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => scheduler.Invoke(action, priority);
-        public Task InvokeAsync(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => scheduler.InvokeAsync(action, priority);
-        public Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal)
+        public override Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal)
         {
             var projection = new Projection();
-            Task outer = scheduler.InvokeAsync(() => { Task inner = action(); projection.Inner = inner; return inner; }, priority);
+            Task outer = Inner.InvokeAsync(() => { Task inner = action(); projection.Inner = inner; return inner; }, priority);
             projection.Outer = outer;
             lock (gate)
             {

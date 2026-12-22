@@ -726,7 +726,7 @@ public sealed class MainWindowCatalogProjectionTests
         ?? throw new AssertFailedException(name));
 
     /// <summary>再加入の通常ownerのdrainだけを一回保留し、解放後は実Dispatcherへ配送します。</summary>
-    private sealed class DelayedDrainUiScheduler(IUiScheduler inner) : IUiScheduler
+    private sealed class DelayedDrainUiScheduler(IUiScheduler inner) : ForwardingUiScheduler(inner)
     {
         private readonly TaskCompletionSource reserved = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private ScheduledScoreOperation? held;
@@ -740,7 +740,7 @@ public sealed class MainWindowCatalogProjectionTests
             ScheduledScoreOperation? operation = Interlocked.Exchange(ref held, null);
             if (operation != null)
             {
-                release = inner.InvokeAsync(() =>
+                release = Inner.InvokeAsync(() =>
                 {
                     try { operation.Run(); }
                     finally { operation.Complete(); }
@@ -748,10 +748,7 @@ public sealed class MainWindowCatalogProjectionTests
             }
             return release;
         }
-        public bool IsAvailable => inner.IsAvailable;
-        public bool CanExecuteInline => inner.CanExecuteInline;
-        public bool CheckAccess() => inner.CheckAccess();
-        public IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
+        public override IUiScheduledOperation Schedule(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal)
         {
             // 通常owner自身のdrainだけを識別し、foldertreeの遅延配送をgateと取り違えない。
             if (priority == UiSchedulePriority.Normal && action.Target?.GetType().DeclaringType == typeof(RegularChartListOwner)
@@ -762,12 +759,8 @@ public sealed class MainWindowCatalogProjectionTests
                 reserved.TrySetResult();
                 return operation;
             }
-            return inner.Schedule(action, priority);
+            return Inner.Schedule(action, priority);
         }
-        public void Invoke(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.Invoke(action, priority);
-        public T Invoke<T>(Func<T> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.Invoke(action, priority);
-        public Task InvokeAsync(Action action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.InvokeAsync(action, priority);
-        public Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal) => inner.InvokeAsync(action, priority);
     }
 
     /// <summary>操作前に捕捉した完全な発見結果だけを返し、走査以降の解析・保存・通知は本番へ渡します。</summary>

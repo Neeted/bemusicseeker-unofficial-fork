@@ -120,6 +120,7 @@
 | 用途 | 補助と使用例 | 保証すること | 保証しないこと |
 | --- | --- | --- | --- |
 | UIスケジューラーの既定 | `TestUiScheduler.CreateDefault()` | 共有ホストのスレッドで作ればそのDispatcherへ、それ以外ではその場で実行する。 | 共有ホストの外でのUIスレッドへの直列化。必要なら共有ホストのDispatcherを明示する。 |
+| UIスケジューラーの一部の差替え | `ForwardingUiScheduler` を継承し、保留・拒否・観測する呼出しだけを上書きする | 上書きしない呼出しを、包んだスケジューラーへそのまま転送する。各メンバーは互いを経由しない。 | 上書きしていない入口からの配送の保留・観測。必要な入口をすべて上書きする。 |
 | Taskの待機 | `TestUiDispatcherHost.AwaitTaskOnDispatcher(task, "段階名")` | Dispatcherを動かしながらTaskの終端を待ち、待機中の未処理例外も失敗にする。 | そのTaskに含まれない後続の表示。 |
 | 成功通知の待機 | `TestUiDispatcherHost.AwaitNotificationAsync(notification, operation, "操作名")` | 操作の先行した失敗と、通知なしの終了を失敗にする。 | 通知の後の操作の終端。別に待って回収する。 |
 | 表示の反映 | `TestUiDispatcherHost.ProcessQueuedPresentation()` | Loaded優先度以上の予約と、接続済みの画面の配置を反映する。 | Background優先度の予約、描画の完了、workerの処理。 |
