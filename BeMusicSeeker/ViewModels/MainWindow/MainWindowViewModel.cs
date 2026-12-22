@@ -3466,6 +3466,8 @@ public partial class MainWindowViewModel : ViewModel,
             if (result.Failure != null)
             {
                 CompleteStartupFailureAfterAdmission(result.OperationToken, result.Failure);
+                await RefreshAfterLimitedFailureAsync(result);
+                // 再表示を待つ間に終了や新しい操作が始まり得るため、案内と後続の開始はここで判定する。
                 if (IsStartupCompletionTokenCurrent(result.OperationToken) && !IsRequiredInitializationShutdownRequested)
                 {
                     MarkNonStartupBackgroundSchedulingComplete();
@@ -3519,13 +3521,7 @@ public partial class MainWindowViewModel : ViewModel,
             {
                 if (IsRequiredInitializationShutdownRequested) { throw new OperationCanceledException(); }
                 if (!IsStartupCompletionTokenCurrent(operationToken)) { return Task.CompletedTask; }
-                UiRefreshChannel channels = result.OperationKind switch
-                {
-                    StartupProgressOperationKind.ScoreOnly => UiRefreshChannel.LibraryMainView,
-                    StartupProgressOperationKind.ReloadTables => UiRefreshChannel.LibraryMainView | UiRefreshChannel.PlaylistTree,
-                    _ => UiRefreshChannel.LibraryMainView | UiRefreshChannel.LibraryFolderTree | UiRefreshChannel.InstallTree | UiRefreshChannel.PlaylistTree | UiRefreshChannel.DuplicateTree
-                };
-                return FlushRequiredUiRefreshAsync(channels, operationToken, logReadiness: true);
+                return FlushRequiredUiRefreshAsync(GetRequiredUiRefreshChannels(result.OperationKind), operationToken, logReadiness: true);
             });
             if (IsRequiredInitializationShutdownRequested) { throw new OperationCanceledException(); }
             if (!IsStartupCompletionTokenCurrent(operationToken)) { return result; }
@@ -3612,6 +3608,34 @@ public partial class MainWindowViewModel : ViewModel,
             CompleteStartupFailureAfterAdmission(result.OperationToken, primaryFailure);
             return result with { Outcome = result.CompletionPublished ? result.Outcome : StartupInitializationOutcome.OperationFailed, Failure = primaryFailure };
         }
+    }
+
+    /// <summary>操作の終端で必ず反映する表示の範囲を、操作の種別から選びます。成功と失敗の終端で共用します。</summary>
+    private static UiRefreshChannel GetRequiredUiRefreshChannels(StartupProgressOperationKind operationKind) => operationKind switch
+    {
+        StartupProgressOperationKind.ScoreOnly => UiRefreshChannel.LibraryMainView,
+        StartupProgressOperationKind.ReloadTables => UiRefreshChannel.LibraryMainView | UiRefreshChannel.PlaylistTree,
+        _ => UiRefreshChannel.LibraryMainView | UiRefreshChannel.LibraryFolderTree | UiRefreshChannel.InstallTree | UiRefreshChannel.PlaylistTree | UiRefreshChannel.DuplicateTree
+    };
+
+    /// <summary>限定操作の処理が失敗した場合も、失敗までに確定した変更を配送し、選択中の画面を成功時と同じ範囲で再表示します。</summary>
+    /// <remarks>
+    /// 処理中の表示更新は抑止とともに破棄され、確定後の失敗では変更通知が公開されないこともあるため、保留や通知の有無では判定しません。
+    /// 通常起動の失敗は表示の準備が完了していないため対象外です。再表示の失敗は診断だけに残し、元の失敗を置き換えません。
+    /// </remarks>
+    private async Task RefreshAfterLimitedFailureAsync(StartupInitializationResult result)
+    {
+        if (result.OperationKind == StartupProgressOperationKind.Startup || !CanRefresh()) { return; }
+        try
+        {
+            await uiScheduler.InvokeAsync(() => CanRefresh()
+                ? FlushRequiredUiRefreshAsync(GetRequiredUiRefreshChannels(result.OperationKind), result.OperationToken, logReadiness: false)
+                : Task.CompletedTask);
+        }
+        catch (OperationCanceledException) when (!CanRefresh()) { }
+        catch (Exception refreshFailure) { ReportStartupLibraryInitializationFailurePresentationFailure(result.Failure, refreshFailure); }
+
+        bool CanRefresh() => IsStartupCompletionTokenCurrent(result.OperationToken) && !IsRequiredInitializationShutdownRequested;
     }
 
     /// <summary>親解放後に元の失敗とcleanupを既存進捗へ確定します。通知から再入した新tokenは変更しません。</summary>

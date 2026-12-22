@@ -520,13 +520,34 @@ public sealed class MainWindowViewModelStartupProgressTests
         }
     }
 
-    /// <summary>実Score処理・親解放後の必須UIの失敗をOperationFailedで返し、設定不備や成功にせず、元原因・解放・次の明示要求を保持します。</summary>
-    [TestMethod]
-    [DataRow(false)] // 実モデルへ渡した設定snapshot読取りが処理段階で失敗します。
-    [DataRow(true)] // ローカル処理成功後の必須UI Taskが失敗します。
-    [DoNotParallelize]
-    public void LimitedInitialization_ActualScoreFailureUsesOperationFailedWithoutSettingsGuidance(bool uiFails)
+    /// <summary>限定操作の失敗の生じ方と、失敗後の再表示の終わり方です。</summary>
+    public enum LimitedFailureCase
     {
+        /// <summary>実モデルへ渡した設定snapshotの読取りが処理段階で失敗し、再表示は成功します。</summary>
+        OperationFails,
+        /// <summary>処理段階の失敗に続いて、再表示も別の例外で失敗します。</summary>
+        OperationAndRefreshFail,
+        /// <summary>処理は成功し、親解放後の必須UIが失敗します。</summary>
+        RequiredUiFails,
+        /// <summary>処理段階の失敗の後、完了処理の前に新しい操作が進捗の現在操作になります。</summary>
+        OperationFailsThenSuperseded
+    }
+
+    /// <summary>
+    /// 実Score処理・親解放後の必須UIの失敗をOperationFailedで返し、設定不備や成功にせず、元原因・解放・次の明示要求を保持します。
+    /// 処理の失敗では再表示の終端まで完了と案内を待たせ、再表示の失敗で元原因と案内を失わず、新しい操作が現在なら再表示も案内もしないことを確認します。
+    /// </summary>
+    /// <remarks>再表示を待たずに案内・完了へ進む誤り、再表示の失敗で元原因を置き換える誤り、古い結果で新しい操作の表示へ介入する誤りを検出します。表示される譜面の内容は MainWindowCatalogProjectionTests が分担します。</remarks>
+    [TestMethod]
+    [DataRow(LimitedFailureCase.OperationFails)]
+    [DataRow(LimitedFailureCase.OperationAndRefreshFail)]
+    [DataRow(LimitedFailureCase.RequiredUiFails)]
+    [DataRow(LimitedFailureCase.OperationFailsThenSuperseded)]
+    [DoNotParallelize]
+    public void LimitedInitialization_ActualScoreFailureUsesOperationFailedWithoutSettingsGuidance(LimitedFailureCase failureCase)
+    {
+        bool uiFails = failureCase == LimitedFailureCase.RequiredUiFails;
+        bool superseded = failureCase == LimitedFailureCase.OperationFailsThenSuperseded;
         TestUiDispatcherHost.Invoke(() =>
         {
             using var fixture = new CompletionFixture(lifetime: new TestApplicationLifetime(firstStartup: false));
@@ -555,23 +576,47 @@ public sealed class MainWindowViewModelStartupProgressTests
             }
             fixture.OptionsFailure = null;
             fixture.Ui.IsCompletionBoundary = () => !fixture.Composition.OperationAdmission.IsActive && !fixture.Composition.PlaylistOperationAdmission.IsActive;
-            if (uiFails) { fixture.Ui.Arm(); }
-            Task<StartupInitializationResult> completion = port.CompleteRequiredInitializationAfterAdmissionAsync(result);
-            fixture.Track(completion);
-            if (uiFails)
+            var notices = new List<string>();
+            const string noticeText = "limited operation notice";
+            if (!uiFails)
             {
-                AwaitArrival(fixture.Ui.Entered.Task, completion, "limited-score-required-ui");
-                Assert.IsFalse(completion.IsCompleted);
-                fixture.Ui.Release.TrySetException(failure);
+                fixture.Dialogs.MessageObservedAsync = request => { notices.Add(request.MessageBoxText); return Task.CompletedTask; };
+                result = result with { BackupNotifications = [UiMessageRequest.CreateError(noticeText, "fixture")] };
             }
-            TestUiDispatcherHost.AwaitTaskOnDispatcher(completion, "limited-score-failure-terminal");
-            result = completion.GetAwaiter().GetResult();
+            if (superseded) { fixture.Owner.ProgressHub.StartupProgress.StartStartupProgressOperation(StartupProgressOperationKind.ScoreOnly); }
+            fixture.Ui.Arm();
+            // 再表示しない条件では保留も不要です。誤って再表示した場合に停止せず、到達の表明で失敗させます。
+            if (superseded) { fixture.Ui.Release.TrySetResult(); }
+            try
+            {
+                Task<StartupInitializationResult> completion = port.CompleteRequiredInitializationAfterAdmissionAsync(result);
+                fixture.Track(completion);
+                if (!superseded)
+                {
+                    AwaitArrival(fixture.Ui.Entered.Task, completion, "limited-score-required-ui");
+                    Assert.IsFalse(completion.IsCompleted);
+                    Assert.AreEqual(0, notices.Count, "案内は再表示の終端より後に始まります。");
+                    switch (failureCase)
+                    {
+                        case LimitedFailureCase.OperationFails: fixture.Ui.Release.TrySetResult(); break;
+                        case LimitedFailureCase.OperationAndRefreshFail: fixture.Ui.Release.TrySetException(new InvalidOperationException("refresh failed")); break;
+                        default: fixture.Ui.Release.TrySetException(failure); break;
+                    }
+                }
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(completion, "limited-score-failure-terminal");
+                result = completion.GetAwaiter().GetResult();
+            }
+            finally { fixture.Ui.Release.TrySetResult(); }
+            Assert.AreEqual(!superseded, fixture.Ui.Entered.Task.IsCompleted);
+            Assert.AreEqual(!superseded, fixture.Owner.ProgressHub.StartupProgress.IsFailed);
+            CollectionAssert.AreEqual(uiFails || superseded ? Array.Empty<string>() : [noticeText], notices);
             Assert.AreEqual(StartupInitializationOutcome.OperationFailed, result.Outcome);
             Assert.AreSame(failure, result.Failure);
             Assert.IsNull(result.Deficiencies);
             Assert.IsFalse(result.CompletionPublished);
             Assert.AreEqual(0, fixture.Presentation.Requests.Count);
-            Assert.IsFalse(fixture.Owner.IsLibraryOperationInProgress);
+            // 新しい操作が現在の条件では、その操作自身が実行中です。
+            if (!superseded) { Assert.IsFalse(fixture.Owner.IsLibraryOperationInProgress); }
             Assert.IsFalse(fixture.Composition.OperationAdmission.IsActive);
             Assert.IsFalse(fixture.Composition.PlaylistOperationAdmission.IsActive);
             Task retry = fixture.Owner.ReloadScoresOnlyAsync();
