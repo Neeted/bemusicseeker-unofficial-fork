@@ -1590,8 +1590,8 @@ public sealed class DuplicateAudioPreviewWindowsTests
             DuplicateAudioPreviewPcm wav = memory.A.Audio ?? throw new AssertFailedException("RAM WAV");
             DuplicateAudioPreviewPcm ogg = memory.B.Audio ?? throw new AssertFailedException("RAM OGG");
             string? temporaryFolder = null;
-            var maker = new DuplicateAudioPreview(admission, Math.Max(wav.PcmByteCount, ogg.PcmByteCount), (_, storage) =>
-                new(() => temporaryFolder = session.Get("comparison"), session.IsManagedPath, storage: storage));
+            var maker = new DuplicateAudioPreview(admission, Math.Max(wav.PcmByteCount, ogg.PcmByteCount), () =>
+                new(() => temporaryFolder = session.Get("comparison")));
             Assert.IsNull(temporaryFolder);
             using (DuplicateAudioPreviewPair spilled = maker.RenderChart(target, chart, false, false, settings, CancellationToken.None))
             {
@@ -1651,8 +1651,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
         (DuplicateAudioInspectionTarget target, string chart) = CreateSpillFixture(workspace);
         PlayerSettingsSnapshot settings = new SettingsPlayerSettingsGateway(static () => new Settings()).CaptureSnapshot();
         string? folder = null, failedPath = null;
-        var maker = new DuplicateAudioPreview(new ChartFileOperationSynchronizer(), 0, (_, storage) =>
-            new(() => folder = session.Get("comparison"), session.IsManagedPath, storage: storage));
+        var maker = new DuplicateAudioPreview(new ChartFileOperationSynchronizer(), 0, () => new(() => folder = session.Get("comparison")));
         try
         {
             using DuplicateAudioPreviewPair pair = maker.RenderChart(target, chart, false, false, settings, CancellationToken.None, (isB, _) =>
@@ -1699,8 +1698,8 @@ public sealed class DuplicateAudioPreviewWindowsTests
         using var stop = new CancellationTokenSource();
         string? temporaryFolder = null;
         int capacityChecks = 0;
-        var maker = new DuplicateAudioPreview(admission, 0, (_, storage) => new(() => temporaryFolder = session.Get("comparison"),
-            session.IsManagedPath, _ => ++capacityChecks == 1 || cancel ? ulong.MaxValue : 0, storage: storage));
+        var maker = new DuplicateAudioPreview(admission, 0, () => new(() => temporaryFolder = session.Get("comparison"),
+            _ => ++capacityChecks == 1 || cancel ? ulong.MaxValue : 0));
         try
         {
             if (cancel)
@@ -1754,8 +1753,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
             Charts = new[] { chart, second }.Select(path => BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(path))).ToArray()
         };
         PlayerSettingsSnapshot settings = new SettingsPlayerSettingsGateway(static () => new Settings()).CaptureSnapshot();
-        var maker = new DuplicateAudioPreview(new ChartFileOperationSynchronizer(), 0, (_, storage) =>
-            new(() => session.Get("comparison"), session.IsManagedPath, storage: storage));
+        var maker = new DuplicateAudioPreview(new ChartFileOperationSynchronizer(), 0, () => new(() => session.Get("comparison")));
         try
         {
             TestUiDispatcherHost.RunWindowTest(scope =>
@@ -1794,11 +1792,10 @@ public sealed class DuplicateAudioPreviewWindowsTests
         }
     }
 
-    /// <summary>試聴開始時の同じ長さの別PCM・長さの変更や、途中の短読で該当側と曲の比較を取り下げる。健全側への切替直前と切替中の短読では、実位置を引き継いで音量合わせなしで鳴らす。機器の失敗や別のPCMの通知は曲の失敗にしない。</summary>
+    /// <summary>試聴開始時の長さの変更や、途中の短読で該当側と曲の比較を取り下げる。健全側への切替直前と切替中の短読では、実位置を引き継いで音量合わせなしで鳴らす。機器の失敗や別のPCMの通知は曲の失敗にしない。</summary>
     /// <remarks>非アクティブの詳細窓で短読発生直後にボタンを押し、タイマーを待たない操作と、無音出力で健全な側を試聴できることを確認する。</remarks>
     [TestMethod]
     [DataRow("start")]
-    [DataRow("replaced")]
     [DataRow("pause")]
     [DataRow("material")]
     [DataRow("selectPair")]
@@ -1806,8 +1803,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
     [DataRow("switchAfterShortRead")]
     public void PlaybackReadFailureWithdrawsOnlyTheAffectedSongSide(string action)
     {
-        bool replacedBeforePlayback = action == "replaced";
-        bool duringPlayback = action != "start" && !replacedBeforePlayback;
+        bool duringPlayback = action != "start";
         bool switchAfterShortRead = action == "switchAfterShortRead";
         bool switchSongSide = action == "switchSongSide" || switchAfterShortRead;
         const double start = 2.125;
@@ -1837,19 +1833,16 @@ public sealed class DuplicateAudioPreviewWindowsTests
         target = target with
         {
             Diagnostics = diagnostics.PairDiagnostics,
-            Charts = [BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(chart))],
-            CollisionNames = replacedBeforePlayback ? [] : target.CollisionNames
+            Charts = [BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(chart))]
         };
         // 素材のWAVをRAMで読めるが、比較する曲はいずれも収まらない上限を使います。
-        var maker = new DuplicateAudioPreview(new ChartFileOperationSynchronizer(), 512 * 1024, (_, storage) =>
-            new(() => session.Get("comparison"), session.IsManagedPath, storage: storage));
+        var maker = new DuplicateAudioPreview(new ChartFileOperationSynchronizer(), 512 * 1024, () => new(() => session.Get("comparison")));
         PlayerSettingsSnapshot settings = new SettingsPlayerSettingsGateway(static () => new Settings()).CaptureSnapshot();
         try
         {
             TestUiDispatcherHost.RunWindowTest(scope =>
             {
                 bool deviceUnavailable = false;
-                (string Path, byte[] Bytes)? replacement = null;
                 Action? beforeSwitch = null;
                 var window = new DuplicateAudioInspectionWindow(maker, () =>
                 {
@@ -1965,36 +1958,21 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     else
                     {
                         Assert.IsNotNull(pair.Waves.Difference);
-                        if (replacedBeforePlayback)
-                        {
-                            string original = workspace.GetPath("previous.pcm");
-                            File.Move(failed.Path, original);
-                            byte[] otherPcm = new byte[checked((int)failed.Format.ByteCount)];
-                            MemoryMarshal.Cast<byte, float>(otherPcm.AsSpan()).Fill(.25f);
-                            Assert.IsFalse(File.ReadAllBytes(original).AsSpan().SequenceEqual(otherPcm), "完成音とは異なる別ファイルを置く。");
-                            File.WriteAllBytes(failed.Path, otherPcm);
-                            Assert.AreEqual(new FileInfo(original).Length, new FileInfo(failed.Path).Length, "長さでは区別できない。");
-                            replacement = (failed.Path, otherPcm);
-                        }
-                        else
-                        {
-                            Assert.IsTrue(pair.Waves.Residual?.Rms > 0);
-                            string comparison = summary.Text;
-                            Assert.IsFalse(string.IsNullOrWhiteSpace(comparison));
-                            deviceUnavailable = true;
-                            Click(brokenButton);
-                            Click(playPause);
-                            Wait("機器の開始失敗");
-                            var error = (TextBox)deck.FindName("actionError");
-                            Assert.IsTrue(error.IsVisible);
-                            Assert.AreEqual(Resources.AudioInspectionPlaybackFailed, error.Text);
-                            Assert.IsFalse(summary.Text.Contains(error.Text, StringComparison.Ordinal), "出力機器の失敗を比較結果へ重ねて載せない。");
-                            Assert.IsTrue(brokenButton.IsEnabled && goodButton.IsEnabled);
-                            Assert.AreEqual(comparison, summary.Text, "音声機器の失敗では準備済みの比較表示を消さない。");
-                            deviceUnavailable = false;
-                            using FileStream writer = File.OpenWrite(failed.Path);
-                            writer.SetLength(writer.Length - 8);
-                        }
+                        Assert.IsTrue(pair.Waves.Residual?.Rms > 0);
+                        string comparison = summary.Text;
+                        Assert.IsFalse(string.IsNullOrWhiteSpace(comparison));
+                        deviceUnavailable = true;
+                        Click(brokenButton);
+                        Click(playPause);
+                        Wait("機器の開始失敗");
+                        var error = (TextBox)deck.FindName("actionError");
+                        Assert.IsTrue(error.IsVisible);
+                        Assert.AreEqual(Resources.AudioInspectionPlaybackFailed, error.Text);
+                        Assert.IsFalse(summary.Text.Contains(error.Text, StringComparison.Ordinal), "出力機器の失敗を比較結果へ重ねて載せない。");
+                        Assert.IsTrue(brokenButton.IsEnabled && goodButton.IsEnabled);
+                        Assert.AreEqual(comparison, summary.Text, "音声機器の失敗では準備済みの比較表示を消さない。");
+                        deviceUnavailable = false;
+                        using (FileStream writer = File.OpenWrite(failed.Path)) { writer.SetLength(writer.Length - 8); }
                         Click(brokenButton);
                         Click(playPause);
                     }
@@ -2063,10 +2041,6 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     window.Close();
                     Wait("閉鎖後の音声回収");
                 }
-                if (replacement is { } foreign)
-                {
-                    CollectionAssert.AreEqual(foreign.Bytes, File.ReadAllBytes(foreign.Path), "詳細窓の回収は同じ名前の別物を削除しない。");
-                }
                 void Wait(string stage) => TestUiDispatcherHost.AwaitTaskOnDispatcher(window.WorkCompletion, stage);
             });
         }
@@ -2097,9 +2071,9 @@ public sealed class DuplicateAudioPreviewWindowsTests
         var preparing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         int capacityChecks = 0;
         bool preparationUnavailable = false;
-        var maker = new DuplicateAudioPreview(new ChartFileOperationSynchronizer(), 512 * 1024, (_, storage) => preparationUnavailable
+        var maker = new DuplicateAudioPreview(new ChartFileOperationSynchronizer(), 512 * 1024, () => preparationUnavailable
             ? throw new IOException("Preparation unavailable")
-            : new(() => session.Get("comparison"), session.IsManagedPath, _ =>
+            : new(() => session.Get("comparison"), _ =>
             {
                 if (Interlocked.Increment(ref capacityChecks) == 2)
                 {
@@ -2108,7 +2082,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     if (!release.Wait(TimeSpan.FromSeconds(20))) { throw new TimeoutException("曲の準備中の操作待ち"); }
                 }
                 return ulong.MaxValue;
-            }, storage: storage));
+            }));
         PlayerSettingsSnapshot settings = new SettingsPlayerSettingsGateway(static () => new Settings()).CaptureSnapshot();
         try
         {
@@ -2260,9 +2234,8 @@ public sealed class DuplicateAudioPreviewWindowsTests
             Charts = [BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(chart))]
         };
         int capacityChecks = 0;
-        var maker = new DuplicateAudioPreview(new ChartFileOperationSynchronizer(), 512 * 1024, (_, storage) =>
-            new(() => session.Get("comparison"), session.IsManagedPath,
-                _ => Interlocked.Increment(ref capacityChecks) == 1 ? ulong.MaxValue : 0, storage: storage));
+        var maker = new DuplicateAudioPreview(new ChartFileOperationSynchronizer(), 512 * 1024, () =>
+            new(() => session.Get("comparison"), _ => Interlocked.Increment(ref capacityChecks) == 1 ? ulong.MaxValue : 0));
         PlayerSettingsSnapshot settings = new SettingsPlayerSettingsGateway(static () => new Settings()).CaptureSnapshot();
         try
         {
@@ -2345,13 +2318,13 @@ public sealed class DuplicateAudioPreviewWindowsTests
         };
         using var release = new ManualResetEventSlim();
         var reachedPreparation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var maker = new DuplicateAudioPreview(new ChartFileOperationSynchronizer(), 512 * 1024, (_, storage) =>
-            new(() => session.Get("comparison"), session.IsManagedPath, _ =>
+        var maker = new DuplicateAudioPreview(new ChartFileOperationSynchronizer(), 512 * 1024, () =>
+            new(() => session.Get("comparison"), _ =>
             {
                 reachedPreparation.TrySetResult();
                 if (!release.Wait(TimeSpan.FromSeconds(20))) { throw new TimeoutException("配置確認中の曲準備待ち"); }
                 return ulong.MaxValue;
-            }, storage: storage));
+            }));
         PlayerSettingsSnapshot settings = new SettingsPlayerSettingsGateway(static () => new Settings()).CaptureSnapshot();
         try
         {
@@ -2720,26 +2693,19 @@ public sealed class DuplicateAudioPreviewWindowsTests
         public override int Read(Span<byte> buffer) => reachedEarlyEnd() ? 0 : base.Read(buffer);
     }
 
-    /// <summary>試聴で使った一時PCMを外部ハンドルが保持しているとき、音声は先に解放し、旧PCMを削除済みとしない。外部解放後の次の準備または再表示で回収する。</summary>
-    /// <remarks>詳細窓・窓管理主体と無音の実BASS出力を使い、アプリ一括回収や時間経過の前にファイルの実在を観測する。</remarks>
+    /// <summary>試聴で使った一時PCMを他のプロセスが開いたままで削除できなくても、次の譜面の準備、窓の閉鎖、再表示、終了は続けられる。</summary>
+    /// <remarks>詳細窓・窓管理主体と無音の実BASS出力を使い、外部の読取りハンドルを終了の確認まで保持する。</remarks>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public void LockedRetiredPcmIsReclaimedOnNextPrepareOrReopen(bool reopen)
+    public void LockedTemporaryPcmDoesNotBlockNextPrepareRedisplayOrShutdown()
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         var session = new TemporaryDirectorySession(workspace.GetPath("managed"));
         (DuplicateAudioInspectionTarget target, string chart) = CreateSpillFixture(workspace);
         string next = Path.Combine(target.Folder, "next.bms");
         File.Copy(chart, next);
-        AudioDuplicateFolderInspection inspection = new AudioDuplicateFolderInspector().Inspect(new AudioDuplicateInspectionRequest(target.Folder, null));
-        target = target with
-        {
-            Diagnostics = inspection.PairDiagnostics,
-            Charts = [.. new[] { chart, next }.Select(path => BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(path)))]
-        };
+        target = Inspect(target, chart, next);
         PlayerSettingsSnapshot settings = new SettingsPlayerSettingsGateway(static () => new Settings()).CaptureSnapshot();
-        var admission = new ChartFileOperationSynchronizer();
+        var locks = new List<FileStream>();
         try
         {
             TestUiDispatcherHost.RunWindowTest(scope =>
@@ -2749,91 +2715,83 @@ public sealed class DuplicateAudioPreviewWindowsTests
                 var manager = new DuplicateAudioInspectionWindowManager(owner) { PrepareWindowForShow = scope.PrepareForOwnedPresentation };
                 try
                 {
-                    DuplicateAudioInspectionWindow window = Open();
-                    var deck = (DuplicateAudioDeck)window.FindName("song");
-                    Click(PlayPause(deck));
-                    Wait(window.WorkCompletion, "最初の曲の準備と再生");
-                    string playedFile = deck.Pair?.A.Audio?.File?.Path ?? throw new AssertFailedException("試聴用一時PCMが必要です。");
-                    string unplayedFile = deck.Pair?.B.Audio?.File?.Path ?? throw new AssertFailedException("反対側の一時PCMが必要です。");
-                    string retiredFolder = Path.GetDirectoryName(playedFile) ?? throw new AssertFailedException("管理領域が必要です。");
-                    Assert.IsTrue(IsPlaying(deck));
-                    Assert.IsNotNull(BassAudioPlayer.ActiveSession);
+                    DuplicateAudioInspectionWindow first = Open();
+                    var deck = (DuplicateAudioDeck)first.FindName("song");
+                    string firstPcm = PlayAndLock("最初の曲の準備と再生");
 
-                    using (var otherReader = new FileStream(playedFile, FileMode.Open, FileAccess.Read, FileShare.Read))
-                    {
-                        if (reopen) { window.Close(); }
-                        else { ((ListBox)window.FindName("charts")).SelectedIndex = 1; }
-                        Wait(window.WorkCompletion, "旧音声を閉じて一時PCMを回収");
-                        Assert.IsNull(deck.Pair);
-                        Assert.IsNull(BassAudioPlayer.ActiveSession);
-                        Assert.IsTrue(File.Exists(playedFile), "削除を共有していないPCMはまだ実在する。");
-                    }
-                    // 他者の読み取りを閉じた直後は残り、次の明示操作で回収される。
-                    Assert.IsTrue(File.Exists(playedFile));
-                    if (reopen)
-                    {
-                        window = Open();
-                        Assert.IsFalse(Directory.Exists(retiredFolder), "新しい窓を開いた時点で前の窓の領域を回収する。");
-                    }
-                    else
+                    ((ListBox)first.FindName("charts")).SelectedIndex = 1;
+                    WaitTask(first.WorkCompletion, "旧音声の解放と一時PCMの片付け");
+                    Assert.IsNull(deck.Pair);
+                    Assert.IsNull(BassAudioPlayer.ActiveSession);
+                    Assert.IsTrue(File.Exists(firstPcm), "前提: 開かれたままのPCMは削除に失敗する。");
+
+                    string secondPcm = PlayAndLock("次の譜面の準備と再生");
+                    Assert.AreNotEqual(firstPcm, secondPcm);
+                    Assert.IsFalse(((TextBox)deck.FindName("actionError")).IsVisible);
+
+                    first.Close();
+                    WaitTask(first.WorkCompletion, "窓の閉鎖");
+                    Assert.IsNull(BassAudioPlayer.ActiveSession);
+                    Assert.IsTrue(File.Exists(secondPcm), "前提: 閉鎖時の削除も失敗する。");
+
+                    DuplicateAudioInspectionWindow second = Open();
+                    Assert.AreNotSame(first, second);
+                    WaitTask(manager.CompleteShutdownAsync(), "終了");
+                    Assert.IsNull(manager.ActiveWindow);
+                    WaitTask(second.WorkCompletion, "最後の窓の終端");
+
+                    string PlayAndLock(string stage)
                     {
                         Click(PlayPause(deck));
-                        Wait(window.WorkCompletion, "次の譜面を準備");
-                        Assert.IsFalse(Directory.Exists(retiredFolder));
-                        Assert.IsTrue(File.Exists(deck.Pair?.A.Audio?.File?.Path));
+                        WaitTask(first.WorkCompletion, stage);
+                        Assert.IsTrue(IsPlaying(deck));
+                        string pcm = deck.Pair?.A.Audio?.File?.Path ?? throw new AssertFailedException("試聴用一時PCMが必要です。");
+                        Assert.IsTrue(File.Exists(pcm) && File.Exists(deck.Pair.B.Audio?.File?.Path));
+                        locks.Add(new FileStream(pcm, FileMode.Open, FileAccess.Read, FileShare.Read));
+                        return pcm;
                     }
-                    Assert.IsFalse(File.Exists(playedFile) || File.Exists(unplayedFile));
                 }
                 finally
                 {
-                    Wait(manager.CompleteShutdownAsync(), "回収確認後にテストの詳細窓を終了");
+                    WaitTask(manager.CompleteShutdownAsync(), "テストの詳細窓を終了");
                     owner.Close();
                 }
 
                 DuplicateAudioInspectionWindow Open()
                 {
-                    Wait(manager.OpenAsync([target], budget =>
-                    {
-                        var maker = new DuplicateAudioPreview(admission, 0, (_, storage) =>
-                            new(() => session.Get("comparison"), session.IsManagedPath, storage: storage),
-                            temporaryStorage: budget);
-                        return new DuplicateAudioInspectionWindow(maker, () => (settings, false, false), static () => false,
-                            (PlayerSettingsSnapshot _, out BassAudioSession owned) =>
-                                BassAudioWriter.InitializeOwnedSession(out owned, SampleRate.SAMPLE_RATE_48000Hz,
-                                    AudioResamplingQuality.Default, NullOutputProcessing.Raw, 1f));
-                    }), "詳細窓を表示");
+                    WaitTask(manager.OpenAsync([target], () => new DuplicateAudioInspectionWindow(
+                        new DuplicateAudioPreview(new ChartFileOperationSynchronizer(), 0, () => new(() => session.Get("comparison"))),
+                        () => (settings, false, false), static () => false, OpenNullOutput)), "詳細窓を表示");
                     DuplicateAudioInspectionWindow shown = manager.ActiveWindow ?? throw new AssertFailedException("詳細窓が未表示");
-                    Wait(shown.WorkCompletion, "素材の準備");
+                    WaitTask(shown.WorkCompletion, "素材の準備");
                     return shown;
                 }
-
-                static void Wait(Task task, string stage) => TestUiDispatcherHost.AwaitTaskOnDispatcher(task, stage);
             });
         }
         finally
         {
+            foreach (FileStream reader in locks) { reader.Dispose(); }
             session.RemoveAllAsync().GetAwaiter().GetResult();
             BassAudioRuntime.Shutdown();
         }
+
+        static void WaitTask(Task task, string stage) => TestUiDispatcherHost.AwaitTaskOnDispatcher(task, stage);
     }
 
-    /// <summary>閉鎖前の再表示は失効し、その後の表示は旧音声を待つ。終了時は旧窓と音声が先に終わっても進行中のPCM削除を最後まで待つ。</summary>
-    /// <remarks>画面外の実窓から素材を再生し、Null出力の初期化と専有PCMの削除だけを入口で待ち合わせる。</remarks>
+    /// <summary>閉じた後の表示は、旧窓の音声の解放と一時PCMの片付けを待つ。アプリ終了も同じ終端を待ち、待機中と終了後の表示要求では窓を作らない。</summary>
+    /// <remarks>画面外の実窓から曲を再生し、Null出力の初期化だけを入口で待ち合わせる。</remarks>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public void ClosingInvalidatesRedisplayWaitingForPendingPcm(bool shuttingDown)
+    public void RedisplayAndShutdownWaitForClosedWindowAudioAndTemporaryPcm(bool shuttingDown)
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         var session = new TemporaryDirectorySession(workspace.GetPath("managed"));
-        (DuplicateAudioInspectionTarget target, _) = CreateSpillFixture(workspace);
-        AudioDuplicateFolderInspection found = new AudioDuplicateFolderInspector().Inspect(new AudioDuplicateInspectionRequest(target.Folder, null));
-        target = target with { Diagnostics = found.PairDiagnostics };
+        (DuplicateAudioInspectionTarget target, string chart) = CreateSpillFixture(workspace);
+        target = Inspect(target, chart);
         PlayerSettingsSnapshot settings = new SettingsPlayerSettingsGateway(static () => new Settings()).CaptureSnapshot();
         using var releaseAudio = new ManualResetEventSlim();
-        using var releaseCleanup = new ManualResetEventSlim();
         var playing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var retrying = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
             TestUiDispatcherHost.RunWindowTest(scope =>
@@ -2842,93 +2800,76 @@ public sealed class DuplicateAudioPreviewWindowsTests
                 scope.ShowAndWaitForContentRendered(owner);
                 var manager = new DuplicateAudioInspectionWindowManager(owner) { PrepareWindowForShow = scope.PrepareForOwnedPresentation };
                 int created = 0;
-                Task? redisplay = null;
-                string? oldPcm = null;
+                string? oldFolder = null;
+                Task? waiting = null;
                 try
                 {
                     WaitTask(Open(), "最初の窓の表示");
                     DuplicateAudioInspectionWindow first = manager.ActiveWindow ?? throw new AssertFailedException("窓が未表示");
                     Wait(first, "素材の準備");
-                    Click(PlayPause((DuplicateAudioDeck)first.FindName("materials")));
-                    TestUiDispatcherHost.AwaitPresentationOnDispatcher(playing.Task, "旧窓がNull出力を所有");
-                    redisplay = Open();
-                    TestUiDispatcherHost.AwaitPresentationOnDispatcher(retrying.Task, "再表示が旧PCMの削除を再試行");
+                    Click(PlayPause((DuplicateAudioDeck)first.FindName("song")));
+                    WaitTask(TestUiDispatcherHost.AwaitNotificationAsync(playing.Task, first.WorkCompletion, "曲の出力の初期化"), "旧窓がNull出力を所有");
+                    Assert.IsTrue(Directory.Exists(oldFolder));
+                    Assert.IsNotNull(BassAudioPlayer.ActiveSession);
+
+                    Task beforeClose = Open();
+                    first.Close();
+                    WaitTask(beforeClose, "閉じる前の再表示の終端");
+                    Assert.IsNull(manager.ActiveWindow);
+                    Assert.AreEqual(1, created);
+                    Assert.IsTrue(Directory.Exists(oldFolder));
+
+                    waiting = Open();
+                    Assert.IsFalse(waiting.IsCompleted);
+                    Assert.AreEqual(1, created);
                     if (shuttingDown)
                     {
                         Task shutdown = manager.CompleteShutdownAsync();
-                        releaseAudio.Set();
-                        Wait(first, "先に閉鎖と音声の回収を完了");
-                        TestUiDispatcherHost.ProcessQueuedBackground();
-                        Assert.IsNull(BassAudioPlayer.ActiveSession);
-                        Assert.IsNull(manager.ActiveWindow);
-                        Assert.IsTrue(File.Exists(oldPcm));
-                        Assert.IsFalse(shutdown.IsCompleted, "閉鎖した窓の外で始めたPCM削除もまだ終わっていない。");
                         WaitTask(Open(), "終了受付を閉じた後の表示要求");
-                        releaseCleanup.Set();
-                        WaitTask(shutdown, "PCM削除後の終了");
-                        Assert.IsFalse(File.Exists(oldPcm));
-                        WaitTask(redisplay, "終了で失効した再表示");
+                        Assert.IsFalse(shutdown.IsCompleted, "旧窓の音声をまだ解放していない。");
+                        releaseAudio.Set();
+                        WaitTask(shutdown, "音声の解放と片付けの後の終了");
+                        AssertReleased();
+                        WaitTask(waiting, "終了で失効した再表示");
                         Assert.IsNull(manager.ActiveWindow);
                         Assert.AreEqual(1, created);
                         return;
                     }
-                    first.Close();
-                    releaseCleanup.Set();
-                    WaitTask(redisplay, "閉じる前の再表示の終端");
-                    Assert.IsNull(manager.ActiveWindow);
-                    Assert.AreEqual(1, created);
-                    Assert.IsNotNull(BassAudioPlayer.ActiveSession);
-                    Task fresh = Open();
-                    Assert.IsFalse(fresh.IsCompleted);
-                    Assert.IsNull(manager.ActiveWindow);
                     releaseAudio.Set();
-                    WaitTask(fresh, "閉じた後に明示した表示");
+                    WaitTask(waiting, "閉じた後に明示した表示");
                     Assert.AreEqual(2, created);
                     Assert.IsNotNull(manager.ActiveWindow);
                     Assert.AreNotSame(first, manager.ActiveWindow);
                     Wait(manager.ActiveWindow, "新しい窓の素材の準備");
-                    Assert.IsNull(BassAudioPlayer.ActiveSession);
                 }
                 finally
                 {
-                    releaseCleanup.Set();
                     releaseAudio.Set();
                     WaitTask(manager.CompleteShutdownAsync(), "詳細窓を終了");
-                    if (redisplay != null) { WaitTask(redisplay, "テストのPCM削除を回収"); }
+                    if (waiting != null) { WaitTask(waiting, "残る表示要求の終端"); }
                     owner.Close();
                 }
 
-                Task Open() => manager.OpenAsync([target], storage =>
+                Task Open() => manager.OpenAsync([target], () =>
                 {
-                    Assert.IsNull(BassAudioPlayer.ActiveSession, "新しい窓は旧セッションを所有したまま開かない。");
-                    if (++created == 1)
-                    {
-                        // 過去の削除失敗としてこの専有PCMを残し、次の再表示が実際に再試行へ入ったことを観測する。
-                        int retired = 0;
-                        using (var previous = new DuplicateAudioTemporaryWorkspace(() => session.Get("previous"), path =>
-                        {
-                            if (Volatile.Read(ref retired) == 0) { return false; }
-                            retrying.TrySetResult();
-                            if (!releaseCleanup.Wait(TimeSpan.FromSeconds(20))) { throw new TimeoutException("PCM回収待ち"); }
-                            return session.IsManagedPath(path);
-                        }, _ => ulong.MaxValue, storage: storage))
-                        using (Stream writer = previous.Open(true, new(48000, AudioChannelLayout.CreateStandard(2), 1), out FloatPcmFile pcm))
-                        {
-                            oldPcm = pcm.Path;
-                            writer.Write(new byte[8]);
-                        }
-                        Volatile.Write(ref retired, 1);
-                    }
-                    var maker = new DuplicateAudioPreview(new ChartFileOperationSynchronizer(), temporaryStorage: storage);
+                    if (++created > 1) { AssertReleased(); }
+                    var maker = new DuplicateAudioPreview(new ChartFileOperationSynchronizer(), 0,
+                        () => new(() => oldFolder = session.Get("comparison")));
                     return new DuplicateAudioInspectionWindow(maker, () => (settings, false, false), static () => false,
-                        (PlayerSettingsSnapshot _, out BassAudioSession owned) =>
+                        (PlayerSettingsSnapshot player, out BassAudioSession owned) =>
                         {
-                            BassAudioWriter.InitializeOwnedSession(out owned, SampleRate.SAMPLE_RATE_48000Hz,
-                                AudioResamplingQuality.Default, NullOutputProcessing.Raw, 1f);
+                            OpenNullOutput(player, out owned);
                             playing.TrySetResult();
                             if (!releaseAudio.Wait(TimeSpan.FromSeconds(20))) { throw new TimeoutException("旧窓の音声待ち"); }
                         });
                 });
+
+                void AssertReleased()
+                {
+                    Assert.IsNull(BassAudioPlayer.ActiveSession);
+                    Assert.IsFalse(Directory.Exists(oldFolder));
+                }
+
                 static void WaitTask(Task task, string stage) => TestUiDispatcherHost.AwaitTaskOnDispatcher(task, stage);
             });
         }
@@ -2939,6 +2880,12 @@ public sealed class DuplicateAudioPreviewWindowsTests
         }
     }
 
+    /// <summary>選択元の実際の検査結果と、指定した譜面を対象に加える。</summary>
+    private static DuplicateAudioInspectionTarget Inspect(DuplicateAudioInspectionTarget target, params string[] charts) => target with
+    {
+        Diagnostics = new AudioDuplicateFolderInspector().Inspect(new AudioDuplicateInspectionRequest(target.Folder, null)).PairDiagnostics,
+        Charts = [.. charts.Select(path => BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(path)))]
+    };
     /// <summary>書式文字列の最初の引数より前の固定部分。引数の値に依存せずに文言の役割を判定する。</summary>
     private static string Fixed(string format) => format[..format.IndexOf('{', StringComparison.Ordinal)].Trim();
 

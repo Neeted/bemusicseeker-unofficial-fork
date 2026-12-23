@@ -366,10 +366,8 @@ public partial class MainWindowViewModel : ViewModel,
     internal IUiDialogService DialogService => applicationComposition.DialogService;
 
     /// <summary>元ファイルを読む間は既存のライブラリ変更受付を共有し、指定移動元だけの所持譜面を同じ索引から捕捉します。</summary>
-    internal DuplicateAudioPreview CreateAudioInspectionPreview(DuplicateAudioTemporaryStorage storage) => new(applicationComposition.OperationAdmission,
-        createTemporaryWorkspace: (target, budget) => DuplicateAudioTemporaryWorkspace.ForApplication(
-            target, applicationComposition.BmsRootRegistrations.CaptureUserRoots, budget),
-        captureMergeInputs: files.CaptureDuplicateAudioMergeInputs, temporaryStorage: storage);
+    internal DuplicateAudioPreview CreateAudioInspectionPreview() => new(applicationComposition.OperationAdmission,
+        captureMergeInputs: files.CaptureDuplicateAudioMergeInputs);
 
     /// <summary>仮想整理用の上書き設定と内蔵再生の確定値を捕捉します。設定を変更しません。</summary>
     internal (PlayerSettingsSnapshot Player, bool Smart, bool KeepProtected) CaptureAudioInspectionSettings()

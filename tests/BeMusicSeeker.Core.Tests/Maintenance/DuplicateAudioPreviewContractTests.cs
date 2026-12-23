@@ -1,6 +1,5 @@
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
-using BeMusicSeeker.Runtime;
 using BeMusicSeeker.TestSupport.Files;
 using Ribbit.Media.Audio;
 
@@ -156,129 +155,39 @@ public sealed class DuplicateAudioPreviewContractTests
         Assert.IsFalse(Directory.Exists(affected));
     }
 
-    /// <summary>失敗した旧PCMの予約は次の準備にも残す。削除または不存在を確認したファイル分は、親フォルダの削除可否と分けて返す。</summary>
+    /// <summary>一時PCMの上限は両版の合計で、確保の前に判定する。完成した側と削除できなかった側は数え、削除できた側の分は戻す。</summary>
+    /// <remarks>上限を通過したら空き容量0で止めるので、大容量を実際には確保しない。</remarks>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task UnconfirmedDiscardReservesCapacityAcrossPreparations(bool removedIndependently)
+    [DataRow("completed", false)]
+    [DataRow("completed", true)]
+    [DataRow("undeletable", true)]
+    [DataRow("deleted", false)]
+    public void TemporaryPcmLimitCountsBothSidesUntilDeletionSucceeds(string first, bool exceeds)
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        var session = new TemporaryDirectorySession(workspace.GetPath("managed"));
-        var storage = new DuplicateAudioTemporaryStorage();
+        string folder = workspace.GetPath("pcm");
         var stereo = AudioChannelLayout.CreateStandard(2);
         var small = new AudioPcmFormat(48000, stereo, 32768);
-        bool canRemove = false;
-        try
+        ulong available = ulong.MaxValue;
+        using var temporary = new DuplicateAudioTemporaryWorkspace(() => Directory.CreateDirectory(folder).FullName, _ => available);
+        FloatPcmFile file;
+        using (Stream writer = temporary.Open(true, small, out file)) { writer.WriteByte(42); }
+        using (FileStream? reader = first == "undeletable" ? new FileStream(file.Path, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
         {
-            FloatPcmFile incomplete;
-            using (var temporary = new DuplicateAudioTemporaryWorkspace(() => session.Get("previous"),
-                path => canRemove && session.IsManagedPath(path), _ => ulong.MaxValue, storage: storage))
-            {
-                using (Stream writer = temporary.Open(true, small, out incomplete)) { writer.WriteByte(42); }
-                temporary.Discard(incomplete);
-            }
-            storage.RetryPending();
-            Assert.IsTrue(File.Exists(incomplete.Path));
-
-            using (var valid = new DuplicateAudioTemporaryWorkspace(() => session.Get("fits"),
-                session.IsManagedPath, _ => ulong.MaxValue, storage: storage))
-            using (Stream writer = valid.Open(true, small, out _)) { writer.WriteByte(51); }
-
-            long remaining = DuplicateAudioTemporaryWorkspace.DiskPcmBudget - small.ByteCount;
-            var large = new AudioPcmFormat(48000, stereo, remaining / (2 * sizeof(float)) + 16384);
-            string blocked = workspace.GetPath("blocked-before-allocation");
-            using var next = new DuplicateAudioTemporaryWorkspace(
-                () => Directory.CreateDirectory(blocked).FullName, session.IsManagedPath, _ => 0, storage: storage);
-            DuplicateAudioPreviewException failure = Assert.ThrowsExactly<DuplicateAudioPreviewException>(() => next.Open(false, large, out _));
-            Assert.AreEqual(DuplicateAudioPreviewFailure.TooLong, failure.Reason);
-            Assert.AreEqual(DuplicateAudioPreview.FormatByteLimit(large.ByteCount, remaining), failure.Detail);
-            Assert.IsFalse(Directory.Exists(blocked), "実ディスク容量の照会・確保に進まない。");
-
-            if (removedIndependently) { File.Delete(incomplete.Path); }
-            else { canRemove = true; }
-            storage.RetryPending();
-            Assert.IsFalse(File.Exists(incomplete.Path));
-            // 上限を通過したら空き容量0で止めるので、実際には大容量を確保しない。
-            using var reclaimed = new DuplicateAudioTemporaryWorkspace(() => session.Get("after"),
-                session.IsManagedPath, _ => 0, storage: storage);
-            failure = Assert.ThrowsExactly<DuplicateAudioPreviewException>(() => reclaimed.Open(false, large, out _));
-            Assert.AreEqual(DuplicateAudioPreviewFailure.TemporaryUnavailable, failure.Reason);
-            Assert.AreEqual(DuplicateAudioPreview.FormatByteLimit(large.ByteCount, 0), failure.Detail);
+            if (first != "completed") { temporary.Discard(file); }
+            Assert.AreEqual(first != "deleted", File.Exists(file.Path));
         }
-        finally { await session.RemoveAllAsync(); }
-    }
+        available = 0;
+        long remaining = DuplicateAudioTemporaryWorkspace.DiskPcmBudget - (first == "deleted" ? 0 : small.ByteCount);
+        var next = new AudioPcmFormat(48000, stereo, remaining / (2 * sizeof(float)) + (exceeds ? 16384 : 0));
+        string[] before = Directory.GetFiles(folder);
 
-    /// <summary>曲の準備後に整理元を移しても、準備したPCMと空の専有子を回収し、次の準備の容量枠を戻す。元と隣の領域には触れない。</summary>
-    [TestMethod]
-    public async Task RetiredPcmIsReclaimedAfterSourceMoves()
-    {
-        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        string source = Directory.CreateDirectory(workspace.GetPath("source")).FullName;
-        string moved = workspace.GetPath("source-moved");
-        File.WriteAllBytes(Path.Combine(source, "kept.wav"), [12, 19]);
-        var session = new TemporaryDirectorySession(workspace.GetPath("managed"));
-        await session.StartAsync(null);
-        var storage = new DuplicateAudioTemporaryStorage();
-        var stereo = AudioChannelLayout.CreateStandard(2);
-        try
-        {
-            string neighbor = Path.Combine(session.Get("neighbor"), "a.pcm");
-            File.WriteAllBytes(neighbor, [23, 42]);
-            FloatPcmFile file;
-            var target = new DuplicateAudioInspectionTarget("test", source, [], [], [], [], true);
-            using (var temp = DuplicateAudioTemporaryWorkspace.ForManagedStorage(target, () => session.Resolution,
-                check => session.Get("comparison", check), session.IsManagedPath, storage: storage))
-            {
-                using (Stream writer = temp.Open(true, new(48000, stereo, 32768), out file)) { writer.WriteByte(61); }
-                Directory.Move(source, moved);
-            }
-            Assert.IsFalse(File.Exists(file.Path));
-            Assert.IsFalse(Directory.Exists(Path.GetDirectoryName(file.Path)));
-            CollectionAssert.AreEqual(new byte[] { 12, 19 }, File.ReadAllBytes(Path.Combine(moved, "kept.wav")));
-            CollectionAssert.AreEqual(new byte[] { 23, 42 }, File.ReadAllBytes(neighbor));
-            var limit = new AudioPcmFormat(48000, stereo, DuplicateAudioTemporaryWorkspace.DiskPcmBudget / (2 * sizeof(float)));
-            using var next = new DuplicateAudioTemporaryWorkspace(() => session.Get("next"), session.IsManagedPath,
-                _ => 0, storage: storage);
-            DuplicateAudioPreviewException failure = Assert.ThrowsExactly<DuplicateAudioPreviewException>(() => next.Open(false, limit, out _));
-            Assert.AreEqual(DuplicateAudioPreviewFailure.TemporaryUnavailable, failure.Reason);
-            Assert.AreEqual(DuplicateAudioPreview.FormatByteLimit(limit.ByteCount, 0), failure.Detail);
-        }
-        finally { await session.RemoveAllAsync(); }
-    }
+        DuplicateAudioPreviewException failure = Assert.ThrowsExactly<DuplicateAudioPreviewException>(() => temporary.Open(false, next, out _));
 
-    /// <summary>同名の別物は、作成後に差し替えられたPCMでもCreateNewが拒否した既存ファイルでも削除しない。回収の再試行でも同じ。</summary>
-    [TestMethod]
-    public async Task CleanupDoesNotClaimOtherFilesAtReservedNames()
-    {
-        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        string source = Directory.CreateDirectory(workspace.GetPath("source")).FullName;
-        var session = new TemporaryDirectorySession(workspace.GetPath("managed"));
-        await session.StartAsync(null);
-        var storage = new DuplicateAudioTemporaryStorage();
-        var format = new AudioPcmFormat(48000, AudioChannelLayout.CreateStandard(2), 4);
-        try
-        {
-            FloatPcmFile file;
-            string existing;
-            var target = new DuplicateAudioInspectionTarget("test", source, [], [], [], [], true);
-            using (var temp = DuplicateAudioTemporaryWorkspace.ForManagedStorage(target, () => session.Resolution,
-                check => session.Get("comparison", check), session.IsManagedPath, storage: storage))
-            {
-                using (Stream writer = temp.Open(true, format, out file)) { writer.WriteByte(18); }
-                File.Move(file.Path, workspace.GetPath("previous.pcm"));
-                File.WriteAllBytes(file.Path, [22, 34]);
-                existing = Path.Combine(Path.GetDirectoryName(file.Path)!, "b.pcm");
-                File.WriteAllBytes(existing, [7, 11]);
-                DuplicateAudioPreviewException failure = Assert.ThrowsExactly<DuplicateAudioPreviewException>(() => temp.Open(false, format, out _));
-                Assert.AreEqual(DuplicateAudioPreviewFailure.TemporaryUnavailable, failure.Reason);
-            }
-            storage.RetryPending();
-            CollectionAssert.AreEqual(new byte[] { 22, 34 }, File.ReadAllBytes(file.Path));
-            CollectionAssert.AreEqual(new byte[] { 7, 11 }, File.ReadAllBytes(existing));
-        }
-        finally { await session.RemoveAllAsync(); }
+        Assert.AreEqual(exceeds ? DuplicateAudioPreviewFailure.TooLong : DuplicateAudioPreviewFailure.TemporaryUnavailable, failure.Reason);
+        Assert.AreEqual(DuplicateAudioPreview.FormatByteLimit(next.ByteCount, exceeds ? remaining : 0), failure.Detail);
+        CollectionAssert.AreEquivalent(before, Directory.GetFiles(folder), "上限・空き不足では次の側を作らない。");
     }
-
     /// <summary>反対符号のステレオやごく小さい片側の差を平均化で失わず、差の位置と未共有の余韻を分離する。</summary>
     [TestMethod]
     public void ResidualKeepsSignSpeakerAndTimeAndDoesNotPadMissingAudio()

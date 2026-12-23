@@ -67,28 +67,16 @@ internal sealed class TemporaryDirectorySession
 
     /// <summary>指定用途の独立した領域を、作成印の書込みと排他保持の確立後に返します。I/O失敗は呼出し元へ伝播します。</summary>
     /// <param name="purpose">独立した管理子の用途。</param>
-    /// <param name="validateLocation">既に確定したセッションで、子の最終パスを作成前に読み取り検査する場合だけ指定します。指定時は同名の子を再利用しません。</param>
-    /// <remarks>検査はパスの読み取りだけを行い、別の所有者の状態や完了を待ちません。</remarks>
-    internal string Get(string? purpose, Action<string>? validateLocation = null)
+    internal string Get(string? purpose)
     {
         lock (syncRoot)
         {
             ObjectDisposedException.ThrowIf(stopping, this);
-            ResolvedRoots resolvedRoots = roots ?? (validateLocation == null ? ResolveLocked()
-                : throw new InvalidOperationException("The managed temporary root is not resolved."));
-            string? path = null;
-            if (validateLocation != null)
-            {
-                path = BuildChildPath();
-                validateLocation(path);
-            }
+            ResolvedRoots resolvedRoots = roots ?? ResolveLocked();
             lease ??= EstablishSession(resolvedRoots.Session);
-            path ??= BuildChildPath();
-            if (validateLocation == null) { Directory.CreateDirectory(path); }
-            else { LongPathFileSystem.CreateNewDirectory(path); }
+            string path = Path.Combine(resolvedRoots.Session, NormalizePurpose(purpose) + "-" + Path.GetRandomFileName());
+            Directory.CreateDirectory(path);
             return path;
-
-            string BuildChildPath() => Path.Combine(resolvedRoots.Session, NormalizePurpose(purpose) + "-" + Path.GetRandomFileName());
         }
     }
 

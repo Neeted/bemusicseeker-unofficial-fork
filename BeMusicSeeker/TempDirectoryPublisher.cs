@@ -21,10 +21,6 @@ public static class TempDirectoryPublisher
     /// <summary>指定用途の管理一時ディレクトリを、生存leaseの確立後に返します。終了開始後は取得できません。</summary>
     public static string Get(string? purpose) => Session.Value.Get(purpose);
 
-    /// <summary>管理子の確定したパスを、セッションの確立・子の作成より前に照合して取得します。</summary>
-    internal static string Get(string? purpose, Action<string> validateLocation)
-        => Session.Value.Get(purpose, validateLocation);
-
     /// <summary>現在のプロセスのセッション配下かを判定します。</summary>
     public static bool IsManagedPath(string? path) => Session.Value.IsManagedPath(path);
 
