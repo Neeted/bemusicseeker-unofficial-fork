@@ -549,10 +549,11 @@ In `Advanced` → `Temporary folder`, use `Clean up the temporary folder automat
 | OFF | Keeps temporary files. Pending packages are shown in Pending again on the next startup. | Removes the package from the list and keeps its temporary files. |
 
 > [!CAUTION]
+>
 > - If you turn the setting back on, the remaining temporary files are deleted on the next startup. This includes pending packages, so install the ones you need first.
 > - Files deleted with `Delete temporary files...` do not go to the Recycle Bin and cannot be restored. Files of packages pending in another `song.db` are also deleted.
 
-While the setting is off, use `Delete temporary files...` to delete files you no longer need. Press `OK` in the confirmation to delete temporary files that are not in Pending and see the result. Files of pending packages are kept.
+While the setting is off, use `Delete temporary files...` to delete files you no longer need. Press `OK` in the confirmation to delete temporary files that are not in Pending and see the result. Files of pending packages are kept. Of the temporary files created since the app started, only those of packages removed with `Remove from list` can be deleted right away. You can delete the rest after the next startup.
 
 ### Right-click settings
 

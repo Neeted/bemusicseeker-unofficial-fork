@@ -1451,9 +1451,11 @@ Depending on library size, disk speed, and Everything availability, this may tak
 </tr>
 </tbody>
 </table></div>
-<div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>- If you turn the setting back on, the remaining temporary files are deleted on the next startup. This includes pending packages, so install the ones you need first.
-- Files deleted with <code>Delete temporary files...</code> do not go to the Recycle Bin and cannot be restored. Files of packages pending in another <code>song.db</code> are also deleted.</p></div>
-<p>While the setting is off, use <code>Delete temporary files...</code> to delete files you no longer need. Press <code>OK</code> in the confirmation to delete temporary files that are not in Pending and see the result. Files of pending packages are kept.</p>
+<div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><ul>
+<li>If you turn the setting back on, the remaining temporary files are deleted on the next startup. This includes pending packages, so install the ones you need first.</li>
+<li>Files deleted with <code>Delete temporary files...</code> do not go to the Recycle Bin and cannot be restored. Files of packages pending in another <code>song.db</code> are also deleted.</li>
+</ul></div>
+<p>While the setting is off, use <code>Delete temporary files...</code> to delete files you no longer need. Press <code>OK</code> in the confirmation to delete temporary files that are not in Pending and see the result. Files of pending packages are kept. Of the temporary files created since the app started, only those of packages removed with <code>Remove from list</code> can be deleted right away. You can delete the rest after the next startup.</p>
 <h3 id="right-click-settings">Right-click settings</h3>
 <p><img alt="Right-click Settings" src="img/manual/en/settings-context.png"/></p>
 <p>Edit <code>Open web pages</code> and <code>Open with a program</code> entries shared by normal lists, playlists, and Play Log. Add or delete entries and change names, enabled states, and order.</p>
