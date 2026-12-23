@@ -49,9 +49,13 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         finally { TempDirectoryPublisher.TryDeleteManagedPath(root); }
     }
 
-    /// <summary>復旧候補として渡したファイルと、同じ展開先の兄弟ファイルを元のバイト列で保持します。別に所有する入力は回収します。</summary>
+    /// <summary>展開先の一部でも復旧候補・保留・導入済み・登録ルートとして参照されていれば、兄弟ファイルを含む展開先全体を元のバイト列で保持します。別に所有する入力は回収します。</summary>
     [TestMethod]
-    public async Task PlaylistCollection_PreservesRecoveryFileWhenReleasingSiblingInputs()
+    [DataRow("recovery")]
+    [DataRow("pending")]
+    [DataRow("installed")]
+    [DataRow("root")]
+    public async Task PlaylistCollection_PreservesWholeRootWhenAnyPathIsReferenced(string reference)
     {
         await using var fixture = new AutomaticContinuationFixture(new ApplicationDatabaseScope(), false, false);
         await fixture.InitializeAsync();
@@ -65,7 +69,11 @@ public sealed partial class PackageInstallWorkflowOwnerTests
             string sibling = Path.Combine(root, "unused.zip");
             File.WriteAllBytes(sibling, [2, 5]);
             File.WriteAllBytes(Path.Combine(other, "unused.zip"), [7]);
-            fixture.Library.ReleaseCollectionInputs([root, other], [retained]);
+            string directory = Path.GetDirectoryName(retained)!;
+            if (reference == "pending") { fixture.Library.ChartPackagesPending = new System.Collections.ObjectModel.ObservableCollection<ChartPackage>([new ChartPackage { path = directory }]); }
+            if (reference == "installed") { fixture.Library.ChartPackagesInstalled = new System.Collections.ObjectModel.ObservableCollection<ChartPackage>([new ChartPackage { path = directory }]); }
+            if (reference == "root") { fixture.Library.FixtureSettings.StandaloneBmsRootPaths = StandaloneBmsRootPathSettings.Serialize([fixture.LibraryRoot, directory]); }
+            fixture.Library.ReleaseCollectionInputs([root, other], reference == "recovery" ? [retained] : []);
             CollectionAssert.AreEqual(new byte[] { 1, 3, 9 }, File.ReadAllBytes(retained));
             CollectionAssert.AreEqual(new byte[] { 2, 5 }, File.ReadAllBytes(sibling));
             Assert.IsFalse(Directory.Exists(other));

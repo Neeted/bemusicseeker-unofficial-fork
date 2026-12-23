@@ -139,7 +139,7 @@ LR2連携でBMS登録や走査時の表記訂正を行うときは、XMLの差�
 
 [通信設定](settings.md#通信設定)の整数項目は表の下限・上限を含めて保存・復元します。`BmsSearchRequestIntervalMilliseconds` は0も有効で、他は正の整数です。ファイル・キーの欠損、範囲外・整数以外の保存値は項目ごとに既定値で読み込みます。他の項目と未知のキーを保ち、起動失敗やファイル全体の初期化にはしません。
 
-`TempDirectoryPath` は一時フォルダ（管理ルートの親）の絶対パスを文字列で保存し、キー欠損時と未指定は空文字列（既定の場所）です。ほかの文字列設定と同じ保存・復元を使い、保存の層は値を加工しません。前後の空白は設定画面の確定と起動時の確定が除きます。保存値の検査は設定画面が行い、読込みでは検査しません。使えない値は起動時に既定の場所へ退避します（[一時フォルダの設定](../core/managed-temp-files.md#一時フォルダの設定)）。
+`TempDirectoryPath` は一時フォルダ（管理ルートの親）の絶対パスを文字列で保存し、キー欠損時と未指定は空文字列（既定の場所）です。ほかの文字列設定と同じ保存・復元を使い、保存の層は値を加工しません。前後の空白は設定画面の確定と起動時の確定が除きます。保存値の検査は設定画面が行い、読込みでは検査しません。使えない値は起動時に既定の場所へ退避します（[一時フォルダの設定](../core/managed-temp-files.md#一時フォルダの設定)）。`AutoCleanTempDirectory` は真偽値で、キー欠損時はオンです。
 
 `BmsCollectionSources` は収集元の識別子（`GingerRush`、`Konmai`、`Urls`、`BmsSearch`、`Lr2Ir`）を優先順にカンマで区切り、無効な値に `-` を付けます。キー欠損時の値は `GingerRush,-Konmai,Urls,BmsSearch,Lr2Ir` です。キーがある場合は認識できる最初の指定を収集元ごとに採用し、指定のない収集元を無効のまま初期の相対順で末尾に補います。空値や全無効の指定は、全ての収集元を無効として読み込みます。
 
@@ -161,7 +161,7 @@ BMTの出力先が物理的に変わる場合は、新しい出力先のファ�
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
 | 通常項目の保存間隔、書込み中の再変更、差分保存と失敗からの回復 | [`DeferredSettingsWriter`](../../../BeMusicSeeker/Properties/DeferredSettingsWriter.cs)、[`Settings`](../../../BeMusicSeeker/Properties/Settings.cs)、[`PortableSettingsProvider`](../../../BeMusicSeeker/Properties/PortableSettingsProvider.cs) | [`DeferredSettingsWriterTests`](../../../tests/BeMusicSeeker.Core.Tests/Settings/DeferredSettingsWriterTests.cs) は制御時計で1秒・5秒を検証し、書込みを保留して先行の成否と最新の変更の保持を区別する。失敗後は時間の経過だけでは再試行せず、新しい変更や書込み中の変更を起点に、失敗した差分も含めて自動保存することを確認する。実ファイルで無関係な最新の値・未知キー、失敗時の保全と再試行後の復元を確認する。 |
-| 一時フォルダの保存値の既定と往復 | [`Settings`](../../../BeMusicSeeker/Properties/Settings.cs)（`TempDirectoryPath`） | `PortableSettingsPersistenceTests.MissingFileAndIndividualKeyUseDefaults` が欠損時の空文字列、保存の往復の確認が空白と日本語を含むパスの復元を確認する。 |
+| 一時フォルダと自動整理の保存値の既定と往復 | [`Settings`](../../../BeMusicSeeker/Properties/Settings.cs)（`TempDirectoryPath`、`AutoCleanTempDirectory`） | `PortableSettingsPersistenceTests.MissingFileAndIndividualKeyUseDefaults` が欠損時の空文字列と自動整理のオン、保存の往復の確認が空白と日本語を含むパスと自動整理のオフの復元を確認する。 |
 | 通信設定の既定・範囲外の既定化・保存と操作値への写像 | [`Settings`](../../../BeMusicSeeker/Properties/Settings.cs)（`IntegerRange`、通信設定の各項目） | `PortableSettingsPersistenceTests.MissingFileAndIndividualKeyUseDefaults` は欠損時の既定、`NetworkSettingsInvalidFileValuesUseDefaultsAndBoundariesAreKept` は不正値の既定化と下限・上限・未知キーの保持、`NetworkSettingsRoundTripAndMapToOperationValues` は保存・新しい読取り口とファイル上限（long）・配布ページの解析上限のバイト数およびTimeSpanへの写像、同時取得数と照会間隔のスナップショットへの写像と作成後の不変 |
 | 手動URL取り込み並列数・ホスト別同時取得数・BMS SEARCH 照会間隔の型付き取得 | `Settings.PlaylistUrlImportConcurrency`、`Settings.UrlDownloadHostConcurrency`、`Settings.BmsSearchRequestIntervalMilliseconds` | `PortableSettingsPersistenceTests.IntegerSettingTypedReadNormalizesOnlyOutOfRangeValues` は設定のインデクサーに直接入れた整数の範囲外を既定値にし、範囲の両端（照会間隔の0を含む）を保持することを確認する。 |
 | 自動収集元の優先順・全無効の保存と破損した値の読込み | [`BmsCollectionSource`](../../../BeMusicSeeker/Models/Settings/BmsCollectionSource.cs)、[`PlaylistUrlAcquisitionOptionsSnapshot`](../../../BeMusicSeeker/Models/Playlist/PlaylistUrlAcquisitionOptionsSnapshot.cs) | `PortableSettingsPersistenceTests.CollectionSettingsRoundTripPreservesDisabledOrderAndOperationSnapshot` と `InvalidOrPartialCollectionSettingDoesNotEnableUnspecifiedSources` は無効行の順序・全無効の保持、保存値の一部欠損・破損での読込み、操作開始時の収集順と並列数の固定 |

@@ -358,44 +358,12 @@ public partial class BMSLibrary
         return new(owned, pending, newlyOwned, pendingPackageMd5s);
     }
 
-    /// <summary>この収集要求が所有した残存入力を回収し、保留または復旧候補を含む展開先は元の配置で保持します。</summary>
+    /// <summary>この収集要求が所有した残存入力を回収し、保留・導入済み・登録ルート・復旧候補のどれかと重なる入力は全体を元の配置で保持します。</summary>
     internal void ReleaseCollectionInputs(IEnumerable<string> roots, IReadOnlyCollection<string> recoveryPaths)
     {
-        List<string> retained = [.. recoveryPaths];
-        retained.AddRange(lr2SearchRootSnapshotOwner.CaptureForUpdate(CurrentOptionsSnapshot).RequestedRoots);
-        string[] pendingPaths;
-        using (rwlockPendingInstallCharts.GetReaderGuard())
-        {
-            pendingPaths = [.. ChartPackagesPending.Select(package => package.path).Where(path => !string.IsNullOrWhiteSpace(path))];
-            retained.AddRange(ChartPackagesInstalled.Select(package => package.path));
-        }
-        // 保留・復旧候補の子譜面が ../shared などの兄弟を参照できるよう、展開ルート全体を残す。
-        var pendingOrRecoveryAncestors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (string path in pendingPaths.Concat(recoveryPaths))
-        {
-            for (string parent = Path.GetDirectoryName(path); parent != null && pendingOrRecoveryAncestors.Add(parent); parent = Path.GetDirectoryName(parent)) { }
-        }
-        retained.AddRange(pendingPaths);
-        var ancestors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var protectedPaths = retained.Where(p => !string.IsNullOrWhiteSpace(p)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (string retainedPath in protectedPaths)
-        {
-            for (string p = Path.GetDirectoryName(retainedPath); !string.IsNullOrEmpty(p) && ancestors.Add(p); p = Path.GetDirectoryName(p)) { }
-        }
         List<Exception> failures = [];
-        foreach (string path in roots.Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            if (pendingOrRecoveryAncestors.Contains(path) || !TempDirectoryPublisher.IsManagedPath(path) || !LongPathFileSystem.EntryExists(path)) { continue; }
-            string ancestor = path;
-            while (ancestor != null && !protectedPaths.Contains(ancestor)) { ancestor = Path.GetDirectoryName(ancestor); }
-            if (ancestor == null) { Release(path); }
-        }
+        CleanupManagedInstallSources(SelectUnreferencedManagedInputs(roots, CurrentOptionsSnapshot, recoveryPaths),
+            "playlist_collection", (_, failure) => failures.Add(failure));
         if (failures.Count != 0) { throw new AggregateException(failures); }
-        void Release(string path)
-        {
-            if (protectedPaths.Contains(path)) { return; }
-            if (!ancestors.Contains(path)) { CleanupManagedInstallSources([path], "playlist_collection", (_, failure) => failures.Add(failure)); return; }
-            foreach (string item in LongPathFileSystem.EnumerateFileSystemEntries(path, "*", SearchOption.TopDirectoryOnly)) { Release(item); }
-        }
     }
 }

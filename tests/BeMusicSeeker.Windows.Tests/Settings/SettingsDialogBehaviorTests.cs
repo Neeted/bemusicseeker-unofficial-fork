@@ -3122,6 +3122,52 @@ public sealed class SettingsDialogBehaviorTests
         }, nameof(NetworkFields_AreIndependentAndReopenShowsSavedValues));
     }
 
+    /// <summary>自動整理の切替えは項目だけを即時に保存し、手動削除はOFFかつほかの設定操作がない間だけ始められます。保存に失敗した切替えは保存済みの値と可否を保ちます。</summary>
+    [TestMethod]
+    [DoNotParallelize]
+    public void AutoCleanTempDirectory_SavesImmediatelyAndGatesManualCleanup()
+    {
+        RunOnUiDispatcher(async () =>
+        {
+            using var directory = new TemporaryDirectory(CaseWorkspace, "auto-clean-temp");
+            Settings values = OpenPersistedSettings(directory.Path);
+            string configPath = Path.Combine(directory.Path, "user.config");
+            var failures = new List<Exception>();
+            using var harness = SettingsDialogHarness.Create(values, reportApplyFailure: failures.Add);
+            SettingsDialogViewModel dialog = harness.Dialog;
+            var changes = new List<string?>();
+            dialog.PropertyChanged += (_, args) => changes.Add(args.PropertyName);
+            Assert.IsTrue(dialog.AutoCleanTempDirectory);
+            Assert.IsFalse(dialog.CanCleanUpTemporaryFiles);
+            await dialog.CleanUpTemporaryFilesCoreAsync();
+            Assert.AreEqual(0, harness.State.CleanUpCount);
+
+            dialog.AutoCleanTempDirectory = false;
+            Assert.IsFalse(TestSettingsFactory.OpenSettings(configPath).AutoCleanTempDirectory);
+            Assert.IsTrue(dialog.CanCleanUpTemporaryFiles);
+            CollectionAssert.Contains(changes, nameof(SettingsDialogViewModel.CanCleanUpTemporaryFiles));
+
+            changes.Clear();
+            var other = new TaskCompletionSource();
+            Task operation = dialog.RunSettingsOperationAsync(() => other.Task);
+            Assert.IsFalse(dialog.CanCleanUpTemporaryFiles, "ほかの設定操作の間は始められません。");
+            CollectionAssert.Contains(changes, nameof(SettingsDialogViewModel.CanCleanUpTemporaryFiles));
+            other.SetResult();
+            await operation;
+            Assert.IsTrue(dialog.CanCleanUpTemporaryFiles);
+            await dialog.CleanUpTemporaryFilesCoreAsync();
+            Assert.AreEqual(1, harness.State.CleanUpCount);
+
+            using (File.Open(configPath, FileMode.Open, FileAccess.Read, FileShare.Read)) { dialog.AutoCleanTempDirectory = true; }
+            Assert.AreEqual(1, failures.Count);
+            Assert.IsFalse(dialog.AutoCleanTempDirectory);
+            Assert.IsTrue(dialog.CanCleanUpTemporaryFiles);
+            dialog.AutoCleanTempDirectory = true;
+            Assert.IsTrue(TestSettingsFactory.OpenSettings(configPath).AutoCleanTempDirectory);
+            Assert.IsFalse(dialog.CanCleanUpTemporaryFiles);
+        }, nameof(AutoCleanTempDirectory_SavesImmediatelyAndGatesManualCleanup));
+    }
+
     /// <summary>
     /// 条件：一時フォルダ欄へ、空・空白だけ・前後に空白を付けた既存フォルダー・相対パス・存在しないフォルダー・`BeMusicSeeker` の位置にファイルがあるフォルダー・登録BMSルート自身と配下（末尾区切り・大文字小文字違いを含む）・名前の先頭だけが同じ兄弟・登録ルートが管理ルートと一致する指定・登録ルートが管理ルートの配下にある指定を入力する。
     /// 期待結果：受理は空（既定）と、完全修飾・存在・使い捨ての確立に成功・管理ルートが登録ルートの中でないものだけで、その項目だけを前後の空白を除いて保存する。拒否は保存せず、Errorと理由の種類ごとの文言を出し、保存済みの値を表示と保存の両方で保つ。検査が作ったファイル・フォルダーは成功・失敗とも残さず、検査の前から存在した `BeMusicSeeker` とその中身は変えない。画面を表示し直すと拒否が消える。

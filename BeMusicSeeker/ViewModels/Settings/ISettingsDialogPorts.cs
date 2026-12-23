@@ -98,6 +98,9 @@ internal interface ISettingsDialogStatePort
     /// <returns>通知が終端するTask。通知から新しい明示操作を受け付けられます。</returns>
     Task PresentLibraryDirectoryWarningAsync(LibraryDirectoryPreflightException failure);
 
+    /// <summary>保留が使っていない一時ファイルの手動削除を、確認から結果の案内まで行います。</summary>
+    Task CleanUpTemporaryFilesAsync();
+
     event EventHandler LibraryOperationAvailabilityChanged;
 
     event Action<Lr2PlayHistorySchemaStatusSnapshot> Lr2PlayHistorySchemaStatusChanged;

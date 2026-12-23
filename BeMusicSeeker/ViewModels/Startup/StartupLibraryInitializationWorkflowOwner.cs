@@ -54,6 +54,7 @@ internal sealed class StartupLibraryInitializationWorkflowOwner
     private readonly SemaphoreSlim operationGate;
     private readonly ApplicationDatabaseScope databaseScope;
     private readonly BmsDatabaseLoadOptions databaseLoadOptions;
+    private readonly Func<Task> temporaryStartupCompletion;
 
     /// <summary>
     /// 起動ライブラリ初期化の管理主体を作成します。
@@ -61,8 +62,11 @@ internal sealed class StartupLibraryInitializationWorkflowOwner
     /// <param name="operationGate">起動と再読込みを直列化する既存の共有gate。</param>
     /// <param name="databaseScope">schema検査とモデル生成・終了処理で共有するDB所有者。</param>
     /// <param name="databaseLoadOptions">構成で捕捉済みのDB読取り方式。</param>
-    internal StartupLibraryInitializationWorkflowOwner(ApplicationDatabaseScope databaseScope, BmsDatabaseLoadOptions databaseLoadOptions, SemaphoreSlim operationGate)
+    /// <param name="temporaryStartupCompletion">一時領域の起動時整理の完了を返す窓口。省略時はアプリ全体の一時領域を使います。</param>
+    internal StartupLibraryInitializationWorkflowOwner(ApplicationDatabaseScope databaseScope, BmsDatabaseLoadOptions databaseLoadOptions, SemaphoreSlim operationGate,
+        Func<Task> temporaryStartupCompletion = null)
     {
+        this.temporaryStartupCompletion = temporaryStartupCompletion ?? (() => TempDirectoryPublisher.StartupCompletion);
         this.databaseScope = databaseScope ?? throw new ArgumentNullException(nameof(databaseScope));
         this.databaseLoadOptions = databaseLoadOptions ?? throw new ArgumentNullException(nameof(databaseLoadOptions));
         this.operationGate = operationGate
@@ -409,6 +413,8 @@ internal sealed class StartupLibraryInitializationWorkflowOwner
         BmsLibraryOptionsSnapshot options, IUiDialogService dialogs, Func<bool> isShutdownRequested = null)
     {
         ArgumentNullException.ThrowIfNull(dialogs);
+        // 整理が消す入力を実在するものとして復元しないよう、起動時整理の後に読む。整理の失敗は診断済みで、復元の成否に影響させない。
+        await temporaryStartupCompletion().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         PendingPackageRestoreException currentFailure;
         try
         {

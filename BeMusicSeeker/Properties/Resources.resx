@@ -5182,6 +5182,40 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
     <value>指定した一時フォルダ（{0}）を使用できないため、既定の場所（{1}）を使用します。
 原因: {2}</value>
   </data>
+  <data name="TempDirectory_auto_clean" xml:space="preserve">
+    <value>一時フォルダを自動で整理する</value>
+  </data>
+  <data name="TempDirectory_auto_clean_description" xml:space="preserve">
+    <value>オフにすると、アプリを終了しても、保留画面の一覧から削除しても、一時フォルダのファイルを残します。不要になったファイルは下のボタンで削除してください。オンに戻すと、残っているファイルを次回起動時に削除します。一時フォルダに展開した保留中のパッケージも削除されます。</value>
+  </data>
+  <data name="TempDirectory_cleanup_button" xml:space="preserve">
+    <value>一時ファイルを削除...</value>
+  </data>
+  <data name="TempDirectory_cleanup_confirm" xml:space="preserve">
+    <value>保留画面に入っていない一時ファイルを完全に削除します。ごみ箱には入らず、元に戻せません。
+別の song.db で保留しているパッケージのファイルも削除されます。
+
+続行しますか？</value>
+  </data>
+  <data name="TempDirectory_cleanup_not_ready" xml:space="preserve">
+    <value>保留画面の一覧を読み込み終えていないため、一時ファイルを削除できません。
+ライブラリの読み込みが終わってから、もう一度お試しください。</value>
+  </data>
+  <data name="TempDirectory_cleanup_none" xml:space="preserve">
+    <value>削除できる一時ファイルはありませんでした。</value>
+  </data>
+  <data name="TempDirectory_cleanup_done_format" xml:space="preserve">
+    <value>一時ファイルを削除しました（作業フォルダ {0} 個）。</value>
+  </data>
+  <data name="TempDirectory_cleanup_partial_format" xml:space="preserve">
+    <value>一部の一時ファイルを削除できませんでした（削除した作業フォルダ {0} 個、削除できなかったもの {1} 個）。
+
+{2}</value>
+  </data>
+  <data name="TempDirectory_cleanup_failed_format" xml:space="preserve">
+    <value>一時ファイルを削除できませんでした。
+原因: {0}</value>
+  </data>
   <data name="Network_integer_increase" xml:space="preserve">
     <value>1増やす</value>
   </data>

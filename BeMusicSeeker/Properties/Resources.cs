@@ -4188,6 +4188,24 @@ public class Resources
     public static string TempDirectory_fallback_warning => ResourceManager.GetString("TempDirectory_fallback_warning", resourceCulture);
     /// <summary>起動時に、指定した一時フォルダを使えず既定の場所を使うことを知らせる警告の書式です。{0}は指定フォルダー、{1}は実際に使う場所、{2}は原因です。</summary>
     public static string TempDirectory_startup_fallback_warning => ResourceManager.GetString("TempDirectory_startup_fallback_warning", resourceCulture);
+    /// <summary>詳細設定で、一時フォルダの自動整理を切り替えるチェックボックスの名前です。</summary>
+    public static string TempDirectory_auto_clean => ResourceManager.GetString("TempDirectory_auto_clean", resourceCulture);
+    /// <summary>自動整理をオフにしたときに残るファイルと、オンへ戻したときに次回起動で削除されることの説明です。</summary>
+    public static string TempDirectory_auto_clean_description => ResourceManager.GetString("TempDirectory_auto_clean_description", resourceCulture);
+    /// <summary>保留が使っていない一時ファイルを手動で削除するボタンの名前です。</summary>
+    public static string TempDirectory_cleanup_button => ResourceManager.GetString("TempDirectory_cleanup_button", resourceCulture);
+    /// <summary>手動削除の確認です。完全に削除して元に戻せないことと、別のデータベースの保留も対象になることを伝えます。</summary>
+    public static string TempDirectory_cleanup_confirm => ResourceManager.GetString("TempDirectory_cleanup_confirm", resourceCulture);
+    /// <summary>保留一覧の復元が終わっておらず、手動削除を始められないことの案内です。</summary>
+    public static string TempDirectory_cleanup_not_ready => ResourceManager.GetString("TempDirectory_cleanup_not_ready", resourceCulture);
+    /// <summary>手動削除の対象がなかったことの案内です。</summary>
+    public static string TempDirectory_cleanup_none => ResourceManager.GetString("TempDirectory_cleanup_none", resourceCulture);
+    /// <summary>手動削除の完了の案内です。{0}は削除した作業フォルダの数です。</summary>
+    public static string TempDirectory_cleanup_done_format => ResourceManager.GetString("TempDirectory_cleanup_done_format", resourceCulture);
+    /// <summary>手動削除で一部を削除できなかったことの案内です。{0}は削除数、{1}は失敗数、{2}は失敗したパスと原因です。</summary>
+    public static string TempDirectory_cleanup_partial_format => ResourceManager.GetString("TempDirectory_cleanup_partial_format", resourceCulture);
+    /// <summary>手動削除を行えなかったことの案内です。{0}は原因です。</summary>
+    public static string TempDirectory_cleanup_failed_format => ResourceManager.GetString("TempDirectory_cleanup_failed_format", resourceCulture);
     /// <summary>通信設定の整数を1増やすボタンの名前です。</summary>
     public static string Network_integer_increase => ResourceManager.GetString("Network_integer_increase", resourceCulture);
     /// <summary>通信設定の整数を1減らすボタンの名前です。</summary>

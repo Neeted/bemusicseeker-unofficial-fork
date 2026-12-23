@@ -38,6 +38,19 @@ public partial class AdvancedSettingsPage : UserControl
         }
     }
 
+    private async void cleanUpTemporaryFilesButtonClick(object sender, RoutedEventArgs e)
+    {
+        SettingsWindow settingsWindow = GetSettingsWindow();
+        try
+        {
+            await settingsWindow.HandleCleanUpTemporaryFilesAsync(reportFailure: true);
+        }
+        catch (Exception exception)
+        {
+            await settingsWindow.HandleSettingsRouteFailureAsync(exception, "temporary file cleanup");
+        }
+    }
+
     private void MoveCollectionSourceUp(object sender, RoutedEventArgs e) => MoveSelectedCollectionSource((Button)sender, up: true);
 
     private void MoveCollectionSourceDown(object sender, RoutedEventArgs e) => MoveSelectedCollectionSource((Button)sender, up: false);

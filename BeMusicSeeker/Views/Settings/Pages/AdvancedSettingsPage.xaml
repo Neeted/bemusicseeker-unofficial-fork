@@ -153,6 +153,12 @@
                                      BrowseRequested="browseTempDirectoryPathButtonClick" />
         <settings:SettingsStatusBanner x:Name="tempDirectoryCurrentLocationBanner" Margin="0,8,0,0" Icon="i" Status="Information" Style="{StaticResource SettingsMultilineStringStatusBannerStyle}" Content="{Binding TempDirectoryCurrentLocationText, Mode=OneWay}" />
         <settings:SettingsStatusBanner x:Name="tempDirectoryFallbackWarningBanner" Margin="0,8,0,0" Icon="!" Status="Warning" Style="{StaticResource SettingsMultilineStringStatusBannerStyle}" Content="{Binding TempDirectoryFallbackWarningText, Mode=OneWay}" />
+        <settings:SettingsField Margin="0,12,0,0" IsHeaderVisible="False" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.TempDirectory_auto_clean, Mode=OneWay}" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.TempDirectory_auto_clean_description, Mode=OneWay}">
+          <StackPanel>
+            <CheckBox x:Name="autoCleanTempDirectoryCheckBox" IsChecked="{Binding AutoCleanTempDirectory}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.TempDirectory_auto_clean, Mode=OneWay}" />
+            <Button x:Name="cleanUpTemporaryFilesButton" Margin="0,8,0,0" HorizontalAlignment="Left" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.TempDirectory_cleanup_button, Mode=OneWay}" IsEnabled="{Binding CanCleanUpTemporaryFiles, Mode=OneWay}" Click="cleanUpTemporaryFilesButtonClick" />
+          </StackPanel>
+        </settings:SettingsField>
       </StackPanel>
     </settings:SettingsSection>
     <settings:SettingsSection Margin="0" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_danger_zone, Mode=OneWay}" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_danger_zone_description, Mode=OneWay}">

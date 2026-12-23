@@ -32,8 +32,8 @@ internal sealed class SettingsScenarioFixture : IAsyncDisposable
     internal SettingsChart B { get; }
     internal string UpdateUrl => endpoint.UpdateManifestUrl;
 
-    /// <summary>すべての期待値は製品起動前の宣言したbytesと配置から決めます。<paramref name="tempFolder"/> を渡すと、起動前の設定へ一時フォルダを宣言します。</summary>
-    internal SettingsScenarioFixture(TestWorkspace workspace, bool lr2, string? tempFolder = null)
+    /// <summary>すべての期待値は製品起動前の宣言したbytesと配置から決めます。<paramref name="tempFolder"/> を渡すと、起動前の設定へ一時フォルダを宣言します。<paramref name="autoCleanTemp"/> は一時フォルダの自動整理の初期値です。</summary>
+    internal SettingsScenarioFixture(TestWorkspace workspace, bool lr2, string? tempFolder = null, bool autoCleanTemp = true)
     {
         Profile = workspace.GetPath("profile");
         SettingsPath = workspace.GetPath("profile/config/user.config");
@@ -84,7 +84,28 @@ internal sealed class SettingsScenarioFixture : IAsyncDisposable
             values.CustomTableFontSize = 11;
             values.IsLR2BackupEnabled = false;
             if (tempFolder != null) { values.TempDirectoryPath = tempFolder; }
+            values.AutoCleanTempDirectory = autoCleanTemp;
+            values.KeepInstallablePackagesPending = true;
+            values.AutoInstallAfterAutomaticEstimation = false;
         });
+    }
+
+    /// <summary>全App終了後の設定ファイルで、一時フォルダの自動整理だけを切り替えます。</summary>
+    internal void SetAutoCleanTemp(bool value)
+    {
+        var document = XDocument.Load(SettingsPath);
+        document.Descendants("setting").Single(setting => (string?)setting.Attribute("name") == "AutoCleanTempDirectory")
+            .Element("value")!.Value = value.ToString();
+        document.Save(SettingsPath);
+    }
+
+    /// <summary>一時フォルダへ展開される、保留用の一譜面のZIPを作ります。</summary>
+    internal static string WriteArchive(string path)
+    {
+        using System.IO.Compression.ZipArchive archive = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create);
+        using var writer = new StreamWriter(archive.CreateEntry("Pending/pending.bms").Open(), Encoding.ASCII);
+        writer.Write("#PLAYER 1\r\n#TITLE Kept Pending\r\n#ARTIST Settings Artist\r\n#BPM 120\r\n#PLAYLEVEL 3\r\n#RANK 2\r\n#00111:01\r\n");
+        return path;
     }
 
     private static void WriteConfig(string path, string[] roots)

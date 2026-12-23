@@ -22,9 +22,9 @@ internal sealed class AppApplicationLifetime : IApplicationLifetimePort
     /// <summary>既存の業務終端後に、明示検証時だけ制御通信の回収を挟んでWPFを終了します。</summary>
     public void RequestShutdown() => application.RequestApplicationShutdown();
 
-    /// <summary>アプリ全体が所有する一時ディレクトリの回収完了を返します。</summary>
+    /// <summary>アプリ全体が所有する一時ディレクトリの片付けの完了を返します。自動整理がOFFなら、残っているファイルを次回起動後も使えるように残します。</summary>
     public System.Threading.Tasks.Task CompleteTemporaryDirectoriesAsync(System.Action<string, System.Exception> logWarning)
-        => TempDirectoryPublisher.RemoveAllAsync(logWarning);
+        => TempDirectoryPublisher.RemoveAllAsync(logWarning, keepSessionFiles: !Properties.Settings.Default.AutoCleanTempDirectory);
 
     /// <summary>アプリ全体が所有する一時ディレクトリの確定結果を中継します。</summary>
     public System.Threading.Tasks.Task<BeMusicSeeker.Runtime.TemporaryDirectoryResolution> GetTemporaryDirectoryResolutionAsync()

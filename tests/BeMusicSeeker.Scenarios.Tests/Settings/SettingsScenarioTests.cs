@@ -143,6 +143,51 @@ public sealed class SettingsScenarioTests
         catch { workspace.PreserveArtifacts(); throw; }
     }
 
+    /// <summary>保証: 自動整理OFFでは、展開した保留が通常終了と再起動の後も同じ場所から復元されます。ONへ戻した次回起動では、整理の後に復元するため、消えた入力を一覧へ残しません。</summary>
+    [TestMethod(DisplayName = "[SC-10D] 自動整理OFFの保留は再起動後も残りONへ戻すと次回起動で消える")]
+    [TestCategory("Full")]
+    public async Task AutoCleanDisabled_ManagedPendingSurvivesRestart()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        try
+        {
+            string tempFolder = Directory.CreateDirectory(workspace.GetPath("configured-temp")).FullName;
+            string managedRoot = Path.Combine(tempFolder, "BeMusicSeeker");
+            await using var fixture = new SettingsScenarioFixture(workspace, lr2: false, tempFolder, autoCleanTemp: false);
+            string archive = SettingsScenarioFixture.WriteArchive(workspace.GetPath("pending.zip"));
+            var deadline = ProcessDeadline.FromTimeout(TimeSpan.FromMinutes(3));
+            string chart = "";
+            await RunAsync(workspace, fixture, deadline, async app =>
+            {
+                AssertStartup(await app.WaitForStartupAsync(deadline));
+                await app.DropAsync([archive], deadline);
+                chart = (await app.NavigatePackagesAsync(true, deadline)).Rows.Single().Chart.Path;
+                await app.CloseAsync(deadline);
+            });
+            Assert.IsTrue(chart.StartsWith(managedRoot, StringComparison.OrdinalIgnoreCase), chart);
+            Assert.IsTrue(File.Exists(chart), "通常終了後も展開した保留を残します。");
+
+            await RunAsync(workspace, fixture, deadline, async app =>
+            {
+                AssertStartup(await app.WaitForStartupAsync(deadline));
+                Assert.AreEqual(chart, (await app.NavigatePackagesAsync(true, deadline)).Rows.Single().Chart.Path);
+                await app.CloseAsync(deadline);
+            });
+            Assert.IsTrue(File.Exists(chart));
+            Assert.AreEqual(1, Directory.GetDirectories(managedRoot, "session-*").Length, "ファイルのないセッションは溜めません。");
+
+            fixture.SetAutoCleanTemp(true);
+            await RunAsync(workspace, fixture, deadline, async app =>
+            {
+                AssertStartup(await app.WaitForStartupAsync(deadline));
+                Assert.AreEqual(0, (await app.NavigatePackagesAsync(true, deadline)).Rows.Count());
+                await app.CloseAsync(deadline);
+            });
+            Assert.AreEqual(0, Directory.GetDirectories(managedRoot, "session-*").Length);
+        }
+        catch { workspace.PreserveArtifacts(); throw; }
+    }
+
     private static async Task<string[]> WaitForSessionsAsync(string managedRoot, ProcessDeadline deadline)
     {
         // 管理ルートの確定は起動の背景Taskが行うため、起動の完了通知との前後を共有の期限まで待って吸収します。

@@ -38,7 +38,8 @@ internal static class MainWindowViewModelTestFactory
         BeMusicSeeker.Views.Dialogs.IUiDialogService? fileDbMutationDialogs = null,
         BeMusicSeeker.Views.Dialogs.IUiDialogService? settingsDialogs = null,
         BeMusicSeeker.Views.Dialogs.IUiDialogService? playlistWorkspaceDialogs = null,
-        BeMusicSeeker.Models.IApplicationLifetimePort? applicationLifetime = null)
+        BeMusicSeeker.Models.IApplicationLifetimePort? applicationLifetime = null,
+        BeMusicSeeker.Views.Dialogs.IUiDialogService? dialogs = null)
     {
         settings ??= TestSettingsFactory.CreateIsolatedSettings();
         return new ApplicationComposition(
@@ -47,7 +48,7 @@ internal static class MainWindowViewModelTestFactory
             uiScheduler: new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
             applicationLifetime: applicationLifetime ?? TestApplicationContext.CreateLifetime(),
             cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
-            dialogService: new UndeclaredUiDialogService(),
+            dialogService: dialogs ?? new UndeclaredUiDialogService(),
             fileDbMutationDialogService: fileDbMutationDialogs,
             settingsDialogService: settingsDialogs,
             playlistWorkspaceDialogService: playlistWorkspaceDialogs)
@@ -153,6 +154,8 @@ internal sealed class NoOpSettingsEditSession : ISettingsEditSession
 
 internal sealed class TestSettingsDialogStatePort : ISettingsDialogStatePort
 {
+    public Task CleanUpTemporaryFilesAsync() => Task.CompletedTask;
+
     private readonly MainWindowViewModel owner;
     private readonly Func<Task<StartupInitializationResult>> initializeLibrary;
     private readonly Func<LibraryFileMutationCapability?, LeapYearFolderRepairApproval?, Action<LeapYearFolderRepairNotification>?, bool, Action?, Task<StartupInitializationResult>>? initializeAcceptedLibrary;

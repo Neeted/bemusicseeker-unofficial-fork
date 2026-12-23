@@ -2040,7 +2040,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
 
     /// <summary>
     /// 実BAMLの一時フォルダ欄が、Enter・フォーカス移動・フォルダ選択で保存へ接続し、無効入力で欄をErrorにして保存値を保ち、
-    /// 確定後にだけ現在使用中の場所を示し、退避中だけ警告を示すことを確認します。
+    /// 確定後にだけ現在使用中の場所を示し、退避中だけ警告を示すこと、自動整理のチェックボックスと手動削除のボタンが設定と操作へ接続することを確認します。
     /// </summary>
     /// <remarks>
     /// 欄の取り違え、確定イベントの接続漏れ、検証表示の接続漏れ、表示の条件の取り違えを検出します。検査条件の網羅はVMの系列が分担します。
@@ -2069,7 +2069,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
                     fallback ? Path.Combine(root, "unusable") : null, effectiveRoot, fallback ? new IOException("denied") : null);
                 var dialogs = new RecordingRootDialogService();
                 owner = MainWindowViewModelTestFactory.Create(values,
-                    applicationLifetime: TestApplicationContext.CreateLifetime(firstStartup: false, Task.FromResult(resolution)));
+                    applicationLifetime: TestApplicationContext.CreateLifetime(firstStartup: false, Task.FromResult(resolution)), dialogs: dialogs);
                 window = new SettingsWindow(dialogs) { DataContext = owner.SettingDialog, PlaybackPanel = owner.PlaybackPanel };
                 scope.ShowAndWaitForContentRendered(window);
                 ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationAdvanced");
@@ -2123,6 +2123,19 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 Assert.AreEqual(pickedDirectory, values.TempDirectoryPath);
                 Assert.AreEqual(string.Empty, picker.ValidationStatus, "有効な確定でエラーが消えます。");
                 Assert.IsTrue(dialogs.FolderRequests.All(request => ReferenceEquals(window, request.Owner)));
+
+                var autoClean = (CheckBox)page.FindName("autoCleanTempDirectoryCheckBox");
+                var cleanUp = (Button)page.FindName("cleanUpTemporaryFilesButton");
+                Assert.IsTrue(autoClean.IsChecked);
+                Assert.IsFalse(cleanUp.IsEnabled);
+                autoClean.IsChecked = false;
+                Materialize(window);
+                Assert.IsFalse(values.AutoCleanTempDirectory);
+                Assert.IsTrue(cleanUp.IsEnabled);
+                ClickButton(cleanUp);
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.SettingDialog.SettingsOperationCompletionTask, "tempdir-cleanup");
+                Assert.AreEqual(Resources.TempDirectory_cleanup_not_ready, dialogs.MessageRequests.Single().MessageBoxText,
+                    "ボタンは標準構成の目録へ一回だけ届き、ライブラリがない間は理由を案内します。");
             }
             finally
             {

@@ -510,6 +510,7 @@ hr {
 <li class="toc-level-4"><a href="#advanced-settings-reference">Advanced Settings Reference</a></li>
 <li class="toc-level-4"><a href="#startup-sort-cache-preparation">Startup Sort Cache Preparation</a></li>
 <li class="toc-level-4"><a href="#temporary-folder-location">Temporary Folder Location</a></li>
+<li class="toc-level-4"><a href="#temporary-file-cleanup">Temporary File Cleanup</a></li>
 </ul></details></li>
 <li class="toc-level-3"><details open><summary><a href="#right-click-settings">Right-click settings</a></summary><ul>
 <li class="toc-level-4"><a href="#registering-web-pages">Registering Web Pages</a></li>
@@ -730,6 +731,7 @@ hr {
 <li><a href="#advanced">Advanced</a><ul>
 <li><a href="#startup-sort-cache-preparation">Startup Sort Cache Preparation</a></li>
 <li><a href="#temporary-folder-location">Temporary Folder Location</a></li>
+<li><a href="#temporary-file-cleanup">Temporary File Cleanup</a></li>
 </ul>
 </li>
 <li><a href="#right-click-settings">Right-click settings</a></li>
@@ -1380,6 +1382,12 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <td>Blank (Windows temporary area)</td>
 <td>Where downloaded files are stored and archives are extracted. See <a href="#temporary-folder-location">Temporary Folder Location</a>. Changes apply from the next application start.</td>
 </tr>
+<tr>
+<td>Temporary folder</td>
+<td>Clean up the temporary folder automatically</td>
+<td>ON</td>
+<td>Deletes temporary files when you exit the app or remove packages from the Pending list. Turn it off to keep them. See <a href="#temporary-file-cleanup">Temporary File Cleanup</a>.</td>
+</tr>
 </tbody>
 </table></div>
 <p>Enter a whole number in a <code>Network</code> field and press Enter or move to another field to confirm it. The up and down buttons adjust the value by 1. When the number field has keyboard focus, you can also use the Up and Down keys or the mouse wheel. If the input is invalid, the allowed range appears below the field and the last valid value stays in effect.</p>
@@ -1420,6 +1428,32 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <p>Choose a folder with <code>Browse</code>, or type a path and press Enter or move to another field to save it. BeMusicSeeker creates a <code>BeMusicSeeker</code> folder under the folder you specify and keeps its temporary files there. Changes apply from the next application start. The location currently in use is shown in the same <code>Temporary folder</code> group.</p>
 <p>Specifying a folder on the same drive as your BMS directories makes it faster to move extracted packages to their install destinations.</p>
 <p>You can specify an existing folder that BeMusicSeeker can write to. Folders registered as BMS directories, and folders inside them, cannot be used. If a folder cannot be used, the reason appears below the field and the previous saved value stays in effect.</p>
+<h4 id="temporary-file-cleanup">Temporary File Cleanup</h4>
+<p>In <code>Advanced</code> → <code>Temporary folder</code>, use <code>Clean up the temporary folder automatically</code> to choose whether packages temporarily extracted from archives or URLs stay in Pending.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>When you exit the app</th>
+<th><code>Remove from list</code> in Pending</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ON (default)</td>
+<td>Deletes temporary files. Pending packages extracted there do not remain on the next startup.</td>
+<td>Also deletes the temporary files.</td>
+</tr>
+<tr>
+<td>OFF</td>
+<td>Keeps temporary files. Pending packages are shown in Pending again on the next startup.</td>
+<td>Removes the package from the list and keeps its temporary files.</td>
+</tr>
+</tbody>
+</table></div>
+<div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>- If you turn the setting back on, the remaining temporary files are deleted on the next startup. This includes pending packages, so install the ones you need first.
+- Files deleted with <code>Delete temporary files...</code> do not go to the Recycle Bin and cannot be restored. Files of packages pending in another <code>song.db</code> are also deleted.</p></div>
+<p>While the setting is off, use <code>Delete temporary files...</code> to delete files you no longer need. Press <code>OK</code> in the confirmation to delete temporary files that are not in Pending and see the result. Files of pending packages are kept.</p>
 <h3 id="right-click-settings">Right-click settings</h3>
 <p><img alt="Right-click Settings" src="img/manual/en/settings-context.png"/></p>
 <p>Edit <code>Open web pages</code> and <code>Open with a program</code> entries shared by normal lists, playlists, and Play Log. Add or delete entries and change names, enabled states, and order.</p>
@@ -2259,7 +2293,7 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <h3 id="pending">Pending</h3>
 <p><img alt="Install Pending" src="img/manual/en/install-pending.png"/></p>
 <p><code>Pending</code> contains packages not yet installed. Check or correct their destination before installation. For pending packages restored at startup, select them and run <code>Install</code> → <code>Estimate install destination</code> from the context menu. You can also re-estimate using <a href="#install-destination-estimation">Install-Destination Estimation</a>.</p>
-<div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Packages temporarily extracted from archives or URLs are deleted when the app exits, even while shown in Pending, and are not restored on the next startup. Install packages you need before exiting. Source folders and source archives you select directly are excluded from this temporary-file cleanup.</p></div>
+<div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>With the default settings, packages temporarily extracted from archives or URLs are deleted when the app exits, even while shown in Pending, and are not restored on the next startup. Install packages you need before exiting. To keep them, turn off the setting described in <a href="#temporary-file-cleanup">Temporary File Cleanup</a>. Source folders and source archives you select directly are excluded from this temporary-file cleanup.</p></div>
 <p>When you open the Pending root or an individual package, an operation bar with <code>Estimate</code>, <code>Install</code>, and <code>Clear</code> appears below the search field. Select charts in the central list and use these buttons for the same actions as <code>Estimate install destination</code>, <code>Install to estimated install destination</code>, and <code>Clear install destination</code> in the context menu. Use Ctrl / Shift to select multiple charts. Charts belonging to the same package are processed together as a package, just as with the context menu. All three buttons are disabled when no charts are selected.</p>
 <p><code>Estimate</code> only estimates the destination. Check the results before clicking <code>Install</code>. Estimation that keeps unrelated candidates and installation as new remain available from the context menu.</p>
 <p>Turning ON automatic installation leaves existing pending packages in place. For destinations determined through manual estimation, candidate selection, or text entry, use <code>Install to estimated install destination</code> to install them.</p>
@@ -2328,7 +2362,7 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <p>You can enter an owned chart's full path or its containing directory. Full paths are converted to directories. Unregistered or nonexistent locations cannot be selected.</p>
 <h4 id="removing-or-deleting-pending-packages">Removing or Deleting Pending Packages</h4>
 <div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p><code>Delete file</code> → <code>Move to Recycle bin</code> deletes actual files. When whole-folder deletion is selected and all charts in the package are selected, bundled resources are moved too. Multi-row operations do not confirm each folder separately; check your selection.</p></div>
-<p><code>Remove from list</code> removes ordinary user folders or manually selected archives from Pending without deleting their source files. Application-managed temporary packages created by URL import may also have their temporary files deleted.</p>
+<p><code>Remove from list</code> removes ordinary user folders or manually selected archives from Pending without deleting their source files. For application-managed temporary packages created by URL import, the temporary files are also deleted when the setting in <a href="#temporary-file-cleanup">Temporary File Cleanup</a> is on.</p>
 <h3 id="install-destination-estimation">Install-Destination Estimation</h3>
 <p>Use <code>Install</code> → <code>Estimate install destination</code> for both additional charts and packages containing only already-owned charts. It compares how many files used by the charts will be available after combining bundled resources with each candidate folder. When combined coverage is equal, candidates with more matching files of their own rank higher.</p>
 <p>When the bundled files alone verifiably cover at least 90% of the used audio, candidates are retained if TITLE / ARTIST match strongly or both the title and artist of the same chart are similar. Otherwise, similarity in either field is sufficient. This 90% uses audio brought in by the package before adding the destination, so it can differ from the displayed <code>WAV</code> value. If renamed titles or artists leave no suitable candidates, use <code>Estimate installation location (keep unrelated candidates)</code> to inspect candidates by their resource matches.</p>
@@ -3060,11 +3094,11 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <p>When importing playlist URLs in bulk or collecting selected charts, BeMusicSeeker creates downloaded files and temporary extraction files in its managed temporary folder. By default, this is in the Windows temporary area, usually under <code>%TEMP%</code> on the C drive. When importing many URLs or large main packages, make sure the C drive has enough free space, or specify a folder on another drive in <code>Advanced</code> → <code>Temporary folder</code> in Settings. See <a href="#temporary-folder-location">Temporary Folder Location</a> for how to specify it.</p>
 <p>If the specified folder cannot be used at startup, for example because its drive is not connected, BeMusicSeeker shows a warning and uses the default location. The setting is not changed, so the specified location is used again when you restart after the folder becomes available.</p>
 <h4 id="when-are-temporary-files-deleted">When Are Temporary Files Deleted?</h4>
-<p>Archives downloaded by URL import are deleted after successful extraction. Extracted folders remain while needed for installation or Pending during the current run. They are cleaned up when no longer needed during processing, and any remaining folders are deleted at shutdown, even while shown in Pending. This cleanup does not delete source folders or source archives you select directly. Old temporary files left by forced termination are cleaned up on the next startup. However, if you change the <a href="#temporary-folder-location">temporary folder location</a> to a different folder, files left in the previously specified folder are not cleaned up.</p>
+<p>Archives downloaded by URL import are deleted after successful extraction. Extracted folders remain while needed for installation or Pending during the current run. They are cleaned up when no longer needed during processing, and any remaining folders are deleted at shutdown. When <code>Clean up the temporary folder automatically</code> is on (the default), this includes folders shown in Pending. When it is off, they are kept, so delete them with <code>Delete temporary files...</code> when you no longer need them. See <a href="#temporary-file-cleanup">Temporary File Cleanup</a>. This cleanup does not delete source folders or source archives you select directly. When the setting is on, old temporary files left by forced termination are cleaned up on the next startup. However, if you change the <a href="#temporary-folder-location">temporary folder location</a> to a different folder, files left in the previously specified folder are not cleaned up.</p>
 <div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Delete only folders whose names start with <code>session-</code>. The <code>BeMusicSeeker</code> folder may contain files other than temporary files.</p></div>
 <p>To remove the leftover temporary files, close BeMusicSeeker, open the <code>BeMusicSeeker</code> folder in the previously specified folder, and delete the folders whose names start with <code>session-</code>.</p>
 <h4 id="does-removing-an-item-from-pending-delete-the-actual-files">Does Removing an Item from Pending Delete the Actual Files?</h4>
-<p>Ordinary user folders and manually selected source archives are not deleted by <code>Remove from list</code> alone. To delete actual files, use <code>Delete file</code> -&gt; <code>Move to Recycle bin</code> from the context menu. However, if the package was created in BeMusicSeeker-managed temporary storage by URL import or a similar flow, removing it from Pending may also delete the temporary source files.</p>
+<p>Ordinary user folders and manually selected source archives are not deleted by <code>Remove from list</code> alone. To delete actual files, use <code>Delete file</code> -&gt; <code>Move to Recycle bin</code> from the context menu. However, if the package was created in BeMusicSeeker-managed temporary storage by URL import or a similar flow, removing it from Pending also deletes the temporary files when <code>Clean up the temporary folder automatically</code> is on (the default).</p>
 <h3 id="playlists--external-sites">Playlists / External Sites</h3>
 <h4 id="cannot-retrieve-data-from-external-services">Cannot Retrieve Data from External Services</h4>
 <p>IR and source searches depend on external services. Check whether the destination is available and try again later for temporary problems. Service shutdowns or data-format changes can also prevent retrieval. Check the destination and cause recorded in the log.</p>

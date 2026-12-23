@@ -122,6 +122,7 @@ public partial class SettingsDialogViewModel : ViewModel
             RaisePropertyChanged(nameof(IsEditCompletionInProgress));
             RaisePropertyChanged(nameof(IsEditCompletionEnabled));
             RaisePropertyChanged(nameof(CanUninstallApplicationData));
+            RaisePropertyChanged(nameof(CanCleanUpTemporaryFiles));
             RaisePropertyChanged(nameof(IsEditCancellationEnabled));
             RaisePropertyChanged(nameof(IsAudioOutputSelectionEnabled));
             RaisePropertyChanged(nameof(IsBmsSearchRootEditorEnabled));
@@ -652,6 +653,7 @@ public partial class SettingsDialogViewModel : ViewModel
         RaisePropertyChanged(nameof(CanUseLr2Features));
         RaisePropertyChanged(nameof(ShowLr2ScoreSourceGuidance));
         RaisePropertyChanged(nameof(CanUninstallApplicationData));
+        RaisePropertyChanged(nameof(CanCleanUpTemporaryFiles));
         RaiseBmsListPropertyChanged(nameof(AvailableBMSDirectories));
         RaisePropertyChanged(nameof(SelectedBmsSearchRootPath));
         RaisePropertyChanged(nameof(IsBmsSearchRootEditorEnabled));
@@ -5391,6 +5393,7 @@ public partial class SettingsDialogViewModel : ViewModel
         {
             RaisePropertyChanged(nameof(IsEditCompletionEnabled));
             RaisePropertyChanged(nameof(CanUninstallApplicationData));
+            RaisePropertyChanged(nameof(CanCleanUpTemporaryFiles));
             RaisePropertyChanged(nameof(IsEditCancellationEnabled));
             RaisePropertyChanged(nameof(IsIndependentSectionEnabled));
             RaisePropertyChanged(nameof(IsBmsSearchRootEditorEnabled));

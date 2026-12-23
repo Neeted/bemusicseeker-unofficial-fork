@@ -96,9 +96,9 @@ public sealed class TempDirectoryPublisherTests
         Assert.AreEqual("user owned archive", File.ReadAllText(manualArchive));
     }
 
-    /// <summary>回収は排他取得できる既知v2だけを削除し、生存owner・未知版・旧marker・markerなし・通常ファイルの内容を保持する。</summary>
+    /// <summary>起動時の回収は、作成印の版や有無によらず未使用の過去のセッションをすべて削除し、使用中のセッションと `session-*` 以外の項目を残す。</summary>
     [TestMethod]
-    public async Task CleanupStaleDirectoriesDeletesOnlyKnownInactiveSessions()
+    public async Task CleanupStaleDirectoriesDeletesEveryInactiveSession()
     {
         await using var scope = new SessionScope();
         TemporaryDirectorySession live = scope.CreateOwner();
@@ -106,34 +106,44 @@ public sealed class TempDirectoryPublisherTests
         string liveLeaf = live.Get("live");
         string liveFile = Path.Combine(liveLeaf, "archive.zip");
         File.WriteAllText(liveFile, "live archive");
-        string stale = scope.CreateMarkedSession(KnownMarker);
-        string unknown = scope.CreateMarkedSession("BeMusicSeeker managed temporary session v3");
-        string legacy = scope.CreateMarkedSession("BeMusicSeeker managed temporary session");
         string unmarked = Path.Combine(scope.Root, "session-manual");
         Directory.CreateDirectory(unmarked);
+        File.WriteAllText(Path.Combine(unmarked, "file.bin"), "leftover");
+        string[] stale =
+        [
+            scope.CreateMarkedSession(KnownMarker),
+            scope.CreateMarkedSession("BeMusicSeeker managed temporary session v3"),
+            scope.CreateMarkedSession("BeMusicSeeker managed temporary session"),
+            unmarked
+        ];
         string manual = Path.Combine(scope.Root, "manual.zip");
         File.WriteAllText(manual, "manual archive");
+        string otherFolder = Path.Combine(scope.Root, "other");
+        Directory.CreateDirectory(otherFolder);
         var warnings = new List<Exception>();
 
         await cleaner.StartAsync(null, logWarning: (path, error) => warnings.Add(new IOException(path, error))).WaitAsync(Timeout);
 
         Assert.AreEqual(0, warnings.Count);
-        Assert.IsFalse(Directory.Exists(stale));
+        foreach (string session in stale) { Assert.IsFalse(Directory.Exists(session), session); }
         Assert.AreEqual("live archive", File.ReadAllText(liveFile));
         AssertLeaseHeld(Path.GetDirectoryName(liveLeaf) ?? throw new AssertFailedException());
-        Assert.AreEqual("BeMusicSeeker managed temporary session v3", File.ReadAllText(Path.Combine(unknown, MarkerName)));
-        Assert.AreEqual("BeMusicSeeker managed temporary session", File.ReadAllText(Path.Combine(legacy, MarkerName)));
-        Assert.IsTrue(Directory.Exists(unmarked));
         Assert.AreEqual("manual archive", File.ReadAllText(manual));
+        Assert.IsTrue(Directory.Exists(otherFolder));
     }
 
-    /// <summary>終了開始で新Getを止め、開始済み回収の実終端までは自leaseとleafを保持し、解放後に削除する。再終了は同じTaskで再起動しない。</summary>
+    /// <summary>終了開始で新Getを止め、開始済み回収の実終端までは自leaseとleafを保持し、解放後に削除するか、残す指定ならファイルを残す。再終了は同じTaskで再起動しない。起動時整理の完了は回収の実終端で完了する。</summary>
     [TestMethod]
-    public async Task RemoveAllStopsGetsAndDrainsCleanupBeforeReleasingLease()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task RemoveAllStopsGetsAndDrainsCleanupBeforeReleasingLease(bool keepFiles)
     {
         await using var scope = new SessionScope();
         TemporaryDirectorySession owner = scope.CreateOwner();
+        Assert.IsTrue(owner.StartupCompletion.IsCompletedSuccessfully, "入口を呼ぶ前は待たせません。");
         string leaf = owner.Get("terminal");
+        string file = Path.Combine(leaf, "chart.bms");
+        File.WriteAllText(file, "pending");
         string session = Path.GetDirectoryName(leaf) ?? throw new AssertFailedException();
         scope.CreateMarkedSession(KnownMarker);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -148,7 +158,8 @@ public sealed class TempDirectoryPublisherTests
         try
         {
             await entered.Task.WaitAsync(Timeout);
-            terminal = owner.RemoveAllAsync((path, error) => warnings.Add(new IOException(path, error)));
+            Assert.IsFalse(owner.StartupCompletion.IsCompleted);
+            terminal = owner.RemoveAllAsync((path, error) => warnings.Add(new IOException(path, error)), keepFiles);
             Assert.AreSame(terminal, owner.RemoveAllAsync());
             Assert.ThrowsExactly<ObjectDisposedException>(() => owner.Get("after-stop"));
             Assert.IsFalse(terminal.IsCompleted);
@@ -163,9 +174,122 @@ public sealed class TempDirectoryPublisherTests
             if (terminal != null) { await terminal.WaitAsync(Timeout); }
         }
         Assert.AreEqual(0, warnings.Count);
-        Assert.IsFalse(Directory.Exists(session));
+        Assert.IsTrue(owner.StartupCompletion.IsCompletedSuccessfully);
+        Assert.AreEqual(keepFiles, Directory.Exists(session));
+        if (keepFiles)
+        {
+            Assert.AreEqual("pending", File.ReadAllText(file));
+            using var released = new FileStream(Path.Combine(session, MarkerName), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        }
         Assert.ThrowsExactly<ObjectDisposedException>(() => owner.Get("after-complete"));
         Assert.AreSame(terminal, owner.RemoveAllAsync());
+    }
+
+    /// <summary>ファイルを残す終了でも、作成印以外のファイルが一つもないセッションは削除し、空のセッションを溜めない。</summary>
+    [TestMethod]
+    [DataRow("file", true)]
+    [DataRow("nested-empty", false)]
+    [DataRow("no-get", false)]
+    public async Task RemoveAllKeepingFilesRemovesOnlySessionsWithoutFiles(string content, bool remains)
+    {
+        await using var scope = new SessionScope();
+        TemporaryDirectorySession owner = scope.CreateOwner();
+        await owner.StartAsync(scope.ConfiguredFolder, cleanUpStaleSessions: false).WaitAsync(Timeout);
+        Assert.AreEqual(1, scope.SessionCount(scope.ManagedRoot));
+        if (content != "no-get")
+        {
+            string nested = Path.Combine(owner.Get("work"), "nested", "deep");
+            Directory.CreateDirectory(nested);
+            if (content == "file") { File.WriteAllText(Path.Combine(nested, "chart.bms"), "pending"); }
+        }
+
+        await owner.RemoveAllAsync(keepSessionFiles: true).WaitAsync(Timeout);
+
+        Assert.AreEqual(remains ? 1 : 0, scope.SessionCount(scope.ManagedRoot));
+    }
+
+    /// <summary>手動削除は両ルートの過去のセッションから、参照と重ならない作業フォルダだけを列挙・削除する。参照が作業フォルダ自身・配下・上位のどれでも作業フォルダ全体を残し、使用中の他所有者には触れない。</summary>
+    [TestMethod]
+    public async Task ManualCleanupKeepsWholeReferencedWorkFoldersInPastSessions()
+    {
+        await using var scope = new SessionScope();
+        TemporaryDirectorySession live = scope.CreateOwner();
+        string liveFile = CreateWork(live.Get("live"));
+        TemporaryDirectorySession owner = scope.CreateOwner();
+        await owner.StartAsync(scope.ConfiguredFolder, cleanUpStaleSessions: false).WaitAsync(Timeout);
+        string mixed = scope.CreateMarkedSession(KnownMarker);
+        string self = Path.Combine(mixed, "self"), child = Path.Combine(mixed, "child"), orphan = Path.Combine(mixed, "orphan");
+        string[] kept = [CreateWork(self), CreateWork(child), CreateWork(Path.Combine(child, "shared"))];
+        CreateWork(orphan);
+        string looseFile = Path.Combine(mixed, "loose.bin");
+        File.WriteAllText(looseFile, "loose");
+        string wholeSession = scope.CreateMarkedSession(KnownMarker, scope.ManagedRoot);
+        string wholeFile = CreateWork(Path.Combine(wholeSession, "work"));
+        string unused = scope.CreateMarkedSession(KnownMarker, scope.ManagedRoot);
+        string unusedWork = Path.Combine(unused, "work");
+        CreateWork(unusedWork);
+        string[] references = [self + Path.DirectorySeparatorChar, Path.Combine(child, "package", "chart.bms"), wholeSession, @"C:\elsewhere\pending"];
+
+        IReadOnlyList<string> found = owner.FindUnreferencedWorkFolders(references);
+        CollectionAssert.AreEquivalent(new[] { orphan, looseFile, Path.Combine(mixed, "archive.zip"), unusedWork, Path.Combine(unused, "archive.zip") }, found.ToArray());
+        TemporaryFolderCleanupResult result = owner.DeleteWorkFolders(found);
+
+        Assert.AreEqual(5, result.DeletedCount);
+        Assert.AreEqual(0, result.Failures.Count);
+        Assert.IsFalse(Directory.Exists(orphan));
+        Assert.IsFalse(File.Exists(looseFile));
+        Assert.IsFalse(Directory.Exists(unused), "作成印だけになったセッションも片付けます。");
+        foreach (string file in kept.Append(wholeFile).Append(liveFile)) { Assert.AreEqual("work", File.ReadAllText(file)); }
+        Assert.AreEqual(0, owner.FindUnreferencedWorkFolders([scope.Root]).Count, "ルートの上位が参照されていれば全体を残します。");
+    }
+
+    /// <summary>現在のセッションでは、保留から外したと記録した作業フォルダのうち参照のないものだけを対象にし、処理中かもしれない未記録のフォルダを残す。</summary>
+    [TestMethod]
+    public async Task ManualCleanupInCurrentSessionDeletesOnlyReleasedFolders()
+    {
+        await using var scope = new SessionScope();
+        TemporaryDirectorySession owner = scope.CreateOwner();
+        string released = owner.Get("released"), stillPending = owner.Get("pending"), active = owner.Get("active");
+        foreach (string folder in new[] { released, stillPending, active }) { CreateWork(folder); }
+        owner.ReleaseWorkFolder(Path.Combine(released, "package"));
+        owner.ReleaseWorkFolder(Path.Combine(stillPending, "first"));
+        owner.ReleaseWorkFolder(Path.GetDirectoryName(active)!);
+        owner.ReleaseWorkFolder(Path.Combine(scope.Root, "outside"));
+
+        IReadOnlyList<string> found = owner.FindUnreferencedWorkFolders([Path.Combine(stillPending, "second")]);
+        CollectionAssert.AreEqual(new[] { released }, found.ToArray());
+        Assert.AreEqual(1, owner.DeleteWorkFolders(found).DeletedCount);
+
+        Assert.IsFalse(Directory.Exists(released));
+        Assert.IsTrue(Directory.Exists(active));
+        CollectionAssert.AreEqual(new[] { stillPending }, owner.FindUnreferencedWorkFolders([]).ToArray(), "保留から外れたら次回の対象になります。");
+    }
+
+    /// <summary>一つの作業フォルダを削除できなくても残りを削除し、失敗したパスと原因を返す。現在のセッションの失敗分は次の手動削除で再び対象になる。</summary>
+    [TestMethod]
+    public async Task ManualCleanupContinuesAfterOneFailureAndReportsIt()
+    {
+        await using var scope = new SessionScope();
+        TemporaryDirectorySession owner = scope.CreateOwner();
+        string blocked = owner.Get("blocked"), other = owner.Get("other");
+        string blockedFile = CreateWork(blocked);
+        CreateWork(other);
+        owner.ReleaseWorkFolder(blocked);
+        owner.ReleaseWorkFolder(other);
+
+        TemporaryFolderCleanupResult result;
+        using (new FileStream(blockedFile, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            result = owner.DeleteWorkFolders([blocked, other]);
+        }
+
+        Assert.AreEqual(1, result.DeletedCount);
+        Assert.AreEqual(blocked, result.Failures.Single().Path);
+        Assert.IsInstanceOfType<IOException>(result.Failures.Single().Failure);
+        Assert.IsFalse(Directory.Exists(other));
+        Assert.AreEqual("work", File.ReadAllText(blockedFile));
+        Assert.AreEqual(1, owner.DeleteWorkFolders(owner.FindUnreferencedWorkFolders([])).DeletedCount);
+        Assert.IsFalse(Directory.Exists(blocked));
     }
 
     /// <summary>指定フォルダーが空（空白だけを含む）なら、検査用のI/Oも指定側の作成もなく、既定ルートで確定する。最初の取得まで既定側にもセッションを作らない。</summary>
@@ -320,9 +444,11 @@ public sealed class TempDirectoryPublisherTests
         Assert.AreEqual("blocker", File.ReadAllText(blocked));
     }
 
-    /// <summary>起動時の回収は実効ルートと既定ルートの両方を対象にし、作成印を持つ未使用の過去のセッションだけを削除する。使用中の他所有者、作成印なし、形式の異なる作成印は両ルートで残す。</summary>
+    /// <summary>起動時の回収は実効ルートと既定ルートの両方を対象にし、使用中の他所有者を残す。自動整理がOFFなら、確定だけを行って過去のセッションを両ルートに残す。</summary>
     [TestMethod]
-    public async Task CleanupCoversEffectiveAndDefaultRoots()
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task CleanupCoversEffectiveAndDefaultRoots(bool autoClean)
     {
         await using var scope = new SessionScope();
         TemporaryDirectorySession liveDefault = scope.CreateOwner();
@@ -334,21 +460,14 @@ public sealed class TempDirectoryPublisherTests
         File.WriteAllText(liveConfiguredFile, "live configured");
         string staleDefault = scope.CreateMarkedSession(KnownMarker);
         string staleConfigured = scope.CreateMarkedSession(KnownMarker, scope.ManagedRoot);
-        string unknownDefault = scope.CreateMarkedSession("BeMusicSeeker managed temporary session v3");
-        string unknownConfigured = scope.CreateMarkedSession("BeMusicSeeker managed temporary session v3", scope.ManagedRoot);
-        string unmarked = Path.Combine(scope.ManagedRoot, "session-manual");
-        Directory.CreateDirectory(unmarked);
         TemporaryDirectorySession cleaner = scope.CreateOwner();
 
-        await cleaner.StartAsync(scope.ConfiguredFolder).WaitAsync(Timeout);
+        await cleaner.StartAsync(scope.ConfiguredFolder, cleanUpStaleSessions: autoClean).WaitAsync(Timeout);
 
-        Assert.IsFalse(Directory.Exists(staleDefault));
-        Assert.IsFalse(Directory.Exists(staleConfigured));
+        Assert.AreEqual(!autoClean, Directory.Exists(staleDefault));
+        Assert.AreEqual(!autoClean, Directory.Exists(staleConfigured));
         Assert.AreEqual("live default", File.ReadAllText(liveDefaultFile));
         Assert.AreEqual("live configured", File.ReadAllText(liveConfiguredFile));
-        Assert.IsTrue(Directory.Exists(unknownDefault));
-        Assert.IsTrue(Directory.Exists(unknownConfigured));
-        Assert.IsTrue(Directory.Exists(unmarked));
         string cleanerSession = Directory.EnumerateDirectories(scope.ManagedRoot, "session-*").Single(path => cleaner.IsManagedPath(path));
         AssertLeaseHeld(cleanerSession);
     }
@@ -423,6 +542,15 @@ public sealed class TempDirectoryPublisherTests
             if (terminal != null) { await terminal.WaitAsync(Timeout); }
         }
         Assert.AreEqual(0, scope.SessionCount(scope.ManagedRoot));
+    }
+
+    /// <summary>作業フォルダへ一つのファイルを置き、そのパスを返す。</summary>
+    private static string CreateWork(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        string file = Path.Combine(folder, "work.bin");
+        File.WriteAllText(file, "work");
+        return file;
     }
 
     private static void AssertLeaseHeld(string session)

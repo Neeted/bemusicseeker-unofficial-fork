@@ -48,6 +48,24 @@ public partial class SettingsDialogViewModel
         }
     }
 
+    /// <summary>一時フォルダを自動で整理するかを編集し、この項目を保存します。保存後の終了・保留の解除・次回起動から効きます。</summary>
+    public bool AutoCleanTempDirectory
+    {
+        get => ApplicationSettings.AutoCleanTempDirectory;
+        set
+        {
+            if (!TryCommitSetting(nameof(AutoCleanTempDirectory), (nameof(Settings.AutoCleanTempDirectory), value))) { return; }
+            RaisePropertyChanged(nameof(AutoCleanTempDirectory));
+            RaisePropertyChanged(nameof(CanCleanUpTemporaryFiles));
+        }
+    }
+
+    /// <summary>一時ファイルの手動削除を始められるかです。自動整理がOFFで、ほかの設定操作が進行していない間だけ真です。</summary>
+    public bool CanCleanUpTemporaryFiles => !AutoCleanTempDirectory && IsEditCompletionEnabled;
+
+    /// <summary>自動整理がOFFの場合だけ、一時ファイルの手動削除を始めます。判定は受け付けた時点で一回だけ行います。</summary>
+    internal Task CleanUpTemporaryFilesCoreAsync() => AutoCleanTempDirectory ? Task.CompletedTask : statePort.CleanUpTemporaryFilesAsync();
+
     /// <summary>一時フォルダ欄の拒否理由です。現在の表示言語で作り、拒否がなければ空です。</summary>
     public string TempDirectoryValidationMessage => tempDirectoryRejection switch
     {

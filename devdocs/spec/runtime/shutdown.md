@@ -134,15 +134,9 @@ LR2の試聴の終了は、プレイヤーの終端かプロセスの終了通�
 
 ### 再起動と最終の終了
 
-アプリ全体の[一時領域](../core/managed-temp-files.md#所有範囲)は、DBなどの開始済みの処理を回収した後、後継の起動前に終了します。管理ルートが未確定なら既定ルートを使います。画面を持たない構成ではプロセス全体の一時領域を削除せず、テストの準備側が自分の末端のディレクトリを回収します。
+アプリ全体の[一時領域](../core/managed-temp-files.md#所有範囲)は、DBなどの開始済みの処理を回収した後、後継の起動前に終了します。セッションを削除するか残すかは[自動整理の設定](../core/managed-temp-files.md#自動整理の設定)に従います。管理ルートが未確定なら既定ルートを使います。画面を持たない構成ではプロセス全体の一時領域を削除せず、テストの準備側が自分の末端のディレクトリを回収します。
 
-一時セッションは専有範囲に新しいGUIDのディレクトリを作り、v2の目印を `FileShare.None` で保持してから末端のディレクトリを返します。
-
-| 時機 | 扱い |
-| --- | --- |
-| 起動時の回収 | 範囲内で直列化し、排他取得できる既知の目印だけを回収する。生存中・未知の版・旧い目印・目印なし・所有を確認できない候補は保持する。 |
-| 終了 | 新規の取得を止め、開始済みの回収のTaskの終端、生存中の保持の解放、自分のセッションの削除の順で完了する。繰返しの終了は同じTaskを返し、セッションを復活させない。 |
-| 強制終了 | 残ったセッションは、OSが保持を解放した後の起動で回収する。 |
+終了では、新規の取得を止め、開始済みの起動時の回収の終端、使用中の保持の解放、自分のセッションの片付けの順に進めます。繰返しの終了は同じTaskを返し、セッションを復活させません。強制終了で残ったセッションは、OSが保持を解放した後の起動で、[起動時の回収](../core/managed-temp-files.md#削除の時機)の対象になります。
 
 通常の再起動と[更新後の再起動](../integration/portable-update.md#引数と境界)は同じ起動時の引数を引き継ぎます。検証起動のmanifestは絶対パスで渡します。引数の引用はWindowsのプロセス起動時だけ行います。
 
@@ -284,7 +278,7 @@ sequenceDiagram
 | 試聴の現在正本による復元、開始・終了失敗と明示再試行 | [`LR2body`](../../../BeMusicSeeker/Models/LR2/LR2body.cs)、[`Lr2ConfigOwner`](../../../BeMusicSeeker/Models/LR2/Lr2ConfigOwner.cs) | [`ExternalPlayerProcessGatewayTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Processes/ExternalPlayerProcessGatewayTests.cs)。プロセスの終了後の復元の再試行は、同じクラスの[試聴の管理主体の部分](../../../tests/BeMusicSeeker.Core.Tests/Processes/Lr2PreviewOwnerTests.cs)が確認する。 |
 | 拡張データ削除の受付、実処理終端後の撤去、失敗通知後の終了、LR2既存テーブルの保護 | [`ApplicationDataUninstallWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Settings/ApplicationDataUninstallWorkflowOwner.cs)、[`LR2SongDB`](../../../BeMusicSeeker/Models/LR2/LR2SongDB.cs) | [`ApplicationDataUninstallWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Settings/ApplicationDataUninstallWorkflowOwnerTests.cs)、[`ShellShutdownWorkflowOwnerTests`の撤去の部分](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ShellShutdownUninstallTests.cs)、[`SettingsWindowPresentationTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsWindowPresentationTests.cs)、[`LR2SongDBExtendedUninstallTests`](../../../tests/BeMusicSeeker.Core.Tests/Lr2/LR2SongDBExtendedUninstallTests.cs) |
 | 再起動の引数、実行パス、作業ディレクトリと引渡し順 | [`ApplicationRestartRequest`](../../../BeMusicSeeker/Models/Utils/Processes/ApplicationRestartGateway.cs)、[`ApplicationRestartArgumentsPolicy`](../../../BeMusicSeeker/Models/Utils/Processes/ApplicationRestartGateway.cs) | [`ApplicationRestartGatewayTests`](../../../tests/BeMusicSeeker.Core.Tests/Processes/ApplicationRestartGatewayTests.cs) |
-| 一時領域の保持と終了順 | [`TemporaryDirectorySession`](../../../BeMusicSeeker/Runtime/TemporaryDirectorySession.cs)、[`AppApplicationLifetime`](../../../BeMusicSeeker/AppApplicationLifetime.cs) | [`TempDirectoryPublisherTests`](../../../tests/BeMusicSeeker.Core.Tests/FileOperations/TempDirectoryPublisherTests.cs)が独立した所有者で既知・未知・使用中の目印と回収の終端を、[`RuntimeIsolationProcessTests`](../../../tests/BeMusicSeeker.Windows.Tests/Runtime/RuntimeIsolationProcessTests.cs)が実プロセスの生存中の保全・強制停止後の回収・所有範囲の分離を確認する。一時領域の回収と後継起動の順序は[`ShellShutdownWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ShellShutdownWorkflowOwnerTests.cs)が分担する。 |
+| 一時領域の保持と終了順 | [`TemporaryDirectorySession`](../../../BeMusicSeeker/Runtime/TemporaryDirectorySession.cs)、[`AppApplicationLifetime`](../../../BeMusicSeeker/AppApplicationLifetime.cs) | [`TempDirectoryPublisherTests`](../../../tests/BeMusicSeeker.Core.Tests/FileOperations/TempDirectoryPublisherTests.cs)が独立した所有者で使用中のセッションの保護と、回収の終端後の削除・保持を、[`RuntimeIsolationProcessTests`](../../../tests/BeMusicSeeker.Windows.Tests/Runtime/RuntimeIsolationProcessTests.cs)が実プロセスの生存中の保全・強制停止後の回収・所有範囲の分離を確認する。一時領域の回収と後継起動の順序は[`ShellShutdownWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ShellShutdownWorkflowOwnerTests.cs)が分担する。 |
 | 同じ構成の読取り専用接続とメタデータ処理の待機漏れ | `ShellShutdownWorkflowOwner.CollectShutdownPreparationResultAsync` | [`ShellShutdownDatabaseScopeTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ShellShutdownDatabaseScopeTests.cs) は、終了側の `wait_start` 到達通知を終了処理と並行して待ち、待機の呼出し漏れを検出する。呼出しを残して `await` だけを外した場合は検出できないため、SQLiteと起動スケジューラーの待機の呼出しと内部の `await` は独立した静的レビューで確認する。 |
 | 更新Gatewayによる実プロセスの停止 | [`UpdaterProcessGateway`](../../../BeMusicSeeker/Models/Update/UpdaterProcessGateway.cs) | [`UpdaterProcessGatewayTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Update/UpdaterProcessGatewayTests.cs) は、stdinのreleaseを送らず、製品Gatewayによる実root終了と両pipeのEOFを観測する。その後の親Job回収を正常停止の表明には使わない。 |
 | 最小化のまま終了した次回の表示（最小化のフラグ付きなら最大化、なければ通常） | [`MainWindowViewSettingsPolicy.ResolveRestorePlacement`](../../../BeMusicSeeker/ViewModels/MainWindow/MainWindowViewSettingsStore.cs)、[`MainWindow.OnSourceInitialized`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs) | [`MainWindowPlacementRestoreTests`](../../../tests/BeMusicSeeker.Core.Tests/MainWindow/MainWindowPlacementRestoreTests.cs) の `RestorePlacement_MapsSavedShowCommand` は、最小化とフラグは最大化、フラグなしの最小化は通常、最大化は最大化、通常はフラグがあっても通常、契約外の値は素通しで、結果が最小化にならず渡すフラグが0であることを、`RestorePlacement_KeepsNormalRectangleAndPositions` は位置と矩形の保持を確認する。実HWNDへの `SetWindowPlacement` の結果は自動テストでは確認していない。 |

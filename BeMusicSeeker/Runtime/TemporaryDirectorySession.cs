@@ -1,9 +1,9 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.IO;
-using System.Security.Cryptography;
+using System.Linq;
 using System.Text;
-using System.Threading;
 using System.Threading.Tasks;
 using BeMusicSeeker.Models.Utils;
 
@@ -19,6 +19,9 @@ internal sealed record TemporaryDirectoryResolution(string? ConfiguredFolder, st
     internal bool IsFallback => Failure != null;
 }
 
+/// <summary>手動削除で実際に消えた作業フォルダの数と、残ったパスごとの原因です。</summary>
+internal sealed record TemporaryFolderCleanupResult(int DeletedCount, IReadOnlyList<(string Path, Exception Failure)> Failures);
+
 /// <summary>一つの所有者の一時領域と生存lease、起動時の管理ルートの確定、開始済み回収の終端を管理します。</summary>
 /// <remarks>
 /// 管理ルートはプロセスにつき1回だけ確定します。確定は、起動時の入口が受け取った指定フォルダー、またはなければ既定ルートで行い、
@@ -29,9 +32,14 @@ internal sealed class TemporaryDirectorySession
     private const string MarkerFileName = ".bemusicseeker-temp-session";
     private const string MarkerContent = "BeMusicSeeker managed temporary session v2";
     private const string ManagedFolderName = "BeMusicSeeker";
+    private const string SessionPrefix = "session-";
 
     /// <summary>確定した管理ルートと、そこへ作る自セッションの組です。確定の成功時だけ一括で公開し、以後は変わりません。</summary>
-    private sealed record ResolvedRoots(string DefaultRoot, string ManagedRoot, string Session);
+    private sealed record ResolvedRoots(string DefaultRoot, string ManagedRoot, string Session)
+    {
+        /// <summary>過去のセッションを探す場所です。使用中のルートと既定ルートが同じなら一つです。</summary>
+        internal IEnumerable<string> CleanupRoots => new[] { ManagedRoot, DefaultRoot }.Distinct(StringComparer.OrdinalIgnoreCase);
+    }
 
     private readonly object syncRoot = new();
     private readonly string defaultRootPath;
@@ -44,6 +52,8 @@ internal sealed class TemporaryDirectorySession
     private Task? startupTask;
     private Task? removeTask;
     private bool stopping;
+    // 自動整理がOFFの間に保留から外した、現在のセッションの作業フォルダ。処理中のフォルダと区別して手動削除の対象にする。
+    private readonly HashSet<string> releasedWorkFolders = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>既定ルートを指定して新しい所有者を作ります。既存セッションには再接続せず、I/Oも例外もありません。</summary>
     /// <remarks>パスの正規化は確定時に行います。静的窓口の <see cref="Lazy{T}"/> が例外を記憶しないための制約です。</remarks>
@@ -109,13 +119,14 @@ internal sealed class TemporaryDirectorySession
     }
 
     /// <summary>
-    /// 起動時の入口です。指定フォルダーを受け取り、確定と、実効ルートと既定ルートの過去のセッションの回収を一つのバックグラウンド処理で開始します。
+    /// 起動時の入口です。指定フォルダーを受け取り、確定と、必要なら実効ルートと既定ルートの過去のセッションの回収を一つのバックグラウンド処理で開始します。
     /// </summary>
     /// <param name="configuredFolder">利用者が指定したフォルダー。空（空白のみを含む）なら既定ルートで確定します。</param>
     /// <param name="logInfo">回収の情報ログ。</param>
     /// <param name="logWarning">削除や確定の失敗を報告する処理。フォールバックの確定時にも1回呼びます。</param>
+    /// <param name="cleanUpStaleSessions">過去のセッションを回収するか。偽なら確定だけを行い、過去のセッションを残します。</param>
     /// <returns>確定と回収の実完了。入口より前に確定済みの場合は、その後の指定を適用せず回収だけを開始し、終了済みなら完了済みのTaskを返します。</returns>
-    internal Task StartAsync(string? configuredFolder, Action<string>? logInfo = null, Action<string, Exception>? logWarning = null)
+    internal Task StartAsync(string? configuredFolder, Action<string>? logInfo = null, Action<string, Exception>? logWarning = null, bool cleanUpStaleSessions = true)
     {
         lock (syncRoot)
         {
@@ -126,12 +137,20 @@ internal sealed class TemporaryDirectorySession
                 pendingConfiguredFolder = configuredFolder;
                 startupLogWarning = logWarning;
             }
-            return startupTask = Task.Run(() => RunStartup(logInfo, logWarning));
+            return startupTask = Task.Run(() => RunStartup(cleanUpStaleSessions, logInfo, logWarning));
         }
     }
 
-    /// <summary>取得を停止し、確定と開始済み回収の実完了、生存leaseの解放、自セッション削除の順に一度だけ終端します。</summary>
-    internal Task RemoveAllAsync(Action<string, Exception>? logWarning = null)
+    /// <summary>起動時の確定と回収の実完了です。入口を呼んでいなければ完了済みです。</summary>
+    internal Task StartupCompletion
+    {
+        get { lock (syncRoot) { return startupTask ?? Task.CompletedTask; } }
+    }
+
+    /// <summary>取得を停止し、確定と開始済み回収の実完了、生存leaseの解放、自セッションの片付けの順に一度だけ終端します。</summary>
+    /// <param name="keepSessionFiles">真なら自セッションのファイルを残し、ファイルが一つもない場合だけセッションを削除します。</param>
+    /// <param name="logWarning">削除できないパスと原因を報告する処理。</param>
+    internal Task RemoveAllAsync(Action<string, Exception>? logWarning = null, bool keepSessionFiles = false)
     {
         lock (syncRoot)
         {
@@ -148,7 +167,7 @@ internal sealed class TemporaryDirectorySession
                 }
             }
             Task startup = startupTask ?? Task.CompletedTask;
-            return removeTask = Task.Run(() => CompleteAsync(startup, logWarning));
+            return removeTask = Task.Run(() => CompleteAsync(startup, keepSessionFiles, logWarning));
         }
     }
 
@@ -163,7 +182,7 @@ internal sealed class TemporaryDirectorySession
     {
         string managedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(configuredFolder, ManagedFolderName)));
         bool managedRootExisted = Directory.Exists(managedRoot);
-        string probeSession = Path.Combine(managedRoot, "session-" + Guid.NewGuid().ToString("N"));
+        string probeSession = Path.Combine(managedRoot, SessionPrefix + Guid.NewGuid().ToString("N"));
         try
         {
             EstablishSession(probeSession).Dispose();
@@ -179,7 +198,7 @@ internal sealed class TemporaryDirectorySession
         }
     }
 
-    private void RunStartup(Action<string>? logInfo, Action<string, Exception>? logWarning)
+    private void RunStartup(bool cleanUpStaleSessions, Action<string>? logInfo, Action<string, Exception>? logWarning)
     {
         ResolvedRoots resolvedRoots;
         try
@@ -197,11 +216,8 @@ internal sealed class TemporaryDirectorySession
             return;
         }
 
-        CleanupStaleDirectories(resolvedRoots.ManagedRoot, logInfo, logWarning);
-        if (!string.Equals(resolvedRoots.ManagedRoot, resolvedRoots.DefaultRoot, StringComparison.OrdinalIgnoreCase))
-        {
-            CleanupStaleDirectories(resolvedRoots.DefaultRoot, logInfo, logWarning);
-        }
+        if (!cleanUpStaleSessions) { return; }
+        foreach (string root in resolvedRoots.CleanupRoots) { CleanupStaleDirectories(root, logInfo, logWarning); }
     }
 
     /// <summary>管理ルートを確定して返します。呼出し側が排他を保持します。指定フォルダーでの確立に失敗したら既定ルートで確定します。</summary>
@@ -225,7 +241,7 @@ internal sealed class TemporaryDirectorySession
                 throw new ArgumentException(Properties.Resources.TempDirectory_error_not_absolute);
             }
             string managedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(configured, ManagedFolderName)));
-            string session = Path.Combine(managedRoot, "session-" + Guid.NewGuid().ToString("N"));
+            string session = Path.Combine(managedRoot, SessionPrefix + Guid.NewGuid().ToString("N"));
             lease = EstablishSession(session);
             return Complete(new ResolvedRoots(defaultRoot, managedRoot, session), new TemporaryDirectoryResolution(configured, managedRoot, null));
         }
@@ -240,7 +256,7 @@ internal sealed class TemporaryDirectorySession
     }
 
     private static ResolvedRoots AdoptDefault(string defaultRoot)
-        => new(defaultRoot, defaultRoot, Path.Combine(defaultRoot, "session-" + Guid.NewGuid().ToString("N")));
+        => new(defaultRoot, defaultRoot, Path.Combine(defaultRoot, SessionPrefix + Guid.NewGuid().ToString("N")));
 
     private ResolvedRoots Complete(ResolvedRoots resolvedRoots, TemporaryDirectoryResolution result)
     {
@@ -250,14 +266,17 @@ internal sealed class TemporaryDirectorySession
         return resolvedRoots;
     }
 
-    private async Task CompleteAsync(Task startup, Action<string, Exception>? logWarning)
+    private async Task CompleteAsync(Task startup, bool keepSessionFiles, Action<string, Exception>? logWarning)
     {
         try { await startup.ConfigureAwait(false); }
         finally
         {
             lease?.Dispose();
             lease = null;
-            if (roots is { } resolvedRoots) { TryDeletePath(resolvedRoots.Session, logWarning); }
+            if (roots?.Session is { } session && (!keepSessionFiles || !ContainsWorkFiles(session, logWarning)))
+            {
+                TryDeletePath(session, logWarning);
+            }
         }
     }
 
@@ -300,62 +319,126 @@ internal sealed class TemporaryDirectorySession
     {
         try
         {
-            // Mutexは取得・解放を同じ同期workerで行い、所有者の生存leaseとは独立させる。
-            string mutexName = "Local\\BeMusicSeeker.TempCleanup." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(root.ToUpperInvariant())));
-            using var cleanupMutex = new Mutex(false, mutexName);
-            try { cleanupMutex.WaitOne(); }
-            catch (AbandonedMutexException) { }
-            try
+            int deletedCount = EnumerateInactivePastSessions(root).Count(session => TryDeletePath(session, logWarning));
+            if (deletedCount > 0)
             {
-                if (!Directory.Exists(root) || IsReparsePoint(root)) { return; }
-                string? currentSession = roots?.Session;
-                int deletedCount = 0;
-                foreach (string path in Directory.EnumerateDirectories(root, "session-*"))
-                {
-                    if (!string.Equals(path, currentSession, StringComparison.OrdinalIgnoreCase) && TryDeleteStaleSession(path, logWarning))
-                    {
-                        deletedCount++;
-                    }
-                }
-                if (deletedCount > 0)
-                {
-                    logInfo?.Invoke("temp_startup_cleanup deletedSessions=" + deletedCount + " root=" + root);
-                }
+                logInfo?.Invoke("temp_startup_cleanup deletedSessions=" + deletedCount + " root=" + root);
             }
-            finally { cleanupMutex.ReleaseMutex(); }
         }
         catch (Exception ex) { logWarning?.Invoke(root, ex); }
     }
 
-    private static bool TryDeleteStaleSession(string path, Action<string, Exception>? logWarning)
+    /// <summary>自動整理がOFFの間に保留から外した入力の作業フォルダを、手動削除の対象として記録します。現在のセッション外のパスは無視します。</summary>
+    internal void ReleaseWorkFolder(string path)
     {
-        string markerPath = Path.Combine(path, MarkerFileName);
-        FileStream marker;
-        try
-        {
-            if (IsReparsePoint(path) || IsReparsePoint(markerPath)) { return false; }
-            // 共有違反・権限不明は所有を確認できないため、その候補を保持する。
-            marker = new FileStream(markerPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-        }
-        catch (IOException) { return false; }
-        catch (UnauthorizedAccessException) { return false; }
-
-        try
-        {
-            using (marker)
-            {
-                if (marker.Length != Encoding.UTF8.GetByteCount(MarkerContent)) { return false; }
-                using var reader = new StreamReader(marker, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
-                if (!string.Equals(reader.ReadToEnd(), MarkerContent, StringComparison.Ordinal)) { return false; }
-            }
-            // 新ownerは既存sessionへ再接続しない。markerを閉じた後もscope排他を保持して削除する。
-            Directory.Delete(path, recursive: true);
-            return true;
-        }
-        catch (Exception ex) { logWarning?.Invoke(path, ex); return false; }
+        if (roots?.Session is not { } session || !IsManagedPath(path)) { return; }
+        string relative = Path.GetRelativePath(session, Path.GetFullPath(path));
+        if (relative == ".") { return; }
+        lock (syncRoot) { releasedWorkFolders.Add(Path.Combine(session, relative.Split(Path.DirectorySeparatorChar)[0])); }
     }
 
-    private static bool IsReparsePoint(string path) => (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+    /// <summary>
+    /// 手動削除の対象になる作業フォルダを返します。過去の未使用のセッションでは参照のないものすべて、現在のセッションでは
+    /// <see cref="ReleaseWorkFolder"/> で記録したもののうち参照のないものだけです。列挙の失敗は呼出し元へ伝播します。
+    /// </summary>
+    /// <param name="referencedPaths">残す入力のパス。作業フォルダ自身・配下・上位のどれかなら、その作業フォルダ全体を残します。</param>
+    internal IReadOnlyList<string> FindUnreferencedWorkFolders(IReadOnlyCollection<string> referencedPaths)
+    {
+        if (roots is not { } resolvedRoots) { return []; }
+        // セッション名はGUIDで一意なので、ルートの別表記（リンクや短い名前）で保存された保留も名前の並びで照合できる。
+        var referencedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string[] parts in referencedPaths.Select(path => path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)))
+        {
+            for (int index = 0; index < parts.Length; index++)
+            {
+                if (!parts[index].StartsWith(SessionPrefix, StringComparison.OrdinalIgnoreCase)) { continue; }
+                string child = index + 1 < parts.Length ? parts[index + 1] : string.Empty;
+                referencedNames.Add(child.Length == 0 ? parts[index] : Path.Combine(parts[index], child));
+            }
+        }
+        string[] released;
+        lock (syncRoot)
+        {
+            releasedWorkFolders.RemoveWhere(path => !LongPathFileSystem.EntryExists(path));
+            released = [.. releasedWorkFolders];
+        }
+        // 管理ルート自体かその上位が保留なら、そのルートの下は全体が入力なので残す。
+        var retainedRoots = resolvedRoots.CleanupRoots
+            .Where(root => referencedPaths.Any(path => LongPathFileSystem.IsSameOrDescendantDirectoryPath(root, path)))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return [.. resolvedRoots.CleanupRoots.SelectMany(EnumerateInactivePastSessions).SelectMany(EnumerateWorkFolders)
+            .Concat(released).Where(folder => !IsReferenced(folder))];
+
+        bool IsReferenced(string folder)
+        {
+            string sessionPath = Path.GetDirectoryName(folder)!;
+            string session = Path.GetFileName(sessionPath);
+            return retainedRoots.Contains(Path.GetDirectoryName(sessionPath)!)
+                || referencedNames.Contains(session) || referencedNames.Contains(Path.Combine(session, Path.GetFileName(folder)));
+        }
+    }
+
+    /// <summary>
+    /// 列挙済みの作業フォルダを完全に削除し、続けてファイルのない過去のセッションを片付けます。一つの失敗で残りを止めません。
+    /// </summary>
+    /// <remarks>失敗した現在のセッションの作業フォルダは記録に残り、次の手動削除で再び対象になります。</remarks>
+    internal TemporaryFolderCleanupResult DeleteWorkFolders(IEnumerable<string> folders, Action<string, Exception>? logWarning = null)
+    {
+        int deletedCount = 0;
+        List<(string, Exception)> failures = [];
+        foreach (string folder in folders)
+        {
+            if (TryDeletePath(folder, (path, failure) => { failures.Add((path, failure)); logWarning?.Invoke(path, failure); }))
+            {
+                deletedCount++;
+            }
+        }
+        foreach (string root in roots?.CleanupRoots ?? [])
+        {
+            try
+            {
+                foreach (string session in EnumerateInactivePastSessions(root).Where(session => !EnumerateWorkFolders(session).Any()))
+                {
+                    TryDeletePath(session, logWarning);
+                }
+            }
+            catch (Exception ex) { logWarning?.Invoke(root, ex); }
+        }
+        return new TemporaryFolderCleanupResult(deletedCount, failures);
+    }
+
+    /// <summary>現在のセッションと、他の所有者が作成印を排他保持しているものを除いたセッションを列挙します。</summary>
+    private IEnumerable<string> EnumerateInactivePastSessions(string root)
+        => !Directory.Exists(root) ? [] : Directory.GetDirectories(root, SessionPrefix + "*")
+            .Where(path => !string.Equals(path, roots?.Session, StringComparison.OrdinalIgnoreCase) && !IsInUse(path));
+
+    private static IEnumerable<string> EnumerateWorkFolders(string session)
+        => Directory.GetFileSystemEntries(session)
+            .Where(path => !string.Equals(Path.GetFileName(path), MarkerFileName, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>作成印を開けるかで使用中を判定します。印がないセッションに所有者はいません。</summary>
+    private static bool IsInUse(string session)
+    {
+        try
+        {
+            using var marker = new FileStream(Path.Combine(session, MarkerFileName), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            return false;
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return true; }
+    }
+
+    /// <summary>作成印以外のファイルがあるかを返します。確認できなければ、利用者の保留を消さないよう真を返します。</summary>
+    private static bool ContainsWorkFiles(string session, Action<string, Exception>? logWarning)
+    {
+        try
+        {
+            string marker = Path.Combine(session, MarkerFileName);
+            return Directory.Exists(session) && Directory.EnumerateFiles(session, "*", SearchOption.AllDirectories)
+                .Any(path => !string.Equals(path, marker, StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception ex) { logWarning?.Invoke(session, ex); return true; }
+    }
 
     private static string NormalizePurpose(string? purpose)
     {

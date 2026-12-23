@@ -64,6 +64,9 @@ internal sealed record BmsLibraryOptionsSnapshot
 
     public bool KeepInstallablePackagesPending { get; init; }
 
+    /// <summary>保留の解除時に、一時領域の入力を削除するかです。偽なら残し、利用者の手動削除の対象にします。</summary>
+    public bool AutoCleanTempDirectory { get; init; } = true;
+
     /// <summary>取り込み時に、音源が見つからない0ノーツのサブフォルダ譜面を無効化するかを固定します。</summary>
     public bool DisableZeroNoteNestedCharts { get; init; }
 
@@ -191,6 +194,7 @@ internal sealed record BmsLibraryOptionsSnapshot
             DeletePendingPackageSourceAfterInstall = settings.DeletePendingPackageSourceAfterInstall,
             ShowNewPackageInstallConfirmMsg = settings.ShowNewPackageInstallConfirmMsg,
             KeepInstallablePackagesPending = settings.KeepInstallablePackagesPending,
+            AutoCleanTempDirectory = settings.AutoCleanTempDirectory,
             DisableZeroNoteNestedCharts = settings.DisableZeroNoteNestedCharts,
             MoveNestedChartsWithMissingAudio = settings.MoveNestedChartsWithMissingAudio,
             RequireCompleteUsedResourcesForAutoInstall = settings.RequireCompleteUsedResourcesForAutoInstall,

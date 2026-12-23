@@ -85,6 +85,11 @@ internal sealed class SettingsDialogHarness : IDisposable
     /// <summary>設定確定後の初期化・再読込みと必須完了の境界を制御します。</summary>
     internal sealed class RecordingSettingsStatePort : ISettingsDialogStatePort
     {
+        /// <summary>一時ファイルの手動削除を要求された回数です。</summary>
+        internal int CleanUpCount { get; private set; }
+
+        public Task CleanUpTemporaryFilesAsync() { CleanUpCount++; return Task.CompletedTask; }
+
 
         internal RecordingSettingsStatePort(bool hasActiveLibraryProfile)
         {

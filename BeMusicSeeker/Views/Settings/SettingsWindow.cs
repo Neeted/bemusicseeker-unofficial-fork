@@ -1078,6 +1078,17 @@ public partial class SettingsWindow : ThemedWindow, IComponentConnector
         await RunViewOperationAsync(settingDialogViewModel.UninstallLr2PlayHistorySchemaCoreAsync, reportFailure);
     }
 
+    /// <summary>一時ファイルの手動削除を設定担当の単一受付へ渡します。</summary>
+    /// <returns>確認・削除・結果の案内の終端を表すTask。</returns>
+    internal async Task HandleCleanUpTemporaryFilesAsync(bool reportFailure = false)
+    {
+        if (base.DataContext is not SettingsDialogViewModel settingDialogViewModel)
+        {
+            return;
+        }
+        await RunViewOperationAsync(settingDialogViewModel.CleanUpTemporaryFilesCoreAsync, reportFailure);
+    }
+
     /// <summary>実復元と必要公開・出力が完了した場合だけshellの終了へ渡します。拒否・失敗では閉じず、任意通知の失敗は終了を妨げません。</summary>
     /// <returns>操作gate、復元、通知、必要な閉鎖の終端までを追跡するTask。</returns>
     internal async Task HandlePlaylistRestoreAsync(bool reportFailure = false)

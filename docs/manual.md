@@ -39,6 +39,7 @@ This manual explains BeMusicSeeker Unofficial Fork, from registering your librar
     - [Advanced](#advanced)
         - [Startup Sort Cache Preparation](#startup-sort-cache-preparation)
         - [Temporary Folder Location](#temporary-folder-location)
+        - [Temporary File Cleanup](#temporary-file-cleanup)
     - [Right-click settings](#right-click-settings)
 - [Startup / Reload / Progress Display](#startup--reload--progress-display)
     - [Automatic Updates](#automatic-updates)
@@ -504,6 +505,7 @@ If startup scanning is OFF, [reload the library](#library-reload) before estimat
 | Network | Automatic BMS collection concurrency | 5 items | How many items automatic BMS collection processes at the same time. Enter `1` to `16`. |
 | Network | BMS SEARCH query interval | 600 milliseconds | Interval between queries sent to the BMS SEARCH API. Enter `0` to `10000`. |
 | Temporary folder | Temporary folder location | Blank (Windows temporary area) | Where downloaded files are stored and archives are extracted. See [Temporary Folder Location](#temporary-folder-location). Changes apply from the next application start. |
+| Temporary folder | Clean up the temporary folder automatically | ON | Deletes temporary files when you exit the app or remove packages from the Pending list. Turn it off to keep them. See [Temporary File Cleanup](#temporary-file-cleanup). |
 
 Enter a whole number in a `Network` field and press Enter or move to another field to confirm it. The up and down buttons adjust the value by 1. When the number field has keyboard focus, you can also use the Up and Down keys or the mouse wheel. If the input is invalid, the allowed range appears below the field and the last valid value stays in effect.
 
@@ -536,6 +538,21 @@ Choose a folder with `Browse`, or type a path and press Enter or move to another
 Specifying a folder on the same drive as your BMS directories makes it faster to move extracted packages to their install destinations.
 
 You can specify an existing folder that BeMusicSeeker can write to. Folders registered as BMS directories, and folders inside them, cannot be used. If a folder cannot be used, the reason appears below the field and the previous saved value stays in effect.
+
+#### Temporary File Cleanup
+
+In `Advanced` → `Temporary folder`, use `Clean up the temporary folder automatically` to choose whether packages temporarily extracted from archives or URLs stay in Pending.
+
+| Setting | When you exit the app | `Remove from list` in Pending |
+| --- | --- | --- |
+| ON (default) | Deletes temporary files. Pending packages extracted there do not remain on the next startup. | Also deletes the temporary files. |
+| OFF | Keeps temporary files. Pending packages are shown in Pending again on the next startup. | Removes the package from the list and keeps its temporary files. |
+
+> [!CAUTION]
+> - If you turn the setting back on, the remaining temporary files are deleted on the next startup. This includes pending packages, so install the ones you need first.
+> - Files deleted with `Delete temporary files...` do not go to the Recycle Bin and cannot be restored. Files of packages pending in another `song.db` are also deleted.
+
+While the setting is off, use `Delete temporary files...` to delete files you no longer need. Press `OK` in the confirmation to delete temporary files that are not in Pending and see the result. Files of pending packages are kept.
 
 ### Right-click settings
 
@@ -1408,7 +1425,7 @@ For example, a differential chart by itself is typically added to `Pending` with
 `Pending` contains packages not yet installed. Check or correct their destination before installation. For pending packages restored at startup, select them and run `Install` → `Estimate install destination` from the context menu. You can also re-estimate using [Install-Destination Estimation](#install-destination-estimation).
 
 > [!CAUTION]
-> Packages temporarily extracted from archives or URLs are deleted when the app exits, even while shown in Pending, and are not restored on the next startup. Install packages you need before exiting. Source folders and source archives you select directly are excluded from this temporary-file cleanup.
+> With the default settings, packages temporarily extracted from archives or URLs are deleted when the app exits, even while shown in Pending, and are not restored on the next startup. Install packages you need before exiting. To keep them, turn off the setting described in [Temporary File Cleanup](#temporary-file-cleanup). Source folders and source archives you select directly are excluded from this temporary-file cleanup.
 
 When you open the Pending root or an individual package, an operation bar with `Estimate`, `Install`, and `Clear` appears below the search field. Select charts in the central list and use these buttons for the same actions as `Estimate install destination`, `Install to estimated install destination`, and `Clear install destination` in the context menu. Use Ctrl / Shift to select multiple charts. Charts belonging to the same package are processed together as a package, just as with the context menu. All three buttons are disabled when no charts are selected.
 
@@ -1450,7 +1467,7 @@ You can enter an owned chart's full path or its containing directory. Full paths
 > [!CAUTION]
 > `Delete file` → `Move to Recycle bin` deletes actual files. When whole-folder deletion is selected and all charts in the package are selected, bundled resources are moved too. Multi-row operations do not confirm each folder separately; check your selection.
 
-`Remove from list` removes ordinary user folders or manually selected archives from Pending without deleting their source files. Application-managed temporary packages created by URL import may also have their temporary files deleted.
+`Remove from list` removes ordinary user folders or manually selected archives from Pending without deleting their source files. For application-managed temporary packages created by URL import, the temporary files are also deleted when the setting in [Temporary File Cleanup](#temporary-file-cleanup) is on.
 
 ### Install-Destination Estimation
 
@@ -2042,7 +2059,7 @@ If the specified folder cannot be used at startup, for example because its drive
 
 #### When Are Temporary Files Deleted?
 
-Archives downloaded by URL import are deleted after successful extraction. Extracted folders remain while needed for installation or Pending during the current run. They are cleaned up when no longer needed during processing, and any remaining folders are deleted at shutdown, even while shown in Pending. This cleanup does not delete source folders or source archives you select directly. Old temporary files left by forced termination are cleaned up on the next startup. However, if you change the [temporary folder location](#temporary-folder-location) to a different folder, files left in the previously specified folder are not cleaned up.
+Archives downloaded by URL import are deleted after successful extraction. Extracted folders remain while needed for installation or Pending during the current run. They are cleaned up when no longer needed during processing, and any remaining folders are deleted at shutdown. When `Clean up the temporary folder automatically` is on (the default), this includes folders shown in Pending. When it is off, they are kept, so delete them with `Delete temporary files...` when you no longer need them. See [Temporary File Cleanup](#temporary-file-cleanup). This cleanup does not delete source folders or source archives you select directly. When the setting is on, old temporary files left by forced termination are cleaned up on the next startup. However, if you change the [temporary folder location](#temporary-folder-location) to a different folder, files left in the previously specified folder are not cleaned up.
 
 > [!CAUTION]
 > Delete only folders whose names start with `session-`. The `BeMusicSeeker` folder may contain files other than temporary files.
@@ -2051,7 +2068,7 @@ To remove the leftover temporary files, close BeMusicSeeker, open the `BeMusicSe
 
 #### Does Removing an Item from Pending Delete the Actual Files?
 
-Ordinary user folders and manually selected source archives are not deleted by `Remove from list` alone. To delete actual files, use `Delete file` -> `Move to Recycle bin` from the context menu. However, if the package was created in BeMusicSeeker-managed temporary storage by URL import or a similar flow, removing it from Pending may also delete the temporary source files.
+Ordinary user folders and manually selected source archives are not deleted by `Remove from list` alone. To delete actual files, use `Delete file` -> `Move to Recycle bin` from the context menu. However, if the package was created in BeMusicSeeker-managed temporary storage by URL import or a similar flow, removing it from Pending also deletes the temporary files when `Clean up the temporary folder automatically` is on (the default).
 
 ### Playlists / External Sites
 

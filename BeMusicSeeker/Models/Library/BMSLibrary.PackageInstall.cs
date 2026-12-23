@@ -10,6 +10,7 @@ using BeMusicSeeker.Diagnostics;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Properties;
+using BeMusicSeeker.Runtime;
 using Ribbit.Logging;
 using MessageBoxButton = BeMusicSeeker.Models.UiDialogButton;
 using MessageBoxImage = BeMusicSeeker.Models.UiDialogIcon;
@@ -452,19 +453,8 @@ public partial class BMSLibrary
                     && (!inputsTransferred || !workflow.DiscoveredPackages.Any(package =>
                         LongPathFileSystem.IsSameOrDescendantDirectoryPath(package.path, path)
                         || LongPathFileSystem.IsSameOrDescendantDirectoryPath(path, package.path))))];
-                if (untransferredPaths.Count > 0)
-                {
-                    List<string> retainedPaths = [.. lr2SearchRootSnapshotOwner.CaptureForUpdate(options).RequestedRoots];
-                    using (rwlockPendingInstallCharts.GetReaderGuard())
-                    {
-                        retainedPaths.AddRange(ChartPackagesPending.Concat(ChartPackagesInstalled)
-                            .Where(package => package != null).Select(package => package.path));
-                    }
-                    CleanupManagedInstallSources(untransferredPaths.Where(path => !retainedPaths.Any(retained =>
-                        LongPathFileSystem.IsSameOrDescendantDirectoryPath(path, retained)
-                        || LongPathFileSystem.IsSameOrDescendantDirectoryPath(retained, path))), "auto_install_untransferred",
-                        (path, failure) => inputCleanupFailures.Add(new PackageInstallInputCleanupFailure(path, failure)));
-                }
+                CleanupManagedInstallSources(SelectUnreferencedManagedInputs(untransferredPaths, options, []), "auto_install_untransferred",
+                    (path, failure) => inputCleanupFailures.Add(new PackageInstallInputCleanupFailure(path, failure)));
             }
             catch (Exception cleanupFailure) { workflowFailures.Add(cleanupFailure); }
             combinedAuthority?.Dispose();
@@ -841,6 +831,40 @@ public partial class BMSLibrary
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// 一時領域に実在する入力のうち、保留・導入済み・登録ルート・<paramref name="recoveryPaths"/> のどれとも重ならないものを返します。
+    /// 入力の自身・配下・上位のどれかが参照されていれば、子譜面が参照する兄弟の音源なども残すため、入力全体を除きます。
+    /// </summary>
+    private List<string> SelectUnreferencedManagedInputs(IEnumerable<string> paths, BmsLibraryOptionsSnapshot options, IReadOnlyCollection<string> recoveryPaths)
+    {
+        List<string> candidates = [.. paths.Where(path => TempDirectoryPublisher.IsManagedPath(path) && LongPathFileSystem.EntryExists(path))
+            .Distinct(StringComparer.OrdinalIgnoreCase)];
+        if (candidates.Count == 0) { return candidates; }
+        List<string> references = [.. recoveryPaths, .. lr2SearchRootSnapshotOwner.CaptureForUpdate(options).RequestedRoots];
+        using (rwlockPendingInstallCharts.GetReaderGuard())
+        {
+            references.AddRange(ChartPackagesPending.Concat(ChartPackagesInstalled).Where(package => package != null).Select(package => package.path));
+        }
+        // 入力と参照の総当たりを避けるため、参照とその全上位を集合にして照合する。
+        var referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var referencedOrAncestor = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string reference in references)
+        {
+            if (!LongPathFileSystem.TryNormalizePhysicalScopePath(reference, out string normalized)) { continue; }
+            referenced.Add(normalized);
+            for (string parent = normalized; !string.IsNullOrEmpty(parent) && referencedOrAncestor.Add(parent); parent = Path.GetDirectoryName(parent)) { }
+        }
+        candidates.RemoveAll(path =>
+        {
+            string normalized = LongPathFileSystem.NormalizePhysicalScopePath(path);
+            if (referencedOrAncestor.Contains(normalized)) { return true; }
+            string parent = Path.GetDirectoryName(normalized);
+            while (!string.IsNullOrEmpty(parent) && !referenced.Contains(parent)) { parent = Path.GetDirectoryName(parent); }
+            return !string.IsNullOrEmpty(parent);
+        });
+        return candidates;
     }
 
     /// <summary>管理入力を一度だけ回収します。今回の未引渡し入力だけが明示捕捉先を指定し、既存の任意回収の方針は維持します。</summary>
@@ -2890,23 +2914,27 @@ public partial class BMSLibrary
     internal Task RemovePendingPackagesAsync(IEnumerable<ChartPackage> packages, Func<Task> stopPlaybackForCleanup, LibraryFileMutationCapability capability)
         => RemovePendingPackagesCoreAsync(packages, clearAll: false, stopPlaybackForCleanup, capability);
 
-    /// <summary>解除差分と回収パスをguard内で固定し、guardを解放して停止を待ってから同じ差分を適用します。</summary>
+    /// <summary>
+    /// 解除差分と回収パスをguard内で固定し、guardを解放して停止を待ってから同じ差分を適用します。
+    /// 自動整理がOFFなら再生の停止も回収も行わず、残した入力を手動削除の対象として記録します。
+    /// </summary>
     private async Task RemovePendingPackagesCoreAsync(IEnumerable<ChartPackage> packages, bool clearAll, Func<Task> stopPlaybackForCleanup, LibraryFileMutationCapability capability)
     {
         ArgumentNullException.ThrowIfNull(stopPlaybackForCleanup);
         using LibraryFileMutationLease mutationReservation = TryBeginLr2SongDbSyncBlockedMutation(
             nameof(RemovePendingPackagesAsync), capability: capability);
         if (mutationReservation == null) { return; }
+        bool autoClean = CurrentOptionsSnapshot.AutoCleanTempDirectory;
         PendingPackageMutationDelta delta;
-        string[] cleanupPaths;
+        string[] managedPaths;
         using (rwlockBMSFilesInitializedAll.GetReaderGuard())
         using (rwlockPendingInstallCharts.GetWriterGuard())
         using (rwlockSongDBInstall.GetWriterGuard())
         {
             delta = BuildPendingPackageMutationDelta(packagesToRemove: packages, clearAll: clearAll);
-            cleanupPaths = [.. delta.InstallPathsToDelete.Where(TempDirectoryPublisher.IsManagedPath)];
+            managedPaths = [.. delta.InstallPathsToDelete.Where(TempDirectoryPublisher.IsManagedPath)];
         }
-        if (cleanupPaths.Length > 0)
+        if (autoClean && managedPaths.Length > 0)
         {
             await stopPlaybackForCleanup().ConfigureAwait(false);
         }
@@ -2918,7 +2946,33 @@ public partial class BMSLibrary
             pendingEffect = ApplyPendingPackageRemoval(delta);
         }
         InvokePostLeaseNotificationsBestEffort([pendingEffect]);
-        CleanupManagedInstallSources(cleanupPaths, clearAll ? "pending_remove_all" : "pending_remove_selected");
+        if (autoClean) { CleanupManagedInstallSources(managedPaths, clearAll ? "pending_remove_all" : "pending_remove_selected"); }
+        else { foreach (string path in managedPaths) { TempDirectoryPublisher.ReleaseWorkFolder(path); } }
+    }
+
+    /// <summary>保留の復元が終わり、一時領域のどの入力が使われているかを保留一覧から判定できるかを示します。</summary>
+    internal bool ArePendingPackagesRestored => packageLifecycleOwner.StartupReadiness.PendingPackagesRestored;
+
+    /// <summary>保留が参照しない一時領域の作業フォルダを完全に削除します。対象がある場合だけ、再生と先読みの停止を待ってから削除します。</summary>
+    /// <param name="stopPlaybackForCleanup">再生と先読みの停止完了を返す処理です。失敗した場合は何も削除せず、その失敗を伝播します。</param>
+    /// <param name="capability">呼出元が終端まで保持する受理済み権限です。保留への追加と導入を防ぎ、判定した参照を削除まで有効に保ちます。</param>
+    /// <returns>削除した作業フォルダの数と、削除できなかったものの原因。</returns>
+    internal async Task<TemporaryFolderCleanupResult> CleanUpTemporaryFilesAsync(Func<Task> stopPlaybackForCleanup, LibraryFileMutationCapability capability)
+    {
+        ArgumentNullException.ThrowIfNull(stopPlaybackForCleanup);
+        ArgumentNullException.ThrowIfNull(capability);
+        capability.Validate(OperationAdmission);
+        string[] pendingPaths;
+        using (rwlockPendingInstallCharts.GetReaderGuard())
+        {
+            pendingPaths = [.. ChartPackagesPending.Select(package => package?.path).Where(path => !string.IsNullOrWhiteSpace(path))];
+        }
+        IReadOnlyList<string> folders = TempDirectoryPublisher.FindUnreferencedWorkFolders(pendingPaths);
+        if (folders.Count > 0) { await stopPlaybackForCleanup().ConfigureAwait(false); }
+        TemporaryFolderCleanupResult result = TempDirectoryPublisher.DeleteWorkFolders(folders,
+            (path, failure) => NLogWrapper.FileLogger?.Warn(failure, "temp_manual_cleanup_failed path=" + path));
+        NLogWrapper.FileLogger?.Info("temp_manual_cleanup deleted=" + result.DeletedCount + " failed=" + result.Failures.Count);
+        return result;
     }
 
     /// <summary>

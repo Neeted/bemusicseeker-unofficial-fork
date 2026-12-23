@@ -6169,6 +6169,8 @@ public sealed class SettingsWindowPresentationTests
 
     private sealed class ManualResyncStatePort : ISettingsDialogStatePort
     {
+        public Task CleanUpTemporaryFilesAsync() => Task.CompletedTask;
+
         public bool HasActiveLibraryProfile => true;
 
         public bool IsLibraryOperationInProgress => false;
@@ -6359,6 +6361,8 @@ public sealed class SettingsWindowPresentationTests
 
     private sealed class SchemaPresentationStatePort : ISettingsDialogStatePort
     {
+        public Task CleanUpTemporaryFilesAsync() => Task.CompletedTask;
+
         internal SettingsDialogViewModel LastSettingsDialog { get; set; } = null!;
 
         public bool HasActiveLibraryProfile => false;
@@ -6401,6 +6405,8 @@ public sealed class SettingsWindowPresentationTests
 
     private sealed class DangerStatePort : ISettingsDialogStatePort
     {
+        public Task CleanUpTemporaryFilesAsync() => Task.CompletedTask;
+
         private readonly Func<Task> reloadScoresOnly;
         private bool isLibraryOperationInProgress;
         internal Func<Task<StartupInitializationResult>>? ReloadFileDiff { get; init; }

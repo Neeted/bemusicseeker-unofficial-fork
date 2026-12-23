@@ -346,6 +346,8 @@ public partial class MainWindowViewModel : ViewModel,
     Task ISettingsDialogStatePort.PresentLibraryDirectoryWarningAsync(LibraryDirectoryPreflightException failure)
         => PresentLibraryDirectoryWarningAsync(failure, LibraryDirectoryWarningPhase.Late, "Settings reload directory preflight warning");
 
+    Task ISettingsDialogStatePort.CleanUpTemporaryFilesAsync() => PackageCatalog.CleanUpTemporaryFilesAsync();
+
     event EventHandler ISettingsDialogStatePort.LibraryOperationAvailabilityChanged
     {
         add => libraryOperationAvailabilityChanged += value;

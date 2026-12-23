@@ -101,6 +101,7 @@ internal static partial class SettingsScenes
 
     private sealed class ActiveLibraryState : ISettingsDialogStatePort
     {
+        public Task CleanUpTemporaryFilesAsync() => throw UnexpectedLibraryOperation();
         public bool HasActiveLibraryProfile => true;
         public bool IsLibraryOperationInProgress => false;
         public event EventHandler? LibraryOperationAvailabilityChanged { add { } remove { } }

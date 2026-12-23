@@ -246,6 +246,7 @@ public partial class App : System.Windows.Application
         // 設定値は同期的に受け取り、管理ルートの確定と過去のセッションの回収はバックグラウンドで行う。UIスレッドでは待たない。
         _ = TempDirectoryPublisher.StartAsync(
             BeMusicSeeker.Properties.Settings.Default.TempDirectoryPath,
+            BeMusicSeeker.Properties.Settings.Default.AutoCleanTempDirectory,
             message => NLogWrapper.FileLogger?.Info(message),
             (path, ex) => NLogWrapper.FileLogger?.Warn(ex, "temp_startup_failed path=" + path));
     }
@@ -286,6 +287,7 @@ public partial class App : System.Windows.Application
             }
             await StopPerformanceDiagnosticsBeforeTerminalActionAsync(
                 "startup_composition_failed").ConfigureAwait(true);
+            // 構成に失敗した起動のセッションには保留の入力がなく、設定自体を読めない場合もあるため、自動整理の設定によらず削除する。
             await TempDirectoryPublisher.RemoveAllAsync((path, failure) =>
                 LogFailureBestEffort(failure, "temp_startup_failure_cleanup_failed path=" + path)).ConfigureAwait(true);
         }

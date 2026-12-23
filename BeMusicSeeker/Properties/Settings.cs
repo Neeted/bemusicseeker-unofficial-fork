@@ -1670,6 +1670,16 @@ internal sealed class Settings : ApplicationSettingsBase
         }
     }
 
+    /// <summary>一時領域を自動で整理するかです。偽なら、終了時・起動時・保留の解除時にファイルを残し、利用者の手動削除に任せます。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("True")]
+    public bool AutoCleanTempDirectory
+    {
+        get => (bool)this[nameof(AutoCleanTempDirectory)];
+        set => this[nameof(AutoCleanTempDirectory)] = value;
+    }
+
     [UserScopedSetting]
     [DebuggerNonUserCode]
     [DefaultSettingValue("1")]
