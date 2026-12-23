@@ -84,8 +84,6 @@ internal sealed record BmsLibraryOptionsSnapshot
     /// <summary>取得を始めるときに捕捉したBMZ Playerの確定プロファイルIDです。</summary>
     public string BmzProfileId { get; init; } = string.Empty;
 
-    public bool EnableReadOptimizedPragmas { get; init; }
-
     public bool ScanBmsFilesOnStartup { get; init; }
 
     public string FolderNameFormat { get; init; }
@@ -194,7 +192,6 @@ internal sealed record BmsLibraryOptionsSnapshot
             BeatorajaScoreDbPath = BeatorajaConfigService.IsBeatorajaRootPathValid(settings.BeatorajaRootPath)
                 ? BeatorajaConfigService.GetScoreDbPath(settings.BeatorajaRootPath, settings.BeatorajaPlayerId)
                 : settings.BeatorajaScoreDbPath,
-            EnableReadOptimizedPragmas = settings.EnableReadOptimizedPragmas,
             ScanBmsFilesOnStartup = settings.ScanBmsFilesOnStartup,
             FolderNameFormat = settings.FolderNameFormat,
             UseOnlyShiftJISChars = settings.UseOnlyShiftJISChars,

@@ -271,8 +271,7 @@ public sealed class BmsLibraryInitializationLoadTests
 
             var service = new BmsLibraryInitializationService();
             MaintenanceTableHydrationResult result = service.LoadMaintenanceTable(
-                new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new BmsLibraryOptionsSnapshot());
+                new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath));
 
             Assert.AreEqual(2L, result.MaintenanceTableCount);
             Assert.AreEqual("raw_string", result.MaintenanceMaterializeMode);
@@ -343,7 +342,7 @@ public sealed class BmsLibraryInitializationLoadTests
             });
             var gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath);
             ResourceHealthMaintenanceSnapshot restored = new BmsLibraryInitializationService()
-                .LoadMaintenanceTable(gateway, new BmsLibraryOptionsSnapshot()).MaintenanceMap[path];
+                .LoadMaintenanceTable(gateway).MaintenanceMap[path];
             Assert.AreEqual(MaintenanceInfoOrigin.DbHydrated, restored.Origin);
             Assert.IsTrue(restored.IsInformationChecked);
             Assert.IsNull(restored.WavFilesDefined);
@@ -409,8 +408,7 @@ public sealed class BmsLibraryInitializationLoadTests
 
             var service = new BmsLibraryInitializationService();
             MaintenanceTableHydrationResult result = service.LoadMaintenanceTable(
-                new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, false, true), songDbPath),
-                new BmsLibraryOptionsSnapshot());
+                new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, false, true), songDbPath));
 
             Assert.AreEqual(1L, result.MaintenanceTableCount);
             Assert.AreEqual("sqlite_net", result.MaintenanceMaterializeMode);

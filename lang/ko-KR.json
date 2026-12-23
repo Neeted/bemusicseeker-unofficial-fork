@@ -760,7 +760,6 @@
   "Record_setting_normalize": "볼륨 정규화(노멀라이즈):",
   "Success": "성공",
   "Details_test_keep_installable_pending": "새 패키지로 판정되어도 자동 설치하지 않고 보류에 추가",
-  "Details_test_db_read_optimized_pragmas": "song.db 액세스 최적화 PRAGMA 활성화",
   "Details_test_startup_select_install_pending": "시작할 때 초기 선택을 설치 > 보류로 설정",
   "Details_test_smart_component_overwrite": "스마트 덮어쓰기 사용",
   "Details_test_keep_smart_overwrite_protected_by_rename": "스마트 덮어쓰기 시 같은 이름의 .bmx/.pmx/.txt를 일련번호 이름으로 보관",

@@ -213,7 +213,6 @@ internal sealed class FileScanParseCommitOwner
                 : new Dictionary<string, BeMusicSeeker.Models.ChartParseFailure>(StringComparer.OrdinalIgnoreCase);
         using var commitContext = new FileDiffStreamingCommitContext(
             dbGateway,
-            options,
             result,
             logInstallPerformance,
             logInstallPerformanceWarn,
@@ -1891,8 +1890,6 @@ internal sealed class FileScanParseCommitOwner
     {
         private readonly BmsLibraryDbGateway dbGateway;
 
-        private readonly BmsLibraryOptionsSnapshot options;
-
         private readonly SongTableFileCheckResult result;
 
         private readonly Action<string> logInstallPerformance;
@@ -1927,14 +1924,12 @@ internal sealed class FileScanParseCommitOwner
 
         public FileDiffStreamingCommitContext(
             BmsLibraryDbGateway dbGateway,
-            BmsLibraryOptionsSnapshot options,
             SongTableFileCheckResult result,
             Action<string> logInstallPerformance,
             Action<string> logInstallPerformanceWarn,
             Action<IReadOnlyList<BeMusicSeeker.Models.ChartDetails>> inlineChartInfoRowsCommitted)
         {
             this.dbGateway = dbGateway;
-            this.options = options;
             this.result = result;
             this.logInstallPerformance = logInstallPerformance;
             this.logInstallPerformanceWarn = logInstallPerformanceWarn;
@@ -2462,12 +2457,9 @@ internal sealed class FileScanParseCommitOwner
             songDb ??= dbGateway.OpenSongDb();
             if (!pragmasApplied)
             {
-                List<string> pragmas = songDb.TryApplyReadOptimizedPragmas(options?.EnableReadOptimizedPragmas ?? false);
+                List<string> pragmas = songDb.TryApplyReadOptimizedPragmas();
                 result.Pragmas.AddRange(pragmas);
-                if (pragmas.Count > 0)
-                {
-                    logInstallPerformance?.Invoke("db_read_pragmas scope=song_tbl_file_check " + string.Join(" ", pragmas));
-                }
+                logInstallPerformance?.Invoke("db_read_pragmas scope=song_tbl_file_check " + string.Join(" ", pragmas));
                 pragmasApplied = true;
             }
         }

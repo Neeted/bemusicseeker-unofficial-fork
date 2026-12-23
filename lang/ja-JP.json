@@ -107,7 +107,6 @@
   "Information": "情報",
   "Details_test_notcheck_playlists": "起動時にプレイリストの更新チェックを行わない",
   "Details_test_startup_select_install_pending": "起動時の初期選択を インストール > 保留 にする",
-  "Details_test_db_read_optimized_pragmas": "song.dbアクセス最適化PRAGMAを有効にする",
   "Details_update_lr2ir_ranking_cache_on_startup": "起動時にLR2IRランキングキャッシュを更新する",
   "Details_test_delete_pending_source_after_install": "通常インストール後、元パッケージに残る既所持譜面を削除する",
   "Details_auto_apply_ambiguous_install_destination": "複数候補が残っても、タイトル・アーティストが強く一致する第1候補を自動設定する",

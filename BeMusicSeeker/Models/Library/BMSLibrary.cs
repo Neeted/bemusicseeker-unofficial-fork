@@ -2781,7 +2781,6 @@ public partial class BMSLibrary : ObservableObject
             dbGateway,
             resourceHealthOwner,
             catalogOwnedCollectionOwner,
-            () => CurrentOptionsSnapshot,
             CreateOwnedChartCollectionViewUnsafe,
             CreateFullOwnedResourceMaintenanceTargetSet,
             catalogMutationOwner.EnterStorageRowsWriteGuard,

@@ -3048,22 +3048,6 @@ public partial class SettingsDialogViewModel : ViewModel
         }
     }
 
-    public bool EnableReadOptimizedPragmas
-    {
-        get
-        {
-            return ApplicationSettings.EnableReadOptimizedPragmas;
-        }
-        set
-        {
-            if (ApplicationSettings.EnableReadOptimizedPragmas != value)
-            {
-                ApplySetting((nameof(Settings.EnableReadOptimizedPragmas), value));
-                RaisePropertyChanged("EnableReadOptimizedPragmas");
-            }
-        }
-    }
-
     public bool UpdateLr2IrRankingCacheOnStartup
     {
         get

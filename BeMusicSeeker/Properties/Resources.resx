@@ -77,9 +77,6 @@
   <data name="Details_test_startup_select_install_pending" xml:space="preserve">
     <value>起動時の初期選択を インストール &gt; 保留 にする</value>
   </data>
-  <data name="Details_test_db_read_optimized_pragmas" xml:space="preserve">
-    <value>song.dbアクセス最適化PRAGMAを有効にする</value>
-  </data>
   <data name="Details_update_lr2ir_ranking_cache_on_startup" xml:space="preserve">
     <value>起動時にLR2IRランキングキャッシュを更新する</value>
   </data>

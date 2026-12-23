@@ -51,7 +51,8 @@ public sealed class PortableSettingsProvider : SettingsProvider, IApplicationSet
         "SkipEstimateOfflineScoreRanking",
         "UseEverythingForPendingPackageSourceScan",
         "SkipInitFileCheck",
-        "UseExternalWebBrowser"
+        "UseExternalWebBrowser",
+        "EnableReadOptimizedPragmas"
     };
 
     /// <inheritdoc/>

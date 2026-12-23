@@ -404,7 +404,6 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
                 ScoreSource = ActiveScoreSource.Lr2,
-                EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1
             };
             ChartPackage package = ChartPackageTestExtensions.CreatePackage(
@@ -2338,7 +2337,6 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
                 ScoreSource = ActiveScoreSource.Lr2,
-                EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1
             };
             IChartFileScanner chartFileScanner = CapturedChartFileScanner.FromFixture(
@@ -2423,7 +2421,6 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
                 ScoreSource = ActiveScoreSource.Lr2,
-                EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1
             };
             IChartFileScanner chartFileScanner = CapturedChartFileScanner.FromFixture(
@@ -2526,7 +2523,6 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
                 ScoreSource = ActiveScoreSource.Lr2,
-                EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1,
                 LR2CustomFolderOutputBaseDir = unrelatedNormalOutputRootUnderPlaylist ? managedDirectory : string.Empty
             };
@@ -2715,7 +2711,6 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
                 ScoreSource = ActiveScoreSource.Lr2,
-                EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1
             };
             string[] registeredRoots = [rootDirectory];
@@ -6827,7 +6822,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 var options = new BmsLibraryOptionsSnapshot { OperationModeLR2DB = true };
                 SongTableLoadResult songs = initialization.LoadSongTable(gateway, options,
                     new OwnedChartCollectionTestSupport.TestFileMutationService(), null, exception => exception.Message);
-                MaintenanceTableHydrationResult maintenance = initialization.LoadMaintenanceTable(gateway, options);
+                MaintenanceTableHydrationResult maintenance = initialization.LoadMaintenanceTable(gateway);
                 return ChartFileProjection.WithMaintenance(songs.LoadedFiles.Single(), maintenance.MaintenanceMap[path]);
             }
 

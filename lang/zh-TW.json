@@ -760,7 +760,6 @@
   "Record_setting_normalize": "音量正規化：",
   "Success": "成功",
   "Details_test_keep_installable_pending": "即使判定為新套件，也不自動安裝，而是加入待處理清單",
-  "Details_test_db_read_optimized_pragmas": "啟用 song.db 存取最佳化 PRAGMA",
   "Details_test_startup_select_install_pending": "啟動時將初始選取設為「安裝 > 已保留」",
   "Details_test_smart_component_overwrite": "啟用智慧覆寫",
   "Details_test_keep_smart_overwrite_protected_by_rename": "智慧覆寫時，以序號名稱保留同名 .bmx/.pmx/.txt 檔案",

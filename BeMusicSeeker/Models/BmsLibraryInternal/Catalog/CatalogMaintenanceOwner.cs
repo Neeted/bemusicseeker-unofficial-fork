@@ -36,8 +36,6 @@ internal sealed class CatalogMaintenanceOwner
 
     private readonly ResourceHealthIndexOwner resourceHealthOwner;
 
-    private readonly Func<BmsLibraryOptionsSnapshot> optionsSnapshotProvider;
-
     private readonly CatalogOwnedCollectionOwner ownedCollectionOwner;
 
     private readonly Func<OwnedChartCollectionView> ownerViewProvider;
@@ -83,7 +81,6 @@ internal sealed class CatalogMaintenanceOwner
         BmsLibraryDbGateway dbGateway,
         ResourceHealthIndexOwner resourceHealthOwner,
         CatalogOwnedCollectionOwner ownedCollectionOwner,
-        Func<BmsLibraryOptionsSnapshot> optionsSnapshotProvider,
         Func<OwnedChartCollectionView> ownerViewProvider,
         Func<string, ResourceMaintenanceTargetSet> fullTargetProvider,
         Func<IDisposable> enterStorageRowsWriteGuard,
@@ -104,7 +101,6 @@ internal sealed class CatalogMaintenanceOwner
         this.dbGateway = dbGateway ?? throw new ArgumentNullException(nameof(dbGateway));
         this.resourceHealthOwner = resourceHealthOwner ?? throw new ArgumentNullException(nameof(resourceHealthOwner));
         this.ownedCollectionOwner = ownedCollectionOwner ?? throw new ArgumentNullException(nameof(ownedCollectionOwner));
-        this.optionsSnapshotProvider = optionsSnapshotProvider ?? throw new ArgumentNullException(nameof(optionsSnapshotProvider));
         this.ownerViewProvider = ownerViewProvider ?? throw new ArgumentNullException(nameof(ownerViewProvider));
         this.fullTargetProvider = fullTargetProvider ?? throw new ArgumentNullException(nameof(fullTargetProvider));
         this.enterStorageRowsWriteGuard = enterStorageRowsWriteGuard ?? throw new ArgumentNullException(nameof(enterStorageRowsWriteGuard));
@@ -505,11 +501,9 @@ internal sealed class CatalogMaintenanceOwner
             progressReporter?.Invoke(progressRequest, true);
             try
             {
-                BmsLibraryOptionsSnapshot options = optionsSnapshotProvider();
                 logPerformance("maintenance_hydration start version=" + requestVersion);
                 MaintenanceTableHydrationResult result = initializationService.LoadMaintenanceTable(
                     dbGateway,
-                    options,
                     logPerformance);
                 CatalogMaintenanceHydrationReceipt receipt = ApplyHydration(result);
                 stopwatch.Stop();

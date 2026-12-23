@@ -684,11 +684,8 @@ internal sealed class BmsLibraryInitializationService
             return result;
         }
         using LR2SongDBExtended songDb = dbGateway.OpenSongDb();
-        result.Pragmas.AddRange(songDb.TryApplyReadOptimizedPragmas(options?.EnableReadOptimizedPragmas ?? false));
-        if (result.Pragmas.Count > 0)
-        {
-            logInstallPerformance?.Invoke("db_read_pragmas scope=song_tbl_load " + string.Join(" ", result.Pragmas));
-        }
+        result.Pragmas.AddRange(songDb.TryApplyReadOptimizedPragmas());
+        logInstallPerformance?.Invoke("db_read_pragmas scope=song_tbl_load " + string.Join(" ", result.Pragmas));
 
         var stopwatchSongTableLoad = Stopwatch.StartNew();
         var stopwatchSongCount = Stopwatch.StartNew();
@@ -866,7 +863,6 @@ internal sealed class BmsLibraryInitializationService
 
     public MaintenanceTableHydrationResult LoadMaintenanceTable(
         BmsLibraryDbGateway dbGateway,
-        BmsLibraryOptionsSnapshot options,
         Action<string> logInstallPerformance = null)
     {
         var result = new MaintenanceTableHydrationResult();
@@ -879,11 +875,8 @@ internal sealed class BmsLibraryInitializationService
         using LR2SongDBExtended songDb = dbGateway.OpenSongDbReadOnly();
         result.ReadOnly = songDb.IsReadOnlyConnection;
         result.DbLockWaitMs = songDb.ProcessLockWaitMs;
-        result.Pragmas.AddRange(songDb.TryApplyReadOptimizedPragmas(options?.EnableReadOptimizedPragmas ?? false));
-        if (result.Pragmas.Count > 0)
-        {
-            logInstallPerformance?.Invoke("db_read_pragmas scope=maintenance_hydration " + string.Join(" ", result.Pragmas));
-        }
+        result.Pragmas.AddRange(songDb.TryApplyReadOptimizedPragmas());
+        logInstallPerformance?.Invoke("db_read_pragmas scope=maintenance_hydration " + string.Join(" ", result.Pragmas));
 
         var stopwatchMaintenanceTableLoad = Stopwatch.StartNew();
         var stopwatchMaintenanceCount = Stopwatch.StartNew();

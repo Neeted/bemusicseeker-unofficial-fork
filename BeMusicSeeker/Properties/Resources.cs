@@ -414,8 +414,6 @@ public class Resources
 
     public static string Details_test_notcheck_playlists => ResourceManager.GetString("Details_test_notcheck_playlists", resourceCulture);
 
-    public static string Details_test_db_read_optimized_pragmas => ResourceManager.GetString("Details_test_db_read_optimized_pragmas", resourceCulture);
-
     /// <summary>
     /// 通常インストール後に元パッケージを削除する設定項目の表示文言を取得します。
     /// </summary>

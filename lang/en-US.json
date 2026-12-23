@@ -760,7 +760,6 @@
   "Record_setting_normalize": "Volume normalization:",
   "Success": "Success",
   "Details_test_keep_installable_pending": "Add packages to pending instead of automatically installing them, even when identified as new",
-  "Details_test_db_read_optimized_pragmas": "Enable song.db access optimization PRAGMAs",
   "Details_test_startup_select_install_pending": "Set initial selection to Install > Pending at startup",
   "Details_test_smart_component_overwrite": "Enable smart overwrite",
   "Details_test_keep_smart_overwrite_protected_by_rename": "Keep same-name .bmx/.pmx/.txt files with numbered names during smart overwrite",

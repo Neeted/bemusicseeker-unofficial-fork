@@ -75,8 +75,7 @@ internal sealed class MaintenanceMetadataSongFixture : IDisposable
         });
         SongTableLoadResult loaded = new BmsLibraryInitializationService().LoadSongTable(gateway,
             new BmsLibraryOptionsSnapshot { OperationModeLR2DB = false }, new TestFileMutationService(), null, exception => exception.Message);
-        MaintenanceTableHydrationResult maintenance = new BmsLibraryInitializationService().LoadMaintenanceTable(gateway,
-            new BmsLibraryOptionsSnapshot { OperationModeLR2DB = false });
+        MaintenanceTableHydrationResult maintenance = new BmsLibraryInitializationService().LoadMaintenanceTable(gateway);
         Library = new TestBmsLibrary(databaseScope, songDbPath, null, null, new TestFileMutationService(),
             new FileDbReportRecordingDialogs(), new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
             () => new BmsLibraryOptionsSnapshot { OperationModeLR2DB = false })

@@ -20,14 +20,14 @@ public class SQLiteConnectionEx : SQLiteConnection
         connectionLease = lease;
     }
 
-    public List<string> TryApplyReadOptimizedPragmas(bool enabled, int cacheSizeKb = 262144, long mmapSizeBytes = 2147483648L)
+    /// <summary>大量の行を読み書きする接続へ、一時表のメモリ配置・ページキャッシュ・メモリマップの性能設定を適用します。</summary>
+    /// <remarks>接続内だけで有効で、DBファイルの内容と確定の耐久性は変えません。適用できない項目は結果に記録し、処理を続けます。</remarks>
+    /// <param name="cacheSizeKb">ページキャッシュの上限（KiB）です。</param>
+    /// <param name="mmapSizeBytes">メモリマップの上限（バイト）です。実際の値はSQLiteの上限に従います。</param>
+    /// <returns>診断ログへ記録する、項目ごとの適用結果です。</returns>
+    public List<string> TryApplyReadOptimizedPragmas(int cacheSizeKb = 262144, long mmapSizeBytes = 2147483648L)
     {
         List<string> list = [];
-        if (!enabled)
-        {
-            list.Add("enabled=false");
-            return list;
-        }
         TryApplyPragma("temp_store=MEMORY", list);
         TryApplyPragma("cache_size=-" + Math.Abs(cacheSizeKb), list);
         TryApplyPragma("mmap_size=" + Math.Max(0, mmapSizeBytes), list);

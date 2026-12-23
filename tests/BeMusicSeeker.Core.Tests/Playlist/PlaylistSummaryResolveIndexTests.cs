@@ -159,7 +159,6 @@ public sealed class PlaylistSummaryResolveIndexTests
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
                 ScoreSource = ActiveScoreSource.Lr2,
-                EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1
             };
             IChartFileScanner chartFileScanner = CapturedChartFileScanner.FromFixture(
@@ -298,7 +297,6 @@ public sealed class PlaylistSummaryResolveIndexTests
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
                 ScoreSource = ActiveScoreSource.Lr2,
-                EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1
             };
             var chartFileScanner = new MutableChartFileScanner([bmsonPath, firstBmsPath]);

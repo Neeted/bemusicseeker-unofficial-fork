@@ -760,7 +760,6 @@
   "Record_setting_normalize": "音量归一化：",
   "Success": "成功",
   "Details_test_keep_installable_pending": "即使判定为新包，也不自动安装，而是加入待处理列表",
-  "Details_test_db_read_optimized_pragmas": "启用 song.db 访问优化 PRAGMA",
   "Details_test_startup_select_install_pending": "启动时将初始选择设为“安装 > 已保留”",
   "Details_test_smart_component_overwrite": "启用智能覆盖",
   "Details_test_keep_smart_overwrite_protected_by_rename": "智能覆盖时，以序号名称保留同名 .bmx/.pmx/.txt 文件",

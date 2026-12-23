@@ -77,7 +77,6 @@ public sealed class BmsLibraryInitializationFileScanTests
             ScanBmsFilesOnStartup = true,
             UpdateLr2IrRankingCacheOnStartup = false,
             ScoreSource = ActiveScoreSource.Lr2,
-            EnableReadOptimizedPragmas = false,
             PendingInstallEstimateMaxParallelPackages = 1
         };
         IChartFileScanner chartFileScanner = CapturedChartFileScanner.FromFixture(
@@ -202,7 +201,6 @@ public sealed class BmsLibraryInitializationFileScanTests
             ScanBmsFilesOnStartup = true,
             UpdateLr2IrRankingCacheOnStartup = false,
             ScoreSource = ActiveScoreSource.Lr2,
-            EnableReadOptimizedPragmas = false,
             PendingInstallEstimateMaxParallelPackages = 1
         };
         IChartFileScanner chartFileScanner = CapturedChartFileScanner.FromFixture(
@@ -261,7 +259,6 @@ public sealed class BmsLibraryInitializationFileScanTests
             ScanBmsFilesOnStartup = false,
             UpdateLr2IrRankingCacheOnStartup = false,
             ScoreSource = ActiveScoreSource.Lr2,
-            EnableReadOptimizedPragmas = false,
             PendingInstallEstimateMaxParallelPackages = 1
         };
         var dialogService = new RecordingDialogService();

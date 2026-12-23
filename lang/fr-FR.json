@@ -760,7 +760,6 @@
   "Record_setting_normalize": "Normalisation :",
   "Success": "Succès",
   "Details_test_keep_installable_pending": "Ajouter les paquets en attente sans installation automatique, même s’ils sont identifiés comme nouveaux",
-  "Details_test_db_read_optimized_pragmas": "Activer les PRAGMA d'optimisation d'accès à song.db",
   "Details_test_startup_select_install_pending": "Définir la sélection initiale sur Installer > En attente au démarrage",
   "Details_test_smart_component_overwrite": "Activer l’écrasement intelligent",
   "Details_test_keep_smart_overwrite_protected_by_rename": "Conserver les fichiers .bmx/.pmx/.txt de même nom avec un numéro lors de l’écrasement intelligent",

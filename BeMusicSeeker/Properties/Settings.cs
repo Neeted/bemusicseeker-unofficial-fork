@@ -100,7 +100,6 @@ internal sealed class Settings : ApplicationSettingsBase
             or nameof(SkipInitPlaylistLoad)
             or nameof(PlaylistSummaryColumnsSettings)
             or nameof(StartupSelectInstallPending)
-            or nameof(EnableReadOptimizedPragmas)
             or nameof(UpdateLr2IrRankingCacheOnStartup)
             or nameof(Encoder)
             or nameof(EncoderSampleRate)
@@ -1531,21 +1530,6 @@ internal sealed class Settings : ApplicationSettingsBase
         set
         {
             this["StartupSelectInstallPending"] = value;
-        }
-    }
-
-    [UserScopedSetting]
-    [DebuggerNonUserCode]
-    [DefaultSettingValue("True")]
-    public bool EnableReadOptimizedPragmas
-    {
-        get
-        {
-            return (bool)this["EnableReadOptimizedPragmas"];
-        }
-        set
-        {
-            this["EnableReadOptimizedPragmas"] = value;
         }
     }
 
