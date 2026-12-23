@@ -49,6 +49,7 @@ internal static class ChartWarningTestHelpers
             || warning?.Kind == ChartWarningKind.InstallEstimationMetadataMismatch
             || warning?.Kind == ChartWarningKind.InstallEstimationUnrelated
             || warning?.Kind == ChartWarningKind.InstallEstimationMetadataUnavailable
+            || warning?.Kind == ChartWarningKind.InstallEstimationSoundSet
             || warning?.Kind == ChartWarningKind.InstallEstimationReinstallNotImproved
             || warning?.Kind == ChartWarningKind.InstalledDestinationAmbiguous
             || warning?.Kind == ChartWarningKind.InstalledDestinationAutoAppliedAmbiguous

@@ -8754,6 +8754,7 @@ public partial class BMSLibrary : ObservableObject
                     or ChartWarningKind.InstallEstimationMetadataMismatch
                     or ChartWarningKind.InstallEstimationUnrelated
                     or ChartWarningKind.InstallEstimationMetadataUnavailable
+                    or ChartWarningKind.InstallEstimationSoundSet
                     or ChartWarningKind.InstallEstimationReinstallNotImproved
                     or ChartWarningKind.InstalledDestinationAmbiguous
                     or ChartWarningKind.InstalledDestinationAutoAppliedAmbiguous

@@ -5,6 +5,7 @@ using System.Linq;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Properties;
+using Ribbit.Logging;
 
 namespace BeMusicSeeker.Models;
 
@@ -441,6 +442,35 @@ internal sealed partial class LibraryMutationOwner
         /// <param name="pendingInputPathsOnDbFailure">DB保存に失敗したときに、未登録のまま回収できるよう確認候補の先頭に残す入力パス。</param>
         /// <returns>この変更セッションの変更不能な終端事実。</returns>
         internal LibraryMutationSessionReceipt Commit(IEnumerable<string> pendingInputPathsOnDbFailure = null)
+        {
+            LibraryMutationSessionReceipt receipt = CommitCore(pendingInputPathsOnDbFailure);
+            RelocateSoundSetDirectories(receipt.DurableCommit);
+            return receipt;
+        }
+
+        /// <summary>
+        /// 確定したフォルダ変更へサウンドセットディレクトリの登録を追従させます。改名・移動はカタログ保存の成否によらずファイルが移動先に残るため常に、
+        /// 統合は統合元が残らない永続確定後だけ適用します。保存の失敗は案内とログに留め、確定済みの変更結果を変えません。
+        /// </summary>
+        private void RelocateSoundSetDirectories(bool durableCommit)
+        {
+            LibraryInstallDestinationChange[] changes = [.. successfulFolderChanges.Where(change =>
+                !string.IsNullOrWhiteSpace(change.DestinationFolderPath) && (durableCommit || !change.InvalidateCandidates))];
+            if (changes.Length == 0) { return; }
+            try { owner.bmsRootRegistrations.RelocateSoundSetDirectories(changes); }
+            catch (Exception exception)
+            {
+                NLogWrapper.FileLogger?.Warn(exception, "sound_set_directory_relocation_failed reason=" + reason);
+                foreach (string directory in owner.bmsRootRegistrations.CaptureSoundSetDirectories().Where(path =>
+                    Array.Exists(changes, change => LibraryInstallDestinationChange.IsUnderFolder(path, change.SourceFolderPath))))
+                {
+                    notices.Add(OperationNoticeGrouping.CreatePathNotice(Resources.Warn_SoundSetDirectoryRelocationFailed,
+                        Resources.MessageBoxTitle_Warning, UiDialogIcon.Exclamation, [directory]));
+                }
+            }
+        }
+
+        private LibraryMutationSessionReceipt CommitCore(IEnumerable<string> pendingInputPathsOnDbFailure)
         {
             EnsureOpen();
             committed = true;

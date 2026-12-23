@@ -3900,6 +3900,7 @@ public partial class SettingsDialogViewModel : ViewModel
         this.customFolderOutputPort.OutputOperationAvailabilityChanged += SettingsOperationAvailabilityChanged;
         // 候補と表示状態の構築成功後だけ接続し、未完成の画面を共有storeへ残しません。
         this.bmsRootRegistrations.Published += BmsRootRegistrationsPublished;
+        this.bmsRootRegistrations.SoundSetDirectoriesPublished += SoundSetDirectoriesPublished;
     }
 
     private bool IsLR2RootPathValid()
@@ -5408,6 +5409,7 @@ public partial class SettingsDialogViewModel : ViewModel
         if (disposing)
         {
             bmsRootRegistrations.Published -= BmsRootRegistrationsPublished;
+            bmsRootRegistrations.SoundSetDirectoriesPublished -= SoundSetDirectoriesPublished;
             operationAdmission.AvailabilityChanged -= SettingsOperationAvailabilityChanged;
             customFolderOutputPort.OutputOperationAvailabilityChanged -= SettingsOperationAvailabilityChanged;
             audioDeviceTestWorkflow.PropertyChanged -= AudioSettingsPropertyChanged;

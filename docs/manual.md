@@ -400,7 +400,7 @@ Click `Add` or `Edit`, enter a preset name, and select several playlists. Use th
 
 ![Install Settings](img/manual/en/settings-install.png)
 
-Configure the installation destination, folder naming, import, destination estimation, overwriting and source cleanup, and confirmation messages.
+Configure the installation destination, folder naming, import, destination estimation, overwriting and source cleanup, confirmation messages, and sound set directories.
 
 #### Installation destination
 
@@ -456,6 +456,14 @@ See [Install-Destination Estimation](#install-destination-estimation) for review
 | --- | --- | --- |
 | Show a confirmation message for differential installation | ON | Confirm before operations that insert files into existing folders, such as differential installation to an estimated destination. |
 | Show a confirmation message when installing a pending package as new | ON | Confirm when installing a pending package as new with no destination set. If a destination is already set, confirmation is required even when OFF. |
+
+#### Sound set directories
+
+Register folders that contain general-purpose sounds, such as MUSIC BOX, along with charts made for them. Even in the correct destination, the TITLE / ARTIST of such charts often does not resemble the existing charts. Registered folders remain candidates in [Install-Destination Estimation](#install-destination-estimation) without TITLE / ARTIST similarity as long as their audio files match.
+
+Click `Add` and select folders, or drop folders onto the list. You can register BMS directories applied on the General page and folders inside them. Only the registered folder itself is covered, so register each subfolder you also want to use. To remove an entry, select it in the list and click `Remove`. The folder itself is not deleted. Changes are saved immediately.
+
+When you rename, move, or merge folders in the application, their registrations change to the new location.
 
 ### Backup
 
@@ -1449,6 +1457,8 @@ You can enter an owned chart's full path or its containing directory. Full paths
 Use `Install` → `Estimate install destination` for both additional charts and packages containing only already-owned charts. It compares how many files used by the charts will be available after combining bundled resources with each candidate folder. When combined coverage is equal, candidates with more matching files of their own rank higher.
 
 When the bundled files alone verifiably cover at least 90% of the used audio, candidates are retained if TITLE / ARTIST match strongly or both the title and artist of the same chart are similar. Otherwise, similarity in either field is sufficient. This 90% uses audio brought in by the package before adding the destination, so it can differ from the displayed `WAV` value. If renamed titles or artists leave no suitable candidates, use `Estimate installation location (keep unrelated candidates)` to inspect candidates by their resource matches.
+
+For charts that use general-purpose sounds such as MUSIC BOX, register the sound folder under [Sound set directories](#sound-set-directories) in Settings to keep it as a candidate in normal estimation. It is listed after any candidates with similar TITLE / ARTIST. A candidate with no confirmed relation to the work is not set automatically, so select it from the candidates.
 
 Automatic confirmation of `INSTL DST` requires a strong TITLE / ARTIST match and each chart’s used-audio coverage from the package and candidate together to meet the configured threshold (99% by default). If audio is missing, you can still inspect and select a candidate manually. Missing images or videos alone do not prevent automatic confirmation. Enabling automatic selection among multiple candidates keeps the same audio requirement.
 

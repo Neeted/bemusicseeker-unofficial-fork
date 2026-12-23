@@ -121,7 +121,8 @@ public partial class GeneralSettingsPage : UserControl
         e.Handled = true;
     }
 
-    private static bool TryGetDroppedDirectories(DragEventArgs e, out List<string> directories)
+    /// <summary>ドロップが実在フォルダだけの場合に、そのパスを取り出します。フォルダ一覧を編集するページで共有します。</summary>
+    internal static bool TryGetDroppedDirectories(DragEventArgs e, out List<string> directories)
     {
         directories = [];
         if (!e.Data.GetDataPresent(DataFormats.FileDrop, autoConvert: true)

@@ -631,6 +631,111 @@ public sealed class SettingsDialogBehaviorTests
         }, nameof(BeatorajaRootConfirmation_BmtFailureStillAwaitsScoresAndRequiredUi));
     }
 
+    /// <summary>条件：確定済みのBMSディレクトリ自身・配下・その子を登録し、同じフォルダを再び追加してから解除する。確定ボタンなしで都度保存し、親子の登録を許し、大小文字だけ違う再追加は重複しません。別スレッドの追従も一覧へ通知します。</summary>
+    [TestMethod]
+    public void SoundSetDirectories_AddRemoveAndRelocateSaveImmediately()
+    {
+        RunOnUiDispatcher(async () =>
+        {
+            using var directory = new TemporaryDirectory(CaseWorkspace, "sound-set-success");
+            Settings values = OpenPersistedSettings(directory.Path);
+            string root = Path.Combine(directory.Path, "library");
+            string parent = Path.Combine(root, "Music Box");
+            string child = Directory.CreateDirectory(Path.Combine(parent, "Child")).FullName;
+            ApplicationComposition composition = CreateSoundSetComposition(values, UndeclaredDialogs.Create(), []);
+            using var harness = SettingsDialogHarness.Create(values, composition: composition);
+            string[] Saved() => [.. StandaloneBmsRootPathSettings.Deserialize(TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config")).SoundSetDirectories)];
+
+            await harness.Dialog.AddSoundSetDirectoriesCoreAsync([root, parent, child]);
+            await harness.Dialog.AddSoundSetDirectoriesCoreAsync([parent.ToUpperInvariant()]);
+            CollectionAssert.AreEqual(new[] { root, parent, child }, harness.Dialog.SoundSetDirectories.ToArray());
+            CollectionAssert.AreEqual(new[] { root, parent, child }, Saved());
+            Assert.AreEqual(parent, harness.Dialog.SelectedSoundSetDirectory);
+
+            await harness.Dialog.RemoveSoundSetDirectoryCoreAsync(root);
+            CollectionAssert.AreEqual(new[] { parent, child }, Saved());
+            Assert.IsTrue(Directory.Exists(root));
+
+            int notifications = 0;
+            harness.Dialog.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(SettingsDialogViewModel.SoundSetDirectories)) { Interlocked.Increment(ref notifications); } };
+            string renamed = Path.Combine(root, "Renamed");
+            await Task.Run(() => composition.BmsRootRegistrations.RelocateSoundSetDirectories([new() { SourceFolderPath = parent, DestinationFolderPath = renamed }]));
+            Assert.AreEqual(1, notifications);
+            CollectionAssert.AreEqual(new[] { renamed, Path.Combine(renamed, "Child") }, harness.Dialog.SoundSetDirectories.ToArray());
+        }, nameof(SoundSetDirectories_AddRemoveAndRelocateSaveImmediately));
+    }
+
+    /// <summary>条件：受け付けられるフォルダと一緒に、ルート外・存在しない配下・同名で始まる兄弟・未確定で追加しただけのルートの配下を選ぶ。全件を保存せず、外れたパスだけをエラーに示します。</summary>
+    [TestMethod]
+    [DataRow("outside")]
+    [DataRow("missing")]
+    [DataRow("sibling")]
+    [DataRow("staged")]
+    public void SoundSetDirectories_OneInvalidFolderRejectsWholeSelection(string invalidKind)
+    {
+        RunOnUiDispatcher(async () =>
+        {
+            using var directory = new TemporaryDirectory(CaseWorkspace, "sound-set-reject");
+            Settings values = OpenPersistedSettings(directory.Path);
+            string valid = Directory.CreateDirectory(Path.Combine(directory.Path, "library", "Valid")).FullName;
+            string staged = Directory.CreateDirectory(Path.Combine(directory.Path, "staged")).FullName;
+            string invalid = invalidKind switch
+            {
+                "missing" => Path.Combine(directory.Path, "library", "Missing"),
+                "sibling" => Path.Combine(directory.Path, "library2"),
+                "staged" => Path.Combine(staged, "Child"),
+                _ => Path.Combine(directory.Path, "outside")
+            };
+            if (invalidKind != "missing") { Directory.CreateDirectory(invalid); }
+            var dialogs = new SettingsDialogHarness.RecordingDialogService { MessageResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.OK) };
+            using var harness = SettingsDialogHarness.Create(values, composition: CreateSoundSetComposition(values, dialogs, []));
+            if (invalidKind == "staged")
+            {
+                await harness.Dialog.AddBmsSearchRootPathsAsync([staged]);
+                CollectionAssert.Contains(harness.Dialog.AvailableBMSDirectories, staged);
+            }
+            byte[] saved = File.ReadAllBytes(Path.Combine(directory.Path, "user.config"));
+
+            await harness.Dialog.AddSoundSetDirectoriesCoreAsync([valid, invalid]);
+
+            Assert.AreEqual(1, dialogs.MessageCount);
+            Assert.AreEqual(Resources.Error_SoundSetDirectoryNotInBmsDirectories + Environment.NewLine + invalid, dialogs.LastMessageText);
+            Assert.AreEqual(0, harness.Dialog.SoundSetDirectories.Count);
+            CollectionAssert.AreEqual(saved, File.ReadAllBytes(Path.Combine(directory.Path, "user.config")));
+        }, nameof(SoundSetDirectories_OneInvalidFolderRejectsWholeSelection));
+    }
+
+    /// <summary>条件：設定ファイルを保存できない状態で追加・解除する。設定の保存失敗として一回ずつ報告し、一覧は変更前の値を保ちます。</summary>
+    [TestMethod]
+    public void SoundSetDirectories_SaveFailureReportsAndKeepsList()
+    {
+        RunOnUiDispatcher(async () =>
+        {
+            using var directory = new TemporaryDirectory(CaseWorkspace, "sound-set-save-failure");
+            Settings values = OpenPersistedSettings(directory.Path);
+            string root = Path.Combine(directory.Path, "library");
+            string added = Directory.CreateDirectory(Path.Combine(root, "Added")).FullName;
+            values.SoundSetDirectories = root;
+            values.Save();
+            var failures = new List<Exception>();
+            using var harness = SettingsDialogHarness.Create(values, composition: CreateSoundSetComposition(values, UndeclaredDialogs.Create(), failures));
+            using (File.Open(Path.Combine(directory.Path, "user.config"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                await harness.Dialog.AddSoundSetDirectoriesCoreAsync([added]);
+                await harness.Dialog.RemoveSoundSetDirectoryCoreAsync(root);
+            }
+            Assert.AreEqual(2, failures.Count);
+            Assert.IsTrue(failures.All(failure => failure is PortableSettingsException));
+            CollectionAssert.AreEqual(new[] { root }, harness.Dialog.SoundSetDirectories.ToArray());
+        }, nameof(SoundSetDirectories_SaveFailureReportsAndKeepsList));
+    }
+
+    private static ApplicationComposition CreateSoundSetComposition(Settings values, IUiDialogService dialogs, List<Exception> failures)
+        => new(runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(), settingsEditSession: new SettingsEditSession(values),
+            reportSettingsApplyFailure: failures.Add, uiScheduler: new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
+            applicationLifetime: TestApplicationContext.CreateLifetime(), cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
+            dialogService: dialogs);
+
     private static string CreateBeatorajaRoot(string parent, string name)
     {
         string root = Directory.CreateDirectory(Path.Combine(parent, name)).FullName;

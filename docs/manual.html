@@ -503,6 +503,7 @@ hr {
 <li class="toc-level-4"><a href="#automatic-destination-estimation">Automatic destination estimation</a></li>
 <li class="toc-level-4"><a href="#overwriting-and-source-package-cleanup">Overwriting and source package cleanup</a></li>
 <li class="toc-level-4"><a href="#confirmation-messages">Confirmation messages</a></li>
+<li class="toc-level-4"><a href="#sound-set-directories">Sound set directories</a></li>
 </ul></details></li>
 <li class="toc-level-3"><a href="#backup">Backup</a></li>
 <li class="toc-level-3"><details open><summary><a href="#advanced">Advanced</a></summary><ul>
@@ -1111,7 +1112,7 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <p>Click <code>Add</code> or <code>Edit</code>, enter a preset name, and select several playlists. Use these presets in the <a href="#display-target-and-folder">Play Log Display Target and FOLDER</a> drop-down. <code>Remove from list</code> saves only when you choose <code>OK</code> in the confirmation.</p>
 <h3 id="install">Install</h3>
 <p><img alt="Install Settings" src="img/manual/en/settings-install.png"/></p>
-<p>Configure the installation destination, folder naming, import, destination estimation, overwriting and source cleanup, and confirmation messages.</p>
+<p>Configure the installation destination, folder naming, import, destination estimation, overwriting and source cleanup, confirmation messages, and sound set directories.</p>
 <h4 id="installation-destination">Installation destination</h4>
 <p>Select a new-install destination from the registered BMS directories and configure new-folder naming. <code>Edit BMS directories</code> next to the selector takes you to the BMS directories field on the General page. Custom folder output destinations are excluded from the choices. See <a href="#install--pending-packages">Install / Pending Packages</a> for installation steps.</p>
 <h4 id="new-folder-naming">New folder naming</h4>
@@ -1231,6 +1232,10 @@ Depending on library size, disk speed, and Everything availability, this may tak
 </tr>
 </tbody>
 </table></div>
+<h4 id="sound-set-directories">Sound set directories</h4>
+<p>Register folders that contain general-purpose sounds, such as MUSIC BOX, along with charts made for them. Even in the correct destination, the TITLE / ARTIST of such charts often does not resemble the existing charts. Registered folders remain candidates in <a href="#install-destination-estimation">Install-Destination Estimation</a> without TITLE / ARTIST similarity as long as their audio files match.</p>
+<p>Click <code>Add</code> and select folders, or drop folders onto the list. You can register BMS directories applied on the General page and folders inside them. Only the registered folder itself is covered, so register each subfolder you also want to use. To remove an entry, select it in the list and click <code>Remove</code>. The folder itself is not deleted. Changes are saved immediately.</p>
+<p>When you rename, move, or merge folders in the application, their registrations change to the new location.</p>
 <h3 id="backup">Backup</h3>
 <p><img alt="Backup Settings" src="img/manual/en/settings-backup.png"/></p>
 <p>Back up or restore playlists and configure automatic backups of LR2 files. See <a href="#backup--uninstall">Backup / Uninstall</a> for operations, destinations, and restoration.</p>
@@ -2327,6 +2332,7 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <h3 id="install-destination-estimation">Install-Destination Estimation</h3>
 <p>Use <code>Install</code> → <code>Estimate install destination</code> for both additional charts and packages containing only already-owned charts. It compares how many files used by the charts will be available after combining bundled resources with each candidate folder. When combined coverage is equal, candidates with more matching files of their own rank higher.</p>
 <p>When the bundled files alone verifiably cover at least 90% of the used audio, candidates are retained if TITLE / ARTIST match strongly or both the title and artist of the same chart are similar. Otherwise, similarity in either field is sufficient. This 90% uses audio brought in by the package before adding the destination, so it can differ from the displayed <code>WAV</code> value. If renamed titles or artists leave no suitable candidates, use <code>Estimate installation location (keep unrelated candidates)</code> to inspect candidates by their resource matches.</p>
+<p>For charts that use general-purpose sounds such as MUSIC BOX, register the sound folder under <a href="#sound-set-directories">Sound set directories</a> in Settings to keep it as a candidate in normal estimation. It is listed after any candidates with similar TITLE / ARTIST. A candidate with no confirmed relation to the work is not set automatically, so select it from the candidates.</p>
 <p>Automatic confirmation of <code>INSTL DST</code> requires a strong TITLE / ARTIST match and each chart’s used-audio coverage from the package and candidate together to meet the configured threshold (99% by default). If audio is missing, you can still inspect and select a candidate manually. Missing images or videos alone do not prevent automatic confirmation. Enabling automatic selection among multiple candidates keeps the same audio requirement.</p>
 <p>With automatic installation during import enabled, packages whose destinations were determined by that import’s automatic estimation are installed after estimation completes successfully. Manually started estimation only sets destinations. If charts from the same source folder are grouped into one package and any unowned chart was not automatically assigned a destination by this import, the entire package remains pending.</p>
 <p>An explicit <code>INSTL DST</code> selects an existing folder. If that folder is renamed or deleted before installation, the chart stays at its source; select the destination again. Re-estimation preserves a package’s confirmed destinations. Clear all destinations first to estimate the package again.</p>

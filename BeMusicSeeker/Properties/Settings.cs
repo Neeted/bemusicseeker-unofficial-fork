@@ -593,6 +593,22 @@ internal sealed class Settings : ApplicationSettingsBase
         }
     }
 
+    /// <summary>関連性がなくても導入先候補に残すフォルダを、改行区切りで保存します。登録の変更は <see cref="BeMusicSeeker.Models.BmsRootRegistrationStore"/> だけが行います。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("")]
+    public string SoundSetDirectories
+    {
+        get
+        {
+            return (string)this["SoundSetDirectories"];
+        }
+        set
+        {
+            this["SoundSetDirectories"] = value;
+        }
+    }
+
     [UserScopedSetting]
     [DebuggerNonUserCode]
     [DefaultSettingValue(DefaultTableListUrl)]

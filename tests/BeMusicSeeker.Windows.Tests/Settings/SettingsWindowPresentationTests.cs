@@ -2004,6 +2004,61 @@ public sealed class SettingsWindowPresentationTests
         });
     }
 
+    /// <summary>条件：インストール画面の実ボタンでフォルダを選び、一覧で選択して解除する。複数選択の選択画面を設定画面の上に開き、追加と解除を確定ボタンなしで一覧と保存値へ反映します。</summary>
+    [TestMethod]
+    public void SettingsWindow_SoundSetDirectoryButtonsAddAndRemoveSelection()
+    {
+        TestUiDispatcherHost.RunWindowTest(windowTest =>
+        {
+            string root = Directory.CreateDirectory(Path.Combine(CaseWorkspace.RootDirectory, "sound-set-buttons")).FullName;
+            string first = Directory.CreateDirectory(Path.Combine(root, "first")).FullName;
+            string second = Directory.CreateDirectory(Path.Combine(root, "second")).FullName;
+            Settings settings = TestSettingsFactory.CreateIsolatedSettings(values =>
+            {
+                values.OperationModeLR2DB = false;
+                values.BMSRootPath = root;
+                values.StandaloneBmsRootPaths = root;
+                values.BMSInstallDir = root;
+            });
+            MainWindowViewModel owner = MainWindowViewModelTestFactory.Create(settings);
+            using BeMusicSeeker.ViewModels.SettingsDialogViewModel ownerSettingsLifetime = owner.SettingDialog;
+            var dialogs = new RecordingSettingsRouteDialogService();
+            var window = new SettingsWindow(dialogs) { DataContext = owner.SettingDialog, PlaylistWorkspace = owner.PlaylistWorkspace };
+            try
+            {
+                windowTest.ShowAndWaitForContentRendered(window);
+                dialogs.ExpectedOwner = window;
+                SettingsTabs.Navigation(window).SelectedItem = window.FindName("navigationInstall");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                var page = (InstallSettingsPage)SettingsTabs.SelectedPage(window);
+                var list = (ListBox)page.FindName("soundSetDirectoryListBox");
+                void Click(string name)
+                {
+                    ((Button)page.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                }
+                Assert.AreEqual(0, list.Items.Count);
+
+                dialogs.FolderResults.Enqueue(new UiFolderPickerResult(UiDialogStatus.Accepted, [first, second]));
+                Click("addSoundSetDirectoryButton");
+                Assert.AreEqual(1, dialogs.FolderRequests.Count);
+                Assert.IsTrue(dialogs.FolderRequests[0].Multiselect);
+                Assert.AreSame(window, dialogs.FolderRequests[0].Owner);
+                CollectionAssert.AreEqual(new[] { first, second }, list.Items.Cast<string>().ToArray());
+
+                list.SelectedItem = second;
+                Click("removeSoundSetDirectoryButton");
+                CollectionAssert.AreEqual(new[] { first }, list.Items.Cast<string>().ToArray());
+                Assert.AreEqual(first, settings.SoundSetDirectories);
+                Assert.AreEqual(0, dialogs.MessageRequests.Count);
+            }
+            finally
+            {
+                if (window.IsVisible) { window.CloseForOwnerShutdown(); }
+            }
+        });
+    }
+
     /// <summary>root picker の gate 中でも dispatcher の別処理が進み、結果到達後にだけ一覧と選択へ反映することを確認します。</summary>
     [TestMethod]
     public void SettingsWindow_BmsSearchRootPickerAwaitsWithoutBlockingDispatcher()

@@ -169,7 +169,7 @@ public sealed class BmsRootRegistrationTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
-    /// <summary>確認済みprefixを元順序の登録・管理先・関連導入先へ限定適用し、未確認suffix・無関係な導入先・他操作の保存済み未公開rootを保持します。保存失敗では通知しません。</summary>
+    /// <summary>確認済みprefixを元順序の登録・管理先・関連導入先へ限定適用し、未確認suffix・無関係な導入先・他操作の保存済み未公開rootを保持します。サウンドセットディレクトリも配下の綴りだけを直します。保存失敗では通知しません。</summary>
     [TestMethod]
     [DataRow(false, false)]
     [DataRow(false, true)]
@@ -195,6 +195,8 @@ public sealed class BmsRootRegistrationTests
             settings.LR2CustomFolderOutputBaseDir = Path.Combine(before, "Managed");
             settings.LR2CustomFolderOutputBaseDirRootType = Path.Combine(before, "RootOutput");
             settings.LR2CustomFolderAdditionalOutputBaseDirs = CustomFolderOutputBaseRegistry.SerializeBaseDirectories([Path.Combine(before, "Additional")]);
+            string[] soundSets = [Path.Combine(before, "SoundSet"), before + "2", missing];
+            settings.SoundSetDirectories = StandaloneBmsRootPathSettings.Serialize(soundSets);
             settings.Save();
             LR2Config xml = TestLr2ConfigFactory.CreateLr2Config(directory, before, nested, missing,
                 settings.LR2CustomFolderOutputBaseDir, settings.LR2CustomFolderOutputBaseDirRootType, Path.Combine(before, "Additional"));
@@ -222,8 +224,10 @@ public sealed class BmsRootRegistrationTests
                 Assert.AreEqual(0, notices);
                 CollectionAssert.AreEqual(new[] { before, nested, missing }, store.CaptureUserRoots().ToArray());
             }
+            CollectionAssert.AreEqual(soundSets, store.CaptureSoundSetDirectories().ToArray());
             store.SaveRootChanges(input, confirmed);
             Assert.AreEqual(1, notices);
+            CollectionAssert.AreEqual(new[] { Path.Combine(root, "SoundSet"), before + "2", missing }, ReadSoundSets(configPath));
             CollectionAssert.AreEqual(new[] { root, Path.Combine(root, "MissingChild"), missing }, store.CaptureUserRoots().ToArray());
             Assert.AreEqual(relatedInstall ? root : unrelated, settings.BMSInstallDir);
             Settings fresh = TestSettingsFactory.OpenSettings(configPath);
@@ -290,6 +294,78 @@ public sealed class BmsRootRegistrationTests
         }
         finally { Directory.Delete(directory, true); }
     }
+
+    /// <summary>条件：改名をA→B、B→Cの順に一回で適用する。配下は相対位置を保って最終の移動先へ移り、同名で始まる兄弟は変わらず、重なった登録は一件になり、通知は一回です。該当しない変更は、保存できない状態でも成功し、通知しません。</summary>
+    [TestMethod]
+    public void SoundSetDirectories_RelocateFollowsOrderedChangesOnce()
+    {
+        string config = Path.Combine(CaseWorkspace.RootDirectory, "user.config");
+        (BmsRootRegistrationStore store, _) = OpenSoundSetStore(config, @"C:\S\A", @"C:\S\A\Child", @"C:\S\A2", @"C:\S\B", @"C:\Other");
+        int notices = 0;
+        store.SoundSetDirectoriesPublished += (_, _) => notices++;
+        store.RelocateSoundSetDirectories([Relocation(@"C:\S\A", @"C:\S\B"), Relocation(@"C:\S\B", @"C:\S\C")]);
+        string[] expected = [@"C:\S\C", @"C:\S\C\Child", @"C:\S\A2", @"C:\Other"];
+        CollectionAssert.AreEqual(expected, store.CaptureSoundSetDirectories().ToArray());
+        CollectionAssert.AreEqual(expected, ReadSoundSets(config));
+        Assert.AreEqual(1, notices);
+        using (File.Open(config, FileMode.Open, FileAccess.Read, FileShare.Read)) { store.RelocateSoundSetDirectories([Relocation(@"C:\S\Missing", @"C:\S\D")]); }
+        Assert.AreEqual(1, notices);
+    }
+
+    /// <summary>条件：設定ファイルを保存できない状態で追従する。例外を返し、公開値・保存値・通知は変わりません。</summary>
+    [TestMethod]
+    public void SoundSetDirectories_SaveFailureKeepsPublishedAndSavedValues()
+    {
+        string config = Path.Combine(CaseWorkspace.RootDirectory, "user.config");
+        (BmsRootRegistrationStore store, _) = OpenSoundSetStore(config, @"C:\S\A");
+        int notices = 0;
+        store.SoundSetDirectoriesPublished += (_, _) => notices++;
+        using (File.Open(config, FileMode.Open, FileAccess.Read, FileShare.Read))
+        { Assert.ThrowsExactly<PortableSettingsException>(() => store.RelocateSoundSetDirectories([Relocation(@"C:\S\A", @"C:\S\B")])); }
+        CollectionAssert.AreEqual(new[] { @"C:\S\A" }, store.CaptureSoundSetDirectories().ToArray());
+        CollectionAssert.AreEqual(new[] { @"C:\S\A" }, ReadSoundSets(config));
+        Assert.AreEqual(0, notices);
+    }
+
+    /// <summary>条件：画面の追加と操作側の追従が別スレッドで重なり、通知を受けた側が別スレッドの更新を待つ。どの更新も失われず、通知中の更新も完了します。</summary>
+    [TestMethod]
+    public async Task SoundSetDirectories_ConcurrentUpdatesAreNotLostAndNotificationRunsOutsideGate()
+    {
+        string config = Path.Combine(CaseWorkspace.RootDirectory, "user.config");
+        (BmsRootRegistrationStore store, _) = OpenSoundSetStore(config, @"C:\S\A");
+        using var start = new Barrier(2);
+        var add = Task.Run(() => { start.SignalAndWait(); for (int i = 0; i < 10; i++) { store.AddSoundSetDirectories([@"C:\Added" + i]); } });
+        var relocate = Task.Run(() => { start.SignalAndWait(); for (int i = 0; i < 10; i++) { store.RelocateSoundSetDirectories([Relocation(i == 0 ? @"C:\S\A" : @"C:\S\A" + i, @"C:\S\A" + (i + 1))]); } });
+        await Task.WhenAll(add, relocate);
+        CollectionAssert.AreEquivalent(Enumerable.Range(0, 10).Select(i => @"C:\Added" + i).Append(@"C:\S\A10").ToArray(), ReadSoundSets(config));
+
+        bool nestedCompleted = false;
+        void AddFromAnotherThread(object? sender, EventArgs args)
+        {
+            store.SoundSetDirectoriesPublished -= AddFromAnotherThread;
+            nestedCompleted = Task.Run(() => store.AddSoundSetDirectories([@"C:\Nested"])).Wait(TimeSpan.FromSeconds(30));
+        }
+        store.SoundSetDirectoriesPublished += AddFromAnotherThread;
+        store.RemoveSoundSetDirectory(@"c:\s\a10");
+        Assert.IsTrue(nestedCompleted, "通知はゲートの外で行います。");
+        CollectionAssert.Contains(ReadSoundSets(config), @"C:\Nested");
+        CollectionAssert.DoesNotContain(ReadSoundSets(config), @"C:\S\A10");
+    }
+
+    private static (BmsRootRegistrationStore Store, Settings Settings) OpenSoundSetStore(string config, params string[] directories)
+    {
+        Settings settings = TestSettingsFactory.OpenSettings(config);
+        settings.OperationModeLR2DB = false;
+        settings.SoundSetDirectories = StandaloneBmsRootPathSettings.Serialize(directories);
+        settings.Save();
+        return (new BmsRootRegistrationStore(settings, () => null), settings);
+    }
+
+    private static LibraryInstallDestinationChange Relocation(string source, string destination)
+        => new() { SourceFolderPath = source, DestinationFolderPath = destination };
+
+    private static string[] ReadSoundSets(string config)
+        => [.. new BmsRootRegistrationStore(TestSettingsFactory.OpenSettings(config), () => null).CaptureSoundSetDirectories()];
 
     private static string[] ReadRoots(string path) => TestLr2ConfigFactory.Load(path).GetBMSSearchDirectoriesForChangeTracking().Select(Trim).ToArray();
     private static string Trim(string value) => value.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);

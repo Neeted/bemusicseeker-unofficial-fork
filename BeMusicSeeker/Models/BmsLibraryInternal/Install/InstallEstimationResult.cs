@@ -92,6 +92,9 @@ internal sealed class InstallEstimationCandidate
     /// <summary>対象群との共通照合で決まった関連性です。音源状態とは独立しています。</summary>
     public InstallEstimationMetadataRelation MetadataRelation { get; set; }
 
+    /// <summary>候補フォルダ自身がサウンドセットディレクトリに登録され、関連性によらず候補に残せることを示します。</summary>
+    public bool IsSoundSetDirectory { get; set; }
+
     /// <summary>分類の根拠となった候補側実在ペアの、小文字化前の主題です。</summary>
     public string DisplayTitle { get; set; } = string.Empty;
 
@@ -99,7 +102,7 @@ internal sealed class InstallEstimationCandidate
     public string DisplayArtist { get; set; } = string.Empty;
 
     public string ToSummary()
-        => $"dir={DirectoryPath} viable={IsViableDestination} audio={AudioMatched}/{AudioRequired} H={AudioHealth} M={AudioExactMatched} J={AudioJaccard} visual={VisualMatched}/{VisualRequired} H={VisualHealth} M={VisualExactMatched} J={VisualJaccard} movie={MovieMatched}/{MovieRequired} H={MovieHealth} M={MovieExactMatched} J={MovieJaccard} optional={OptionalImageMatched}/{OptionalImageRequired} H={OptionalImageHealth} M={OptionalImageExactMatched} J={OptionalImageJaccard} candidateResources={CandidateResourceCount} relation={MetadataRelation} title={DisplayTitle} artist={DisplayArtist}";
+        => $"dir={DirectoryPath} viable={IsViableDestination} audio={AudioMatched}/{AudioRequired} H={AudioHealth} M={AudioExactMatched} J={AudioJaccard} visual={VisualMatched}/{VisualRequired} H={VisualHealth} M={VisualExactMatched} J={VisualJaccard} movie={MovieMatched}/{MovieRequired} H={MovieHealth} M={MovieExactMatched} J={MovieJaccard} optional={OptionalImageMatched}/{OptionalImageRequired} H={OptionalImageHealth} M={OptionalImageExactMatched} J={OptionalImageJaccard} candidateResources={CandidateResourceCount} relation={MetadataRelation} soundSet={IsSoundSetDirectory} title={DisplayTitle} artist={DisplayArtist}";
 
 }
 

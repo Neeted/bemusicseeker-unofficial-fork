@@ -535,11 +535,13 @@ public sealed class OwnedChartCollectionLibraryMutationTests
             var entryMutations = new List<string>();
             before.DirectoryLookupCache.EntryStoreMutationObserver = path => entryMutations.Add(path);
 
+            library.FixtureSettings.SoundSetDirectories = folders[0];
             LibraryChartRemovalOutcome result = library.RemoveLibraryCharts(
                 library.PrepareLibraryChartRemoval(files.Select(chart => LibraryChartRef.FromChartFile((chart)))), recycle, folders, new LibraryOperationNotices());
 
             Assert.AreEqual(2, result.ConfirmedChartCount);
             Assert.IsTrue(result.CatalogDurable);
+            Assert.AreEqual(folders[0], library.FixtureSettings.SoundSetDirectories, "フォルダの削除では登録を解除しません。");
             Assert.IsNotNull(result.SessionReceipt);
             Assert.AreEqual(2, result.SessionReceipt.ResourceDirectoryRemovalCount);
             Assert.AreSame(deletionFailure, result.Targets.Single(target => target.Path == files[1].Path).Failure);

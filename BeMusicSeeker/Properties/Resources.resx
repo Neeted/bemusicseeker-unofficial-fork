@@ -4034,6 +4034,25 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="WarningDigest_InstallEstimationUnrelated" xml:space="preserve">
     <value>作品との関連性なし</value>
   </data>
+  <data name="Settings_sound_set_directories" xml:space="preserve">
+    <value>サウンドセットディレクトリ</value>
+  </data>
+  <data name="Settings_sound_set_directories_description" xml:space="preserve">
+    <value>MUSIC BOXなど、汎用音源とその音源用の譜面があるフォルダを指定します。通常の導入先候補にはTITLE/ARTISTの一定以上の類似が必要ですが、ここで指定したフォルダは類似していなくても、音源が一致すれば候補に残ります。</value>
+  </data>
+  <data name="Warning_InstallEstimationSoundSet" xml:space="preserve">
+    <value>候補 {0} は作品との関連性を確認できませんが、サウンドセットディレクトリに登録されているため候補に残しました。自動設定は行いません。</value>
+  </data>
+  <data name="WarningDigest_InstallEstimationSoundSet" xml:space="preserve">
+    <value>サウンドセットの候補</value>
+  </data>
+  <data name="Error_SoundSetDirectoryNotInBmsDirectories" xml:space="preserve">
+    <value>BMSディレクトリ内に存在するフォルダだけを登録できます。次のフォルダは登録できません。</value>
+  </data>
+  <data name="Warn_SoundSetDirectoryRelocationFailed" xml:space="preserve">
+    <value>サウンドセットディレクトリの登録を更新できませんでした。設定のインストール画面で登録し直してください。
+{0}</value>
+  </data>
   <data name="WarningDigest_InstallEstimationMetadataUnavailable" xml:space="preserve">
     <value>作品情報の比較不能</value>
   </data>

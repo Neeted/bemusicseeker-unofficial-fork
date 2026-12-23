@@ -850,7 +850,7 @@ public sealed class BmsLibraryPendingPackageRegroupTests
         });
     }
 
-    /// <summary>loose譜面の一意ハッシュ入口へ明示保持を伝播します。TITLEのない実BMSONは判定不能の候補を保持操作だけで示し、通常操作では表示を空に戻します。</summary>
+    /// <summary>loose譜面の一意ハッシュ入口へ明示保持を伝播します。TITLEのない実BMSONは判定不能の候補を保持操作だけで示し、通常操作では表示を空に戻します。サウンドセットディレクトリへ登録した後の通常操作は、設定を読んで候補と専用警告を示します。</summary>
     [TestMethod]
     public void SearchEstimatedInstallationDirectoryForLooseCharts_KeepUnavailableHashCandidateOnlyForCurrentOperation()
     {
@@ -880,6 +880,12 @@ public sealed class BmsLibraryPendingPackageRegroupTests
             Assert.AreEqual(0, entry.Chart.InstallDestinationSuggestions.Count);
             Assert.IsFalse(entry.Chart.Warnings.Any(warning => warning.Category == ChartWarningCategory.InstallEstimation));
             Assert.IsFalse(entry.Chart.Status.HasFlag(ChartFileStatus.SEARCHING));
+
+            testSettings.SoundSetDirectories = destination;
+            library.SearchEstimatedInstallationDirectoryForLooseCharts([entry]);
+            Assert.IsTrue(string.IsNullOrWhiteSpace(entry.Chart.InstallDestination));
+            CollectionAssert.AreEqual(new[] { destination }, entry.Chart.InstallDestinationSuggestions.ToArray());
+            Assert.IsTrue(entry.Chart.Warnings.Any(warning => warning.Kind == ChartWarningKind.InstallEstimationSoundSet));
         });
     }
 

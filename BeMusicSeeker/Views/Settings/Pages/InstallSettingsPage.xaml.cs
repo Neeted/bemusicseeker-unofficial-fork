@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -43,5 +44,34 @@ public partial class InstallSettingsPage : UserControl
         {
             await settingsWindow.HandleSettingsRouteFailureAsync(exception, "BMS directory editor navigation");
         }
+    }
+
+    private async void addSoundSetDirectoriesButtonClick(object sender, RoutedEventArgs e)
+    {
+        if (Window.GetWindow(this) is not SettingsWindow window) { return; }
+        try { await window.HandleAddSoundSetDirectoriesAsync(reportFailure: true); }
+        catch (Exception failure) { await window.HandleSettingsRouteFailureAsync(failure, "sound set directory picker"); }
+    }
+
+    private async void removeSoundSetDirectoryButtonClick(object sender, RoutedEventArgs e)
+    {
+        if (Window.GetWindow(this) is not SettingsWindow window) { return; }
+        try { await window.HandleRemoveSoundSetDirectoryAsync(reportFailure: true); }
+        catch (Exception failure) { await window.HandleSettingsRouteFailureAsync(failure, "sound set directory removal"); }
+    }
+
+    private void soundSetDirectoryListBoxDragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = GeneralSettingsPage.TryGetDroppedDirectories(e, out _) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private async void soundSetDirectoryListBoxDrop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        if (Window.GetWindow(this) is not SettingsWindow window
+            || !GeneralSettingsPage.TryGetDroppedDirectories(e, out List<string> directories)) { return; }
+        try { await window.HandleDroppedSoundSetDirectoriesAsync(directories, reportFailure: true); }
+        catch (Exception failure) { await window.HandleSettingsRouteFailureAsync(failure, "sound set directory drop"); }
     }
 }

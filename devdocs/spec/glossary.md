@@ -63,6 +63,7 @@
 | カスタムフォルダ | custom folder | dossier personnalisé | 사용자 지정 폴더 | 自定义文件夹 | 自訂資料夾 |
 | 保留 | pending | en attente | 보류 | 已保留 | 已保留 |
 | インストール先（譜面パッケージの導入先） | install destination | destination d’installation | 설치 대상 | 安装目标 | 安裝目標 |
+| サウンドセットディレクトリ | Sound set directories | Répertoires de banques de sons | 사운드 세트 디렉터리 | 音源集目录 | 音源集目錄 |
 | 出力先 | output destination | destination de sortie | 출력 대상 | 输出目标 | 輸出目標 |
 | 通常出力先 | normal output destination | destination de sortie normale | 일반 출력 대상 | 常规输出目标 | 一般輸出目標 |
 | 追加出力先 | additional output destination | destination de sortie supplémentaire | 추가 출력 대상 | 追加输出目标 | 追加輸出目標 |

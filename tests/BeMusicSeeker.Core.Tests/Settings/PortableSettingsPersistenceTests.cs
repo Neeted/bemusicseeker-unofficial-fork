@@ -486,6 +486,26 @@ public sealed class PortableSettingsPersistenceTests
         Assert.IsTrue(before.MoveNestedChartsWithMissingAudio);
     }
 
+    /// <summary>条件：サウンドセットディレクトリのキーがない旧設定を開き、消失したフォルダを含む二件を保存する。旧設定は空で読み、二件は新しいreaderと操作スナップショットへそのまま渡り、捕捉済みの値は変わりません。</summary>
+    [TestMethod]
+    public void SoundSetDirectoriesRoundTripIncludingMissingFolders()
+    {
+        using var files = new SettingsFiles();
+        File.WriteAllText(files.Path, Config());
+        Settings settings = TestSettingsFactory.OpenSettings(files.Path);
+        Assert.AreEqual(string.Empty, settings.SoundSetDirectories);
+        var before = BmsLibraryOptionsSnapshot.CreateCurrent(settings);
+        string[] directories = [Path.Combine(Path.GetTempPath(), "missing-" + Guid.NewGuid().ToString("N")), @"C:\Songs\Music Box"];
+        settings.SoundSetDirectories = StandaloneBmsRootPathSettings.Serialize(directories);
+        settings.Save();
+
+        Settings fresh = TestSettingsFactory.OpenSettings(files.Path);
+        CollectionAssert.AreEqual(directories, new BmsRootRegistrationStore(fresh, () => null).CaptureSoundSetDirectories().ToArray());
+        var after = BmsLibraryOptionsSnapshot.CreateCurrent(fresh);
+        Assert.IsTrue(directories.All(after.IsSoundSetDirectory));
+        Assert.IsFalse(directories.Any(before.IsSoundSetDirectory));
+    }
+
     /// <summary>新規と旧設定の欠如は既定の99%で読み、有効な90/97/100と範囲外の保存値を実保存・新reader・操作snapshotへそのまま渡し、黙った丸めと、導入先の自動設定と自動新規インストールの二つの閾値の相互影響を検出します。</summary>
     // 引数は検査する設定キー。もう一方のキーは既定99のまま変わらないことも確認する。
     [TestMethod]

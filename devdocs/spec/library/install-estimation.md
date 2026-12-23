@@ -113,7 +113,24 @@ BMS/PMSの未定義WAV/BMP IDとBMSONの参照先ヘッダーのないBGA/LAYER/
 
 音声要求があれば、候補自身の一致Mが1件以上、かつ同梱込みHが80%以上であることを要求します。候補単独の80%は要求しません。音声要求がなければ、要求のある画像・動画・任意画像の最大Hへ80%以上を適用します。全カテゴリの要求が0件ならリソースだけで新候補を作りません。所持ハッシュによる直接解決には、このリソース探索用の最低一致数・80%条件を課しません。
 
-リソース条件を通った全候補のプロフィールを解決して分類し、通常モードの非関連除外、祖先抑制、順位と曖昧性を判定します。探索や分類を3件・10件などへ切りません。画面へ渡す最後の候補だけ上位3件にします。候補がなくても全ライブラリ走査や別モードへ切り替えません。
+リソース条件を通った全候補のプロフィールを解決して分類し、通常モードの非関連除外、祖先抑制、順位と曖昧性を判定します。探索や分類を3件・10件などへ切りません。画面へ渡す最後の候補だけ上位3件にします（登録した候補による3件目の差替えは[サウンドセットディレクトリ](#サウンドセットディレクトリ)に従います）。候補がなくても全ライブラリ走査や別モードへ切り替えません。
+
+### サウンドセットディレクトリ
+
+`SoundSetDirectories` は、汎用音源と既存の汎用音源用譜面があるフォルダの登録です。こうしたフォルダへ入れる譜面は、正しい導入先でもTITLE/ARTISTが既存譜面と似ないため、登録した候補には作品との関連性を求めません。
+
+登録の対象は、候補フォルダ自身と大小文字を区別せず一致するパスだけです。登録の親・子孫は対象にしません。分類、音源・その他リソースの条件、候補を得る入口は登録によって変わらず、譜面のないフォルダや要求を満たさないフォルダを候補へ加えません。
+
+| 場面 | 登録した候補の扱い |
+| --- | --- |
+| 通常モードの非関連除外（全入口・再導入先修正・ハッシュによる直接解決） | UnrelatedとUnavailableでも残す |
+| 祖先候補の抑制 | 登録した祖先を抑制しない |
+| 順位 | [評価値と順位](#評価値と順位)の表に従う |
+| 表示する上位3件 | 登録が一件も入らないときだけ、3件目を最上位の登録へ替える |
+| 自動設定 | 既存の条件を変えない。先頭がUnrelatedまたはUnavailableなら自動設定しない |
+| 先頭候補の警告 | UnrelatedとUnavailableでは `InstallEstimationSoundSet` を示す。Relatedなら従来の警告を示す |
+
+登録は一操作の設定スナップショットへ捕捉します。登録の条件と保存は[設定ファイルの保存](../runtime/settings-persistence.md#サウンドセットディレクトリの登録)を正本とします。
 
 ### 評価値と順位
 
@@ -121,10 +138,10 @@ BMS/PMSの未定義WAV/BMP IDとBMSONの参照先ヘッダーのないBGA/LAYER/
 
 | 一操作の候補ポリシー | 順位 |
 | --- | --- |
-| 通常 `RelatedOnly` | 分類（Strong→Related）、主要リソース指標、許可された入口だけの一意主ハッシュ数、Jaccard、パス |
-| 無関係候補保持 `KeepUnrelated` | 主要リソース指標、Jaccard、分類（Strong→Related→非関連群）、許可された一意主ハッシュ数、パス |
+| 通常 `RelatedOnly` | 分類（Strong→Related→登録した非関連群）、主要リソース指標、許可された入口だけの一意主ハッシュ数、Jaccard、パス |
+| 無関係候補保持 `KeepUnrelated` | 主要リソース指標、サウンドセットディレクトリの登録、Jaccard、分類（Strong→Related→非関連群）、許可された一意主ハッシュ数、パス |
 
-通常の自動・手動推定はStrongとRelatedだけを表示候補へ残します。ツリーの保留パッケージと一覧の保留譜面の「インストール先を推定（無関係候補を残す）」だけが保持モードです。UnrelatedとUnavailableの差でリソース順位を逆転させません。モードは要求からバッチ・サービスまで明示的に渡し、保存したり次の操作へ持ち越したりしません。再導入先修正のメニューへ複製しません。
+通常の自動・手動推定はStrongとRelated、[サウンドセットディレクトリ](#サウンドセットディレクトリ)に登録した候補だけを表示候補へ残します。ツリーの保留パッケージと一覧の保留譜面の「インストール先を推定（無関係候補を残す）」だけが保持モードです。UnrelatedとUnavailableの差でリソース順位を逆転させません。モードは要求からバッチ・サービスまで明示的に渡し、保存したり次の操作へ持ち越したりしません。再導入先修正のメニューへ複製しません。
 
 同梱100%でも候補自身Mを比較でき、同梱の不足を補う候補はHで比較できます。リソースの集計・順位には同梱率別の別方式や重み付き合計を設けません。音源自動設定閾値も候補順位を変えません。
 
@@ -268,13 +285,13 @@ TITLEは `()`・`[]`・`<>`・`【】`・`《》` の対応と入れ子を考慮
 
 ### 祖先候補の抑制
 
-分類・通常モードの非関連除外後に、残った親子関係のある候補だけを調べます。子孫が同等以上の順位で関連性も祖先以上、祖先自身の一致0件、子孫自身の一致1件以上なら祖先を抑制します。保持モードでも関連性の弱い子孫で祖先を消しません。自身の所有分は必要な親子関係だけを照合します。
+分類・通常モードの非関連除外後に、残った親子関係のある候補だけを調べます。子孫が同等以上の順位で関連性も祖先以上、祖先自身の一致0件、子孫自身の一致1件以上なら祖先を抑制します。保持モードでも関連性の弱い子孫で祖先を消しません。自身の所有分は必要な親子関係だけを照合します。[サウンドセットディレクトリ](#サウンドセットディレクトリ)に登録した祖先は抑制しません。
 
 ### 確信度と画面への適用
 
 自動設定対象は採用モードの先頭候補です。先頭がStrong以外なら自動設定せず、下位Strongへの乗換えもしません。先頭Strongに対し、全候補中のStrong同士で主要リソース指標と許可された主ハッシュ数が同じなら `Low / AmbiguousCandidates` です。Jaccard・パスだけで曖昧性を解消しません。Relatedや非関連候補との同率だけで唯一Strongの確信度を下げません。
 
-`AutoApplyAmbiguousInstallDestination` は既存の対象入口でのみ、Strongと音源許可条件を満たす先頭をLowのまま自動設定できます。再導入先修正では無関係候補を除外し、Strongが唯一ならRelatedが併存しても、候補単独で現在配置より主充足率が改善し、音源許可条件を満たせば自動設定できます。複数Strongはリソース順位差や曖昧自動適用設定によらず自動設定しません。同梱は使いません。
+`AutoApplyAmbiguousInstallDestination` は既存の対象入口でのみ、Strongと音源許可条件を満たす先頭をLowのまま自動設定できます。再導入先修正では登録のない無関係候補を除外し、Strongが唯一ならRelatedが併存しても、候補単独で現在配置より主充足率が改善し、音源許可条件を満たせば自動設定できます。複数Strongはリソース順位差や曖昧自動適用設定によらず自動設定しません。同梱は使いません。
 
 音源自動設定の最低充足率は `InstallDestinationAutoApplyMinAudioHealth` で90～100%、1%刻み、既定99%です。旧設定にキーがなければ99%、範囲外の保存値は診断付きで自動設定を拒否し、黙って丸めません。一操作の設定スナップショットへ捕捉します。
 
@@ -464,6 +481,7 @@ TITLEは `()`・`[]`・`<>`・`【】`・`《》` の対応と入れ子を考慮
 | 候補編集時の源側条件・表示根拠維持、非構築読取り、切り離した項目 | `BMSLibrary`、`ChartPackage`、`ChartResourcePlacement`、`PackageChartEntry` | `BmsLibraryPendingPackageRegroupTests` が源側80%/90%以上の実推定と候補選択・空編集・手入力、捕捉入力の保持と明示再推定を確認する。非構築APIから列挙への到達がないこととsAudio共有は静的に確認する。 |
 | ARTISTの副役割除去・境界・括弧・制作担当の保持再開・名義の保護と集約 | `InstallEstimationMetadataNormalizer` | `InstallEstimationMetadataNormalizerTests` の `IsStrongMatch_IgnoresSecondaryArtistCredits`、`IsStrongMatch_PreservesMainArtistNames`、`IsStrongMatch_ResumesAtExplicitMusicCredits`、`BuildProfile_GroupsEquivalentArtistCredits`。両側へのサービス接続は `BmsLibraryInstallEstimationServiceTests.EstimateInstallationDirectory_StrongRequiresPairArtistAndTitleThreshold`、実BMS解析からStrong・自動適用への接続は `EstimateInstallationDirectory_ParsedBmsSubrolesRemainStrongAndAutoApply`、整理後の候補表示は候補の表示ペアを確認する系列。 |
 | 通常と保持の全候補順位・表示3件・Strong間曖昧性・祖先抑制 | `BmsLibraryInstallEstimationService` | [`BmsLibraryInstallEstimationServiceTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Install/BmsLibraryInstallEstimationServiceTests.cs) が関連性優先と資源優先、11位以降・表示外競合、Jaccardだけでは解消しないこと、弱い子孫で親を消さないことを確認する。 |
+| [サウンドセットディレクトリ](#サウンドセットディレクトリ)の候補保持・順位・表示・警告 | `BmsLibraryInstallEstimationService`、`BmsLibraryOptionsSnapshot.IsSoundSetDirectory`、`PackageChartEntry.ApplyInstallEstimationResult` | `BmsLibraryInstallEstimationServiceTests` の `Estimate_SoundSetDirectoryRemainsWithoutRelationAtEveryEntrance` が四つの入口、`Estimate_SoundSetRegistrationNeitherCoversRelativesNorRelaxesAudio` が親子の登録と音源不足、`Estimate_RelatedSoundSetDirectoryKeepsMetadataMismatchWarning` がRelatedの警告、`Estimate_RelatedOnlyRanksSoundSetDirectoriesAfterRelatedCandidates` と `Estimate_KeepUnrelatedPrefersSoundSetDirectoryOnlyOnEqualPrimaryMetrics` が両モードの順位、`Estimate_DisplayKeepsOneSoundSetDirectoryWithinThreeCandidates` が3件目の差替えを確認する。祖先の保持と再導入の自動設定は既存の `Estimate_AncestorSuppressionRequiresDescendantRelationAtLeastAsStrong` と `Estimate_ReinstallRequiresOneImprovedStrongWithoutBundledResources`、設定から実ライブラリの操作までの接続は `BmsLibraryPendingPackageRegroupTests.SearchEstimatedInstallationDirectoryForLooseCharts_KeepUnavailableHashCandidateOnlyForCurrentOperation` が分担する。 |
 | 逆引きによるs/M/D/U・80%以上・カテゴリと相対キー | `BmsLibraryInstallEstimationService`、`DirectoryResourceLookupCache` | `BmsLibraryInstallEstimationServiceTests` が単純な集合演算との一致、同梱補完・1件境界・重複を、[`DirectoryResourceLookupCacheTests`](../../../tests/BeMusicSeeker.Core.Tests/Resources/DirectoryResourceLookupCacheTests.cs) が逆引き更新・世代を確認する。 |
 | ハッシュ解決事実と通常関連性フィルタ・各譜面音源許可 | `BmsLibraryInstallEstimationService`、`ChartResourcePlacement`、`BMSLibrary` | `BmsLibraryInstallEstimationServiceTests` が直接候補への入口80%非適用、90/97/100%・不正値・各譜面判定・既知0/未取得0・Missing保持と見送り理由、拒否後の乗換え禁止を確認する。 |
 | ハッシュ経路の集約単位・全既所持の通常推定・拒否後停止・一括結果反映 | `BMSLibrary`、`BMSLibrary.PackageInstall` | [`BmsLibraryPendingPackageRegroupTests`](../../../tests/BeMusicSeeker.Windows.Tests/Install/BmsLibraryPendingPackageRegroupTests.cs) で未所持群または全既所持群の代表、単独bmson、最多候補拒否後の迂回防止、候補・警告・SEARCHING・進捗終端を確認する。 |

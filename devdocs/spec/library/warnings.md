@@ -136,6 +136,7 @@ WARNING列で整列中に言語が変わっても、整列結果のキャッシ�
 | `InstallEstimationMetadataMismatch` | `InstallEstimation` | 41 | `TITLE/ARTIST未確認` | true | 該当する警告がある場合 |
 | `InstallEstimationUnrelated` | `InstallEstimation` | 42 | `作品との関連性なし` | true | 明示保持した先頭候補がUnrelatedの場合 |
 | `InstallEstimationMetadataUnavailable` | `InstallEstimation` | 42 | `作品情報の比較不能` | true | 明示保持した先頭候補がUnavailableの場合 |
+| `InstallEstimationSoundSet` | `InstallEstimation` | 42 | `サウンドセットの候補` | true | 先頭候補が[サウンドセットディレクトリ](install-estimation.md#サウンドセットディレクトリ)の登録で、UnrelatedまたはUnavailableの場合。上の二種類の代わりに示す |
 | `InstallEstimationAudioMissing` | `InstallEstimation` | 42 | `導入後音源不足` | true | 選択候補で各譜面の設定音源閾値を満たさず自動設定を見送る場合 |
 | `InstallEstimationAudioUnverifiable` | `InstallEstimation` | 42 | `導入後音源未確認` | true | 有効候補への音源完全性を確認できない場合 |
 | `InstallEstimationReinstallNotImproved` | `InstallEstimation` | 43 | `再導入改善なし` | true | 該当する警告がある場合 |
@@ -164,7 +165,7 @@ WARNING列で整列中に言語が変わっても、整列結果のキャッシ�
 | 形 | 種類 | 保持する事実 | 詳細の引数 |
 | --- | --- | --- | --- |
 | 事実なし | `NestedChartFileInPackage`、`ResourceBearingNestedCharts`、`AlreadyInstalled`、`SingleBmsFile`、`SingleBmsonFile`、`ResourceStagefileMissing`、`ResourceBackbmpMissing`、`ResourceBannerMissing`、`UnsupportedResourcePath`、`InstalledDestinationResolveFailed`、`InstallEstimationLowConfidence`、`DuplicateChart`、`ZeroNoteMismatch`、`Lr2PathEncodingUnsupported`、`Lr2PathTooLong`、`Lr2ResourcePathUnsupported`、`Lr2ResourcePathTooLong` | なし（同じ種類は同じ値） | なし |
-| パス1つ | `InstallEstimationMetadataMismatch`、`InstallEstimationUnrelated`、`InstallEstimationMetadataUnavailable`、`InstallEstimationReinstallNotImproved`、`InstallEstimationAudioMissing`、`InstallEstimationAudioUnverifiable` | 選択した候補のパス | 候補のパス |
+| パス1つ | `InstallEstimationMetadataMismatch`、`InstallEstimationUnrelated`、`InstallEstimationMetadataUnavailable`、`InstallEstimationSoundSet`、`InstallEstimationReinstallNotImproved`、`InstallEstimationAudioMissing`、`InstallEstimationAudioUnverifiable` | 選択した候補のパス | 候補のパス |
 | パス2つ | `InstallEstimationAmbiguous` | 選択した候補と競合する候補のパス | 選択した候補、競合する候補の順 |
 | 候補一覧 | `InstalledDestinationAmbiguous`、`InstalledDestinationAutoAppliedAmbiguous` | 候補のパス2〜3件（空白だけの項目を除き、大小文字を区別せず重複を除いた先頭3件、元の順） | 候補を `- ` 付きで改行して連結した文字列 |
 | 件数 | `SourceSurfaceScanLimitExceeded` | 探索を打ち切った上限件数 | 件数 |

@@ -62,6 +62,9 @@ internal sealed class BmsLibraryInstallEstimationService(BmsLibraryOptionsSnapsh
 
         public bool IsSourceCandidate { get; set; }
 
+        /// <summary>候補フォルダ自身がサウンドセットディレクトリに登録されているかです。</summary>
+        public bool IsSoundSetDirectory { get; set; }
+
         public int AudioMatched { get; set; }
 
         public int AudioExactMatched { get; set; }
@@ -399,12 +402,14 @@ internal sealed class BmsLibraryInstallEstimationService(BmsLibraryOptionsSnapsh
             PendingBundledResources = resourceSnapshot?.BundledResources,
             PendingBundledResourcesComplete = resourceSnapshot?.SourceSurfaceIsComplete == true
         };
-        if (candidatePolicy == InstallEstimationCandidatePolicy.KeepUnrelated || match.Relation >= InstallEstimationMetadataRelation.Related)
+        bool isSoundSetDirectory = options.IsSoundSetDirectory(destinationDirectory);
+        if (candidatePolicy == InstallEstimationCandidatePolicy.KeepUnrelated || isSoundSetDirectory || match.Relation >= InstallEstimationMetadataRelation.Related)
         {
             result.Candidates.Add(new InstallEstimationCandidate
             {
                 DirectoryPath = destinationDirectory,
                 IsViableDestination = true,
+                IsSoundSetDirectory = isSoundSetDirectory,
                 MetadataRelation = match.Relation,
                 DisplayTitle = match.DisplayTitle,
                 DisplayArtist = match.DisplayArtist
@@ -529,6 +534,7 @@ internal sealed class BmsLibraryInstallEstimationService(BmsLibraryOptionsSnapsh
             InstallEstimationMetadataProfile profile = metadataProfileResolver?.Invoke(candidate.DirectoryPath) ?? InstallEstimationMetadataProfile.Empty;
             candidate.Metadata = matcher.Evaluate(profile);
             candidate.UniquePrimaryHashCount = GetDirectoryUniquePrimaryHashCount(candidateDirectoryUniquePrimaryHashCountResolver, candidate.DirectoryPath);
+            candidate.IsSoundSetDirectory = options.IsSoundSetDirectory(candidate.DirectoryPath);
         }
         if (result.CandidateEvaluationDegree == 1)
         {
@@ -549,7 +555,7 @@ internal sealed class BmsLibraryInstallEstimationService(BmsLibraryOptionsSnapsh
         result.MetadataClassificationSummary = string.Join(" ", Enum.GetValues<InstallEstimationMetadataRelation>()
             .Select(relation => relation + "=" + candidates.Count(candidate => candidate.Metadata.Relation == relation)));
         if (candidatePolicy == InstallEstimationCandidatePolicy.RelatedOnly)
-        { candidates.RemoveAll(candidate => candidate.Metadata.Relation < InstallEstimationMetadataRelation.Related); }
+        { candidates.RemoveAll(candidate => !candidate.IsSoundSetDirectory && candidate.Metadata.Relation < InstallEstimationMetadataRelation.Related); }
         if (candidates.Count == 0)
         { result.ConfidenceReason = "no_related_destination"; return result; }
         candidates.Sort((left, right) => CompareCandidates(left, right, candidatePolicy));
@@ -561,7 +567,7 @@ internal sealed class BmsLibraryInstallEstimationService(BmsLibraryOptionsSnapsh
         result.AncestorShadowSuppressedCount = suppressed;
         result.LazySelfOwnedEvaluationCount = lazyCount;
         result.AncestorShadowEvaluationMs = hierarchy.HasHierarchy ? stopwatch.ElapsedMilliseconds : 0;
-        foreach (CandidateEvaluation candidate in candidates.Take(3))
+        foreach (CandidateEvaluation candidate in SelectDisplayCandidates(candidates))
         {
             InstallEstimationCandidate display = CreateCandidate(candidate);
             display.IsViableDestination = true;
@@ -1062,11 +1068,25 @@ internal sealed class BmsLibraryInstallEstimationService(BmsLibraryOptionsSnapsh
         if (policy == InstallEstimationCandidatePolicy.RelatedOnly && relation != 0) { return relation; }
         int compare = ComparePrimary(left, right);
         if (compare != 0) { return compare; }
+        // 汎用音源のフォルダは要求外の音源を多く持ちJaccardで不利なため、保持モードでは主要指標の同率を登録の有無で先に決めます。
+        if (policy == InstallEstimationCandidatePolicy.KeepUnrelated && left.IsSoundSetDirectory != right.IsSoundSetDirectory) { return left.IsSoundSetDirectory ? -1 : 1; }
         if (policy == InstallEstimationCandidatePolicy.RelatedOnly && (compare = CompareDescending(left.UniquePrimaryHashCount, right.UniquePrimaryHashCount)) != 0) { return compare; }
         if ((compare = CompareJaccard(left, right)) != 0) { return compare; }
         if (relation != 0) { return relation; }
         if ((compare = CompareDescending(left.UniquePrimaryHashCount, right.UniquePrimaryHashCount)) != 0) { return compare; }
         return StringComparer.OrdinalIgnoreCase.Compare(left.DirectoryPath, right.DirectoryPath);
+    }
+
+    /// <summary>画面へ渡す上位3件を選びます。3件に登録フォルダがなければ、3件目を最上位の登録フォルダへ替えて選択できるようにします。</summary>
+    private static List<CandidateEvaluation> SelectDisplayCandidates(List<CandidateEvaluation> orderedCandidates)
+    {
+        List<CandidateEvaluation> display = [.. orderedCandidates.Take(3)];
+        if (!display.Exists(candidate => candidate.IsSoundSetDirectory)
+            && orderedCandidates.Find(candidate => candidate.IsSoundSetDirectory) is { } soundSet)
+        {
+            display[^1] = soundSet;
+        }
+        return display;
     }
 
     private CandidateHierarchyInfo BuildCandidateHierarchyInfo(IEnumerable<string> candidateDirectories)
@@ -1156,6 +1176,7 @@ internal sealed class BmsLibraryInstallEstimationService(BmsLibraryOptionsSnapsh
         foreach (CandidateEvaluation ancestor in orderedCandidates)
         {
             if (ancestor == null
+                || ancestor.IsSoundSetDirectory
                 || suppressedDirectories.Contains(ancestor.DirectoryPath ?? string.Empty)
                 || !IsViableDestination(snapshot, ancestor))
             {
@@ -1278,6 +1299,7 @@ internal sealed class BmsLibraryInstallEstimationService(BmsLibraryOptionsSnapsh
         {
             DirectoryPath = evaluation.DirectoryPath,
             IsSourceCandidate = evaluation.IsSourceCandidate,
+            IsSoundSetDirectory = evaluation.IsSoundSetDirectory,
             AudioHealth = evaluation.AudioHealth,
             AudioRequired = evaluation.AudioDefined,
             AudioMatched = evaluation.AudioMatched,

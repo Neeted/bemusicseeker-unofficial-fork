@@ -201,6 +201,47 @@ public sealed class BmsLibraryFolderRenameRefreshTests
         });
     }
 
+    /// <summary>条件：改名中に設定ファイルを保存できない。改名は成功のままとし、登録があるときだけ該当パスを示す案内を一件加え、登録は変更前の値を保ちます。</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void RenameChartFolder_SoundSetSaveFailureAddsNoticeWithoutChangingReceipt(bool registered)
+    {
+        WithTemporarySongDb(databaseScope, songDbPath =>
+        {
+            string root = Path.GetDirectoryName(songDbPath) ?? throw new InvalidOperationException();
+            string libraryRoot = Path.Combine(root, "Library");
+            string source = Path.Combine(libraryRoot, "Before");
+            string soundSet = Path.Combine(source, "SoundSet");
+            Directory.CreateDirectory(soundSet);
+            ChartFile chart = LibraryResourceIndexTestSupport.CreateChart(source, "chart.bms");
+            string configPath = Path.Combine(root, "user.config");
+            Settings settings = TestBmsFactory.CreateRootSettings([libraryRoot], TestSettingsFactory.OpenSettings(configPath));
+            settings.SoundSetDirectories = registered ? soundSet : string.Empty;
+            settings.Save();
+            byte[] saved = File.ReadAllBytes(configPath);
+            var library = new TestBmsLibrary(databaseScope, songDbPath, null, null, new TestFileMutationService(), new RecordingDialogService(),
+                new TestUiScheduler(() => null), settings: settings)
+            { BmsCharts = [chart] };
+            new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath).UpsertSongs([chart]);
+            try
+            {
+                var notices = new LibraryOperationNotices();
+                LibraryMutationSessionReceipt receipt;
+                using (File.Open(configPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                { receipt = library.RenameChartFolderWithReceipt(source, "After", notices, reportAtTerminal: true); }
+                Assert.IsTrue(receipt.DurableCommit);
+                Assert.IsNull(receipt.PrimaryFailure);
+                Assert.IsTrue(Directory.Exists(Path.Combine(libraryRoot, "After", "SoundSet")));
+                CollectionAssert.AreEqual(registered ? new[] { string.Format(Resources.Warn_SoundSetDirectoryRelocationFailed, soundSet) } : [],
+                    notices.Snapshot().Select(notice => notice.MessageBoxText).ToArray());
+                Assert.AreEqual(registered ? soundSet : string.Empty, settings.SoundSetDirectories);
+                CollectionAssert.AreEqual(saved, File.ReadAllBytes(configPath));
+            }
+            finally { library.RequestShutdown("sound-set-save-failure"); }
+        });
+    }
+
     /// <summary>手動拒否と選択・全件自動改名で登録祖先を保全し、自動改名の安全二対象だけを一回保存します。保存設定と次回の通常起動読込みも一致させます。</summary>
     /// <remarks>手動はstandalone、選択・全件自動は実LR2 XMLを使い、登録捕捉から実FS・SQLite・新libraryの読込みまで接続します。</remarks>
     [TestMethod]
@@ -2273,6 +2314,7 @@ public sealed class BmsLibraryFolderRenameRefreshTests
 
     /// <summary>
     /// 二件の物理移動後にDB適用を拒否すると、移動済み事実・元登録・適用失敗を保持して未確定状態を成功公開しないことを確認します。
+    /// サウンドセットディレクトリの登録は、ファイルが残る移動先へ追従します。
     /// </summary>
     /// <remarks>SQLite適用を拒否するtriggerを使い、移動済み実ファイルと保持された元保存行を別々に確認します。</remarks>
     /// <param name="reportAtTerminal">trueは上位終端へ報告を委ね、falseは下位入口の報告を確認します。</param>
@@ -2328,6 +2370,7 @@ public sealed class BmsLibraryFolderRenameRefreshTests
                         + "' BEGIN SELECT RAISE(ABORT, 'forced folder session move failure'); END;");
                 }
 
+                library.FixtureSettings.SoundSetDirectories = StandaloneBmsRootPathSettings.Serialize([firstSourceDirectoryPath, Path.Combine(secondSourceDirectoryPath, "Child")]);
                 var notices = new LibraryOperationNotices();
                 LibraryMutationSessionReceipt receipt = library.MoveLibraryRootFolderWithReceipt(
                     [
@@ -2345,6 +2388,8 @@ public sealed class BmsLibraryFolderRenameRefreshTests
                     CatalogApplyCount = 1
                 }, receipt.ApplyCounts);
                 Assert.IsNull(receipt.PhysicalFailure);
+                CollectionAssert.AreEqual(new[] { Path.Combine(destinationRootPath, "A"), Path.Combine(destinationRootPath, "BB", "Child") },
+                    StandaloneBmsRootPathSettings.Deserialize(library.FixtureSettings.SoundSetDirectories).ToArray());
                 Assert.IsNotNull(receipt.ApplyFailure);
                 Assert.AreEqual(0, receipt.UnprocessedTargets.Count);
                 Assert.AreEqual(0, dialogs.CallCount, "モデルの窓口へ同期に表示しない。");
@@ -2373,7 +2418,7 @@ public sealed class BmsLibraryFolderRenameRefreshTests
     }
 
     /// <summary>
-    /// ルート移動の二件目が失敗すると最初の一件だけを保存・公開し、失敗対象と未処理対象の実体・登録を保つことを確認します。
+    /// ルート移動の二件目が失敗すると最初の一件だけを保存・公開し、失敗対象と未処理対象の実体・登録を保つことを確認します。サウンドセットディレクトリも移動した一件だけが追従します。
     /// </summary>
     /// <remarks>実フォルダ移動の二件目を失敗させ、SQLiteを読み戻して成功分の新登録と残る元登録を確認します。</remarks>
     /// <param name="reportAtTerminal">trueは上位終端へ報告を委ね、falseは下位入口の報告を確認します。</param>
@@ -2444,6 +2489,7 @@ public sealed class BmsLibraryFolderRenameRefreshTests
                     }
                 };
 
+                library.FixtureSettings.SoundSetDirectories = StandaloneBmsRootPathSettings.Serialize([firstSourceDirectoryPath, secondSourceDirectoryPath, thirdSourceDirectoryPath]);
                 var notices = new LibraryOperationNotices();
                 LibraryMutationSessionReceipt receipt = library.MoveLibraryRootFolderWithReceipt(
                     [
@@ -2456,6 +2502,8 @@ public sealed class BmsLibraryFolderRenameRefreshTests
                     reportAtTerminal: reportAtTerminal);
 
                 Assert.IsTrue(receipt.DurableCommit);
+                CollectionAssert.AreEqual(new[] { firstDestinationDirectoryPath, secondSourceDirectoryPath, thirdSourceDirectoryPath },
+                    StandaloneBmsRootPathSettings.Deserialize(library.FixtureSettings.SoundSetDirectories).ToArray());
                 Assert.AreEqual(1, receipt.ConfirmedChangeCount);
                 Assert.AreEqual(1, receipt.CatalogChartPathChangeCount);
                 Assert.AreEqual(1, receipt.FolderReferenceMoveCount);

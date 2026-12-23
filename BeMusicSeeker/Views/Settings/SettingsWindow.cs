@@ -1188,6 +1188,39 @@ public partial class SettingsWindow : ThemedWindow, IComponentConnector
         return !settings.IsSettingsOperationAvailable ? Task.CompletedTask : RunViewOperationAsync(() => settings.RemoveBmsSearchRootPathCoreAsync(selected), reportFailure);
     }
 
+    /// <summary>サウンドセットディレクトリの複数選択と保存を、pickerより前から設定担当の単一操作として追跡します。</summary>
+    internal Task HandleAddSoundSetDirectoriesAsync(bool reportFailure = false)
+    {
+        SettingsDialogViewModel settings = GetSettingDialogViewModel();
+        if (!settings.IsSettingsOperationAvailable) { return Task.CompletedTask; }
+        return RunViewOperationAsync(async () =>
+        {
+            UiFolderPickerResult result = await dialogService.PickFolderAsync(new UiFolderPickerRequest(
+                BeMusicSeeker.Properties.Resources.Settings_sound_set_directories,
+                settings.SelectedSoundSetDirectory ?? settings.BMSInstallDir,
+                multiselect: true,
+                Window.GetWindow(this)));
+            ThrowIfPickerFailed(result.Status, result.Error, "Sound set directory picker");
+            if (result.Status == UiDialogStatus.Accepted) { await settings.AddSoundSetDirectoriesCoreAsync(result.FolderPaths); }
+        }, reportFailure);
+    }
+
+    /// <summary>ドロップしたフォルダを、選択と同じ検査と保存でサウンドセットディレクトリへ登録します。</summary>
+    internal Task HandleDroppedSoundSetDirectoriesAsync(IEnumerable<string> paths, bool reportFailure = false)
+    {
+        SettingsDialogViewModel settings = GetSettingDialogViewModel();
+        string[] requested = paths.ToArray();
+        return !settings.IsSettingsOperationAvailable ? Task.CompletedTask : RunViewOperationAsync(() => settings.AddSoundSetDirectoriesCoreAsync(requested), reportFailure);
+    }
+
+    /// <summary>選択中のサウンドセットディレクトリの登録を解除して保存します。</summary>
+    internal Task HandleRemoveSoundSetDirectoryAsync(bool reportFailure = false)
+    {
+        SettingsDialogViewModel settings = GetSettingDialogViewModel();
+        string selected = settings.SelectedSoundSetDirectory;
+        return !settings.IsSettingsOperationAvailable ? Task.CompletedTask : RunViewOperationAsync(() => settings.RemoveSoundSetDirectoryCoreAsync(selected), reportFailure);
+    }
+
     /// <summary>独立導入先の実選択を確認から項目保存まで設定担当で追跡します。</summary>
     internal Task HandleSelectBmsInstallDirectoryAsync(string path, bool reportFailure = false)
     {

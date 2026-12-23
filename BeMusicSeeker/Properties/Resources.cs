@@ -553,6 +553,12 @@ public class Resources
     public static string WarningDigest_InstallEstimationUnrelated => ResourceManager.GetString("WarningDigest_InstallEstimationUnrelated", resourceCulture);
 
     public static string WarningDigest_InstallEstimationMetadataUnavailable => ResourceManager.GetString("WarningDigest_InstallEstimationMetadataUnavailable", resourceCulture);
+    public static string Settings_sound_set_directories => ResourceManager.GetString("Settings_sound_set_directories", resourceCulture);
+    public static string Settings_sound_set_directories_description => ResourceManager.GetString("Settings_sound_set_directories_description", resourceCulture);
+    public static string Warning_InstallEstimationSoundSet => ResourceManager.GetString("Warning_InstallEstimationSoundSet", resourceCulture);
+    public static string WarningDigest_InstallEstimationSoundSet => ResourceManager.GetString("WarningDigest_InstallEstimationSoundSet", resourceCulture);
+    public static string Error_SoundSetDirectoryNotInBmsDirectories => ResourceManager.GetString("Error_SoundSetDirectoryNotInBmsDirectories", resourceCulture);
+    public static string Warn_SoundSetDirectoryRelocationFailed => ResourceManager.GetString("Warn_SoundSetDirectoryRelocationFailed", resourceCulture);
 
     public static string Estimate_install_loc => ResourceManager.GetString("Estimate_install_loc", resourceCulture);
 

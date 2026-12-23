@@ -96,7 +96,7 @@ BMSの差分再読込み・スコアの再読込み・BMTの失敗は、その�
 
 #### インストール分類
 
-「インストール」分類は、次の6セクションをこの順で表示します。
+「インストール」分類は、次の7セクションをこの順で表示します。
 
 | セクション | 設定・表示順 |
 | --- | --- |
@@ -106,9 +106,11 @@ BMSの差分再読込み・スコアの再読込み・BMTの失敗は、その�
 | 導入先の自動推定 | `AutoApplyAmbiguousInstallDestination`、`InstallDestinationAutoApplyMinAudioHealth`、`AutoInstallAfterAutomaticEstimation`。 |
 | 上書き・元パッケージの整理 | `EnableSmartComponentOverwrite`、`KeepSmartOverwriteProtectedFilesByRenaming`、`DeletePendingPackageSourceAfterInstall`。 |
 | 確認メッセージ | `ShowDiffBMSInstallConfirmMsg`、`ShowNewPackageInstallConfirmMsg`。 |
+| サウンドセットディレクトリ | `SoundSetDirectories` の一覧、追加・解除ボタン。一覧へのフォルダのドロップでも追加する。 |
 
 各項目の説明は常に直下に表示し、ラベルとともに本文の幅で折り返します。実処理に渡すのは確定値だけです。
 
+- サウンドセットディレクトリは確定ボタンを持たず、追加・解除のたびに保存します。追加できるのは、確定済みのBMSディレクトリ自身か配下に存在するフォルダです。未確定の候補は判定に使いません。一つでも条件に合わなければ全件を追加せず、該当パスをエラーで示します。親子の登録はでき、同じフォルダは重複しません。登録後に消失したフォルダも一覧に残し、解除できます。
 - 取り込み後の自動推定に続く導入と、単一行のURL1/URL2のセルクリックによる取得・導入は、別の設定として説明します。`EnableAutoInstall` は、起動時スキャンも有効な場合の単一行のセルクリックを対象とし、複数行のURL取込みや通常のファイル取込み全体の可否は制御しません。
 - 上書き・整理の説明では、移動・上書き・削除が起こること、元の配布物を残すには事前のコピーが必要なことを示します。スマート上書きの子設定は、親がOFFでも値を消さず、編集を無効にしません。
 - チェック項目の説明はラベルに左端を揃え、テーマに応じた補足の文字色を使います。説明に独自のフォーカスや設定状態を持たせず、標準のキー操作、保存・取消を保ちます。
@@ -897,6 +899,7 @@ setterや、通常の走査・表の編集・出力・同期では、組込み�
 | 起動時にインストール保留を選択する設定が次回起動の初期選択だけに使われ、変更時点の選択を変えない | [`MainWindowViewModel.StartupInitialSelectionIsInstallPending`](../../../BeMusicSeeker/ViewModels/MainWindow/MainWindowViewModel.cs)、[`MainWindow.ApplyStartupInitialSelectionRequest`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs)、[`MainWindowViewSettingsStore`](../../../BeMusicSeeker/ViewModels/MainWindow/MainWindowViewSettingsStore.cs) | [`MainWindowViewHostTests.StartupInitialSelection_UsesCapturedSetting`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowViewHostTests.cs) と [`MainWindowTreePresentationWpfTests.StartupSelectInstallPendingChange_DoesNotMoveCurrentSelection`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowTreePresentationWpfTests.cs) が、起動時の捕捉値に従う初期選択と、設定の変更でツリーの選択・一覧の要求・表示モードが変わらないことを確認する。 |
 | 新規導入の確認と差分導入の確認の独立 | [インストールページ](../../../BeMusicSeeker/Views/Settings/Pages/InstallSettingsPage.xaml)、[`SettingsDialogViewModel.ShowNewPackageInstallConfirmMsg`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.cs) | [`SettingsWindowCompiledBehaviorTests.InstallPageNewPackageConfirmationBindsDefaultAndRestoresIndependently`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsWindowCompiledBehaviorTests.cs) が既定オン、差分導入の設定を変えない保存と再表示を確認する。 |
 | サブフォルダ譜面の整理の個別保存 | [インストールページ](../../../BeMusicSeeker/Views/Settings/Pages/InstallSettingsPage.xaml)、[`SettingsDialogViewModel`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.cs) の `DisableZeroNoteNestedCharts`、`MoveNestedChartsWithMissingAudio` | [`PortableSettingsPersistenceTests.NestedChartIntakeRoundTripsBothSettings`](../../../tests/BeMusicSeeker.Core.Tests/Settings/PortableSettingsPersistenceTests.cs) が両項目の保存と再読込み、[`SettingDialogCategoryPersistenceTests.CompiledCategoryEditors_SaveReachesFreshProviderLiveSettingsAndNewDialog`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogCategoryPersistenceTests.cs) が画面からの個別保存を確認する。 |
+| サウンドセットディレクトリの追加・解除 | [インストールページ](../../../BeMusicSeeker/Views/Settings/Pages/InstallSettingsPage.xaml)、[`SettingsDialogViewModel.SoundSetDirectories`](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.SoundSetDirectories.cs) | `SettingsDialogBehaviorTests` の `SoundSetDirectories_AddRemoveAndRelocateSaveImmediately` が即時保存・親子・重複・追従の表示、`SoundSetDirectories_OneInvalidFolderRejectsWholeSelection` が拒否、`SoundSetDirectories_SaveFailureReportsAndKeepsList` が保存失敗を、`SettingsWindowPresentationTests.SettingsWindow_SoundSetDirectoryButtonsAddAndRemoveSelection` が実ボタンと一覧の接続を確認する。フォルダのドロップは、一般ページと共通の受取り処理を静的に確認する。 |
 | 設定画面での確定・取消と次回起動 | [`ApplicationScenarioDialogs.SettingsHistory`](../../../BeMusicSeeker/Runtime/ApplicationScenarioDialogs.SettingsHistory.cs) と各設定の管理主体 | [`SettingsScenarioTests`](../../../tests/BeMusicSeeker.Scenarios.Tests/Settings/SettingsScenarioTests.cs) の `StandaloneRoots_SectionCommitAndImmediateSettingPersistAcrossNewProcess` はBMS候補の採用・取消、差分処理の終端、フォントの反映と設定画面閉鎖後の保存、別候補の取消、設定ファイル・DB・表示と別プロセスでの復元を確認する。`Lr2OutputAndDetails_CommitReachesSingleOwnedSuccessor` は通常出力の取消・確定・フォルダ同期、LR2詳細候補の取消・確認後の製品再起動を確認する。 |
 
 ## 関連資料

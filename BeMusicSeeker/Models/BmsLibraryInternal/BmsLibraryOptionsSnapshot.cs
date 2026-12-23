@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Linq;
 using BeMusicSeeker.Properties;
@@ -18,6 +19,18 @@ internal sealed record BmsLibraryOptionsSnapshot
         get => standaloneBmsRootPaths;
         init => standaloneBmsRootPaths = Array.AsReadOnly((value ?? []).ToArray());
     }
+
+    private FrozenSet<string> soundSetDirectories = FrozenSet<string>.Empty;
+
+    /// <summary>関連性がなくても導入先候補に残す登録フォルダを、操作開始時の値で固定します。</summary>
+    internal IReadOnlyCollection<string> SoundSetDirectories
+    {
+        get => soundSetDirectories;
+        init => soundSetDirectories = (value ?? []).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>フォルダ自身が登録されているかを大小文字を無視して判定します。登録フォルダの親や配下は対象にしません。</summary>
+    internal bool IsSoundSetDirectory(string directory) => directory != null && soundSetDirectories.Contains(directory);
 
     /// <summary>実効LR2ルートです。設定の保存値ではなく、<see cref="BeMusicSeeker.Models.LR2.Lr2EffectiveRoot"/> が決めた値を運びます。決められなければ空です。</summary>
     public string LR2RootPath { get; init; }
@@ -196,6 +209,7 @@ internal sealed record BmsLibraryOptionsSnapshot
             FolderNameFormat = settings.FolderNameFormat,
             UseOnlyShiftJISChars = settings.UseOnlyShiftJISChars,
             BMSInstallDir = settings.BMSInstallDir,
+            SoundSetDirectories = StandaloneBmsRootPathSettings.Deserialize(settings.SoundSetDirectories),
             PendingInstallEstimateMaxParallelPackages = settings.PendingInstallEstimateMaxParallelPackages
         };
     }

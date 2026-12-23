@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Text;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
@@ -4793,12 +4794,13 @@ public sealed class BmsLibraryInstallEstimationServiceTests
         Assert.IsFalse(result.ShouldAutoApplyDestination);
     }
 
-    /// <summary>再導入は無関係候補を除外し、唯一Strongだけを改善と各譜面閾値で確定します。Relatedは妨げず、異順位の複数Strongと同梱による不足の隠蔽を拒否します。</summary>
+    /// <summary>再導入は無関係候補を除外し、唯一Strongだけを改善と各譜面閾値で確定します。Relatedは妨げず、異順位の複数Strongと同梱による不足の隠蔽を拒否します。登録した無関係候補が併存しても、唯一Strongの自動設定は変わりません。</summary>
     [TestMethod]
-    [DataRow(false, false)]
-    [DataRow(true, false)]
-    [DataRow(false, true)]
-    public void Estimate_ReinstallRequiresOneImprovedStrongWithoutBundledResources(bool secondStrong, bool bundledMasksMissing)
+    [DataRow(false, false, false)]
+    [DataRow(true, false, false)]
+    [DataRow(false, true, false)]
+    [DataRow(false, false, true)]
+    public void Estimate_ReinstallRequiresOneImprovedStrongWithoutBundledResources(bool secondStrong, bool bundledMasksMissing, bool soundSet)
     {
         string[] names = Enumerable.Range(0, 100).Select(i => "r" + i + ".wav").ToArray();
         ChartFile chart = CreateFile("target", @"C:\Current\chart.bms", names) with { RawTitle = "Song", RawArtist = "Artist", Artist = "Artist" };
@@ -4813,12 +4815,13 @@ public sealed class BmsLibraryInstallEstimationServiceTests
             cache.AddDir(@"C:\Unavailable", names);
         }
         snapshot.BundledResources = new DirectoryResourceLookupCache.Entry(names.Select(name => ChartResourceKeyHash.GetLookupHash(Path.GetFileNameWithoutExtension(name))), [], []);
-        var service = new BmsLibraryInstallEstimationService(new BmsLibraryOptionsSnapshot { InstallDestinationAutoApplyMinAudioHealth = bundledMasksMissing || secondStrong ? 90 : 97, AutoApplyAmbiguousInstallDestination = true });
+        var service = new BmsLibraryInstallEstimationService(new BmsLibraryOptionsSnapshot { InstallDestinationAutoApplyMinAudioHealth = bundledMasksMissing || secondStrong ? 90 : 97, AutoApplyAmbiguousInstallDestination = true, SoundSetDirectories = (soundSet ? new[] { @"C:\Unrelated" } : []).ToFrozenSet(StringComparer.OrdinalIgnoreCase) });
         InstallEstimationResult result = service.EstimateInstallationDirectory(snapshot, cache, false, ChartInstallationEstimateMode.ReinstallCorrection,
             path => path.EndsWith("Unavailable") ? InstallEstimationMetadataProfile.Empty : InstallEstimationMetadataNormalizer.BuildProfile([
                 (path.EndsWith("Unrelated") ? "ZZZZ" : "Song", path.EndsWith("Strong") || secondStrong && path.EndsWith("Related") ? "Artist" : "XXXX", path)]));
         Assert.AreEqual(!secondStrong && !bundledMasksMissing, result.ShouldAutoApplyDestination);
-        Assert.IsFalse(result.Candidates.Any(candidate => candidate.MetadataRelation < InstallEstimationMetadataRelation.Related));
+        CollectionAssert.AreEqual(soundSet ? new[] { @"C:\Unrelated" } : [],
+            result.Candidates.Where(candidate => candidate.MetadataRelation < InstallEstimationMetadataRelation.Related).Select(candidate => candidate.DirectoryPath).ToArray());
         Assert.AreEqual(bundledMasksMissing ? 80 : secondStrong ? 100 : 97, result.SelectedCandidate.AudioHealth);
     }
 
@@ -4854,7 +4857,7 @@ public sealed class BmsLibraryInstallEstimationServiceTests
         Assert.IsTrue(result.ShouldAutoApplyDestination);
     }
 
-    /// <summary>祖先抑制は分類後に行い、関連性の弱い子をStrong親の抑制理由にしません。同じStrongなら自身の所有条件で子へ絞ります。</summary>
+    /// <summary>祖先抑制は分類後に行い、関連性の弱い子をStrong親の抑制理由にしません。同じStrongなら自身の所有条件で子へ絞りますが、サウンドセットディレクトリに登録した祖先は残します。</summary>
     [TestMethod]
     [DataRow(0, false)]
     [DataRow(1, false)]
@@ -4877,6 +4880,150 @@ public sealed class BmsLibraryInstallEstimationServiceTests
             candidatePolicy: keep ? InstallEstimationCandidatePolicy.KeepUnrelated : InstallEstimationCandidatePolicy.RelatedOnly);
         Assert.AreEqual(childKind == 2 ? @"C:\Parent\Child" : @"C:\Parent", result.SelectedCandidate.DirectoryPath);
         Assert.AreEqual(childKind == 2 ? 1 : keep || childKind == 1 ? 2 : 1, result.Candidates.Count);
+        InstallEstimationResult registeredParent = CreateSoundSetService(@"C:\Parent").EstimateInstallationDirectory(snapshot, cache, false, ChartInstallationEstimateMode.Normal,
+            _ => InstallEstimationMetadataNormalizer.BuildProfile([("Song", "Artist", "same")]),
+            candidatePolicy: keep ? InstallEstimationCandidatePolicy.KeepUnrelated : InstallEstimationCandidatePolicy.RelatedOnly);
+        CollectionAssert.AreEquivalent(new[] { @"C:\Parent", @"C:\Parent\Child" }, registeredParent.Candidates.Select(candidate => candidate.DirectoryPath).ToArray());
+    }
+
+    /// <summary>条件：登録したフォルダが音源条件を満たし、作品との関連性が非関連または判定不能である。通常推定・再導入・候補指定・ハッシュ入口の全てで、大小文字だけ違う登録も候補に残り、自動設定せず専用の警告を示します。入口ごとの接続漏れと、登録による自動設定の緩和を検出します。</summary>
+    [TestMethod]
+    [DataRow("normal", false)]
+    [DataRow("normal", true)]
+    [DataRow("reinstall", false)]
+    [DataRow("reinstall", true)]
+    [DataRow("candidates", false)]
+    [DataRow("candidates", true)]
+    [DataRow("hash", false)]
+    [DataRow("hash", true)]
+    public void Estimate_SoundSetDirectoryRemainsWithoutRelationAtEveryEntrance(string entrance, bool unavailable)
+    {
+        InstallEstimationMetadataProfile profile = unavailable ? InstallEstimationMetadataProfile.Empty
+            : InstallEstimationMetadataNormalizer.BuildProfile([("ZZZZ", "XXXX", "candidate")]);
+        foreach (InstallEstimationCandidatePolicy policy in Enum.GetValues<InstallEstimationCandidatePolicy>())
+        {
+            (InstallEstimationResult result, PackageChartEntry entry) = EstimateSoundSet(entrance, [@"c:\SOUNDSET"], 5, profile, policy);
+            Assert.AreEqual(1, result.Candidates.Count);
+            Assert.IsTrue(result.Candidates[0].IsSoundSetDirectory);
+            Assert.IsTrue(string.IsNullOrEmpty(result.DestinationDirectory));
+            Assert.IsFalse(result.ShouldAutoApplyDestination);
+            entry.ApplyInstallEstimationResult(result);
+            Assert.IsTrue(string.IsNullOrEmpty(entry.Chart.InstallDestination));
+            ChartWarningKind[] kinds = [.. entry.Chart.Warnings.Select(warning => warning.Kind)];
+            CollectionAssert.Contains(kinds, ChartWarningKind.InstallEstimationSoundSet);
+            CollectionAssert.DoesNotContain(kinds, ChartWarningKind.InstallEstimationUnrelated);
+            CollectionAssert.DoesNotContain(kinds, ChartWarningKind.InstallEstimationMetadataUnavailable);
+        }
+    }
+
+    /// <summary>条件：親または子だけを登録する、音源の一致が80%未満または0件である。登録の範囲を候補自身より広げず、音源条件も緩めないため、非関連の候補は残りません。</summary>
+    [TestMethod]
+    [DataRow(@"C:\", 5)]
+    [DataRow(@"C:\SoundSet\Child", 5)]
+    [DataRow(@"C:\SoundSet", 3)]
+    [DataRow(@"C:\SoundSet", 0)]
+    public void Estimate_SoundSetRegistrationNeitherCoversRelativesNorRelaxesAudio(string registered, int suppliedAudio)
+    {
+        InstallEstimationMetadataProfile profile = InstallEstimationMetadataNormalizer.BuildProfile([("ZZZZ", "XXXX", "candidate")]);
+        Assert.AreEqual(1, EstimateSoundSet("normal", [@"C:\SoundSet"], 5, profile).Result.Candidates.Count, "登録自身と十分な音源なら残る前提です。");
+        (InstallEstimationResult result, _) = EstimateSoundSet("normal", [registered], suppliedAudio, profile);
+        Assert.AreEqual(0, result.Candidates.Count);
+    }
+
+    /// <summary>条件：登録したフォルダが作品と関連する。専用の警告へ置き換えず、従来の不一致警告を示します。</summary>
+    [TestMethod]
+    public void Estimate_RelatedSoundSetDirectoryKeepsMetadataMismatchWarning()
+    {
+        (InstallEstimationResult result, PackageChartEntry entry) = EstimateSoundSet("normal", [@"C:\SoundSet"], 5,
+            InstallEstimationMetadataNormalizer.BuildProfile([("Song", "XXXX", "candidate")]));
+        entry.ApplyInstallEstimationResult(result);
+        Assert.IsTrue(entry.Chart.Warnings.Any(warning => warning.Kind == ChartWarningKind.InstallEstimationMetadataMismatch));
+        Assert.IsFalse(entry.Chart.Warnings.Any(warning => warning.Kind == ChartWarningKind.InstallEstimationSoundSet));
+    }
+
+    private static (InstallEstimationResult Result, PackageChartEntry Entry) EstimateSoundSet(string entrance, string[] registered, int suppliedAudio,
+        InstallEstimationMetadataProfile profile, InstallEstimationCandidatePolicy policy = InstallEstimationCandidatePolicy.RelatedOnly)
+    {
+        const string candidate = @"C:\SoundSet";
+        string[] names = [.. Enumerable.Range(0, 5).Select(i => "r" + i + ".wav")];
+        ChartFile chart = CreateFile("target", @"C:\Current\chart.bms", names) with { RawTitle = "Song", RawArtist = "Artist", Artist = "Artist" };
+        var entry = PackageChartEntry.FromChart(chart);
+        PackageInstallEstimationSnapshot snapshot = PackageInstallEstimationSnapshotBuilder.BuildForLooseEntries([entry]);
+        var cache = new DirectoryResourceLookupCache();
+        cache.AddDir(@"C:\Current", []);
+        cache.AddDir(candidate, suppliedAudio == 0 ? ["other.wav"] : names.Take(suppliedAudio));
+        BmsLibraryInstallEstimationService service = CreateSoundSetService(registered);
+        InstallEstimationResult result = entrance switch
+        {
+            "candidates" => service.EstimateInstallationDirectoryForCandidateDirectories(snapshot, [candidate], cache, false, ChartInstallationEstimateMode.Normal, _ => profile, candidatePolicy: policy),
+            "hash" => service.EvaluateInstalledChartHashDestination(candidate, [entry], _ => profile, snapshot, cache, policy),
+            _ => service.EstimateInstallationDirectory(snapshot, cache, false,
+                entrance == "reinstall" ? ChartInstallationEstimateMode.ReinstallCorrection : ChartInstallationEstimateMode.Normal, _ => profile, candidatePolicy: policy)
+        };
+        return (result, entry);
+    }
+
+    private static BmsLibraryInstallEstimationService CreateSoundSetService(params string[] registered)
+        => new(new BmsLibraryOptionsSnapshot { SoundSetDirectories = registered.ToFrozenSet(StringComparer.OrdinalIgnoreCase) });
+
+    /// <summary>候補名の先頭で関連性を、値で供給する音源数（全10件）を指定して推定します。SはStrong、RはRelated、Nは判定不能、それ以外は非関連です。</summary>
+    private static InstallEstimationResult EstimateRanked(string[] registered, InstallEstimationCandidatePolicy policy, params (string Name, int Audio)[] candidates)
+    {
+        string[] names = [.. Enumerable.Range(0, 10).Select(i => "r" + i + ".wav")];
+        ChartFile chart = CreateFile("target", @"C:\Pending\chart.bms", names) with { RawTitle = "Song", RawArtist = "Artist", Artist = "Artist" };
+        PackageInstallEstimationSnapshot snapshot = PackageInstallEstimationSnapshotBuilder.BuildForLooseEntries([PackageChartEntry.FromChart(chart)]);
+        var cache = new DirectoryResourceLookupCache();
+        foreach ((string name, int audio) in candidates) { cache.AddDir(@"C:\" + name, names.Take(audio)); }
+        return CreateSoundSetService([.. registered.Select(name => @"C:\" + name)]).EstimateInstallationDirectory(snapshot, cache, false, ChartInstallationEstimateMode.Normal,
+            path => Path.GetFileName(path)[0] switch
+            {
+                'S' => InstallEstimationMetadataNormalizer.BuildProfile([("Song", "Artist", path)]),
+                'R' => InstallEstimationMetadataNormalizer.BuildProfile([("Song", "XXXX", path)]),
+                'N' => InstallEstimationMetadataProfile.Empty,
+                _ => InstallEstimationMetadataNormalizer.BuildProfile([("ZZZZ", "XXXX", path)])
+            }, candidatePolicy: policy);
+    }
+
+    private static string[] CandidateNames(InstallEstimationResult result)
+        => [.. result.Candidates.Select(candidate => Path.GetFileName(candidate.DirectoryPath))];
+
+    /// <summary>条件：関連候補だけを残す操作で、音源の一致が多い登録フォルダとStrong・Relatedが競合する。関連性のある候補を先に、登録同士は音源順に並べ、先頭Strongの確信度と自動設定を登録の有無で変えません。</summary>
+    [TestMethod]
+    public void Estimate_RelatedOnlyRanksSoundSetDirectoriesAfterRelatedCandidates()
+    {
+        (string, int)[] all = [("S1", 8), ("R1", 9), ("N1", 10), ("U1", 9)];
+        InstallEstimationResult baseline = EstimateRanked([], InstallEstimationCandidatePolicy.RelatedOnly, all);
+        InstallEstimationResult result = EstimateRanked(["N1", "U1"], InstallEstimationCandidatePolicy.RelatedOnly, all);
+        CollectionAssert.AreEqual(new[] { "S1", "R1" }, CandidateNames(baseline));
+        CollectionAssert.AreEqual(new[] { "S1", "R1", "N1" }, CandidateNames(result));
+        Assert.AreEqual(baseline.Confidence, result.Confidence);
+        Assert.AreEqual(baseline.ConfidenceReason, result.ConfidenceReason);
+        Assert.AreEqual(baseline.ShouldAutoApplyDestination, result.ShouldAutoApplyDestination);
+        CollectionAssert.AreEqual(new[] { "R1", "N1", "U1" },
+            CandidateNames(EstimateRanked(["N1", "U1"], InstallEstimationCandidatePolicy.RelatedOnly, ("R1", 8), ("U1", 9), ("N1", 10))));
+    }
+
+    /// <summary>条件：表示上限の3件を未登録の関連候補が占める。3件目だけを最上位の登録へ替え、上位3件に登録が既にあれば替えません。</summary>
+    [TestMethod]
+    public void Estimate_DisplayKeepsOneSoundSetDirectoryWithinThreeCandidates()
+    {
+        (string, int)[] candidates = [("R1", 10), ("R2", 9), ("R3", 8), ("U1", 10), ("U2", 9)];
+        CollectionAssert.AreEqual(new[] { "R1", "R2", "R3" }, CandidateNames(EstimateRanked([], InstallEstimationCandidatePolicy.RelatedOnly, candidates)));
+        CollectionAssert.AreEqual(new[] { "R1", "R2", "U1" }, CandidateNames(EstimateRanked(["U1", "U2"], InstallEstimationCandidatePolicy.RelatedOnly, candidates)));
+        CollectionAssert.AreEqual(new[] { "R1", "R2", "R3" }, CandidateNames(EstimateRanked(["R2", "U1"], InstallEstimationCandidatePolicy.RelatedOnly, candidates)));
+    }
+
+    /// <summary>条件：無関係候補も残す操作で、登録フォルダとStrongが競合する。音源の主要指標が同じなら登録を先に、違えば音源順に並べます。先頭が関連性のない登録なら自動設定しません。</summary>
+    [TestMethod]
+    public void Estimate_KeepUnrelatedPrefersSoundSetDirectoryOnlyOnEqualPrimaryMetrics()
+    {
+        InstallEstimationResult equal = EstimateRanked(["U1"], InstallEstimationCandidatePolicy.KeepUnrelated, ("S1", 10), ("U1", 10));
+        CollectionAssert.AreEqual(new[] { "U1", "S1" }, CandidateNames(equal));
+        Assert.IsFalse(equal.ShouldAutoApplyDestination);
+        CollectionAssert.AreEqual(new[] { "S1", "U1" },
+            CandidateNames(EstimateRanked([], InstallEstimationCandidatePolicy.KeepUnrelated, ("S1", 10), ("U1", 10))));
+        CollectionAssert.AreEqual(new[] { "S1", "U1" },
+            CandidateNames(EstimateRanked(["U1"], InstallEstimationCandidatePolicy.KeepUnrelated, ("S1", 10), ("U1", 9))));
     }
 
     private void WithWorkspace(Action<string, BmsLibraryInstallEstimationService> testAction)
