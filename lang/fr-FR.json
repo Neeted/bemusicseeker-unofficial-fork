@@ -71,7 +71,7 @@
   "Warning_InstallEstimationSoundSet": "Aucun lien avec cette œuvre n’est établi pour le candidat {0}, mais il a été conservé car il est enregistré comme répertoire de banque de sons. La destination ne sera pas définie automatiquement.",
   "WarningDigest_InstallEstimationSoundSet": "Candidat de banque de sons",
   "Error_SoundSetDirectoryNotInBmsDirectories": "Seuls les dossiers existants situés dans un répertoire BMS peuvent être enregistrés. Les dossiers suivants ne peuvent pas être enregistrés.",
-  "Warn_SoundSetDirectoryRelocationFailed": "L’enregistrement du répertoire de banque de sons n’a pas pu être mis à jour. Enregistrez à nouveau le dossier dans la page Installation des paramètres.\n{0}",
+  "Warn_SoundSetDirectoryRelocationFailed": "L’enregistrement du répertoire de banque de sons n’a pas pu être mis à jour. Enregistrez à nouveau le dossier dans la page Installer des paramètres.\n{0}",
   "Estimate_install_loc_keep_unrelated": "Estimer la destination (conserver les candidats sans lien)",
   "Details_install_destination_min_audio_health": "Taux minimal de ressources audio pour la sélection automatique de la destination",
   "Details_install_destination_min_audio_health_description": "La sélection automatique exige que le taux de ressources audio de chaque partition, en combinant la destination candidate et les fichiers fournis, atteigne cette valeur. Les avertissements de ressources manquantes restent affichés. Cette condition est distincte de celles autorisant une nouvelle installation.",
