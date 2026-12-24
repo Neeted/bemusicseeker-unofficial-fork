@@ -33,7 +33,7 @@ internal static class Program
         {
             return Task.FromResult(PlaybackProbe.Run(args[1]));
         }
-        if (args.Length == 2 && args[0] is "external-player" or "updater-gateway")
+        if (args.Length == 2 && args[0] == "updater-gateway")
         {
             return RunProcessBoundaryAsync(args[0], args[1]);
         }
@@ -48,12 +48,6 @@ internal static class Program
         {
             switch ((mode, caseName))
             {
-                case ("external-player", nameof(ExternalPlayerProcessProbe.WindowsProcessSessionPublishesItselfAsExitSender)):
-                    new ExternalPlayerProcessProbe().WindowsProcessSessionPublishesItselfAsExitSender();
-                    break;
-                case ("external-player", nameof(ExternalPlayerProcessProbe.WindowsGatewaySubscribesBeforeStartingPreparedSession)):
-                    new ExternalPlayerProcessProbe().WindowsGatewaySubscribesBeforeStartingPreparedSession();
-                    break;
                 case ("updater-gateway", nameof(UpdaterProcessGatewayProbe.WindowsGatewayAcceptsReadyOnlyAfterMarkerPublicationCompletes)):
                     await new UpdaterProcessGatewayProbe().WindowsGatewayAcceptsReadyOnlyAfterMarkerPublicationCompletes();
                     break;

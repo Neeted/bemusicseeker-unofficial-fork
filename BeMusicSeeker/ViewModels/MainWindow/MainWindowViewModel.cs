@@ -3156,7 +3156,7 @@ public partial class MainWindowViewModel : ViewModel,
         await CompleteLimitedInitializationAsync(result);
     }
 
-    /// <summary>スコアのみの明示要求をLで受け付け、受付外で必要表示を完了します。ファイル・表・hostを再初期化しません。</summary>
+    /// <summary>スコアのみの明示要求をLで受け付け、受付外で必要表示を完了します。ファイルと表は再初期化しません。</summary>
     internal Task ReloadScoresOnlyAsync()
         => RunLibraryInputOperationAsync(ReloadScoresOnlyUnderAdmissionAsync, "ReloadScoresOnly");
 
@@ -3331,15 +3331,6 @@ public partial class MainWindowViewModel : ViewModel,
         }
     }
 
-    private Lr2ConfigOwner CreateLR2PlayerConfig(StartupSettingsSnapshot startupSettings)
-    {
-        if (startupSettings.OperationModeLR2DB && lr2config != null)
-        {
-            return lr2config;
-        }
-        return applicationComposition.ResolveLr2Config(startupSettings.LR2ConfigXmlPath);
-    }
-
     /// <summary>
     /// 起動・受理済み再構築の共通受付を取得または借用してライブラリを画面の各管理主体へ接続し、
     /// 一時導入試聴の参照交換にも同ownerの生存権限を渡します。
@@ -3420,9 +3411,6 @@ public partial class MainWindowViewModel : ViewModel,
     private Task<StartupInitializationResult> InitializeRenderedShellAsync()
         => InitializeLibraryAsync(isNormalStartup: true);
 
-    /// <summary>親L/P解放後の必須UIで実hostを接続する画面境界です。成功property通知を接続開始の根拠にしません。</summary>
-    internal event Action RequiredStartupUiApplying;
-
     /// <summary>
     /// 採用済みスコアの取得失敗を、親L/P解放後にスコアの公開の後・失敗の終端や完了の前の位置で表示し、利用者の応答まで待ちます。
     /// 終了の要求の後は表示せず診断へ残します。表示の失敗は診断だけに残し、起動の結果と完了の公開を変えません。
@@ -3444,7 +3432,7 @@ public partial class MainWindowViewModel : ViewModel,
         }
     }
 
-    /// <summary>親L/P解放後に必須UI・hostを直接待ち、同じ操作の成功公開・解禁・任意登録閉鎖と開始を順に終えます。</summary>
+    /// <summary>親L/P解放後に必須UIを直接待ち、同じ操作の成功公開・解禁・任意登録閉鎖と開始を順に終えます。</summary>
     /// <remarks>ScoreOnlyはプレイリスト入力を変えないためURL補完を予約せず、起動・全再初期化等の既存契機を維持します。</remarks>
     private async Task<StartupInitializationResult> CompleteRequiredInitializationAfterAdmissionAsync(StartupInitializationResult result, bool isNormalStartup = false)
     {
@@ -3527,17 +3515,6 @@ public partial class MainWindowViewModel : ViewModel,
             });
             if (IsRequiredInitializationShutdownRequested) { throw new OperationCanceledException(); }
             if (!IsStartupCompletionTokenCurrent(operationToken)) { return result; }
-            if (result.OperationKind == StartupProgressOperationKind.Startup)
-            {
-                await uiScheduler.InvokeAsync(() =>
-                {
-                    if (IsRequiredInitializationShutdownRequested) { throw new OperationCanceledException(); }
-                    if (IsStartupCompletionTokenCurrent(operationToken)) { RequiredStartupUiApplying?.Invoke(); }
-                    return Task.CompletedTask;
-                });
-                if (IsRequiredInitializationShutdownRequested) { throw new OperationCanceledException(); }
-                if (!IsStartupCompletionTokenCurrent(operationToken)) { return result; }
-            }
             if (result.RequiredResult?.CatalogConvergenceReady == true) { files.MarkCatalogPathConvergenceCompleted(); }
             startupReadyUiReached = true;
             startupProgressWorkflowOwner.MarkStartupProgressPhaseCompleted(StartupProgressPhase.StartupReadyUi, operationToken);
@@ -3890,13 +3867,6 @@ public partial class MainWindowViewModel : ViewModel,
             DuplicateMergeCandidateList.AttachLibrary(files);
             SplitPlacementMergeCandidateList.AttachLibrary(files);
             AudioDuplicateCandidateList.AttachLibrary(files);
-            IBMSPlayer configuredBmsPlayer = applicationComposition.CreateBmsPlayer(
-                startupSettings,
-                () => CreateLR2PlayerConfig(startupSettings));
-            if (configuredBmsPlayer != null)
-            {
-                await PlaybackPanel.ReplacePlayerAsync(configuredBmsPlayer, deferWindowHostAttachment: true);
-            }
             if (startupSettings.ExternalPlaybackProgram is { } externalProgram)
             {
                 PlaybackPanel.UseExternalProgramForNextPlayback(externalProgram);

@@ -888,7 +888,7 @@ hr {
 </tr>
 </tbody>
 </table></div>
-<p>Standalone mode does not use LR2 scores, custom folders, or IR integration. You can still display scores from beatoraja or BMZ Player and configure LR2body as a playback application.</p>
+<p>Standalone mode does not use LR2 scores, custom folders, or IR integration. You can still display scores from beatoraja or BMZ Player.</p>
 <div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Before saving your first LR2 linked setup, back up LR2's <code>song.db</code>, the selected LR2 configuration file (<code>config.xml</code> or <code>config.xmh</code>), and each player's <code>score.db</code>. BeMusicSeeker updates the LR2 library and configuration.</p></div>
 <p>In LR2 linked mode, <code>song.db</code> is updated when charts are installed or organized. bmson is managed within BeMusicSeeker. See <a href="#general">General</a> for setup and <a href="#custom-folder-output">Custom Folder Output</a> for destinations. Changing the operating mode or LR2 directory while the library is running opens a restart confirmation. Canceling restores the saved settings.</p>
 <h3 id="first-scan">First Scan</h3>
@@ -969,8 +969,6 @@ Depending on library size, disk speed, and Everything availability, this may tak
 </tr>
 </tbody>
 </table></div>
-<p>List playback with uBMplay, BMIIDXView2015, and LR2 is deprecated. There are no plans to fix future issues with these legacy integrations. Switch to mBMplay or another player if possible.</p>
-<p>Even in standalone mode, you can specify LR2body as the playback application. This is separate from whether the application integrates with the LR2 DB.</p>
 <p><strong>Chart parsing</strong> sets the timing for audio, BGA, chart duration, and seeking the next time you start a BMS, BME, BML, or PMS chart. Change it in the application's <strong>Playback</strong> settings or in <strong>Player settings</strong> on the playback panel. <strong>LR2-style</strong> skips ahead at a negative STOP, reverses on a negative extended BPM, and ignores SCROLL and SPEED. To apply the setting to the current chart, double-click it in the list to start it again. This setting does not affect bmson playback or audio file conversion.</p>
 <p>Select <strong>Internal player</strong> to change <strong>Draw style</strong>. This is the same setting as in <a href="#viewing-the-chart-and-bga">Player settings on the playback panel</a>. On BMS charts playing with Standard chart parsing, the SCROLL and SPEED display changes immediately without affecting playback timing or audio.</p>
 <h3 id="audio">Audio</h3>
@@ -1764,7 +1762,7 @@ For detailed syntax, see the <a href="keyword-search-syntax-guide.html">Keyword 
 <p>With mBMplay, Play opens the selected chart. Click Previous or Next once to open the previous or next chart in the list. Stop closes mBMplay. Use the mBMplay window to seek or adjust the volume. With a custom external player, use that player’s controls after opening the chart.</p>
 <h3 id="playback-panel-controls">Playback Panel Controls</h3>
 <p>The control strip shows the buttons available for the current player. In the internal player you can play or pause, stop, skip to the previous or next chart, and hold rewind or fast-forward. The seek bar appears when you play a chart. Click it to move to a position. Dragging during playback pauses the audio. Playback resumes from the new position when you release the mouse button or move the pointer outside the bar.</p>
-<p>Click <strong>Player settings</strong> (the wrench with a down arrow) to adjust the volume, toggle playback statistics with <code>Info</code>, or change how the player moves through the list. In the internal player, the <strong>Chart viewer</strong>, <strong>Play options</strong>, and <strong>Skin</strong> settings follow below. The menu opens below the button. If there is too little room, it tries the space above, then to the right, then to the left. Click a slider to focus it, then turn the mouse wheel to move it one step at a time. The menu stays open while you make changes. Click the same button again, click outside the menu, or press Esc to close it. The gear beside it opens application settings. Supported legacy players also show controls such as <code>HS UP</code> / <code>HS DOWN</code>, <code>Effect</code>, and <code>1P/2P</code>.</p>
+<p>Click <strong>Player settings</strong> (the wrench with a down arrow) to adjust the volume, toggle playback statistics with <code>Info</code>, or change how the player moves through the list. In the internal player, the <strong>Chart viewer</strong>, <strong>Play options</strong>, and <strong>Skin</strong> settings follow below. The menu opens below the button. If there is too little room, it tries the space above, then to the right, then to the left. Click a slider to focus it, then turn the mouse wheel to move it one step at a time. The menu stays open while you make changes. Click the same button again, click outside the menu, or press Esc to close it. The gear beside it opens application settings.</p>
 <div class="table-scroll"><table>
 <thead>
 <tr>

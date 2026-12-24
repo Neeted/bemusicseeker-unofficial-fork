@@ -6,7 +6,7 @@ using static BeMusicSeeker.TestSupport.Components.PlaybackPanelTestSupport;
 
 namespace BeMusicSeeker.Tests;
 
-/// <summary>パネル拡大時の表示の保存・切替・実効状態の判定と、外部プレイヤーの面の要求がパネルを開く条件を確認します。</summary>
+/// <summary>パネル拡大時の表示の保存・切替・実効状態の判定を確認します。</summary>
 [TestClass]
 public sealed class PlaybackPanelExpandedViewTests
 {
@@ -83,30 +83,5 @@ public sealed class PlaybackPanelExpandedViewTests
     public void EffectiveSurfaceFollowsTheSavedRequests(PlayerPanelState state, PlayerPanelExpandedView view, bool playerSurfaceAvailable, PlayerPanelSurface expected)
     {
         Assert.AreEqual(expected, PlayerPanelSurfaces.Resolve(state, view, playerSurfaceAvailable));
-    }
-
-    /// <summary>
-    /// C1・C2: 外部プレイヤーの面を表示できて拡大時の表示が BMS_PLAYER のときだけ、面の要求が閉じたパネルを開き、拡大時の表示は変えません。
-    /// 面を表示できないとき、SOUND_ONLY のときは閉じたままです。
-    /// </summary>
-    [TestMethod]
-    [DataRow(PlayerPanelExpandedView.BMS_PLAYER, true, true)]
-    [DataRow(PlayerPanelExpandedView.SOUND_ONLY, true, false)]
-    [DataRow(PlayerPanelExpandedView.BMS_PLAYER, false, false)]
-    public void SurfaceRequestOpensTheClosedPanelOnlyForAnAvailableSurfaceInBmsPlayerView(PlayerPanelExpandedView view, bool available, bool opens)
-    {
-        var settings = new InMemoryPlaybackSettingsStore { PlayerPanelState = PlayerPanelState.TITLE_SMALL, PlayerPanelExpandedView = view };
-        var panel = new PlaybackPanelViewModel(new FakeBmsPlayer(), new ImmediatePlaybackUiDispatcher(),
-            new MainChartListPlaybackQueue(new MainChartListViewModel()), settings, new FakePlaybackDialogService(),
-            _ => Assert.Fail("再生失敗"), new ChartFileOperationSynchronizer());
-        int panelStateChanges = 0;
-        panel.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(PlaybackPanelViewModel.PlayerPanelState)) { panelStateChanges++; } };
-
-        panel.RequestExternalPlayerSurface(available);
-        panel.RequestExternalPlayerSurface(available);
-
-        Assert.AreEqual(opens, !settings.PlayerPanelState.HasFlag(PlayerPanelState.TITLE_SMALL));
-        Assert.AreEqual(opens ? 1 : 0, panelStateChanges, "開く一回だけ通知します。");
-        Assert.AreEqual(view, settings.PlayerPanelExpandedView, "拡大時の表示は変えません。");
     }
 }

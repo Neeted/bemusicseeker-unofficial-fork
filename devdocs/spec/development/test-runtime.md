@@ -79,7 +79,6 @@ UIの利用者セッションを専有するための排他（session lease）�
 
 Windows moduleでは、次の実プロセス境界を日常検証で確認します。
 
-- 外部プレイヤー：[`ExternalPlayerProcessGatewayTests`](../../../tests/BeMusicSeeker.Windows.Tests/Processes/ExternalPlayerProcessGatewayTests.cs)
 - 更新：[`UpdaterProcessGatewayTests`](../../../tests/BeMusicSeeker.Windows.Tests/Update/UpdaterProcessGatewayTests.cs)、[`UpdaterDeploymentBoundaryTests`](../../../tests/BeMusicSeeker.Windows.Tests/Update/UpdaterDeploymentBoundaryTests.cs)。module全件を選択する標準入口では `ProcessIntegration` 属性の更新マーカーのケースも含みます。
 
 共通のWindows probeまたは `OwnedProcess` が子プロセスを所有し、起動前から全終端までの[ケースごとの制限時間](../../../tools/BeMusicSeeker.Verify/README.md)とは別に回収期限を一度だけ確定します。回収で停止しても、製品側の期限や停止の表明を満たしたことにはしません。

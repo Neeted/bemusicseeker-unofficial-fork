@@ -53,6 +53,9 @@ internal static class StartupCompletionTestFixture
     internal sealed class CompletionUiScheduler(IUiScheduler inner) : ForwardingUiScheduler(inner)
     {
         private bool armed;
+        private Action? afterBoundary;
+        /// <summary>停止点の処理が完了した直後に一回だけ実行する後処理です。</summary>
+        internal Action? AfterBoundary { set => afterBoundary = value; }
         private readonly object scheduledOperationsLock = new();
         private readonly List<Task> scheduledOperations = [];
         internal Func<bool> IsCompletionBoundary { get; set; } = () => false;
@@ -87,13 +90,15 @@ internal static class StartupCompletionTestFixture
         }
         public override async Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal)
         {
-            if (armed && IsCompletionBoundary())
+            bool boundary = armed && IsCompletionBoundary();
+            if (boundary)
             {
                 armed = false;
                 Entered.TrySetResult();
                 await Release.Task;
             }
             await Inner.InvokeAsync(action, priority);
+            if (boundary) { Interlocked.Exchange(ref afterBoundary, null)?.Invoke(); }
         }
     }
 
@@ -207,9 +212,6 @@ internal static class StartupCompletionTestFixture
                 values.EnablePlaylistUrlCompletion = false;
                 values.EnableBeatorajaBmtOutput = false;
                 values.ScoreSource = ActiveScoreSource.Lr2;
-                values.UsePlayeruBMplay = false;
-                values.UsePlayerLR2body = false;
-                values.UsePlayerBMIIDXView = false;
                 values.IsLR2BackupEnabled = false;
                 values.TableListURL = UnreachableHttpEndpoint.TableListUrl;
             }

@@ -1194,8 +1194,6 @@ public class Resources
 
     public static string Player => ResourceManager.GetString("Player", resourceCulture);
 
-    public static string Player_BMIIDXView_desc => ResourceManager.GetString("Player_BMIIDXView_desc", resourceCulture);
-
     public static string Player_Internal_desc => ResourceManager.GetString("Player_Internal_desc", resourceCulture);
 
     /// <summary>再生パネルを拡大したときの表示の見出しです。</summary>
@@ -1216,13 +1214,7 @@ public class Resources
     /// <summary>パネルを自動で開閉する設定の説明です。</summary>
     public static string Settings_playback_auto_toggle_panel_description => ResourceManager.GetString("Settings_playback_auto_toggle_panel_description", resourceCulture);
 
-    public static string Player_LR2_savewpos => ResourceManager.GetString("Player_LR2_savewpos", resourceCulture);
-
-    public static string Player_LR2_wsize => ResourceManager.GetString("Player_LR2_wsize", resourceCulture);
-
     public static string Player_Name_Internal => ResourceManager.GetString("Player_Name_Internal", resourceCulture);
-
-    public static string Player_uBMplay_desc => ResourceManager.GetString("Player_uBMplay_desc", resourceCulture);
 
     public static string Player_PracticeSetA => ResourceManager.GetString("Player_PracticeSetA", resourceCulture);
 
@@ -2346,15 +2338,7 @@ public class Resources
 
     public static string Error_InvalidStagefilePath => ResourceManager.GetString("Error_InvalidStagefilePath", resourceCulture);
 
-    public static string Error_InvalidUBMPlayExecutablePath => ResourceManager.GetString("Error_InvalidUBMPlayExecutablePath", resourceCulture);
-
     public static string Error_InvalidLR2RootPath => ResourceManager.GetString("Error_InvalidLR2RootPath", resourceCulture);
-
-    public static string Error_LR2ExecutableNotFoundFormat => ResourceManager.GetString("Error_LR2ExecutableNotFoundFormat", resourceCulture);
-
-    public static string Error_InvalidLR2WindowSize => ResourceManager.GetString("Error_InvalidLR2WindowSize", resourceCulture);
-
-    public static string Error_InvalidBMIIDXViewPath => ResourceManager.GetString("Error_InvalidBMIIDXViewPath", resourceCulture);
 
     public static string Error_CustomFolderOutputPathNotSet => ResourceManager.GetString("Error_CustomFolderOutputPathNotSet", resourceCulture);
 
@@ -2510,7 +2494,6 @@ public class Resources
     public static string Settings_appearance_font_description => ResourceManager.GetString("Settings_appearance_font_description", resourceCulture);
     public static string Settings_appearance_table_description => ResourceManager.GetString("Settings_appearance_table_description", resourceCulture);
     public static string Settings_player_executable_path => ResourceManager.GetString("Settings_player_executable_path", resourceCulture);
-    public static string Settings_player_lr2_description => ResourceManager.GetString("Settings_player_lr2_description", resourceCulture);
     public static string Settings_audio_output_description => ResourceManager.GetString("Settings_audio_output_description", resourceCulture);
     public static string Settings_audio_advanced => ResourceManager.GetString("Settings_audio_advanced", resourceCulture);
     public static string Settings_recording_format_description => ResourceManager.GetString("Settings_recording_format_description", resourceCulture);
@@ -2981,26 +2964,11 @@ public class Resources
     /// <summary>登録済みディレクトリまたはその親・子ディレクトリは追加できません。</summary>
     public static string Error_BmsSearchDirectoriesOverlap => ResourceManager.GetString("Error_BmsSearchDirectoriesOverlap", resourceCulture);
 
-    /// <summary>値は0より大きい必要があります。</summary>
-    public static string Error_PositiveValueRequired => ResourceManager.GetString("Error_PositiveValueRequired", resourceCulture);
-
-    /// <summary>値は0以上である必要があります。</summary>
-    public static string Error_NonNegativeValueRequired => ResourceManager.GetString("Error_NonNegativeValueRequired", resourceCulture);
-
-    /// <summary>値は{0}以下である必要があります。</summary>
-    public static string Error_ValueMustNotExceedFormat => ResourceManager.GetString("Error_ValueMustNotExceedFormat", resourceCulture);
-
     /// <summary>ファイルが見つからないか、song.db ではありません。</summary>
     public static string Error_InvalidLR2SongDbFile => ResourceManager.GetString("Error_InvalidLR2SongDbFile", resourceCulture);
 
     /// <summary>ファイルが見つからないか、拡張子が .db ではありません。</summary>
     public static string Error_InvalidLR2ScoreDbFile => ResourceManager.GetString("Error_InvalidLR2ScoreDbFile", resourceCulture);
-
-    /// <summary>実行ファイルが見つからないか、{0} ではありません。</summary>
-    public static string Error_InvalidPlayerExecutableFormat => ResourceManager.GetString("Error_InvalidPlayerExecutableFormat", resourceCulture);
-
-    /// <summary>実行ファイルが見つかりません。</summary>
-    public static string Error_ExecutableNotFound => ResourceManager.GetString("Error_ExecutableNotFound", resourceCulture);
 
     /// <summary>不正な bmson 入力を示すメッセージです。{0} は対象ファイルの実pathです。</summary>
     public static string Error_InvalidBmsonInputFormat => ResourceManager.GetString("Error_InvalidBmsonInputFormat", resourceCulture);
@@ -3031,33 +2999,6 @@ public class Resources
 
     /// <summary>データの解析に失敗しました。</summary>
     public static string Error_PlaylistDataParseFailed => ResourceManager.GetString("Error_PlaylistDataParseFailed", resourceCulture);
-
-    /// <summary>{0}のメインウィンドウ待機がタイムアウトしました。</summary>
-    public static string Error_PlayerMainWindowTimeoutFormat => ResourceManager.GetString("Error_PlayerMainWindowTimeoutFormat", resourceCulture);
-
-    /// <summary>{0}の起動がタイムアウトしました。</summary>
-    public static string Error_PlayerStartupTimeoutFormat => ResourceManager.GetString("Error_PlayerStartupTimeoutFormat", resourceCulture);
-
-    /// <summary>{0}の起動に失敗しました。</summary>
-    public static string Error_PlayerStartupFailedFormat => ResourceManager.GetString("Error_PlayerStartupFailedFormat", resourceCulture);
-
-    /// <summary>{0}の操作対象ウィンドウへのフォーカス待機がタイムアウトしました。</summary>
-    public static string Error_PlayerFocusTimeoutFormat => ResourceManager.GetString("Error_PlayerFocusTimeoutFormat", resourceCulture);
-
-    /// <summary>{0}操作後の前面ウィンドウの復元がタイムアウトしました。</summary>
-    public static string Error_PlayerForegroundRestoreAfterOperationTimeoutFormat => ResourceManager.GetString("Error_PlayerForegroundRestoreAfterOperationTimeoutFormat", resourceCulture);
-
-    /// <summary>LR2のウィンドウスタイル適用がタイムアウトしました。</summary>
-    public static string Error_LR2WindowStyleTimeout => ResourceManager.GetString("Error_LR2WindowStyleTimeout", resourceCulture);
-
-    /// <summary>uBMplayを起動できませんでした。</summary>
-    public static string Error_UbmplayStartupFailed => ResourceManager.GetString("Error_UbmplayStartupFailed", resourceCulture);
-
-    /// <summary>uBMplayの再生要求の受付待機がタイムアウトしました。</summary>
-    public static string Error_UbmplayPlaybackRequestTimeout => ResourceManager.GetString("Error_UbmplayPlaybackRequestTimeout", resourceCulture);
-
-    /// <summary>uBMplayの譜面読込み待機がタイムアウトしました。</summary>
-    public static string Error_UbmplayChartLoadTimeout => ResourceManager.GetString("Error_UbmplayChartLoadTimeout", resourceCulture);
 
     /// <summary>{0} を開く</summary>
     public static string Open_file_title_format => ResourceManager.GetString("Open_file_title_format", resourceCulture);
@@ -4227,10 +4168,6 @@ public class Resources
     /// <summary>通信設定の入力が範囲外・整数以外のときの案内の書式です。{0}は下限、{1}は上限です。</summary>
     public static string Network_setting_range_error_format => ResourceManager.GetString("Network_setting_range_error_format", resourceCulture);
     public static string Settings_playback_custom_player => ResourceManager.GetString("Settings_playback_custom_player", resourceCulture);
-
-    public static string Settings_playback_legacy_players => ResourceManager.GetString("Settings_playback_legacy_players", resourceCulture);
-
-    public static string Settings_playback_legacy_players_description => ResourceManager.GetString("Settings_playback_legacy_players_description", resourceCulture);
 
     public static string Settings_playback_install_notice => ResourceManager.GetString("Settings_playback_install_notice", resourceCulture);
 

@@ -11,7 +11,6 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using BeMusicSeeker.Models;
-using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
@@ -656,10 +655,10 @@ public sealed partial class PlaybackViewerPanelTests
 
     private readonly record struct SettingsLayout(Rect Bounds, double Limit);
 
-    /// <summary>停止中の内蔵・mBMplayを両方向に切り替えても再表示の寸法を保ち、uBMplayを含む共通操作は表示できる項目数に応じて余分な空きを作らないことを検査します。</summary>
+    /// <summary>停止中の内蔵・mBMplayを両方向に切り替えても再表示の寸法を保ち、共通操作は表示できる項目数に応じて余分な空きを作らないことを検査します。</summary>
     /// <remarks>
     /// 実ポップアップで、A・B・区間反復の行とREPEATの行は可視項目数で等分した同じ幅の列（ボタンは列の幅、チェックボックスは左詰め、非表示の列なし）、
-    /// Info・Effect・1P/2Pの行は三項目の自然幅と均等な余白を測ります。ボタンの可否や区間反復そのものは既存の再生操作の検証に分担します。レガシープレイヤーは起動しません。
+    /// 内蔵のInfoの行は非表示の枠を残さず行全体を使うことを測ります。ボタンの可否や区間反復そのものは既存の再生操作の検証に分担します。
     /// </remarks>
     [TestMethod]
     public void PlayerSettingsReopenAtTheCurrentPlayersInitialSizeAndPosition()
@@ -705,7 +704,6 @@ public sealed partial class PlaybackViewerPanelTests
                     PlaybackPlayerKind first = startInternal ? PlaybackPlayerKind.Internal : PlaybackPlayerKind.Mbmplay;
                     PlaybackPlayerKind second = startInternal ? PlaybackPlayerKind.Mbmplay : PlaybackPlayerKind.Internal;
                     (SettingsLayout, SettingsLayout) result = (OpenAndClose(first), OpenAndClose(second));
-                    if (startInternal) { OpenAndClose(PlaybackPlayerKind.Ubmplay); }
                     return result;
                 }
                 finally
@@ -723,7 +721,7 @@ public sealed partial class PlaybackViewerPanelTests
                     }
                     else
                     {
-                        runtime.UsePlayerForNextPlayback(kind, () => new FakeBmsPlayer(), supportsBmson: kind == PlaybackPlayerKind.Internal);
+                        runtime.UsePlayerForNextPlayback(() => new FakeBmsPlayer());
                     }
 
                     TestUiDispatcherHost.ProcessQueuedPresentation();
@@ -751,20 +749,10 @@ public sealed partial class PlaybackViewerPanelTests
                     FrameworkElement Field(string name) => (FrameworkElement)view.FindName(name);
 
                     FrameworkElement info = Field("playerInfoButton");
-                    FrameworkElement effect = Field("playerEffectButton");
-                    FrameworkElement playside = Field("playerPlaysideButton");
                     FrameworkElement repeat = Field("playerRepeatCheckBox");
                     FrameworkElement folder = Field("playerFolderSkipCheckBox");
                     FrameworkElement single = Field("playerSinglePlayCheckBox");
-                    if (kind == PlaybackPlayerKind.Ubmplay)
-                    {
-                        AssertNaturalSettingsRow(info, effect, playside);
-                    }
-                    else
-                    {
-                        Assert.IsFalse(effect.IsVisible || playside.IsVisible);
-                        if (kind == PlaybackPlayerKind.Internal) { AssertCompactedSettingsRow(info); }
-                    }
+                    if (kind == PlaybackPlayerKind.Internal) { AssertCompactedSettingsRow(info); }
 
                     if (kind == PlaybackPlayerKind.Mbmplay)
                     {
@@ -1382,7 +1370,7 @@ public sealed partial class PlaybackViewerPanelTests
         });
     }
 
-    /// <summary>実パネルは祖先の非表示・最小化・切離しの間は再生時計の表示用読取りを止め、各復帰後に再開します。</summary>
+    /// <summary>実パネルは祖先の非表示・最小化・切離しの間は再生時計の表示用読取りを止め、各復帰後に再開します。切り離して再接続しても、再生面の同じ子ウィンドウを使います。</summary>
     /// <remarks>祖先の非表示、最小化、切離しとその復帰で、WPFの密度とネイティブ提示それぞれが表示状態に追従します。</remarks>
     [TestMethod]
     public void ViewerReadsTheClockOnlyDuringVisibleConnection()
@@ -1423,6 +1411,8 @@ public sealed partial class PlaybackViewerPanelTests
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "viewer-visibility-ready");
                 var density = (PlaybackChartViewerDensitySurface)view.FindName("viewerDensitySurface");
                 AssertClockRead("viewer-visible-clock", displayReads);
+                nint handle = hwndHost.Handle;
+                Assert.AreNotEqual(nint.Zero, handle);
 
                 container.Visibility = Visibility.Collapsed;
                 AssertNoClockRead("viewer-ancestor-hidden");
@@ -1439,8 +1429,10 @@ public sealed partial class PlaybackViewerPanelTests
                 container.Children.Remove(view);
                 AwaitViewerObservation(presentation, () => !view.IsLoaded, "viewer-unloaded");
                 AssertNoClockRead("viewer-disconnected");
+                Assert.IsTrue(ExternalPlayerHostObservation.IsWindow(handle), "切離し中も再生面の子ウィンドウを保ちます。");
                 container.Children.Add(view);
                 AssertClockRead("viewer-reconnected", displayReads);
+                Assert.AreEqual(handle, hwndHost.Handle, "再接続で同じ子ウィンドウを使います。");
 
                 void AssertClockRead(string stage, int before)
                 {
@@ -2218,8 +2210,8 @@ public sealed partial class PlaybackViewerPanelTests
         });
     }
 
-    /// <summary>画像面は大型題名を、内蔵譜面と外部プレイヤーは操作帯に現在曲の題名・字幕・作者を表示します。外部へ移ると旧索引と内蔵用シークを消し、保存した表示要求を保ちます。</summary>
-    /// <remarks>外部プロセスの受付は記録用の窓口で制御し、実パネルで外部ホストの表示と内蔵用操作の失効を確認します。</remarks>
+    /// <summary>画像面は大型題名を、内蔵譜面は操作帯に現在曲の題名・字幕・作者を表示します。mBMplayの別窓起動へ移ると内蔵の表示・索引・内蔵用シークを解放し、保存した表示要求を保ちます。</summary>
+    /// <remarks>外部プロセスの起動は記録用の窓口で受け、実パネルで内蔵用操作の失効を確認します。</remarks>
     [TestMethod]
     public void ViewerReleasesInternalDisplayWhenTheExternalPlayerTakesOver()
     {
@@ -2233,10 +2225,10 @@ public sealed partial class PlaybackViewerPanelTests
         };
         var player = new InternalBMSAutoPlayerSoundOnly(new SettingsPlayerSettingsGateway(() => values), runtime,
             autoPlayerFactory: _ => new ViewerClockPlayer(chart));
-        var gateway = new RecordingExternalPlayerProcessGateway();
-        gateway.Session.KeepRunning = true;
-        gateway.Session.MainWindowHandle = new ExternalWindowHandle(new IntPtr(21));
-        BMIIDXView2015 external = CreateBmiPlayer(workspace.RootDirectory, gateway);
+        var starter = new PlaybackPanelTestSupport.RecordingExternalProgramStarter();
+        string executable = workspace.GetPath("mBMplay.exe");
+        File.WriteAllBytes(executable, []);
+        Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse("{filePath}", out ExternalProgramArgumentTemplate arguments, out _));
 
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
@@ -2244,14 +2236,13 @@ public sealed partial class PlaybackViewerPanelTests
             var settings = new InMemoryPlaybackSettingsStore { SinglePlay = true, PlayerPanelState = PlayerPanelState.TITLE_LARGE };
             settings.CommitViewerPreferences(PlaybackViewerPreferences.Default with { SeekDisplay = PlaybackViewerSeekDisplay.Density });
             ChartFile file = ChartTestValues.Empty() with { Path = path, RawTitle = "題名", Subtitle = "字幕", Artist = "作者" };
-            PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, file);
+            PlaybackPanelViewModel panel = CreateViewerPanel(player, settings, [file], starter);
             var view = new PlaybackPanelView { DataContext = panel };
             var window = new Window { Content = view, Width = 800, Height = 540, ShowInTaskbar = false };
             try
             {
                 Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
                 scope.ShowAndWaitForContentRendered(window);
-                panel.AttachWindowHost(new RecordingExternalPlayerWindowHost(new ExternalWindowHandle(view.PlayerHostHandle)));
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "viewer-switch-internal-start");
                 var host = (FrameworkElement)view.FindName("gridInternalPlayerHost");
                 var surface = (PlaybackChartViewerSurface)view.FindName("chartViewerSurface");
@@ -2285,30 +2276,18 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.IsTrue(host.IsVisible);
                 AssertTitleInBand();
 
-                ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(PlaybackPlayerKind.BmiIdxView,
-                    () => external, supportsBmson: false, allowsTemporaryInstall: false);
+                ((ISettingsDialogPlaybackRuntimePort)panel).UseExternalProgramForNextPlayback(
+                    new ExternalPlaybackProgram(PlaybackPlayerKind.Mbmplay, executable, arguments));
                 Assert.AreEqual(PlaybackPlayerKind.Internal, panel.ControlsPlayerKind);
                 Assert.IsNotNull(surface.Data);
-                var externalReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                void OnExternalStarted(object? sender, EventArgs args)
-                {
-                    if (panel.UsesBmiIdxView && gateway.Session.Started && panel.IsPlaybackReady) { externalReady.TrySetResult(); }
-                }
-                panel.PlaybackStarted += OnExternalStarted;
-                try
-                {
-                    TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "viewer-switch-external-start");
-                    TestUiDispatcherHost.AwaitPresentationOnDispatcher(externalReady.Task, "viewer-switch-external-ready");
-                }
-                finally { panel.PlaybackStarted -= OnExternalStarted; }
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "viewer-switch-external-start");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
 
-                Assert.AreEqual(PlaybackPlayerKind.BmiIdxView, panel.ControlsPlayerKind);
-                Assert.AreEqual(path, panel.NowPlayingChart?.Path);
-                Assert.IsTrue(gateway.Session.Started && panel.IsPlaying);
+                Assert.AreEqual(1, starter.Starts.Length);
+                Assert.AreEqual(PlaybackPlayerKind.Mbmplay, panel.ControlsPlayerKind);
+                Assert.IsNull(panel.NowPlayingChart);
                 Assert.AreEqual(PlayerPanelState.TITLE_LARGE, panel.PlayerPanelState);
                 Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, panel.PlayerPanelExpandedView);
-                Assert.AreEqual(PlayerPanelSurface.PlayerSurface, view.EffectivePlayerPanelState);
                 Assert.AreEqual(PlaybackViewerSeekDisplay.Density, panel.ViewerPreferences.SeekDisplay);
                 Assert.IsNull(panel.ViewerPlayback);
                 Assert.IsFalse(host.IsVisible || density.IsVisible);
@@ -2316,26 +2295,9 @@ public sealed partial class PlaybackViewerPanelTests
                 Assert.IsNull(density.Data);
                 var slider = (Slider)view.FindName("sliderPlayer");
                 Assert.IsFalse(slider.IsVisible || slider.IsEnabled);
-                Assert.IsTrue(((FrameworkElement)view.FindName("externalPlayerHost")).IsVisible);
-                AssertTitleInBand();
-                Assert.IsTrue(((Button)view.FindName("buttonBMSPlayerControlsPlayStopButton")).IsEnabled);
-                var forward = (Button)view.FindName("buttonBMSPlayerControlsFastForwardButton");
-                if (!forward.IsEnabled)
-                {
-                    var enabled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                    void OnEnabledChanged(object sender, DependencyPropertyChangedEventArgs args)
-                    {
-                        if (args.NewValue is true) { enabled.TrySetResult(); }
-                    }
-                    forward.IsEnabledChanged += OnEnabledChanged;
-                    try { TestUiDispatcherHost.AwaitPresentationOnDispatcher(enabled.Task, "viewer-switch-external-fast-forward"); }
-                    finally { forward.IsEnabledChanged -= OnEnabledChanged; }
-                }
-                Assert.IsTrue(forward.IsEnabled);
             }
             finally
             {
-                gateway.Session.KeepRunning = false;
                 ClosePanel(panel, view, previousDispatcher);
             }
         });
@@ -2353,12 +2315,13 @@ public sealed partial class PlaybackViewerPanelTests
         => CreateViewerPanel(player, settings, file is null ? [] : [file]);
 
     private static PlaybackPanelViewModel CreateViewerPanel(IBMSPlayer player, IPlaybackSettingsStore settings,
-        List<object> files)
+        List<object> files, PlaybackPanelTestSupport.RecordingExternalProgramStarter? starter = null)
     {
         var rows = new MainChartListViewModel { Rows = files };
         return new PlaybackPanelViewModel(player, new WpfPlaybackUiDispatcher(new WpfUiScheduler(() => TestUiDispatcherHost.Dispatcher)),
             new MainChartListPlaybackQueue(rows), settings, new FakePlaybackDialogService(),
-            _ => Assert.Fail("入力譜面の準備に失敗しました。"), new ChartFileOperationSynchronizer());
+            _ => Assert.Fail("入力譜面の準備に失敗しました。"), new ChartFileOperationSynchronizer(),
+            externalProgramLaunchGateway: starter?.Gateway);
     }
 
     private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));

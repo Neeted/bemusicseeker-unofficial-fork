@@ -7,7 +7,6 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using BeMusicSeeker.Models;
-using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
@@ -42,7 +41,7 @@ public sealed class MainWindowPlaybackWpfTests
             MainWindowPackageMaintenanceTestHarness.RunConstructorOnly(settings, (scope, viewModel, window) =>
             {
                 var player = new FakeBmsPlayer();
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.PlaybackPanel.ReplacePlayerAsync(player), "current-cell-replace-player");
+                ((ISettingsDialogPlaybackRuntimePort)viewModel.PlaybackPanel).UsePlayerForNextPlayback(() => player);
                 ChartFile a = ChartTestValues.Empty() with { Path = aPath, Md5 = new string('a', 32), RawTitle = "A" };
                 ChartFile b = ChartTestValues.Empty() with { Path = bPath, Md5 = new string('b', 32), RawTitle = "B" };
                 viewModel.MainChartList.Rows = new List<object> { a, b };
@@ -148,7 +147,7 @@ public sealed class MainWindowPlaybackWpfTests
                 (scope, viewModel, window) =>
                 {
                     var player = new FakeBmsPlayer();
-                    TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.PlaybackPanel.ReplacePlayerAsync(player), "range-replace-player");
+                    ((ISettingsDialogPlaybackRuntimePort)viewModel.PlaybackPanel).UsePlayerForNextPlayback(() => player);
                     ChartFile first = ChartTestValues.Empty() with { Path = firstPath, RawTitle = "先頭の題名", Subtitle = "先頭の字幕", RawArtist = "先頭の作者" };
                     ChartFile last = ChartTestValues.Empty() with { Path = lastPath, RawTitle = "末尾の題名", Subtitle = "末尾の字幕", RawArtist = "末尾の作者" };
                     viewModel.MainChartList.Rows = new List<object> { first, last };
@@ -240,7 +239,7 @@ public sealed class MainWindowPlaybackWpfTests
                 }
 
                 foreach (string name in new[] { "buttonBMSPlayerControlsFastForwardButton", "sliderPlayer", "playerSettingsButton",
-                    "externalPlayerHost", "treeView", "customTableView", "mainTableToolbar" })
+                    "treeView", "customTableView", "mainTableToolbar" })
                 {
                     object source = panel.FindName(name) ?? window.FindName(name);
                     Assert.IsNotNull(source, name);
@@ -258,7 +257,7 @@ public sealed class MainWindowPlaybackWpfTests
         var activatedRows = new List<(int RowIndex, object Row)>();
         var playbackTerminal = new MainWindowPlaybackTerminal(
             row => selectedRow = row,
-            (rowIndex, row, _) =>
+            (rowIndex, row) =>
             {
                 activatedRows.Add((rowIndex, row));
                 return Task.CompletedTask;
@@ -301,29 +300,23 @@ public sealed class MainWindowPlaybackWpfTests
             playbackTerminal: playbackTerminal);
     }
 
-    /// <summary>標準構成の両再生入口では競合拒否の実終端まで面・保存値を変えず受付使用中の警告を一度だけ出し、解放後の次の明示入力だけが警告なしに実面と保存値を切り替えます。</summary>
-    /// <remarks>実BMIIDXView2015の設定・process・window操作を既存gatewayで代替し、実開始と対象pathを観測します。compiled表のキーから同じ入口への行identity転送は既存ケース、後段L競合と入力時状態の条件表はownerケースに委ねます。</remarks>
+    /// <summary>標準構成の両再生入口では競合拒否の実終端まで現在曲とパネルを変えず受付使用中の警告を一度だけ出し、解放後の次の明示入力だけが警告なしに一回開始します。</summary>
+    /// <remarks>プレイヤーは代替し、開始の回数と対象pathを観測します。compiled表のキーから同じ入口への行identity転送は既存ケース、後段L競合と各明示開始の入口はownerケースに委ねます。</remarks>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public void PlaybackSurface_ChangesOnlyAfterAcceptedExplicitInput(bool playButton)
+    public void PlaybackStartsOnlyAfterAcceptedExplicitInput(bool playButton)
     {
         using var migrationWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string directory = Directory.CreateDirectory(Path.Combine(migrationWorkspace.RootDirectory, "main-playback-surface-" + Guid.NewGuid().ToString("N"))).FullName;
         string path = Path.Combine(directory, "chart.bms");
-        string executable = Path.Combine(directory, "BMIIDXView2015.exe");
         File.WriteAllBytes(path, []);
-        File.WriteAllBytes(executable, []);
         try
         {
             TestUiDispatcherHost.RunWindowTest(scope =>
             {
                 Settings settings = TestSettingsFactory.CreateIsolatedSettings(values =>
                 {
-                    values.UsePlayerBMIIDXView = true;
-                    values.UsePlayeruBMplay = false;
-                    values.UsePlayerLR2body = false;
-                    values.BMIIDXViewPath = executable;
                     values.PlayerPanelState = PlayerPanelState.TITLE_SMALL;
                     values.PlayerPanelExpandedView = PlayerPanelExpandedView.BMS_PLAYER;
                 });
@@ -338,64 +331,49 @@ public sealed class MainWindowPlaybackWpfTests
                     dialogService: busyDialogs);
                 MainWindowViewModel viewModel = composition.CreateMainWindowViewModelForTest();
                 var ownership = new MainWindowTestLifetime(viewModel, lifetime.ShutdownRequested.Task);
-                var processGateway = new RecordingExternalPlayerProcessGateway();
-                processGateway.Session.KeepRunning = true;
-                processGateway.Session.MainWindowHandle = new ExternalWindowHandle(new IntPtr(21));
-                int starts = 0;
-                processGateway.Session.BeforeStart = () => starts++;
-                var player = new BMIIDXView2015(executable,
-                    new RecordingPlayerSettingsGateway(), processGateway);
+                var player = new FakeBmsPlayer();
                 ownership.Run(() =>
                 {
+                    MainWindowPresentationTestHarness.PrepareConstructorOnlyShell(viewModel);
+                    viewModel.StartupUpdateWorkflow.NotifyClosing();
+                    viewModel.ProgressHub.StartupProgress.SetStartupUiInteractionBlocked(false);
+                    MainWindow window = ownership.CreateWindow(() => new MainWindow(viewModel));
+                    ((ISettingsDialogPlaybackRuntimePort)viewModel.PlaybackPanel).UsePlayerForNextPlayback(() => player);
+                    ChartFile chart = ChartTestValues.Empty() with { Path = path, RawTitle = "明示入力の対象" };
+                    viewModel.MainChartList.Rows = new List<object> { chart };
+                    viewModel.MainChartList.SelectedIndex = 0;
+                    MainWindowPresentationTestHarness.ShowCompiledContent(scope, viewModel, window);
+                    var panelView = (PlaybackPanelView)window.FindName("playbackPanelView");
+                    var table = (CustomTableView)window.FindName("customTableView");
+                    table.SelectRowsByPredicate(row => ReferenceEquals(row, chart));
+                    Assert.AreEqual(0, viewModel.MainChartList.SelectedIndex);
+                    Assert.AreEqual(PlayerPanelSurface.CompactImage, panelView.EffectivePlayerPanelState);
+                    Assert.AreEqual(PlayerPanelState.TITLE_SMALL, settings.PlayerPanelState);
+                    Task Request() => playButton
+                        ? panelView.RequestPlaybackFromPlayButton()
+                        : window.RequestPlaybackFromTable(0, chart);
+                    Assert.IsTrue(composition.OperationAdmission.TryEnter(out IDisposable lease));
                     try
                     {
-                        MainWindowPresentationTestHarness.PrepareConstructorOnlyShell(viewModel);
-                        viewModel.StartupUpdateWorkflow.NotifyClosing();
-                        viewModel.ProgressHub.StartupProgress.SetStartupUiInteractionBlocked(false);
-                        MainWindow window = ownership.CreateWindow(() => new MainWindow(viewModel));
-                        TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.PlaybackPanel.ReplacePlayerAsync(player), "surface-replace-player");
-                        ChartFile chart = ChartTestValues.Empty() with { Path = path, RawTitle = "明示入力の対象" };
-                        viewModel.MainChartList.Rows = new List<object> { chart };
-                        viewModel.MainChartList.SelectedIndex = 0;
-                        MainWindowPresentationTestHarness.ShowCompiledContent(scope, viewModel, window);
-                        var panelView = (PlaybackPanelView)window.FindName("playbackPanelView");
-                        viewModel.PlaybackPanel.AttachWindowHost(new RecordingExternalPlayerWindowHost(
-                            new ExternalWindowHandle(panelView.PlayerHostHandle)));
-                        var table = (CustomTableView)window.FindName("customTableView");
-                        table.SelectRowsByPredicate(row => ReferenceEquals(row, chart));
-                        Assert.AreEqual(0, viewModel.MainChartList.SelectedIndex);
-                        Assert.AreEqual(PlayerPanelSurface.CompactImage, panelView.EffectivePlayerPanelState);
-                        Assert.AreEqual(PlayerPanelState.TITLE_SMALL, settings.PlayerPanelState);
-                        Task Request() => playButton
-                            ? panelView.RequestPlaybackFromPlayButton()
-                            : window.RequestPlaybackFromTable(0, chart);
-                        Assert.IsTrue(composition.OperationAdmission.TryEnter(out IDisposable lease));
-                        try
-                        {
-                            TestUiDispatcherHost.AwaitTaskOnDispatcher(Request(), "surface-rejected-request-terminal");
-                            TestUiDispatcherHost.ProcessQueuedPresentation();
-                            Assert.AreEqual(PlayerPanelSurface.CompactImage, panelView.EffectivePlayerPanelState);
-                            Assert.AreEqual(PlayerPanelState.TITLE_SMALL, settings.PlayerPanelState, "競合で拒否された入力は閉じたままです。");
-                            Assert.IsNull(viewModel.PlaybackPanel.NowPlayingChart);
-                            Assert.AreEqual(0, starts);
-                            Assert.IsFalse(processGateway.Session.Started);
-                            AssertSingleBusyWarning(busyDialogs);
-                        }
-                        finally { lease.Dispose(); }
-                        Assert.AreEqual(0, starts);
-                        AssertSingleBusyWarning(busyDialogs);
-                        TestUiDispatcherHost.AwaitTaskOnDispatcher(Request(), "surface-accepted-request-terminal");
+                        TestUiDispatcherHost.AwaitTaskOnDispatcher(Request(), "surface-rejected-request-terminal");
                         TestUiDispatcherHost.ProcessQueuedPresentation();
-                        Assert.AreEqual(PlayerPanelSurface.PlayerSurface, panelView.EffectivePlayerPanelState);
-                        Assert.AreEqual(PlayerPanelState.TITLE_LARGE, settings.PlayerPanelState, "受理後に開きます。");
-                        Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, settings.PlayerPanelExpandedView, "拡大時の表示は変えません。");
-                        Assert.AreSame(chart, viewModel.PlaybackPanel.NowPlayingChart);
-                        Assert.AreEqual(1, starts);
-                        Assert.IsTrue(processGateway.Session.Started);
-                        StringAssert.Contains(processGateway.LaunchRequest.Arguments, path);
+                        Assert.AreEqual(PlayerPanelSurface.CompactImage, panelView.EffectivePlayerPanelState);
+                        Assert.AreEqual(PlayerPanelState.TITLE_SMALL, settings.PlayerPanelState, "競合で拒否された入力は閉じたままです。");
+                        Assert.IsNull(viewModel.PlaybackPanel.NowPlayingChart);
+                        Assert.AreEqual(0, player.Starts.Count);
                         AssertSingleBusyWarning(busyDialogs);
                     }
-                    finally { processGateway.Session.KeepRunning = false; }
+                    finally { lease.Dispose(); }
+                    Assert.AreEqual(0, player.Starts.Count);
+                    AssertSingleBusyWarning(busyDialogs);
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(Request(), "surface-accepted-request-terminal");
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.AreEqual(PlayerPanelSurface.CompactImage, panelView.EffectivePlayerPanelState);
+                    Assert.AreEqual(PlayerPanelState.TITLE_SMALL, settings.PlayerPanelState, "内蔵の再生は閉じたパネルを開きません。");
+                    Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, settings.PlayerPanelExpandedView, "拡大時の表示は変えません。");
+                    Assert.AreSame(chart, viewModel.PlaybackPanel.NowPlayingChart);
+                    CollectionAssert.AreEqual(new[] { path }, player.Starts.ToArray());
+                    AssertSingleBusyWarning(busyDialogs);
                 });
             });
         }
@@ -422,9 +400,8 @@ public sealed class MainWindowPlaybackWpfTests
         File.WriteAllBytes(path, []);
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var player = new PreloadBmsPlayer
+        var player = new FakeBmsPlayer
         {
-            SupportsBmson = true,
             Ready = ready.Task,
             Completion = completion.Task
         };
@@ -434,7 +411,7 @@ public sealed class MainWindowPlaybackWpfTests
                 TestSettingsFactory.CreateIsolatedSettings(),
                 (scope, viewModel, window) =>
                 {
-                    TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.PlaybackPanel.ReplacePlayerAsync(player), "replace-player");
+                    ((ISettingsDialogPlaybackRuntimePort)viewModel.PlaybackPanel).UsePlayerForNextPlayback(() => player);
                     // playlistの所持行から再生するため、実pathと所持判定に使うhashを揃えます。
                     ChartFile chart = (ChartTestValues.Empty(ChartFileKind.Bmson) with { Path = path, Md5 = new string('a', 32), RawTitle = "Bmson" });
                     PlaylistDetailRow first = viewModel.MainChartList.RowProjection.CreatePlaylistDetailSourceRow(
@@ -693,7 +670,7 @@ public sealed class MainWindowPlaybackWpfTests
             });
     }
 
-    /// <summary>内蔵Ready通知の面復帰は維持し、実シェルHWNDと前面値が異なると表へのフォーカス要求を出さないことを確認します。</summary>
+    /// <summary>内蔵Ready通知でも題名画像の面は維持し、実シェルHWNDと前面値が異なると表へのフォーカス要求を出さないことを確認します。</summary>
     /// <remarks>OS前面値だけを代替し、実Ready・View接続・XAML受信と製品のHWND比較を通します。物理的な前面移動は通常WPF検証の対象にしません。</remarks>
     [TestMethod]
     public void InternalReady_ForegroundMismatchRestoresSurfaceWithoutRequestingTableFocus()
@@ -713,10 +690,6 @@ public sealed class MainWindowPlaybackWpfTests
                     Assert.AreEqual(0, attempts.Count);
                     Assert.AreEqual(PlayerPanelSurface.TitleImage, panel.EffectivePlayerPanelState);
                     Assert.AreEqual(PlayerPanelState.TITLE_LARGE, viewModel.PlaybackPanel.PlayerPanelState);
-                    var host = (ExternalPlayerHwndHost)panel.FindName("externalPlayerHost");
-                    Assert.AreEqual(Visibility.Collapsed, host.Visibility);
-                    Assert.IsTrue(ExternalPlayerHostObservation.IsWindow(host.Handle));
-                    Assert.IsFalse(TestWindowPresentationScope.IsNativeWindowVisible(host.Handle));
                     Assert.AreEqual(Visibility.Visible, ((Grid)panel.FindName("gridPlayerTitle")).Visibility);
                     Assert.AreEqual("Ready対象", ((TextBlock)panel.FindName("gridBMSPlayerControlsTitle")).Text);
                 }
@@ -735,9 +708,8 @@ public sealed class MainWindowPlaybackWpfTests
         File.WriteAllBytes(path, []);
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var player = new PreloadBmsPlayer
+        var player = new FakeBmsPlayer
         {
-            SupportsBmson = true,
             Ready = ready.Task,
             Completion = completion.Task
         };
@@ -749,9 +721,6 @@ public sealed class MainWindowPlaybackWpfTests
                 {
                     values.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
                     values.PlayerPanelExpandedView = PlayerPanelExpandedView.SOUND_ONLY;
-                    values.UsePlayerBMIIDXView = false;
-                    values.UsePlayeruBMplay = false;
-                    values.UsePlayerLR2body = false;
                     // Ready後の入力保持を、ContextIdleでの無関係な起動時ナビゲーションから分離します。
                     values.StartupSelectInstallPending = false;
                 });
@@ -773,7 +742,7 @@ public sealed class MainWindowPlaybackWpfTests
                     MainWindow window = ownership.CreateWindow(() => new MainWindow(viewModel, settingsWindowCreated: null,
                         readPlaybackForegroundWindow: () => readForeground(shellHandle),
                         requestPlaybackKeyboardFocus: requestFocus));
-                    TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.PlaybackPanel.ReplacePlayerAsync(player), "focus-replace-internal-player");
+                    ((ISettingsDialogPlaybackRuntimePort)viewModel.PlaybackPanel).UsePlayerForNextPlayback(() => player);
                     // 本番の所持playlist行を使い、未所持除外のケースとは入力条件を分けます。
                     ChartFile chart = ChartTestValues.Empty(ChartFileKind.Bmson) with { Path = path, Md5 = new string('a', 32), RawTitle = "Ready対象" };
                     var entry = new BMSTableEntry { parent = new BMSTable(), memo = "original" };

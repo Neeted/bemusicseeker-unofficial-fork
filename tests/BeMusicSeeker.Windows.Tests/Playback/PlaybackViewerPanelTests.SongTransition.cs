@@ -127,8 +127,7 @@ public sealed partial class PlaybackViewerPanelTests
                     if (replacePlayer)
                     {
                         // 次曲の出力ゲートは交換先だけに渡し、新しいプレイヤーで開始したことも確認します。
-                        ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(PlaybackPlayerKind.Internal,
-                            () => CreatePlayer(nextOutput.Hold), supportsBmson: true);
+                        ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(() => CreatePlayer(nextOutput.Hold));
                     }
                     start = view.RequestNextPlayback();
                     AwaitOutput(nextOutput, "次曲の出力準備");

@@ -8,33 +8,24 @@ internal enum PlaybackPlayerKind
 {
     Internal,
     Mbmplay,
-    Custom,
-    Ubmplay,
-    BmiIdxView,
-    Lr2
+    Custom
 }
 
-/// <summary>旧選択を従来の設定名で保ち、追加方式と重複しない一つの選択へ解決します。</summary>
+/// <summary>保存された一つの値から一覧再生の方式を解決し、別窓方式の起動に使う設定を読み書きします。</summary>
 internal static class PlaybackPlayerSelection
 {
-    /// <summary>追加方式が未設定なら、旧フラグを従来の起動順で読み取ります。</summary>
+    /// <summary>保存値が別窓方式の名前でなければ内蔵を選びます。廃止した方式の旧設定は読みません。</summary>
     internal static PlaybackPlayerKind Read(Settings settings) => settings.ExternalPlaybackPlayer switch
     {
         nameof(PlaybackPlayerKind.Mbmplay) => PlaybackPlayerKind.Mbmplay,
         nameof(PlaybackPlayerKind.Custom) => PlaybackPlayerKind.Custom,
-        _ when settings.UsePlayeruBMplay => PlaybackPlayerKind.Ubmplay,
-        _ when settings.UsePlayerBMIIDXView => PlaybackPlayerKind.BmiIdxView,
-        _ when settings.UsePlayerLR2body => PlaybackPlayerKind.Lr2,
         _ => PlaybackPlayerKind.Internal
     };
 
-    /// <summary>一つの選択と、それに必要な既存・追加設定を同じ保存へ渡すための差分を作ります。</summary>
+    /// <summary>一つの選択を、ほかの追加設定と同じ保存へ渡すための差分にします。</summary>
     internal static (string Name, object Value)[] GetChanges(PlaybackPlayerKind kind) =>
     [
-        (nameof(Settings.ExternalPlaybackPlayer), IsLaunchOnly(kind) ? kind.ToString() : string.Empty),
-        (nameof(Settings.UsePlayeruBMplay), kind == PlaybackPlayerKind.Ubmplay),
-        (nameof(Settings.UsePlayerBMIIDXView), kind == PlaybackPlayerKind.BmiIdxView),
-        (nameof(Settings.UsePlayerLR2body), kind == PlaybackPlayerKind.Lr2)
+        (nameof(Settings.ExternalPlaybackPlayer), IsLaunchOnly(kind) ? kind.ToString() : string.Empty)
     ];
 
     /// <summary>再生状態を所有せず、別窓の起動だけを行う方式かを判定します。</summary>

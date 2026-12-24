@@ -851,24 +851,24 @@ public sealed class SettingsWindowPresentationTests
                     .RightClickActionSettingsEditor.SelectedProgramAction;
                 Assert.AreEqual(@"C:\Tools\Chart Viewer.exe", selected.ExecutablePath);
                 Assert.AreEqual("Chart Viewer", selected.Name);
-                string previousUbmplay = owner.SettingDialog.uBMplayPath;
+                string previousExecutable = owner.SettingDialog.MbmplayExecutablePath;
                 dialogs.FileSynchronousFailure = new IOException("executable picker synchronous failure");
                 dialogs.MessageResult = UiDialogResult.Failed(new IOException("executable notice failure"));
                 navigation.SelectedItem = window.FindName("navigationPlayback");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 var playbackPage = (PlaybackSettingsPage)SettingsTabs.SelectedPage(window);
-                var ubmplay = (RadioButton)playbackPage.FindName("radioButtonPlayuBMplay");
-                typeof(RadioButton).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(ubmplay, null);
+                var mbmplay = (RadioButton)playbackPage.FindName("radioButtonMbmplay");
+                typeof(RadioButton).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(mbmplay, null);
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 window.UpdateLayout();
                 SettingsPathPicker picker = FindDescendants<SettingsPathPicker>(playbackPage).Single(candidate =>
                     candidate.GetBindingExpression(SettingsPathPicker.PathProperty)?.ParentBinding.Path?.Path
-                        == nameof(SettingsDialogViewModel.uBMplayPath));
+                        == nameof(SettingsDialogViewModel.MbmplayExecutablePath));
                 Assert.IsTrue(picker.IsVisible, "選択した外部playerの可視pickerから実BrowseRequestedへ進みます。");
                 FindDescendants<Button>(picker).Single(button => Equals(button.Content, picker.BrowseText))
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 TestUiDispatcherHost.ProcessQueuedPresentation();
-                Assert.AreEqual(previousUbmplay, owner.SettingDialog.uBMplayPath);
+                Assert.AreEqual(previousExecutable, owner.SettingDialog.MbmplayExecutablePath);
                 Assert.AreSame(selected, owner.SettingDialog.RightClickActionSettingsEditor.SelectedProgramAction);
                 Assert.AreEqual(@"C:\Tools\Chart Viewer.exe", selected.ExecutablePath);
                 Assert.AreEqual(1, dialogs.MessageRequests.Count, "失敗通知の失敗を再通知しない。");
@@ -2324,9 +2324,7 @@ public sealed class SettingsWindowPresentationTests
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 var playbackPage = (PlaybackSettingsPage)pageHost.Content;
                 var internalPlayer = (RadioButton)playbackPage.FindName("radioButtonInternalPlayer");
-                var lr2Player = (RadioButton)playbackPage.FindName("radioButtonPlayLR2body");
                 Assert.AreEqual(Resources.Player_Internal_desc, AutomationProperties.GetHelpText(internalPlayer));
-                Assert.AreEqual(Resources.Settings_player_lr2_description, AutomationProperties.GetHelpText(lr2Player));
                 var mbmplay = (RadioButton)playbackPage.FindName("radioButtonMbmplay");
                 var custom = (RadioButton)playbackPage.FindName("radioButtonCustomPlayback");
                 Assert.AreEqual(Resources.Settings_playback_mbmplay_description, AutomationProperties.GetHelpText(mbmplay));
@@ -2861,9 +2859,6 @@ public sealed class SettingsWindowPresentationTests
                 values.BMSInstallDir = string.Empty;
                 values.ScanBmsFilesOnStartup = false;
                 values.SkipInitPlaylistLoad = true;
-                values.UsePlayeruBMplay = false;
-                values.UsePlayerLR2body = false;
-                values.UsePlayerBMIIDXView = false;
             });
             var events = new List<string>();
             var lifetime = new DangerApplicationLifetime(events, firstStartup: true);
@@ -3238,11 +3233,11 @@ public sealed class SettingsWindowPresentationTests
                 Assert.AreEqual(AppThemeService.GreenTerminal, GetAppliedApplicationTheme());
                 Assert.IsTrue(BindingOperations.IsDataBound(selector, Selector.SelectedValueProperty));
 
-                settings.UsePlayeruBMplay = true;
+                settings.UsePlayerMbmplay = true;
                 navigation.SelectedItem = window.FindName("navigationPlayback");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 var playbackPage = (PlaybackSettingsPage)pageHost.Content;
-                var playerSelector = (RadioButton)playbackPage.FindName("radioButtonPlayuBMplay");
+                var playerSelector = (RadioButton)playbackPage.FindName("radioButtonMbmplay");
                 Assert.AreSame(settings, playbackPage.DataContext);
                 Assert.AreEqual(true, playerSelector.IsChecked, "初回生成時に現在の編集値を表示します。");
                 Assert.AreNotEqual(lightTextColor, GetApplicationBrushColor("App.TextBrush"));
@@ -3630,10 +3625,8 @@ public sealed class SettingsWindowPresentationTests
             MainWindowViewModel mainViewModel = MainWindowViewModelTestFactory.Create();
             using SettingsDialogViewModel ownedDialogLifetime = mainViewModel.SettingDialog;
             SettingsDialogViewModel settings = mainViewModel.SettingDialog;
-            bool[] ReadFlags() => [settings.UseInternalPlayer, settings.UsePlayerMbmplay, settings.UseCustomPlaybackPlayer,
-                settings.UsePlayeruBMplay, settings.UsePlayerBMIIDXView, settings.UsePlayerLR2body];
-            string[] ReadPaths() => [settings.MbmplayExecutablePath, settings.CustomPlaybackExecutablePath,
-                settings.uBMplayPath, settings.BMIIDXViewPath, settings.LR2RootPath];
+            bool[] ReadFlags() => [settings.UseInternalPlayer, settings.UsePlayerMbmplay, settings.UseCustomPlaybackPlayer];
+            string[] ReadPaths() => [settings.MbmplayExecutablePath, settings.CustomPlaybackExecutablePath];
             bool[] beforeFlags = ReadFlags();
             string[] beforePaths = ReadPaths();
             string customArguments = settings.CustomPlaybackArguments;
@@ -3653,10 +3646,7 @@ public sealed class SettingsWindowPresentationTests
                 [
                     (RadioButton)page.FindName("radioButtonInternalPlayer"),
                     (RadioButton)page.FindName("radioButtonMbmplay"),
-                    (RadioButton)page.FindName("radioButtonCustomPlayback"),
-                    (RadioButton)page.FindName("radioButtonPlayuBMplay"),
-                    (RadioButton)page.FindName("radioButtonPlayBMIIDXView"),
-                    (RadioButton)page.FindName("radioButtonPlayLR2body")
+                    (RadioButton)page.FindName("radioButtonCustomPlayback")
                 ];
                 CollectionAssert.AreEqual(beforeFlags, ReadFlags());
                 Assert.AreEqual(1, radios.Count(radio => radio.IsChecked == true));
@@ -3664,10 +3654,8 @@ public sealed class SettingsWindowPresentationTests
                 var mbmplayArguments = (TextBox)page.FindName("MbmplayArgumentsEditor");
                 var customArgumentsEditor = (TextBox)page.FindName("CustomPlaybackArgumentsEditor");
                 SettingsPathPicker[] details = FindDescendants<SettingsPathPicker>(page).ToArray();
-                Assert.AreEqual(5, details.Length);
+                Assert.AreEqual(2, details.Length);
                 Assert.AreEqual(beforeFlags[0] ? 0 : 1, details.Count(detail => detail.IsVisible));
-                int legacyIndex = beforeFlags[3] ? 4 : 3;
-                ClickAndCheck(legacyIndex, legacyIndex == 3 ? nameof(settings.uBMplayPath) : nameof(settings.BMIIDXViewPath));
                 Assert.IsFalse(mbmplayArguments.IsVisible);
                 Assert.IsFalse(customArgumentsEditor.IsVisible);
 
@@ -3808,7 +3796,7 @@ public sealed class SettingsWindowPresentationTests
                     ("navigationAppearance", page => (ComboBox)page.FindName("appearanceFontComboBox"), Resources.Appearance_font),
                     ("navigationAppearance", page => (ComboBox)page.FindName("customTableFontComboBox"), Resources.Appearance_table_font),
                     ("navigationAppearance", page => FindDescendants<Slider>(page).Single(control => control.GetBindingExpression(RangeBase.ValueProperty)?.ParentBinding.Path?.Path == "CustomTableFontSize"), Resources.Appearance_table_font_size),
-                    ("navigationPlayback", page => FindDescendants<ComboBox>(page).Single(control => control.GetBindingExpression(Selector.SelectedValueProperty)?.ParentBinding.Path?.Path == "LR2bodyResolution"), Resources.Player_LR2_wsize),
+                    ("navigationPlayback", page => (ComboBox)page.FindName("InternalBmsPlaybackTimingComboBox"), Resources.Settings_playback_bms_timing),
                     ("navigationAudio", page => FindDescendants<ComboBox>(page).Single(control => control.GetBindingExpression(Selector.SelectedIndexProperty)?.ParentBinding.Path?.Path == "PlayerDriverIndex"), Resources.Device_setting_driver),
                     ("navigationAudio", page => (Slider)page.FindName("audioVolumeSlider"), Resources.Device_setting_volume),
                     ("navigationInstall", page => FindDescendants<ComboBox>(page).Single(control => control.GetBindingExpression(Selector.SelectedItemProperty)?.ParentBinding.Path?.Path == "BMSInstallDir"), Resources.Install_Dst),
@@ -4998,7 +4986,6 @@ public sealed class SettingsWindowPresentationTests
                 value.TableListURL = UnreachableHttpEndpoint.TableListUrl;
                 value.EnablePlaylistUrlCompletion = false; value.ScanBmsFilesOnStartup = false; value.SkipInitPlaylistLoad = true;
                 value.ScoreSource = ActiveScoreSource.Lr2; value.EnableBeatorajaBmtOutput = false; value.UseExternalPanelImage = false;
-                value.UsePlayeruBMplay = false; value.UsePlayerLR2body = false; value.UsePlayerBMIIDXView = false;
                 value.IsLR2BackupEnabled = false;
             });
             var scanner = new SettingsChartFileScanner(CapturedChartFileScanner.FromFixture([], new Dictionary<string, IEnumerable<string>>(), []));
@@ -5097,7 +5084,6 @@ public sealed class SettingsWindowPresentationTests
                     }
                     finally { owner.ProgressHub.PropertyChanged -= finished; }
                 }
-                Visibility previousOverlay = main.PlaybackOverlayVisibility;
                 owner.SettingDialog.OpenCommand.Execute();
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(observed.Task, "same-settings-operation-and-close");
                 failure?.Throw();
@@ -5105,7 +5091,6 @@ public sealed class SettingsWindowPresentationTests
                 Assert.IsNotNull(settings);
                 Assert.IsNull(settings.DataContext);
                 Assert.IsFalse(settings.IsVisible);
-                Assert.AreEqual(previousOverlay, main.PlaybackOverlayVisibility);
                 Assert.IsNotNull(apply);
                 Assert.IsFalse(apply.IsCompleted, "通常Closeとmodal復帰は受理済み実Taskの終端ではありません。");
                 Assert.IsTrue(composition.OperationAdmission.IsActive);
@@ -5141,7 +5126,7 @@ public sealed class SettingsWindowPresentationTests
         });
     }
 
-    /// <summary>設定を二回開くと標準 coordinator が同じ owner／設定を fresh modal に接続し、閉じるたび main の再生 overlay を元に戻すことを確認します。</summary>
+    /// <summary>設定を二回開くと標準 coordinator が同じ owner／設定を fresh modal に接続し、閉じるたび設定画面を表示の終端として回収することを確認します。</summary>
     [TestMethod]
     [DoNotParallelize]
     public void MainWindow_PresentsFreshOwnedModalThroughCoordinator()
@@ -5183,7 +5168,6 @@ public sealed class SettingsWindowPresentationTests
                             Assert.AreSame(viewModel.SettingDialog, settingsWindow!.DataContext);
                             Assert.AreSame(viewModel.PlaybackPanel, settingsWindow!.PlaybackPanel);
                             Assert.AreSame(viewModel.PlaylistWorkspace, settingsWindow!.PlaylistWorkspace);
-                            Assert.AreEqual(Visibility.Visible, owner!.PlaybackOverlayVisibility);
                             settingsPresented = true;
                         }
                         catch (Exception exception)
@@ -5213,7 +5197,6 @@ public sealed class SettingsWindowPresentationTests
                 windowTest.PrepareForOwnedPresentation(owner!);
                 owner!.Show();
                 owner!.UpdateLayout();
-                Visibility previousOverlayVisibility = owner!.PlaybackOverlayVisibility;
 
                 QueueSettingsPresentationAndClose();
                 viewModel.SettingDialog.OpenCommand.Execute();
@@ -5222,7 +5205,6 @@ public sealed class SettingsWindowPresentationTests
                     throw new AssertFailedException("The first composed settings modal interaction failed.", interactionFailure);
                 }
                 Assert.IsTrue(settingsPresented);
-                Assert.AreEqual(previousOverlayVisibility, owner!.PlaybackOverlayVisibility);
 
                 settingsPresented = false;
                 QueueSettingsPresentationAndClose();
@@ -5232,7 +5214,6 @@ public sealed class SettingsWindowPresentationTests
                     throw new AssertFailedException("The second composed settings modal interaction failed.", interactionFailure);
                 }
                 Assert.IsTrue(settingsPresented);
-                Assert.AreEqual(previousOverlayVisibility, owner!.PlaybackOverlayVisibility);
                 Assert.AreEqual(2, settingsWindows.Count);
                 Assert.AreNotSame(settingsWindows[0], settingsWindows[1]);
                 Assert.IsTrue(settingsWindows.All(window => window.CloseReason == SettingsWindowCloseReason.Presentation));
@@ -5290,13 +5271,13 @@ public sealed class SettingsWindowPresentationTests
     }
 
     /// <summary>
-    /// 設定 Window 生成 hook が失敗しても overlay を元へ戻し、次の明示要求を別 modal で表示・終了できることを確認します。
+    /// 設定 Window 生成 hook が失敗しても、次の明示要求を別 modal で表示・終了できることを確認します。
     /// 表示の失敗は、UI スレッドの即時の経路でも OpenCommand から同期では出さず、元の例外を内部に持つ失敗として Dispatcher の未処理例外へ一度だけ出します。
     /// 失敗をログだけへ格下げする誤りと、同期の例外へ戻す誤りを検出します。
     /// </summary>
     [TestMethod]
     [DoNotParallelize]
-    public void MainWindow_SettingsPresentationFailureRestoresPlaybackOverlayVisibility()
+    public void MainWindow_SettingsPresentationFailureAllowsNextPresentation()
     {
         TestUiDispatcherHost.RunWindowTest(windowTest =>
         {
@@ -5346,7 +5327,6 @@ public sealed class SettingsWindowPresentationTests
                                     Assert.IsTrue(settingsWindow.IsVisible);
                                     Assert.AreSame(owner, settingsWindow.Owner);
                                     Assert.AreSame(viewModel.SettingDialog, settingsWindow.DataContext);
-                                    Assert.AreEqual(Visibility.Visible, owner!.PlaybackOverlayVisibility);
                                     secondPresentationObserved = true;
                                 }
                                 catch (Exception exception)
@@ -5365,7 +5345,6 @@ public sealed class SettingsWindowPresentationTests
                 windowTest.PrepareForOwnedPresentation(owner!);
                 owner!.Show();
                 owner!.UpdateLayout();
-                Visibility previousOverlayVisibility = owner!.PlaybackOverlayVisibility;
 
                 viewModel.SettingDialog.OpenCommand.Execute();
                 InvalidOperationException failure = Assert.ThrowsExactly<InvalidOperationException>(
@@ -5374,7 +5353,6 @@ public sealed class SettingsWindowPresentationTests
                 StringAssert.Contains(failure.Message, "Settings window failed: Failed");
                 Assert.AreSame(sentinel, failure.InnerException);
                 Assert.AreEqual(0, TestUiDispatcherHost.TakeUnhandledExceptions().Count, "未処理例外は一度だけ出る。");
-                Assert.AreEqual(previousOverlayVisibility, owner!.PlaybackOverlayVisibility);
                 Assert.IsNotNull(createdSettingsWindow);
                 Assert.IsFalse(createdSettingsWindow!.IsVisible);
 
@@ -5389,7 +5367,6 @@ public sealed class SettingsWindowPresentationTests
                 Assert.AreNotSame(createdSettingsWindow, presentedSettingsWindow);
                 Assert.AreEqual(SettingsWindowCloseReason.Presentation, presentedSettingsWindow!.CloseReason);
                 Assert.IsNull(presentedSettingsWindow!.DataContext);
-                Assert.AreEqual(previousOverlayVisibility, owner!.PlaybackOverlayVisibility);
             }
             catch (Exception exception)
             {
@@ -5444,8 +5421,8 @@ public sealed class SettingsWindowPresentationTests
     }
 
     /// <summary>
-    /// 設定画面の表示が未完了の Task を返しても、OpenCommand は UI スレッドを同期で待たずに戻り、表示中は重ね合わせを保つ。
-    /// 後片付け（設定画面の参照の解除と重ね合わせの復元）は表示の終端の後にだけ行い、その後の要求は新しく表示を始める。
+    /// 設定画面の表示が未完了の Task を返しても、OpenCommand は UI スレッドを同期で待たずに戻る。
+    /// 後片付け（設定画面の参照の解除）は表示の終端の後に行い、その後の要求は新しく表示を始める。
     /// 表示の Task を同期で待つ誤り（ホストが止まり、検証全体の制限時間で検出される）と、終端より前に後片付けを済ませる誤りを検出する。
     /// UI スレッドの呼出しなので、同期の待ちは並行の観測では検出できない。
     /// </summary>
@@ -5479,24 +5456,22 @@ public sealed class SettingsWindowPresentationTests
                 windowTest.PrepareForOwnedPresentation(owner!);
                 owner!.Show();
                 owner!.UpdateLayout();
-                Visibility previousOverlayVisibility = owner!.PlaybackOverlayVisibility;
 
                 viewModel.SettingDialog.OpenCommand.Execute();
 
                 Assert.AreEqual(1, pendingDialogs.CallCount, "表示は一度だけ依頼する。");
-                Assert.AreEqual(Visibility.Visible, owner!.PlaybackOverlayVisibility, "表示中は重ね合わせを保つ。");
+                viewModel.SettingDialog.OpenCommand.Execute();
+                TestUiDispatcherHost.ProcessQueuedBackground();
+                Assert.AreEqual(1, pendingDialogs.CallCount, "表示の終端の前は後片付けせず、表示中の画面を重ねて開かない。");
 
                 pendingDialogs.CompletePending(0);
                 TestUiDispatcherHost.ProcessQueuedBackground();
-
-                Assert.AreEqual(previousOverlayVisibility, owner!.PlaybackOverlayVisibility, "表示の終端の後に重ね合わせを戻す。");
 
                 viewModel.SettingDialog.OpenCommand.Execute();
 
                 Assert.AreEqual(2, pendingDialogs.CallCount, "後片付けの後の要求は、新しく表示を始める。");
                 pendingDialogs.CompletePending(1);
                 TestUiDispatcherHost.ProcessQueuedBackground();
-                Assert.AreEqual(previousOverlayVisibility, owner!.PlaybackOverlayVisibility);
             }
             catch (Exception exception)
             {
@@ -5552,7 +5527,7 @@ public sealed class SettingsWindowPresentationTests
     }
 
     /// <summary>
-    /// 設定画面の表示の Task が取消で終わった場合も、失敗として扱い、重ね合わせを戻したうえで、取消の例外を Dispatcher の未処理例外へ一度だけ出す。
+    /// 設定画面の表示の Task が取消で終わった場合も、失敗として扱い、取消の例外を Dispatcher の未処理例外へ一度だけ出す。
     /// 取消を成功として黙って捨てる誤りと、後片付けを省く誤りを検出する。
     /// </summary>
     [TestMethod]
@@ -5585,7 +5560,6 @@ public sealed class SettingsWindowPresentationTests
                 windowTest.PrepareForOwnedPresentation(owner!);
                 owner!.Show();
                 owner!.UpdateLayout();
-                Visibility previousOverlayVisibility = owner!.PlaybackOverlayVisibility;
 
                 viewModel.SettingDialog.OpenCommand.Execute();
                 Assert.AreEqual(1, pendingDialogs.CallCount);
@@ -5593,8 +5567,12 @@ public sealed class SettingsWindowPresentationTests
                 pendingDialogs.CancelPending(0);
                 Assert.ThrowsExactly<TaskCanceledException>(() => TestUiDispatcherHost.ProcessQueuedBackground());
 
-                Assert.AreEqual(previousOverlayVisibility, owner!.PlaybackOverlayVisibility, "取消でも重ね合わせを戻す。");
                 Assert.AreEqual(0, TestUiDispatcherHost.TakeUnhandledExceptions().Count, "未処理例外は一度だけ出る。");
+
+                viewModel.SettingDialog.OpenCommand.Execute();
+                Assert.AreEqual(2, pendingDialogs.CallCount, "取消の後も後片付けし、次の要求で新しく表示を始める。");
+                pendingDialogs.CompletePending(1);
+                TestUiDispatcherHost.ProcessQueuedBackground();
             }
             catch (Exception exception)
             {

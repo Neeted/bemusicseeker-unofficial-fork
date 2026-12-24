@@ -50,9 +50,6 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
                 values.ScoreSource = ActiveScoreSource.Lr2;
                 values.EnableBeatorajaBmtOutput = false;
                 values.UseExternalPanelImage = false;
-                values.UsePlayeruBMplay = false;
-                values.UsePlayerLR2body = false;
-                values.UsePlayerBMIIDXView = false;
                 values.IsLR2BackupEnabled = false;
             });
                 viewModel = MainWindowViewModelTestFactory.Create(settings);
@@ -229,9 +226,6 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
                 values.ScoreSource = ActiveScoreSource.Lr2;
                 values.EnableBeatorajaBmtOutput = false;
                 values.UseExternalPanelImage = false;
-                values.UsePlayeruBMplay = false;
-                values.UsePlayerLR2body = false;
-                values.UsePlayerBMIIDXView = false;
                 values.IsLR2BackupEnabled = false;
             });
                 viewModel = MainWindowViewModelTestFactory.Create(settings);

@@ -124,13 +124,11 @@ ZIP取得中・検証後の初期化待ちでも、ウィンドウの閉鎖・�
 
 1. UI上でウィンドウの状態を捕捉する。
 2. プレイヤーの終了と実際の解放を作業スレッドで行い、UIを止めずに待つ。
-3. 設定画面の閉鎖時などに開始した通常項目の保存へ合流し、残りの差分を処理する。最後のプレイヤーの配置などの復元状態も保存し、失敗の通知を処理する。
+3. 設定画面の閉鎖時などに開始した通常項目の保存へ合流し、残りの差分を処理する。保存の失敗の通知を処理する。
 4. 通常の譜面の停止、音声基盤、一時領域、DBの最終確認を完了する。
 5. 必要なら後継プロセスを起動し、最終のアプリの終了を要求する。
 
 設定の保存の失敗は記録・通知したうえで後片付けを続けます。待機の打切り、プレイヤーの切離し、強制的なネイティブの解放は追加しません。
-
-LR2の試聴の終了は、プレイヤーの終端かプロセスの終了通知へ合流します。構成が保持する同じLR2の所有者の現在の正本を出力して、後続の登録と通常値・欠落を保ち、復元と所有の解消の後にだけ次を受け付けます。設定の保存のロック内で、UI、プロセスの待機、ウィンドウの操作を行いません。詳細は[外部起動](../ui/external-launch.md)の仕様に従います。
 
 ### 再起動と最終の終了
 
@@ -245,7 +243,7 @@ sequenceDiagram
 | 最大化 | 最大化 |
 | 通常（フラグの有無によらない） | 通常 |
 
-その他の表示状態と、位置・通常時の矩形は保存値のまま渡し、フラグは0にします。外部プレイヤーのウィンドウにはこの規則を適用しません。
+その他の表示状態と、位置・通常時の矩形は保存値のまま渡し、フラグは0にします。
 
 ### 保証の範囲
 
@@ -275,7 +273,6 @@ sequenceDiagram
 | 終端後の再生禁止、先行の曲解決、通常停止後の再開 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs) | [`PlaybackPanelViewModelTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackPanelViewModelTests.cs) / [`PlaybackPanelViewModelTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackPanelViewModelTests.cs) |
 | 起動処理の全体idleのTaskの完了 | [`StartupBackgroundTaskSchedulerOwner`](../../../BeMusicSeeker/ViewModels/Startup/StartupBackgroundTaskSchedulerOwner.cs) | [`StartupBackgroundTaskSchedulerOwnerTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Startup/StartupBackgroundTaskSchedulerOwnerTests.cs) の `WaitForFullyIdleAsync_CompletesOnlyAfterUntrackedTerminalAccountingOutsideLock`・`WaitForFullyIdleAsync_CompletesAtSynchronousTransitions`・`WaitForFullyIdleAsync_RecreatesTaskAfterAcceptanceAndCompletesAfterFailedWork` が、全体idleのTaskの完了時点（追跡対象外の計上後・ロック外の継続）、同期的な遷移での完了、受理による作り直しと失敗時の完了を確認する。 |
 | 起動処理とプレイリストの終了待ち | [`StartupBackgroundTaskSchedulerOwner`](../../../BeMusicSeeker/ViewModels/Startup/StartupBackgroundTaskSchedulerOwner.cs) | [`StartupBackgroundTaskSchedulerOwnerTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Startup/StartupBackgroundTaskSchedulerOwnerTests.cs) の `ShutdownDrainsRequiredWorkAndDiscardsOtherWorkOutsideLock`・`ShutdownDiscardsUnstartedCustomFolderRepairExactlyOnceWhileRequiredMaintenanceDrains` が必須処理の排出と未開始の仕事の一回の破棄を、[`PlaylistShutdownCoordinatorTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistShutdownCoordinatorTests.cs) がプレイリストの終了待ちを確認する。 |
-| 試聴の現在正本による復元、開始・終了失敗と明示再試行 | [`LR2body`](../../../BeMusicSeeker/Models/LR2/LR2body.cs)、[`Lr2ConfigOwner`](../../../BeMusicSeeker/Models/LR2/Lr2ConfigOwner.cs) | [`ExternalPlayerProcessGatewayTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Processes/ExternalPlayerProcessGatewayTests.cs)。プロセスの終了後の復元の再試行は、同じクラスの[試聴の管理主体の部分](../../../tests/BeMusicSeeker.Core.Tests/Processes/Lr2PreviewOwnerTests.cs)が確認する。 |
 | 拡張データ削除の受付、実処理終端後の撤去、失敗通知後の終了、LR2既存テーブルの保護 | [`ApplicationDataUninstallWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Settings/ApplicationDataUninstallWorkflowOwner.cs)、[`LR2SongDB`](../../../BeMusicSeeker/Models/LR2/LR2SongDB.cs) | [`ApplicationDataUninstallWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Settings/ApplicationDataUninstallWorkflowOwnerTests.cs)、[`ShellShutdownWorkflowOwnerTests`の撤去の部分](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ShellShutdownUninstallTests.cs)、[`SettingsWindowPresentationTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsWindowPresentationTests.cs)、[`LR2SongDBExtendedUninstallTests`](../../../tests/BeMusicSeeker.Core.Tests/Lr2/LR2SongDBExtendedUninstallTests.cs) |
 | 再起動の引数、実行パス、作業ディレクトリと引渡し順 | [`ApplicationRestartRequest`](../../../BeMusicSeeker/Models/Utils/Processes/ApplicationRestartGateway.cs)、[`ApplicationRestartArgumentsPolicy`](../../../BeMusicSeeker/Models/Utils/Processes/ApplicationRestartGateway.cs) | [`ApplicationRestartGatewayTests`](../../../tests/BeMusicSeeker.Core.Tests/Processes/ApplicationRestartGatewayTests.cs) |
 | 一時領域の保持と終了順 | [`TemporaryDirectorySession`](../../../BeMusicSeeker/Runtime/TemporaryDirectorySession.cs)、[`AppApplicationLifetime`](../../../BeMusicSeeker/AppApplicationLifetime.cs) | [`TempDirectoryPublisherTests`](../../../tests/BeMusicSeeker.Core.Tests/FileOperations/TempDirectoryPublisherTests.cs)が独立した所有者で使用中のセッションの保護と、回収の終端後の削除・保持を、[`RuntimeIsolationProcessTests`](../../../tests/BeMusicSeeker.Windows.Tests/Runtime/RuntimeIsolationProcessTests.cs)が実プロセスの生存中の保全・強制停止後の回収・所有範囲の分離を確認する。一時領域の回収と後継起動の順序は[`ShellShutdownWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ShellShutdownWorkflowOwnerTests.cs)が分担する。 |

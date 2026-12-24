@@ -120,7 +120,7 @@ public sealed class ApplicationScenarioObservationTests
             using (var fixture = new StartupCompletionTestFixture.CompletionFixture())
             {
                 fixture.OptionalRelease.TrySetResult();
-                // 必須player HWND表示はこの観測境界の対象外なので、既存fixtureの必須起動をWindow接続前に完了する。
+                // 必須起動はこの観測境界の対象外なので、既存fixtureの必須起動をWindow接続前に完了する。
                 // fixtureは初回外部同期をskipし、Attach後の最初の実Initialize Taskだけを以下で開始する。
                 Task<bool> startup = fixture.Start();
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(startup, "observation-startup-preparation");

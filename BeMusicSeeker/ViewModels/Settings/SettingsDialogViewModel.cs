@@ -333,62 +333,6 @@ public partial class SettingsDialogViewModel : ViewModel
 
     private readonly PropertyChangedEventListener resourceServiceEventListener;
 
-    private readonly Dictionary<string, PlayerResolution> lr2bodyResolutions = new()
-        {
-            {
-                "  320x180 (16:9)",
-                new PlayerResolution(320.0, 180.0)
-            },
-            {
-                "  480x270 (16:9)",
-                new PlayerResolution(480.0, 270.0)
-            },
-            {
-                "  640x360 (16:9)",
-                new PlayerResolution(640.0, 360.0)
-            },
-            {
-                "  960x540 (16:9)",
-                new PlayerResolution(960.0, 540.0)
-            },
-            {
-                " 1280x720 (16:9)",
-                new PlayerResolution(1280.0, 720.0)
-            },
-            {
-                "1920x1080 (16:9)",
-                new PlayerResolution(1920.0, 1080.0)
-            },
-            {
-                "  320x240 (4:3)",
-                new PlayerResolution(320.0, 240.0)
-            },
-            {
-                "  480x360 (4:3)",
-                new PlayerResolution(480.0, 360.0)
-            },
-            {
-                "  640x480 (4:3)",
-                new PlayerResolution(640.0, 480.0)
-            },
-            {
-                "  960x720 (4:3)",
-                new PlayerResolution(960.0, 720.0)
-            },
-            {
-                " 1280x960 (4:3)",
-                new PlayerResolution(1280.0, 960.0)
-            },
-            {
-                "1600x1200 (4:3)",
-                new PlayerResolution(1600.0, 1200.0)
-            }
-        };
-
-
-
-
-
     private Lr2PlayHistorySchemaStatusSnapshot lr2PlayHistorySchemaStatusSnapshot;
 
     private string lr2PlayHistoryScoreDbPath;
@@ -663,9 +607,6 @@ public partial class SettingsDialogViewModel : ViewModel
         ResetLr2PlayHistorySchemaStatus();
     }
 
-    /// <summary>再生に使う実行ファイルを確定環境から導出します。</summary>
-    public string LR2bodyPath => StartupSettingsSnapshot.CreateCurrent(ApplicationSettings).LR2bodyPath;
-
     public string LR2RootPath
     {
         get
@@ -691,24 +632,9 @@ public partial class SettingsDialogViewModel : ViewModel
             RaisePropertyChanged("LR2RootPath");
             RaisePropertyChanged(nameof(LR2SongDBPath));
             RaisePropertyChanged(nameof(LR2ConfigXmlPath));
-            RaisePropertyChanged(nameof(LR2bodyPath));
             RaiseLr2PathPresentationChanged();
             RaiseValidationStateChanged();
             ResetLr2PlayHistorySchemaStatus();
-        }
-    }
-
-    public Dictionary<string, PlayerResolution> LR2bodyResolutions => lr2bodyResolutions;
-
-    public PlayerResolution LR2bodyResolution
-    {
-        get
-        {
-            return PlayerResolutionSettingsAdapter.FromSettings(ApplicationSettings);
-        }
-        set
-        {
-            ApplySetting((nameof(Settings.LR2bodyResolution), new System.Windows.Point(value.Width, value.Height)));
         }
     }
 
@@ -1452,7 +1378,6 @@ public partial class SettingsDialogViewModel : ViewModel
             }
             RaisePropertyChanged("LR2ConfigXmlPath");
             RaiseLr2PathPresentationChanged();
-            RaisePropertyChanged(nameof(LR2bodyPath));
             RaiseBmsListPropertyChanged(nameof(AvailableBMSDirectories));
             RaisePropertyChanged(nameof(SelectedBmsSearchRootPath));
             RaisePropertyChanged(nameof(BMSInstallDir));
@@ -1546,7 +1471,7 @@ public partial class SettingsDialogViewModel : ViewModel
         songDbPath = string.Empty;
         configPath = string.Empty;
         parsedConfig = null;
-        if (!IsLR2PlayerRootPathValid(rootPath))
+        if (!IsLR2EnvironmentRootSelectable(rootPath))
         {
             return false;
         }
@@ -1804,54 +1729,6 @@ public partial class SettingsDialogViewModel : ViewModel
     private void SetLr2PathSelectionErrorWithoutNotification(Lr2PathSelectionFailure value)
     {
         lr2PathSelectionError = value;
-    }
-
-    public string uBMplayPath
-    {
-        get => externalPlayeruBMplayPath;
-        set
-        {
-            if (externalPlayeruBMplayPath == value) { return; }
-            if (IsuBMplayPathValid(value))
-            {
-                externalPlayeruBMplayPath = value;
-                CommitExternalPlayerSettings();
-            }
-            RaisePropertyChanged(nameof(uBMplayPath));
-            RaiseValidationStateChanged();
-        }
-    }
-
-    public string BMIIDXViewPath
-    {
-        get => externalPlayerBMIIDXViewPath;
-        set
-        {
-            if (externalPlayerBMIIDXViewPath == value) { return; }
-            if (IsBMIIDXViewPathValid(value))
-            {
-                externalPlayerBMIIDXViewPath = value;
-                CommitExternalPlayerSettings();
-            }
-            RaisePropertyChanged(nameof(BMIIDXViewPath));
-            RaiseValidationStateChanged();
-        }
-    }
-
-    public bool IsSaveLR2bodyWindowPosition
-    {
-        get
-        {
-            return ApplicationSettings.IsSaveLR2bodyWindowPosition;
-        }
-        set
-        {
-            if (ApplicationSettings.IsSaveLR2bodyWindowPosition != value)
-            {
-                ApplySetting((nameof(Settings.IsSaveLR2bodyWindowPosition), value));
-                RaisePropertyChanged("IsSaveLR2bodyWindowPosition");
-            }
-        }
     }
 
     /// <summary>両モードで共有する、管理登録を含めないユーザー編集候補です。</summary>
@@ -3932,12 +3809,8 @@ public partial class SettingsDialogViewModel : ViewModel
         return false;
     }
 
-    private bool IsLR2PlayerRootPathValid()
-    {
-        return IsLR2PlayerRootPathValid(environmentLR2RootPath);
-    }
-
-    private bool IsLR2PlayerRootPathValid(string value)
+    /// <summary>LR2の本体と設定XMLがあり、LR2環境として選択できるフォルダかを示します。</summary>
+    private bool IsLR2EnvironmentRootSelectable(string value)
     {
         if (value == null)
         {
@@ -4467,16 +4340,6 @@ public partial class SettingsDialogViewModel : ViewModel
     {
         // スコア入力では確定rootのscoreだけを解決し、BMTの外部config変更を取り込みません。
         scoreBeatorajaScoreDbPath = BeatorajaConfigService.GetScoreDbPath(ApplicationSettings.BeatorajaRootPath, scoreBeatorajaPlayerId);
-    }
-
-    private bool IsuBMplayPathValid(string value)
-    {
-        return File.Exists(value);
-    }
-
-    private bool IsBMIIDXViewPathValid(string value)
-    {
-        return File.Exists(value);
     }
 
     private bool IsLR2CustomFolderOutputDirValid(string value)

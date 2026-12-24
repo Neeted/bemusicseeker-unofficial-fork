@@ -96,8 +96,8 @@ public sealed class StartupSettingsSnapshotTests
     }
 
     /// <summary>
-    /// 保証：保存したLR2ディレクトリが空のLR2連携で、起動・ライブラリ操作・カスタムフォルダ出力の三つの入力が同じ実効LR2ルートを運び、
-    /// LR2本体のパスもその値から決まる。推測できる環境では song.db と設定XMLの共通フォルダ、song.db だけ標準配置の環境では空になる。
+    /// 保証：保存したLR2ディレクトリが空のLR2連携で、起動・ライブラリ操作・カスタムフォルダ出力の三つの入力が同じ実効LR2ルートを運ぶ。
+    /// 推測できる環境では song.db と設定XMLの共通フォルダ、song.db だけ標準配置の環境では空になる。
     /// 保存値をそのまま渡す誤りと、推測値を設定へ書き戻す誤りを検出する。
     /// </summary>
     [TestMethod]
@@ -121,7 +121,6 @@ public sealed class StartupSettingsSnapshotTests
         Assert.AreEqual(expectedRoot, startup.LR2RootPath, ignoreCase: true);
         Assert.AreEqual(expectedRoot, options.LR2RootPath, ignoreCase: true);
         Assert.AreEqual(expectedRoot, output.LR2RootPath, ignoreCase: true);
-        Assert.AreEqual(configInSameRoot ? Path.Combine(lr2Root, "LR2body.exe") : string.Empty, startup.LR2bodyPath, ignoreCase: true);
         Assert.AreEqual(string.Empty, testSettings.LR2RootPath, "推測した値を設定へ保存しません。");
     }
 

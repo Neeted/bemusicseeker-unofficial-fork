@@ -3,7 +3,6 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using BeMusicSeeker.Models;
-using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Wpf;
@@ -588,7 +587,7 @@ public sealed class AudioContractsTests
                     finally { Marshal.FreeHGlobal(buffer); }
                     tickGate.Set();
                     await ObserveSignalOrFailureAsync(preparationCancelled.Task, operation.Completion);
-                    stop = panel.StopPlayback(closeProcess: true);
+                    stop = panel.StopPlayback();
                     Assert.IsNull(panel.NowPlayingChart);
                     Assert.IsFalse(stop.IsCompleted);
                     Assert.IsFalse(operation.Completion.IsCompleted);
@@ -2528,9 +2527,6 @@ public sealed class AudioContractsTests
             playerBufferSize,
             playerWasapiParam,
             playerVolume,
-            new PlayerResolution(800, 600),
-            false,
-            default,
             sampleRateConversionQuality,
             playerMixerThreadCount);
     }
@@ -2689,8 +2685,6 @@ public sealed class AudioContractsTests
             captured(settings);
             return settings;
         }
-
-        public void UpdateWindowPlacement(WindowPlacement placement) => inner.UpdateWindowPlacement(placement);
     }
 
     private sealed class ObservedInternalBmsPlayer(IPlayerSettingsGateway settings, IAudioPlaybackRuntime runtime,

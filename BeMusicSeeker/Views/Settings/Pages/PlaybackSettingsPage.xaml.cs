@@ -38,43 +38,4 @@ public partial class PlaybackSettingsPage : UserControl
             await settingsWindow.HandleSettingsRouteFailureAsync(exception, "external playback executable picker");
         }
     }
-
-    private async void browseUbmplayPathButtonClick(object sender, RoutedEventArgs e)
-    {
-        SettingsWindow settingsWindow = GetSettingsWindow();
-        try
-        {
-            settingsWindow.HandleBrowseUbmplayPath();
-        }
-        catch (Exception exception)
-        {
-            await settingsWindow.HandleSettingsRouteFailureAsync(exception, "uBMplay executable picker");
-        }
-    }
-
-    private async void browseBmIdxViewPathButtonClick(object sender, RoutedEventArgs e)
-    {
-        SettingsWindow settingsWindow = GetSettingsWindow();
-        try
-        {
-            settingsWindow.HandleBrowseBmIdxViewPath();
-        }
-        catch (Exception exception)
-        {
-            await settingsWindow.HandleSettingsRouteFailureAsync(exception, "BMIIDXView executable picker");
-        }
-    }
-
-    private async void browseLr2RootPathButtonClick(object sender, RoutedEventArgs e)
-    {
-        SettingsWindow settingsWindow = GetSettingsWindow();
-        try
-        {
-            await settingsWindow.HandleBrowseLr2RootPathAsync(reportFailure: true);
-        }
-        catch (Exception exception)
-        {
-            await settingsWindow.HandleSettingsRouteFailureAsync(exception, "LR2 root folder picker");
-        }
-    }
 }

@@ -91,15 +91,6 @@ public partial class SettingsDialogViewModel
     /// <summary>一覧試聴で任意の外部プレイヤーを選択します。</summary>
     public bool UseCustomPlaybackPlayer { get => playbackPlayerCandidate == PlaybackPlayerKind.Custom; set => SelectPlaybackPlayer(value, PlaybackPlayerKind.Custom); }
 
-    /// <summary>一覧試聴でレガシーのuBMplayを選択します。</summary>
-    public bool UsePlayeruBMplay { get => playbackPlayerCandidate == PlaybackPlayerKind.Ubmplay; set => SelectPlaybackPlayer(value, PlaybackPlayerKind.Ubmplay); }
-
-    /// <summary>一覧試聴でレガシーのBMIIDXView2015を選択します。</summary>
-    public bool UsePlayerBMIIDXView { get => playbackPlayerCandidate == PlaybackPlayerKind.BmiIdxView; set => SelectPlaybackPlayer(value, PlaybackPlayerKind.BmiIdxView); }
-
-    /// <summary>一覧試聴でレガシーのLR2を選択します。</summary>
-    public bool UsePlayerLR2body { get => playbackPlayerCandidate == PlaybackPlayerKind.Lr2; set => SelectPlaybackPlayer(value, PlaybackPlayerKind.Lr2); }
-
     /// <summary>mBMplayの実行ファイル候補です。</summary>
     public string MbmplayExecutablePath { get => mbmplayExecutablePath; set => EditPlaybackProgramValue(ref mbmplayExecutablePath, value, nameof(MbmplayExecutablePath)); }
 
@@ -138,9 +129,6 @@ public partial class SettingsDialogViewModel
         RaisePropertyChanged(nameof(UseInternalPlayer));
         RaisePropertyChanged(nameof(UsePlayerMbmplay));
         RaisePropertyChanged(nameof(UseCustomPlaybackPlayer));
-        RaisePropertyChanged(nameof(UsePlayeruBMplay));
-        RaisePropertyChanged(nameof(UsePlayerBMIIDXView));
-        RaisePropertyChanged(nameof(UsePlayerLR2body));
         RaisePropertyChanged(nameof(CanRetryExternalPlayerSettings));
     }
 
@@ -159,12 +147,9 @@ public partial class SettingsDialogViewModel
     {
         if (!IsIndependentSectionEnabled || !TryGetPlaybackPlayerChanges(out (string Name, object Value)[] changes, out ExternalPlaybackProgram program)) { return; }
         bool selectionChanged = changes.Any(item => !Equals(ApplicationSettings[item.Name], item.Value));
-        bool legacyPathsChanged = ApplicationSettings.uBMplayPath != externalPlayeruBMplayPath
-            || ApplicationSettings.BMIIDXViewPath != externalPlayerBMIIDXViewPath;
-        if (!selectionChanged && !legacyPathsChanged) { return; }
+        if (!selectionChanged) { return; }
 
-        if (!TryCommitSetting(nameof(UseInternalPlayer),
-            [.. changes, (nameof(Settings.uBMplayPath), externalPlayeruBMplayPath), (nameof(Settings.BMIIDXViewPath), externalPlayerBMIIDXViewPath)]))
+        if (!TryCommitSetting(nameof(UseInternalPlayer), changes))
         {
             RaisePropertyChanged(nameof(CanRetryExternalPlayerSettings));
             return;
@@ -173,13 +158,7 @@ public partial class SettingsDialogViewModel
         if (statePort.HasActiveLibraryProfile)
         {
             if (program != null) { playbackRuntimePort.UseExternalProgramForNextPlayback(program); }
-            else
-            {
-                var settings = StartupSettingsSnapshot.CreateCurrent(ApplicationSettings);
-                bool usesInternalPlayer = settings.PlaybackPlayer == PlaybackPlayerKind.Internal;
-                playbackRuntimePort.UsePlayerForNextPlayback(settings.PlaybackPlayer, () => playerFactoryPort.CreateBmsPlayerForSettings(settings),
-                    supportsBmson: usesInternalPlayer, allowsTemporaryInstall: usesInternalPlayer);
-            }
+            else { playbackRuntimePort.UsePlayerForNextPlayback(playerFactoryPort.CreateDefaultBmsPlayer); }
         }
         RaisePropertyChanged(nameof(CanRetryExternalPlayerSettings));
     }
@@ -195,7 +174,6 @@ public partial class SettingsDialogViewModel
     {
         program = null;
         changes = [];
-        if (ExternalPlayerValidationError != null) { return false; }
         changes = PlaybackPlayerSelection.GetChanges(playbackPlayerCandidate);
         if (PlaybackPlayerSelection.IsLaunchOnly(playbackPlayerCandidate))
         {
@@ -212,19 +190,7 @@ public partial class SettingsDialogViewModel
 
     /// <summary>有効になった再生方式の保存が未完了で、再試行できることを示します。</summary>
     public bool CanRetryExternalPlayerSettings => TryGetPlaybackPlayerChanges(out (string Name, object Value)[] changes, out _)
-        && (changes.Any(item => !Equals(ApplicationSettings[item.Name], item.Value))
-            || ApplicationSettings.uBMplayPath != externalPlayeruBMplayPath
-            || ApplicationSettings.BMIIDXViewPath != externalPlayerBMIIDXViewPath);
-
-    private string ExternalPlayerValidationError => playbackPlayerCandidate switch
-    {
-        PlaybackPlayerKind.Ubmplay when !IsuBMplayPathValid(externalPlayeruBMplayPath) => Resources.Error_InvalidUBMPlayExecutablePath,
-        PlaybackPlayerKind.BmiIdxView when !IsBMIIDXViewPathValid(externalPlayerBMIIDXViewPath) => Resources.Error_InvalidBMIIDXViewPath,
-        PlaybackPlayerKind.Lr2 when !IsLR2PlayerRootPathValid(ConfirmedEffectiveLr2RootPath)
-            || !lr2ConfigSession.TryResolve(ApplicationSettings.LR2ConfigXmlPath, ConfirmedEffectiveLr2RootPath, out _)
-            || !File.Exists(StartupSettingsSnapshot.CreateCurrent(ApplicationSettings).LR2bodyPath) => Resources.Error_InvalidLR2RootPath,
-        _ => null
-    };
+        && changes.Any(item => !Equals(ApplicationSettings[item.Name], item.Value));
 
     private static string GetPlaybackExecutableError(string path)
     {

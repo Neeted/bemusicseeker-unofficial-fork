@@ -1279,8 +1279,7 @@ public sealed class SettingDialogCategoryPersistenceTests
                 values.PlaylistMd5UrlMappingTsvUri = null;
                 values.OverwritePlaylistUrlsWithCompletion = false;
                 values.CustomTableRowHeight = 22;
-                values.IsSaveLR2bodyWindowPosition = false;
-                values.UsePlayerLR2body = true;
+                values.AutoTogglePlayerPanel = false;
                 values.PlayerResamplingQuality = 2;
                 values.EncoderAmplifier = 1f;
                 values.IsLR2BackupEnabled = true;
@@ -1315,7 +1314,7 @@ public sealed class SettingDialogCategoryPersistenceTests
                     ("Install", "FolderNameFormat", "%TITLE%", "%ARTIST% - %TITLE%"),
                     ("Playlist", "OverwritePlaylistUrlsWithCompletion", false, true),
                     ("Appearance", "CustomTableRowHeight", 22d, 31d),
-                    ("Playback", "IsSaveLR2bodyWindowPosition", false, true),
+                    ("Playback", nameof(Settings.AutoTogglePlayerPanel), false, true),
                     ("Audio", "PlayerResamplingQuality", 2, 4),
                     ("Recording", "EncoderAmplifier", 1d, (double)1.3f),
                     ("Backup", "LR2BackupNum", 2, 5),
@@ -1499,7 +1498,7 @@ public sealed class SettingDialogCategoryPersistenceTests
             case "FolderNameFormat": Assert.AreEqual("%ARTIST% - %TITLE%", composition.BmsLibraryOptionsProvider().FolderNameFormat); break;
             case "OverwritePlaylistUrlsWithCompletion": Assert.IsTrue(composition.PlaylistUrlCompletionOptionsProvider().OverwritePlaylistUrlsWithCompletion); break;
             case "CustomTableRowHeight": Assert.AreEqual(31d, composition.MainWindowViewSettingsStore.CustomTableRowHeight); break;
-            case "IsSaveLR2bodyWindowPosition": Assert.IsTrue(((IPlayerSettingsGateway)ReadField(composition, "playerSettingsGateway")).CaptureSnapshot().IsSaveLR2bodyWindowPosition); break;
+            case nameof(Settings.AutoTogglePlayerPanel): Assert.IsTrue(((IPlaybackSettingsStore)ReadField(composition, "playbackSettingsStore")).AutoTogglePlayerPanel); break;
             case "PlayerResamplingQuality": Assert.AreEqual(4, ((IPlayerSettingsGateway)ReadField(composition, "playerSettingsGateway")).CaptureSnapshot().SampleRateConversionQuality); break;
             case "EncoderAmplifier": Assert.AreEqual(1.3f, ((IAudioSettingsGateway)ReadField(composition, "audioSettingsGateway")).CaptureEncodingSettings().EncoderAmplifier); break;
             case "LR2BackupNum": Assert.AreEqual(5, composition.StartupSettingsProvider().LR2BackupNum); break;
@@ -1541,7 +1540,7 @@ public sealed class SettingDialogCategoryPersistenceTests
             "FolderNameFormat" => settings.FolderNameFormat,
             "OverwritePlaylistUrlsWithCompletion" => settings.OverwritePlaylistUrlsWithCompletion,
             "CustomTableRowHeight" => settings.CustomTableRowHeight,
-            "IsSaveLR2bodyWindowPosition" => settings.IsSaveLR2bodyWindowPosition,
+            nameof(Settings.AutoTogglePlayerPanel) => settings.AutoTogglePlayerPanel,
             "PlayerResamplingQuality" => settings.PlayerResamplingQuality,
             "EncoderAmplifier" => (double)settings.EncoderAmplifier,
             "LR2BackupNum" => settings.LR2BackupNum,

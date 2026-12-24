@@ -28,7 +28,7 @@ internal enum StartupInitializationOutcome
 /// <param name="OperationToken">既存の操作識別。警告等から新操作へ移った旧結果はその操作を完了しません。</param>
 /// <param name="Deficiencies">起動時検査が不備で止めた場合の不備の一覧。設定画面へ公開した同じ一覧を、親解放後の警告の行と診断に使います。不備で止めていなければnull。</param>
 /// <param name="Failure">元の実失敗。初回案内だけの失敗では、成立済みの必須成功と完了公開を保持して併記します。</param>
-/// <param name="CompletionPublished">親受付解放後の必須UIとhost接続を終え、この結果の完了を公開した場合だけ真。</param>
+/// <param name="CompletionPublished">親受付解放後の必須UIを終え、この結果の完了を公開した場合だけ真。</param>
 /// <param name="RequiredResult">今回のファイル・必要LR2・必須譜面情報の実終端結果。限定操作では対象範囲だけ保持します。</param>
 /// <param name="RepairNotification">親受付外へ持ち出す閏年修復の通知結果。</param>
 /// <param name="OperationKind">今回必要な実UIと後続を選ぶ、既存の操作種別。</param>
@@ -81,7 +81,7 @@ internal interface ISettingsDialogStatePort
     /// <summary>設定の外側L/P解放後に、捕捉済み実修復結果を既存の通知経路へ渡します。</summary>
     Task PresentLeapYearFolderRepairAsync(LeapYearFolderRepairNotification notification);
 
-    /// <summary>実親受付解放後に採用済みスコア純通知を結果から取り出し、必須UI・hostの実Taskと同じ結果の初回完了・解禁・後続登録を終えます。後段失敗の結果でも採用済み純通知を実行します。</summary>
+    /// <summary>実親受付解放後に採用済みスコア純通知を結果から取り出し、必須UIの実Taskと同じ結果の初回完了・解禁・後続登録を終えます。後段失敗の結果でも採用済み純通知を実行します。</summary>
     Task<StartupInitializationResult> CompleteRequiredInitializationAfterAdmissionAsync(StartupInitializationResult result);
 
     /// <summary>外側の同owner生存権限でスコアだけを更新し、処理と後片付けの実終端を待ちます。処理失敗は元原因を伴うOperationFailed、終了による取消はShutdownRequestedで返します。</summary>
@@ -191,19 +191,14 @@ internal interface ISettingsDialogSearchRootRuntimePort
 internal interface ISettingsDialogPlayerFactoryPort
 {
     IBMSPlayer CreateDefaultBmsPlayer();
-
-    IBMSPlayer CreateBmsPlayerForSettings(StartupSettingsSnapshot settings);
 }
 
 internal interface ISettingsDialogPlaybackRuntimePort : IAudioDeviceTestPlaybackPort
 {
 
     /// <summary>現再生を維持し、次の明示再生またはNext開始で捕捉済みの方式へ切り替えます。</summary>
-    /// <param name="kind">停止中の操作欄に表示する、ファクトリが生成する方式。</param>
-    /// <param name="createPlayer">次回の新規開始時にだけ実行する、確定済み設定を捕捉したfactory。</param>
-    /// <param name="supportsBmson">factoryと同じ方式の形式能力。実置換前の明示行の受付に使います。</param>
-    /// <param name="allowsTemporaryInstall">内蔵の一時配置を利用できるかを示します。</param>
-    void UsePlayerForNextPlayback(PlaybackPlayerKind kind, Func<IBMSPlayer> createPlayer, bool supportsBmson, bool allowsTemporaryInstall = true);
+    /// <param name="createPlayer">次回の新規開始時にだけ実行する、内蔵プレイヤーのfactory。</param>
+    void UsePlayerForNextPlayback(Func<IBMSPlayer> createPlayer);
 
     /// <summary>現在の再生を維持し、以降の明示開始に別窓の起動方式を使います。</summary>
     void UseExternalProgramForNextPlayback(ExternalPlaybackProgram program);

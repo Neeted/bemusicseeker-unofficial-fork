@@ -94,7 +94,6 @@ public sealed class ChartListVirtualViewTests
         File.WriteAllText(destinationCollisionPath, "#PLAYER 1");
         try
         {
-            testSettings.UsePlayerLR2body = false;
             testSettings.OperationModeLR2DB = false;
             var player = new RecordingBmsPlayer();
             var composition = new ApplicationComposition(
@@ -617,8 +616,6 @@ public sealed class ChartListVirtualViewTests
     {
         public event PropertyChangedEventHandler? PropertyChanged;
 
-        public string ExePath { get; set; } = string.Empty;
-
         public TimeSpan Duration => TimeSpan.Zero;
 
         public TimeSpan CurrentTime { get; set; }
@@ -655,15 +652,16 @@ public sealed class ChartListVirtualViewTests
 
         internal string LastPlayedPath { get; private set; } = string.Empty;
 
-        public void CloseProcess()
+        public PlaybackStartOperation BeginStart(string path, Action<object, EventArgs>? onExit, bool allowPreload,
+            Action<Exception>? onPlaybackFailure = null, Func<PlaybackPanelAudioSnapshot>? capturePanelAudio = null)
         {
+            LastPlayedPath = path;
+            return new PlaybackStartOperation(Task.CompletedTask, Task.CompletedTask);
         }
 
-        public Task PlayStart(string bmsFilePath, Action<object, EventArgs>? onExitEventHandler = null)
-        {
-            LastPlayedPath = bmsFilePath;
-            return Task.CompletedTask;
-        }
+        public Task PrepareNextAsync(NextSongPreloadInput input, Action<Exception> onFailure) => Task.CompletedTask;
+
+        public Task CloseAsync() => Task.CompletedTask;
 
         public void RestartPlayingBMSfile()
         {
@@ -686,26 +684,6 @@ public sealed class ChartListVirtualViewTests
         }
 
         public void FastBackwardPlayingBMSfileEnd()
-        {
-        }
-
-        public void ShowInfo()
-        {
-        }
-
-        public void ShowEffect()
-        {
-        }
-
-        public void ChangePlayside()
-        {
-        }
-
-        public void IncreaseHighSpeed()
-        {
-        }
-
-        public void DecreaseHighSpeed()
         {
         }
 

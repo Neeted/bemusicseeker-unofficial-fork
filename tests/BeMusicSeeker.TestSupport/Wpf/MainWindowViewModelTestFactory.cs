@@ -28,6 +28,7 @@ internal static class MainWindowViewModelTestFactory
     /// <param name="settingsDialogs">設定画面の確認と通知の窓口。省略時は構成の共通の窓口（<see cref="UndeclaredUiDialogService"/>）です。</param>
     /// <param name="playlistWorkspaceDialogs">プレイリスト作業領域の確認と通知の窓口。省略時は構成の共通の窓口（<see cref="UndeclaredUiDialogService"/>）です。</param>
     /// <param name="applicationLifetime">アプリの寿命の窓口。省略時は、管理一時領域をフォールバックなしで確定済みとして返す寿命です。</param>
+    /// <param name="defaultPlayer">再生パネルと次回の新規開始が使う代替プレイヤーの生成手段。省略時は内蔵プレイヤーです。</param>
     /// <remarks>
     /// 構成の共通のダイアログ窓口は常に<see cref="UndeclaredUiDialogService"/>です。専用の引数を渡さずに通知・確認が出ると、共有ホストの観測記録の項目<c>D</c>で
     /// ケースが失敗になります。通知を期待するケースは、記録用の窓口を専用の引数へ明示的に渡して表明します。
@@ -39,7 +40,8 @@ internal static class MainWindowViewModelTestFactory
         BeMusicSeeker.Views.Dialogs.IUiDialogService? settingsDialogs = null,
         BeMusicSeeker.Views.Dialogs.IUiDialogService? playlistWorkspaceDialogs = null,
         BeMusicSeeker.Models.IApplicationLifetimePort? applicationLifetime = null,
-        BeMusicSeeker.Views.Dialogs.IUiDialogService? dialogs = null)
+        BeMusicSeeker.Views.Dialogs.IUiDialogService? dialogs = null,
+        Func<IBMSPlayer>? defaultPlayer = null)
     {
         settings ??= TestSettingsFactory.CreateIsolatedSettings();
         return new ApplicationComposition(
@@ -51,7 +53,8 @@ internal static class MainWindowViewModelTestFactory
             dialogService: dialogs ?? new UndeclaredUiDialogService(),
             fileDbMutationDialogService: fileDbMutationDialogs,
             settingsDialogService: settingsDialogs,
-            playlistWorkspaceDialogService: playlistWorkspaceDialogs)
+            playlistWorkspaceDialogService: playlistWorkspaceDialogs,
+            defaultBmsPlayerFactory: defaultPlayer)
             .CreateMainWindowViewModelForTest();
     }
 

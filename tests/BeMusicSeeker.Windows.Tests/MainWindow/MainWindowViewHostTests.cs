@@ -11,7 +11,6 @@ using System.Windows.Threading;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
-using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
@@ -28,7 +27,7 @@ using Ribbit.Media.Audio;
 namespace BeMusicSeeker.Tests;
 
 
-/// <remarks>実Closeでの未保存確認、描画後のhost接続、設定確認と終了の競合をWindowのイベント接続から検査します。不可逆な受付後の保存失敗はShellShutdownWorkflowOwnerTests、L/PのBusy条件はApplicationCompositionAdmissionTestsが分担します。</remarks>
+/// <remarks>実Closeでの未保存確認、描画後の初期化、設定確認と終了の競合をWindowのイベント接続から検査します。不可逆な受付後の保存失敗はShellShutdownWorkflowOwnerTests、L/PのBusy条件はApplicationCompositionAdmissionTestsが分担します。</remarks>
 [TestClass]
 [TestCategory("Windows.Shell")]
 // 実WindowはApplication.Resourcesの画面VMを共有し、音声runtimeとログ構成も一時変更するため所有範囲を並列化しません。
@@ -816,9 +815,6 @@ public sealed partial class MainWindowViewHostTests
         settings.ScoreSource = ActiveScoreSource.Lr2;
         settings.EnableBeatorajaBmtOutput = false;
         settings.UseExternalPanelImage = false;
-        settings.UsePlayeruBMplay = false;
-        settings.UsePlayerLR2body = false;
-        settings.UsePlayerBMIIDXView = false;
         settings.IsLR2BackupEnabled = false;
         settings.Save();
         // 固定factoryと受付前の候補読取が同じ専用の単独動作DBを指すよう、実配置のdata/song.dbへ揃える。
@@ -919,122 +915,6 @@ public sealed partial class MainWindowViewHostTests
         window.Loaded += position;
         try { scope.ShowAndWaitForContentRendered(window); }
         finally { window.Loaded -= position; }
-    }
-
-    /// <summary>描画準備後のhost接続入口ではL/P解放済みかつ成功未公開であり、成功propertyの実通知時には接続済みの所有HWNDがあることを確認します。</summary>
-    /// <remarks>必須UI全体の終端・失敗・任意処理順はStartupProgressテストが分担し、このケースは実Attachと成功公開の順序を直接観測します。</remarks>
-    [TestMethod]
-    public void MainWindowRenderedInitializationAttachesCreatedPlaybackHost()
-    {
-        using var directory = new TestTemporaryDirectory("main-window-playback-host");
-        Settings settings = CreatePlaybackHostSettings(directory.Path);
-        TestUiDispatcherHost.RunWindowTest(scope =>
-        {
-            MainWindowViewModel? viewModel = null;
-            MainWindow? window = null;
-            bool closed = false;
-            var windowClosed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            MainWindowTestLifetime? ownership = null;
-            Exception? bodyFailure = null;
-            ApplicationComposition? composition = null;
-            Task? activation = null;
-            var ui = new WpfUiScheduler(() => Dispatcher.CurrentDispatcher);
-            ExternalPlayerHwndHost? playbackHost = null;
-            var completionPublished = new TaskCompletionSource<(bool HostAttached, IExternalPlayerWindowHost? WindowHost, IntPtr Handle)>(
-                TaskCreationOptions.RunContinuationsAsynchronously);
-            PropertyChangedEventHandler? completionObserver = null;
-            RoutedEventHandler? beginActivation = null;
-            var player = new FakeBmsPlayer(onAttach: _ =>
-            {
-                Assert.IsNotNull(composition);
-                Assert.IsNotNull(viewModel);
-                Assert.IsFalse(composition.OperationAdmission.IsActive);
-                Assert.IsFalse(composition.PlaylistOperationAdmission.IsActive);
-                Assert.IsFalse(viewModel.IsInitializationCompleted, "実host接続は成功公開の前に完了します。");
-            });
-            var lifetime = new RecordingApplicationLifetime();
-            try
-            {
-                composition = new ApplicationComposition(
-                    settingsEditSession: new PersistentSettingsEditSession(settings),
-                    defaultBmsPlayerFactory: () => player,
-                    uiScheduler: ui,
-                    applicationLifetime: lifetime,
-                    runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(ApplicationPathSnapshot.FromExecutablePath(Path.Combine(directory.Path, "BeMusicSeeker.exe"))),
-                    cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
-                    dialogService: UndeclaredDialogs.Create());
-                viewModel = CreatePlaybackHostViewModel(composition, settings, directory.Path);
-                viewModel.StartupUpdateWorkflow.NotifyClosing();
-                ownership = new MainWindowTestLifetime(viewModel, lifetime.ShutdownRequested.Task);
-                completionObserver = (_, args) =>
-                {
-                    if (args.PropertyName == nameof(MainWindowViewModel.IsInitializationCompleted) && viewModel.IsInitializationCompleted)
-                    {
-                        completionPublished.TrySetResult((player.HostAttached.Task.IsCompleted, player.WindowHost, playbackHost?.Handle ?? IntPtr.Zero));
-                    }
-                };
-                viewModel.PropertyChanged += completionObserver;
-                window = ownership.CreateWindow(() => new MainWindow(viewModel));
-                beginActivation = (sender, _) =>
-                {
-                    if (activation != null) { return; }
-                    var loadedWindow = (MainWindow)sender;
-                    loadedWindow.UpdateLayout();
-                    PlaybackPanelView playbackView = GetNamedElement<PlaybackPanelView>(loadedWindow, "playbackPanelView");
-                    playbackHost = (ExternalPlayerHwndHost)playbackView.FindName("externalPlayerHost");
-                    Assert.AreNotEqual(IntPtr.Zero, playbackHost.Handle, "実hostを生成してから起動要求を開始します。");
-                    // 基底のContentRenderedより先に同じ一回受付へ渡し、実要求Taskを所有します。
-                    activation = viewModel.ShellActivationWorkflow.ActivateRenderedShell(() => { }, _ => { }, () => false);
-                };
-                window.Loaded += beginActivation;
-                window.Closed += (_, _) =>
-                {
-                    closed = true;
-                    windowClosed.TrySetResult();
-                };
-                Assert.IsFalse(viewModel.IsInitializationCompleted);
-                Assert.IsFalse(player.HostAttached.Task.IsCompleted);
-                ShowMainWindow(scope, window);
-                Assert.IsNotNull(activation, "実host生成後に開始した要求Taskを所有します。");
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(
-                    TestUiDispatcherHost.AwaitNotificationAsync(completionPublished.Task, activation, "rendered-host-success-publication"),
-                    "rendered-host-success-publication");
-                (bool HostAttached, IExternalPlayerWindowHost? WindowHost, nint Handle) published = completionPublished.Task.GetAwaiter().GetResult();
-                Assert.IsTrue(published.HostAttached, "成功公開の瞬間に実Attachが完了しています。");
-                Assert.IsNotNull(published.WindowHost);
-                Assert.AreNotEqual(IntPtr.Zero, published.Handle);
-                Assert.AreEqual(published.Handle, published.WindowHost.ParentHandle.NativeValue);
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(activation, "rendered-playback-activation-terminal");
-                Assert.IsTrue(viewModel.IsInitializationCompleted);
-                PlaybackPanelView playbackView = GetNamedElement<PlaybackPanelView>(window, "playbackPanelView");
-                var host = (ExternalPlayerHwndHost)playbackView.FindName("externalPlayerHost");
-                Assert.AreEqual(published.Handle, host.Handle);
-                Assert.AreEqual(Visibility.Collapsed, host.Visibility);
-                ExternalPlayerHostObservation.AssertOwnedChild(host.Handle, window);
-                Assert.IsNotNull(player.WindowHost);
-                Assert.AreEqual(host.Handle, player.WindowHost.ParentHandle.NativeValue);
-                window.Close();
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(TestUiDispatcherHost.AwaitNotificationAsync(lifetime.ShutdownRequested.Task, window.CloseCompletion, "rendered-playback-host-shutdown"), "rendered-playback-host-shutdown");
-                window.Close();
-                TestUiDispatcherHost.AwaitPresentationOnDispatcher(windowClosed.Task, "rendered-playback-host-window-closed");
-                Assert.IsTrue(closed);
-            }
-            catch (Exception exception)
-            {
-                bodyFailure = exception;
-                throw;
-            }
-            finally
-            {
-                try { if (activation != null) { TestUiDispatcherHost.AwaitTaskOnDispatcher(activation, "rendered-host-activation-cleanup"); } }
-                finally
-                {
-                    if (window != null && beginActivation != null) { window.Loaded -= beginActivation; }
-                    if (viewModel != null && completionObserver != null) { viewModel.PropertyChanged -= completionObserver; }
-                    ownership?.DisposeAfterBodyFailure(bodyFailure);
-                }
-            }
-        });
     }
 
     /// <summary>必須起動BMT入力のworker待機中に実Closeすると、起動取消とL/P終端を待ってWindowを閉じ、成功公開や遅延失敗画面を追加しません。</summary>
@@ -1196,14 +1076,15 @@ public sealed partial class MainWindowViewHostTests
                 audioInactiveAtShutdown = !CanEnterAudioOperation();
                 shutdownOnUi = dispatcher.CheckAccess();
             });
-            var player = new FakeBmsPlayer(() =>
+            var player = new FakeBmsPlayer();
+            Action holdPlayerClose = () =>
             {
                 treeWidthAtPlayerClose = settings.TreeViewWidth;
                 capturedBeforePlayer = treeWidthAtPlayerClose == 359d;
                 entered.TrySetResult(true);
                 release.Wait();
                 completed.TrySetResult(true);
-            });
+            };
             var mutationPreparation = new StartupLibraryMutationPreparation(settings);
             Task? observation = null;
             Task? marker = null;
@@ -1278,10 +1159,9 @@ public sealed partial class MainWindowViewHostTests
             try
             {
                 Ribbit.Media.Audio.BassAudioRuntime.Initialize();
-                var startupPlayer = new FakeBmsPlayer();
                 var composition = new ApplicationComposition(
                     settingsEditSession: session,
-                    defaultBmsPlayerFactory: () => startupPlayer,
+                    defaultBmsPlayerFactory: () => player,
                     uiScheduler: new WpfUiScheduler(() => dispatcher),
                     applicationLifetime: lifetime,
                     runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(ApplicationPathSnapshot.FromExecutablePath(Path.Combine(directory.Path, "BeMusicSeeker.exe"))),
@@ -1307,13 +1187,10 @@ public sealed partial class MainWindowViewHostTests
                 initialization = viewModel.ShellActivationWorkflow.ActivateRenderedShell(
                     () => { }, action => action(), () => false);
                 ShowMainWindow(scope, window);
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(
-                    TestUiDispatcherHost.AwaitNotificationAsync(startupPlayer.HostAttached.Task, initialization, "player-drain.initialization-host"),
-                    "player-drain-initialization");
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(initialization, "player-drain-initialization-terminal");
                 mutationPreparation.JoinAcceptedMutations();
                 PlaybackPanelView playbackView = GetNamedElement<PlaybackPanelView>(window, "playbackPanelView");
-                IntPtr hostHandle = playbackView.PlayerHostHandle;
+                IntPtr hostHandle = ((System.Windows.Interop.HwndHost)playbackView.FindName("viewerHwndHost")).Handle;
                 ExternalPlayerHostObservation.AssertOwnedChild(hostHandle, window);
                 if (!prepareForUpdate)
                 {
@@ -1344,8 +1221,8 @@ public sealed partial class MainWindowViewHostTests
                 {
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.ShellShutdownWorkflow.PrepareForStartupUpdateAsync("update"), "update-preparation");
                 }
-                // 導入の準備停止が済んで実workerへ到達した後に、終端停止を保持するplayerを接続する。
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.PlaybackPanel.ReplacePlayerAsync(player), "attach-player");
+                // 導入の準備停止が済んで実workerへ到達した後に、playerの終端停止の保持を有効にする。
+                player.HoldClose(holdPlayerClose);
                 observation = Task.Run(async () =>
                 {
                     try
@@ -1538,9 +1415,6 @@ public sealed partial class MainWindowViewHostTests
         settings.ScoreSource = ActiveScoreSource.Lr2;
         settings.EnableBeatorajaBmtOutput = false;
         settings.UseExternalPanelImage = false;
-        settings.UsePlayeruBMplay = false;
-        settings.UsePlayerLR2body = false;
-        settings.UsePlayerBMIIDXView = false;
         settings.IsLR2BackupEnabled = false;
         settings.ShowScoreViewerRegisterConfirmMsg = false;
         settings.Save();
@@ -1555,6 +1429,7 @@ public sealed partial class MainWindowViewHostTests
         var settingsSaveFailureReported = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
         var reportedSettingsFailures = new List<Exception>();
         var events = new List<string>();
+        var player = new FakeBmsPlayer();
         object eventsLock = new();
         void AddEvent(string value)
         {
@@ -1596,7 +1471,7 @@ public sealed partial class MainWindowViewHostTests
                 var settingsDialogs = new AcceptedModeDialogService();
                 ApplicationComposition composition = new(
                     settingsEditSession: settingsSession,
-                    defaultBmsPlayerFactory: () => new FakeBmsPlayer(),
+                    defaultBmsPlayerFactory: () => player,
                     uiScheduler: new WpfUiScheduler(() => dispatcher),
                     applicationLifetime: lifetime,
                     runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(ApplicationPathSnapshot.FromExecutablePath(Path.Combine(directory.Path, "BeMusicSeeker.exe"))),
@@ -1642,13 +1517,11 @@ public sealed partial class MainWindowViewHostTests
                 window.Closed += (_, _) => windowClosed = true;
                 if (closeDuringConfirmation) { settingsDialogs.OnConfirmation = window.Close; }
                 Assert.IsFalse(composition.OperationAdmission.IsActive, "mode保存は先行操作がない条件で要求します。");
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(
-                    viewModel.PlaybackPanel.ReplacePlayerAsync(new FakeBmsPlayer(() =>
-                    {
-                        playerEntered.TrySetResult(true);
-                        playerRelease.Wait();
-                    })),
-                    "MainWindowViewHostTests.mode-restart-player");
+                player.HoldClose(() =>
+                {
+                    playerEntered.TrySetResult(true);
+                    playerRelease.Wait();
+                });
                 if (operationModeSaveFailure)
                 {
                     // provider は user.config を置換して公開するため、削除/名前変更を拒否して
@@ -1977,20 +1850,19 @@ public sealed partial class MainWindowViewHostTests
         return true;
     }
 
-    private sealed class FakeBmsPlayer : IBMSPlayer, IExternalWindowPlayer
+    private sealed class FakeBmsPlayer : IBMSPlayer
     {
-        private readonly Action? onClose;
-        private readonly Action<IExternalPlayerWindowHost>? onAttach;
+        private Action? onClose;
 
-        internal FakeBmsPlayer(Action? onClose = null, Action<IExternalPlayerWindowHost>? onAttach = null)
+        /// <summary>これ以降のCloseを指定の処理で保持し、Closeの回数を数え直します。それ以前のCloseは即時に完了します。</summary>
+        internal void HoldClose(Action hold)
         {
-            this.onClose = onClose;
-            this.onAttach = onAttach;
+            CloseProcessCount = 0;
+            onClose = hold;
         }
 
         public event PropertyChangedEventHandler? PropertyChanged;
 
-        public string ExePath { get; set; } = string.Empty;
         public TimeSpan Duration { get; set; }
         public TimeSpan CurrentTime { get; set; }
         public TimeSpan StopTime { get; set; }
@@ -2009,34 +1881,26 @@ public sealed partial class MainWindowViewHostTests
         public int Measure { get; set; }
         public int LastMeasure { get; set; }
         public int CloseProcessCount { get; private set; }
-        internal IExternalPlayerWindowHost? WindowHost { get; private set; }
-        internal TaskCompletionSource HostAttached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public PlaybackStartOperation BeginStart(string path, Action<object, EventArgs>? onExit, bool allowPreload,
+            Action<Exception>? onPlaybackFailure = null, Func<PlaybackPanelAudioSnapshot>? capturePanelAudio = null)
+            => new(Task.CompletedTask, Task.CompletedTask);
 
-        public void AttachWindowHost(IExternalPlayerWindowHost windowHost)
-        {
-            onAttach?.Invoke(windowHost);
-            WindowHost = windowHost;
-            HostAttached.TrySetResult();
-        }
+        public Task PrepareNextAsync(NextSongPreloadInput input, Action<Exception> onFailure) => Task.CompletedTask;
 
-        public void CloseProcess()
+        public Task CloseAsync()
         {
             CloseProcessCount++;
             onClose?.Invoke();
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CurrentTime)));
+            return Task.CompletedTask;
         }
-        public Task PlayStart(string bmsFilePath, Action<object, EventArgs>? onExitEventHandler = null) => Task.CompletedTask;
+
         public void RestartPlayingBMSfile() { }
         public void PausePlayingBMSfileToggle() { }
         public void FastForwardPlayingBMSfileStart() { }
         public void FastForwardPlayingBMSfileEnd() { }
         public void FastBackwardPlayingBMSfileStart() { }
         public void FastBackwardPlayingBMSfileEnd() { }
-        public void ShowInfo() { }
-        public void ShowEffect() { }
-        public void ChangePlayside() { }
-        public void IncreaseHighSpeed() { }
-        public void DecreaseHighSpeed() { }
         public void VolumeChanged(int volume) { }
     }
 

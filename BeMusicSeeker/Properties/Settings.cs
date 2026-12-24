@@ -4,7 +4,6 @@ using System.Configuration;
 using System.Diagnostics;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Windows;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
@@ -81,8 +80,6 @@ internal sealed class Settings : ApplicationSettingsBase
             or nameof(InstallCustomTableColumnSettings)
             or nameof(ChartInfoParseErrorCustomTableColumnSettings)
             or nameof(PlayHistoryCustomTableColumnSettings)
-            or nameof(LR2bodyResolution)
-            or nameof(IsSaveLR2bodyWindowPosition)
             or nameof(PlayerPanelExpandedView)
             or nameof(AutoTogglePlayerPanel)
             or nameof(UseExternalPanelImage)
@@ -144,7 +141,6 @@ internal sealed class Settings : ApplicationSettingsBase
             or nameof(SinglePlayMode)
             or nameof(WindowPlacement)
             or nameof(TreeViewWidth)
-            or nameof(LR2bodyWindowPlacement)
             or nameof(PlayerPanelState)
             or nameof(KeywordSearchHistory)
             or nameof(PlaylistSummaryKeywordSearchHistory)
@@ -473,7 +469,7 @@ internal sealed class Settings : ApplicationSettingsBase
         }
     }
 
-    /// <summary>従来方式では空の、追加外部プレイヤーの選択です。</summary>
+    /// <summary>外部プレイヤーの選択です。空は内蔵プレイヤーを表します。</summary>
     [UserScopedSetting]
     [DebuggerNonUserCode]
     [DefaultSettingValue("")]
@@ -531,36 +527,6 @@ internal sealed class Settings : ApplicationSettingsBase
     {
         get => (string)this[nameof(CustomPlaybackArguments)];
         set => this[nameof(CustomPlaybackArguments)] = value;
-    }
-
-    [UserScopedSetting]
-    [DebuggerNonUserCode]
-    [DefaultSettingValue("")]
-    public string uBMplayPath
-    {
-        get
-        {
-            return (string)this["uBMplayPath"];
-        }
-        set
-        {
-            this["uBMplayPath"] = value;
-        }
-    }
-
-    [UserScopedSetting]
-    [DebuggerNonUserCode]
-    [DefaultSettingValue("False")]
-    public bool UsePlayeruBMplay
-    {
-        get
-        {
-            return (bool)this["UsePlayeruBMplay"];
-        }
-        set
-        {
-            this["UsePlayeruBMplay"] = value;
-        }
     }
 
     [UserScopedSetting]
@@ -1046,95 +1012,6 @@ internal sealed class Settings : ApplicationSettingsBase
             return defaultValue;
         }
         return Math.Max(minimum, Math.Min(maximum, value));
-    }
-
-    [UserScopedSetting]
-    [DebuggerNonUserCode]
-    [DefaultSettingValue("False")]
-    public bool UsePlayerLR2body
-    {
-        get
-        {
-            return (bool)this["UsePlayerLR2body"];
-        }
-        set
-        {
-            this["UsePlayerLR2body"] = value;
-        }
-    }
-
-    [UserScopedSetting]
-    [DebuggerNonUserCode]
-    [DefaultSettingValue("640,360")]
-    public Point LR2bodyResolution
-    {
-        get
-        {
-            return (Point)this["LR2bodyResolution"];
-        }
-        set
-        {
-            this["LR2bodyResolution"] = value;
-        }
-    }
-
-    [UserScopedSetting]
-    [DebuggerNonUserCode]
-    public Win32API.WINDOWPLACEMENT LR2bodyWindowPlacement
-    {
-        get
-        {
-            return (Win32API.WINDOWPLACEMENT)this["LR2bodyWindowPlacement"];
-        }
-        set
-        {
-            this["LR2bodyWindowPlacement"] = value;
-        }
-    }
-
-    [UserScopedSetting]
-    [DebuggerNonUserCode]
-    [DefaultSettingValue("True")]
-    public bool IsSaveLR2bodyWindowPosition
-    {
-        get
-        {
-            return (bool)this["IsSaveLR2bodyWindowPosition"];
-        }
-        set
-        {
-            this["IsSaveLR2bodyWindowPosition"] = value;
-        }
-    }
-
-    [UserScopedSetting]
-    [DebuggerNonUserCode]
-    [DefaultSettingValue("")]
-    public string BMIIDXViewPath
-    {
-        get
-        {
-            return (string)this["BMIIDXViewPath"];
-        }
-        set
-        {
-            this["BMIIDXViewPath"] = value;
-        }
-    }
-
-    [UserScopedSetting]
-    [DebuggerNonUserCode]
-    [DefaultSettingValue("False")]
-    public bool UsePlayerBMIIDXView
-    {
-        get
-        {
-            return (bool)this["UsePlayerBMIIDXView"];
-        }
-        set
-        {
-            this["UsePlayerBMIIDXView"] = value;
-        }
     }
 
     [UserScopedSetting]

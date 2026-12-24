@@ -179,7 +179,7 @@ Choose the operating mode in the `General` settings category.
 | Standalone, not linked with LR2 | Manage BMS / bmson using `data/song.db` under the application folder. | Register BMS directories in `General` and a new-install destination in `Install`. |
 | Linked with LR2 | Link the library, scores, and custom folders with LR2. | In addition to the above, configure the LR2 directory and custom folder output destinations. |
 
-Standalone mode does not use LR2 scores, custom folders, or IR integration. You can still display scores from beatoraja or BMZ Player and configure LR2body as a playback application.
+Standalone mode does not use LR2 scores, custom folders, or IR integration. You can still display scores from beatoraja or BMZ Player.
 
 > [!CAUTION]
 > Before saving your first LR2 linked setup, back up LR2's `song.db`, the selected LR2 configuration file (`config.xml` or `config.xmh`), and each player's `score.db`. BeMusicSeeker updates the LR2 library and configuration.
@@ -305,10 +305,6 @@ Choose how to play charts from the list.
 | Internal player | Listen to BMS, BME, BML, PMS, and bmson charts and [view the chart and its BGA](#viewing-the-chart-and-bga). Also select this option to preview a pending chart that needs temporary placement in its `INSTL DST` folder. **Open and close the panel automatically** is on by default. The panel opens when playback starts and closes when it ends. |
 | mBMplay | Select `mBMplay.exe` to open BMS, BME, BML, and PMS charts in a separate window. If your version supports bmson, turn on **Also play bmson charts** to open those charts too. This setting is off by default. The default arguments are `{filePath}`. Use `-nobga {filePath}` to skip loading BGA. |
 | Custom external player | Set the executable and its arguments on this page. BeMusicSeeker replaces `{filePath}` with the selected chart’s absolute path. Choose a player that supports bmson to open bmson charts. |
-
-List playback with uBMplay, BMIIDXView2015, and LR2 is deprecated. There are no plans to fix future issues with these legacy integrations. Switch to mBMplay or another player if possible.
-
-Even in standalone mode, you can specify LR2body as the playback application. This is separate from whether the application integrates with the LR2 DB.
 
 **Chart parsing** sets the timing for audio, BGA, chart duration, and seeking the next time you start a BMS, BME, BML, or PMS chart. Change it in the application's **Playback** settings or in **Player settings** on the playback panel. **LR2-style** skips ahead at a negative STOP, reverses on a negative extended BPM, and ignores SCROLL and SPEED. To apply the setting to the current chart, double-click it in the list to start it again. This setting does not affect bmson playback or audio file conversion.
 
@@ -886,7 +882,7 @@ With mBMplay, Play opens the selected chart. Click Previous or Next once to open
 
 The control strip shows the buttons available for the current player. In the internal player you can play or pause, stop, skip to the previous or next chart, and hold rewind or fast-forward. The seek bar appears when you play a chart. Click it to move to a position. Dragging during playback pauses the audio. Playback resumes from the new position when you release the mouse button or move the pointer outside the bar.
 
-Click **Player settings** (the wrench with a down arrow) to adjust the volume, toggle playback statistics with `Info`, or change how the player moves through the list. In the internal player, the **Chart viewer**, **Play options**, and **Skin** settings follow below. The menu opens below the button. If there is too little room, it tries the space above, then to the right, then to the left. Click a slider to focus it, then turn the mouse wheel to move it one step at a time. The menu stays open while you make changes. Click the same button again, click outside the menu, or press Esc to close it. The gear beside it opens application settings. Supported legacy players also show controls such as `HS UP` / `HS DOWN`, `Effect`, and `1P/2P`.
+Click **Player settings** (the wrench with a down arrow) to adjust the volume, toggle playback statistics with `Info`, or change how the player moves through the list. In the internal player, the **Chart viewer**, **Play options**, and **Skin** settings follow below. The menu opens below the button. If there is too little room, it tries the space above, then to the right, then to the left. Click a slider to focus it, then turn the mouse wheel to move it one step at a time. The menu stays open while you make changes. Click the same button again, click outside the menu, or press Esc to close it. The gear beside it opens application settings.
 
 | Playback mode | Behavior |
 | --- | --- |

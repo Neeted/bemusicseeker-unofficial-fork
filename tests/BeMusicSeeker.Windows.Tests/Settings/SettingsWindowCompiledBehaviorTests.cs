@@ -72,9 +72,6 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 values.SkipInitPlaylistLoad = true;
                 values.ScoreSource = ActiveScoreSource.Lr2;
                 values.EnableBeatorajaBmtOutput = false;
-                values.UsePlayeruBMplay = false;
-                values.UsePlayerLR2body = false;
-                values.UsePlayerBMIIDXView = false;
             });
             settingsValues.Save();
             MainWindowViewModel owner = MainWindowViewModelTestFactory.Create(settingsValues);
@@ -182,7 +179,7 @@ public sealed class SettingsWindowCompiledBehaviorTests
         });
     }
 
-    /// <summary>内部・uBMplay・BMIIDXView・LR2 の四選択が、それぞれの意味を持つ設定 Binding と同じ draft に接続されることを確認し誤配線を検出します。</summary>
+    /// <summary>内蔵・mBMplay・任意の外部の三選択が、それぞれの意味を持つ設定 Binding と同じ draft に接続されることを確認し誤配線を検出します。</summary>
     [TestMethod]
     public void PlaybackPageCompiledTreeBindsPlayerChoicesToSettingsDraft()
     {
@@ -196,9 +193,6 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 values.BMSInstallDir = Path.GetTempPath();
                 values.ScanBmsFilesOnStartup = false;
                 values.SkipInitPlaylistLoad = true;
-                values.UsePlayeruBMplay = false;
-                values.UsePlayerLR2body = false;
-                values.UsePlayerBMIIDXView = false;
             }));
             var window = new SettingsWindow(UndeclaredDialogs.Create())
             {
@@ -215,19 +209,16 @@ public sealed class SettingsWindowCompiledBehaviorTests
 
                 var page = (PlaybackSettingsPage)content.Content;
                 var internalPlayer = (RadioButton)page.FindName("radioButtonInternalPlayer");
-                var ubmplayPlayer = (RadioButton)page.FindName("radioButtonPlayuBMplay");
-                var bmiidxPlayer = (RadioButton)page.FindName("radioButtonPlayBMIIDXView");
-                var lr2Player = (RadioButton)page.FindName("radioButtonPlayLR2body");
+                var mbmplayPlayer = (RadioButton)page.FindName("radioButtonMbmplay");
+                var customPlayer = (RadioButton)page.FindName("radioButtonCustomPlayback");
 
                 Assert.AreSame(owner.SettingDialog, page.DataContext);
                 Assert.AreSame(owner.SettingDialog, internalPlayer.DataContext);
-                Assert.AreSame(owner.SettingDialog, ubmplayPlayer.DataContext);
-                Assert.AreSame(owner.SettingDialog, bmiidxPlayer.DataContext);
-                Assert.AreSame(owner.SettingDialog, lr2Player.DataContext);
+                Assert.AreSame(owner.SettingDialog, mbmplayPlayer.DataContext);
+                Assert.AreSame(owner.SettingDialog, customPlayer.DataContext);
                 Assert.AreEqual(nameof(SettingsDialogViewModel.UseInternalPlayer), GetBindingPath(internalPlayer, ToggleButton.IsCheckedProperty));
-                Assert.AreEqual(nameof(SettingsDialogViewModel.UsePlayeruBMplay), GetBindingPath(ubmplayPlayer, ToggleButton.IsCheckedProperty));
-                Assert.AreEqual(nameof(SettingsDialogViewModel.UsePlayerBMIIDXView), GetBindingPath(bmiidxPlayer, ToggleButton.IsCheckedProperty));
-                Assert.AreEqual(nameof(SettingsDialogViewModel.UsePlayerLR2body), GetBindingPath(lr2Player, ToggleButton.IsCheckedProperty));
+                Assert.AreEqual(nameof(SettingsDialogViewModel.UsePlayerMbmplay), GetBindingPath(mbmplayPlayer, ToggleButton.IsCheckedProperty));
+                Assert.AreEqual(nameof(SettingsDialogViewModel.UseCustomPlaybackPlayer), GetBindingPath(customPlayer, ToggleButton.IsCheckedProperty));
             }
             finally
             {
@@ -528,9 +519,6 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 settings.BMSInstallDir = Path.GetTempPath();
                 settings.ScanBmsFilesOnStartup = false;
                 settings.SkipInitPlaylistLoad = true;
-                settings.UsePlayeruBMplay = false;
-                settings.UsePlayerLR2body = false;
-                settings.UsePlayerBMIIDXView = false;
                 settings.ShowDiffBMSInstallConfirmMsg = false;
                 Assert.IsTrue(settings.ShowNewPackageInstallConfirmMsg);
                 owner = MainWindowViewModelTestFactory.Create(settings);
@@ -598,9 +586,6 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 values.PlayerMixerThreadCount = 2;
                 values.ScanBmsFilesOnStartup = false;
                 values.SkipInitPlaylistLoad = true;
-                values.UsePlayeruBMplay = false;
-                values.UsePlayerLR2body = false;
-                values.UsePlayerBMIIDXView = false;
             });
             MainWindowViewModel owner = MainWindowViewModelTestFactory.Create(settings);
             using BeMusicSeeker.ViewModels.SettingsDialogViewModel ownerSettingsLifetime = owner.SettingDialog;
@@ -782,9 +767,6 @@ public sealed class SettingsWindowCompiledBehaviorTests
             settings.SkipInitPlaylistLoad = true;
             settings.ScoreSource = ActiveScoreSource.Lr2;
             settings.EnableBeatorajaBmtOutput = false;
-            settings.UsePlayeruBMplay = false;
-            settings.UsePlayerLR2body = false;
-            settings.UsePlayerBMIIDXView = false;
             settings.Encoder = EncoderType.MP3_LAME;
             settings.EncoderSampleRate = SampleRate.AUTO;
             settings.EncoderFormat = SampleFormat.AUTO;

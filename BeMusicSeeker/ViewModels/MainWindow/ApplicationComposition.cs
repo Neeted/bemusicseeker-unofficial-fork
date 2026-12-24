@@ -107,8 +107,6 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
 
     private readonly IExternalProgramLaunchGateway externalProgramLaunchGateway;
 
-    private readonly IExternalPlayerProcessGateway externalPlayerProcessGateway;
-
     private readonly IUpdaterProcessGateway updaterProcessGateway;
 
     private readonly ScoreViewerRegistrationWorkflowOwner scoreViewerRegistration;
@@ -163,7 +161,6 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
         ICultureCatalog cultureCatalog = null,
         IRootFileEnumerator rootFileEnumerator = null,
         IExternalShellGateway externalShellGateway = null,
-        IExternalPlayerProcessGateway externalPlayerProcessGateway = null,
         IUpdaterProcessGateway updaterProcessGateway = null,
         IAudioDeviceCatalog audioDeviceCatalog = null,
         IScoreViewerRegistrationGateway scoreViewerRegistrationGateway = null,
@@ -193,7 +190,6 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
         applicationPathSnapshot = runtimeOptions.Paths;
         this.externalShellGateway = externalShellGateway ?? ExternalShellGatewayPolicy.Current;
         this.externalProgramLaunchGateway = externalProgramLaunchGateway ?? ExternalProgramLaunchGatewayPolicy.Current;
-        this.externalPlayerProcessGateway = externalPlayerProcessGateway ?? ExternalPlayerProcessGatewayPolicy.Current;
         this.updaterProcessGateway = updaterProcessGateway ?? UpdaterProcessGatewayPolicy.Current;
         Settings registrationSettings = this.settingsEditSession.Values;
         Lr2ConfigSession registrationSession = Lr2ConfigSession;
@@ -590,36 +586,9 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
             new ScoreViewerRegistrationCatalogue(applicationPathSnapshot.ScoreViewerExclusionsPath));
     }
 
-    /// <summary>プレイヤーも構成が保持する採用済み正本を使います。</summary>
+    /// <summary>構成が保持する採用済みのLR2設定正本を返します。</summary>
     /// <remarks>新しく読み込む場合の相対登録の基準は、確定設定の実効LR2ルートです。採用済みの所有者はそのまま返します。</remarks>
     internal Lr2ConfigOwner ResolveLr2Config(string path) => Lr2ConfigSession.Resolve(path, Lr2EffectiveRoot.Resolve(settingsEditSession.Values));
-
-    internal IBMSPlayer CreateBmsPlayer(
-        StartupSettingsSnapshot startupSettings,
-        Func<Lr2ConfigOwner> createLr2PlayerConfig)
-    {
-        if (startupSettings == null)
-        {
-            throw new ArgumentNullException(nameof(startupSettings));
-        }
-        if (startupSettings.PlaybackPlayer == PlaybackPlayerKind.Ubmplay)
-        {
-            return new uBMplay(startupSettings.uBMplayPath, playerSettingsGateway, externalPlayerProcessGateway);
-        }
-        if (startupSettings.PlaybackPlayer == PlaybackPlayerKind.BmiIdxView)
-        {
-            return new BMIIDXView2015(startupSettings.BMIIDXViewPath, playerSettingsGateway, externalPlayerProcessGateway);
-        }
-        if (startupSettings.PlaybackPlayer == PlaybackPlayerKind.Lr2 && File.Exists(startupSettings.LR2bodyPath))
-        {
-            if (createLr2PlayerConfig == null)
-            {
-                throw new ArgumentNullException(nameof(createLr2PlayerConfig));
-            }
-            return new LR2body(startupSettings.LR2bodyPath, createLr2PlayerConfig(), playerSettingsGateway, externalPlayerProcessGateway);
-        }
-        return null;
-    }
 
     internal IBMSPlayer CreateDefaultBmsPlayer()
     {
@@ -627,31 +596,8 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
             ?? throw new InvalidOperationException("Default playback player factory returned null.");
     }
 
-    internal IBMSPlayer CreateBmsPlayerForSettings(StartupSettingsSnapshot settings)
-    {
-        if (settings == null)
-        {
-            throw new ArgumentNullException(nameof(settings));
-        }
-        IBMSPlayer player = CreateBmsPlayer(
-            settings,
-            () => ResolveLr2Config(settings.LR2ConfigXmlPath));
-        if (player != null)
-        {
-            return player;
-        }
-        if (settings.PlaybackPlayer == PlaybackPlayerKind.Lr2)
-        {
-            throw new InvalidOperationException("Configured LR2 playback player could not be created.");
-        }
-        return CreateDefaultBmsPlayer();
-    }
-
     IBMSPlayer ISettingsDialogPlayerFactoryPort.CreateDefaultBmsPlayer()
         => CreateDefaultBmsPlayer();
-
-    IBMSPlayer ISettingsDialogPlayerFactoryPort.CreateBmsPlayerForSettings(StartupSettingsSnapshot settings)
-        => CreateBmsPlayerForSettings(settings);
 
     /// <summary>個別のモデル・DB・終了状態を持つライブラリへ、構成の寿命のLとPを明示接続します。</summary>
     internal BMSLibrary CreateBmsLibrary(LibraryProfile libraryProfile)

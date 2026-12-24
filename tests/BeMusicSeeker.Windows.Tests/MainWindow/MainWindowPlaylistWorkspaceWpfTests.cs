@@ -1009,7 +1009,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                     ChartTestValues.Empty() with { Path = bPath, Md5 = bEntry.md5, RawTitle = "B" }];
                 fixture.Table.entries = [aEntry, bEntry];
                 var player = new FakeBmsPlayer();
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(fixture.ViewModel.PlaybackPanel.ReplacePlayerAsync(player), "actual-detail-replace-player");
+                ((ISettingsDialogPlaybackRuntimePort)fixture.ViewModel.PlaybackPanel).UsePlayerForNextPlayback(() => player);
                 fixture.Playlist.BMSTables = new ObservableCollection<BMSTable>([fixture.Table]);
                 fixture.Playlist.CommitBMSTableWithEntriesToDB(fixture.Table);
                 workspace.InitializePlaylistDetailFilter(ChartListFilterSnapshot.Default);
@@ -3046,7 +3046,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
         });
     }
 
-    /// <summary>実新規メニューでの外部再生面だけの退避を確認し、名前Binding・保存ボタンから初回LR2出力と閉鎖まで待ち、DBだけ成功して画面が残る退行を検出します。</summary>
+    /// <summary>実新規メニューの独立窓が再生パネルへ画面内の重ね合わせを出さないことを確認し、名前Binding・保存ボタンから初回LR2出力と閉鎖まで待ち、DBだけ成功して画面が残る退行を検出します。</summary>
     [TestMethod]
     public void PlaylistPropertyNewDraft_CompiledNameAndSaveCompleteFirstLr2Output()
     {
@@ -3084,7 +3084,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                 ModalObservation<PlaylistPropertyDialog> observation = OpenDialog<PlaylistPropertyDialog>(fixture.Window, summary,
                     CreatePlaylistSummaryRow(fixture.Table), "Resources.Create_new", "new-playlist-first-lr2-output", (dialog, _) =>
                     {
-                        AssertPlaybackModal(fixture.Window, visible: true);
+                        AssertPlaybackOverlayHidden(fixture.Window);
                         TextBox name = FindDescendants<TextBox>(dialog).Single(control => HasBindingPath(control, nameof(PlaylistPropertyDialogViewModel.name)));
                         name.Text = "First compiled output";
                         name.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
@@ -3098,7 +3098,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                     });
                 Assert.IsFalse(observation.Window.IsVisible);
                 Assert.IsNull(fixture.ViewModel.PlaylistWorkspace.ActivePropertyDialog);
-                AssertPlaybackModal(fixture.Window, visible: false);
+                AssertPlaybackOverlayHidden(fixture.Window);
                 BMSTable saved = fixture.Playlist.BMSTables.Single(table => table.name == "First compiled output");
                 string file = Path.Combine(fixture.Root, "custom", "First compiled output", "0000.lr2folder");
                 Assert.IsTrue(File.Exists(file));
@@ -4544,7 +4544,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
     }
 
     /// <summary>実所有モーダルの再表示・一括適用を通し、Busy・DB失敗・出力失敗・通知失敗でdraftと確定済み変更を区別し、終端後に親有効化とDataContext解除を完了します。</summary>
-    /// <remarks>外部再生面だけの退避と復元、propertyの初回表示・再表示と解放はsuccess行を代表とし、一括適用の終端と解放は成功・Busy・DB失敗・出力失敗・通知失敗・確認失敗の全6条件で確認します。</remarks>
+    /// <remarks>再生パネルへ画面内の重ね合わせを出さないこと、propertyの初回表示・再表示と解放はsuccess行を代表とし、一括適用の終端と解放は成功・Busy・DB失敗・出力失敗・通知失敗・確認失敗の全6条件で確認します。</remarks>
     [TestMethod]
     [DataRow("success")] // 必要な出力が成功してdraftをreset。
     [DataRow("busy")] // 先行受付中なのでDBとdraftを変えず、警告を一回だけ案内する（汎用の失敗にしない）。
@@ -4626,7 +4626,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                         "MainWindowPlaylistWorkspaceWpfTests.property-open",
                         (dialog, _) =>
                         {
-                            AssertPlaybackModal(fixture.Window, visible: true);
+                            AssertPlaybackOverlayHidden(fixture.Window);
                             FrameworkElement navigation = (FrameworkElement)dialog.FindName("propertyNavigation")
                                 ?? throw new AssertFailedException("Playlist property navigation was not materialized.");
                             FrameworkElement contentHost = (FrameworkElement)dialog.FindName("propertyNavigation")
@@ -4644,7 +4644,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                     Assert.AreEqual(1, first.DataContextDetachCount);
                     Assert.IsNull(fixture.ViewModel.PlaylistWorkspace.ActivePropertyDialog);
                     Assert.AreSame(fixture.Table, row.TableRef);
-                    AssertPlaybackModal(fixture.Window, visible: false);
+                    AssertPlaybackOverlayHidden(fixture.Window);
                     fixture.ModalPreparation.AssertLatest(first.Window, expectedCount: 1);
 
                     ModalObservation<PlaylistPropertyDialog> reopened = OpenPropertyDialog(
@@ -4697,7 +4697,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                     "MainWindowPlaylistWorkspaceWpfTests.bulk-open",
                     (dialog, observation) =>
                     {
-                        if (bulkOutcome == "success") { AssertPlaybackModal(fixture.Window, visible: true); }
+                        if (bulkOutcome == "success") { AssertPlaybackOverlayHidden(fixture.Window); }
                         var draft = (PlaylistWorkspaceViewModel.PlaylistSummaryBulkEditDialogViewModel)dialog.DataContext;
                         if (bulkOutcome is "busy" or "busy_before_confirmation") { Assert.IsTrue(fixture.Playlist.TryEnterPlaylistMutation(out busyLease)); }
                         draft.BmtOutputOption = draft.OnOption;
@@ -4762,7 +4762,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                         observation.VisibleAfterApply = dialog.IsVisible;
                         RaiseButtonClick(FindAutomationButton(dialog, "PlaylistSummaryClose"));
                     });
-                if (bulkOutcome == "success") { AssertPlaybackModal(fixture.Window, visible: false); }
+                if (bulkOutcome == "success") { AssertPlaybackOverlayHidden(fixture.Window); }
                 Assert.AreSame(fixture.Window, bulk.Owner);
                 Assert.IsFalse(bulk.OwnerEnabled);
                 Assert.IsInstanceOfType(
@@ -6043,7 +6043,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
             playlistWorkspaceDialogService: dialogs);
     }
 
-    /// <summary>プレイリストルートの実コンテキストメニューは外部再生面だけを退避して所有モーダルを開き、取消・Escape・native Close・親終了でDataContextと全購読を回収します。再表示は入力・検索・選択が空で既定フィルターへ戻ります。</summary>
+    /// <summary>プレイリストルートの実コンテキストメニューは再生パネルへ画面内の重ね合わせを出さずに所有モーダルを開き、取消・Escape・native Close・親終了でDataContextと全購読を回収します。再表示は入力・検索・選択が空で既定フィルターへ戻ります。</summary>
     [TestMethod]
     [DataRow("cancel")]
     [DataRow("escape")]
@@ -6058,7 +6058,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
             {
                 ModalObservation<PlaylistImportDialog> observation = OpenImportDialog(fixture, "import-" + closeKind, (dialog, _) =>
                 {
-                    if (closeKind == "cancel") { AssertPlaybackModal(fixture.Window, visible: true); }
+                    if (closeKind == "cancel") { AssertPlaybackOverlayHidden(fixture.Window); }
                     var vm = (PlaylistImportDialogViewModel)dialog.DataContext;
                     vm.UriInput = "https://example.test/unsubmitted";
                     vm.SearchText = "draft";
@@ -6077,7 +6077,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                     }
                 });
                 Assert.AreSame(fixture.Window, observation.Owner);
-                if (closeKind == "cancel") { AssertPlaybackModal(fixture.Window, visible: false); }
+                if (closeKind == "cancel") { AssertPlaybackOverlayHidden(fixture.Window); }
                 Assert.IsFalse(observation.OwnerEnabled, "モーダル中は親のnative HWNDが無効であることを観測する。");
                 Assert.IsNull(observation.Window.DataContext);
                 Assert.AreEqual(1, observation.DataContextDetachCount);
@@ -8252,9 +8252,6 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                 values.ScoreSource = ActiveScoreSource.Lr2;
                 values.EnableBeatorajaBmtOutput = false;
                 values.UseExternalPanelImage = false;
-                values.UsePlayeruBMplay = false;
-                values.UsePlayerLR2body = false;
-                values.UsePlayerBMIIDXView = false;
                 values.IsLR2BackupEnabled = false;
                 values.RightClickActionsJson = RightClickActionSettingsDefaults.SerializedJson;
             });
@@ -8390,11 +8387,10 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsNativeWindowEnabled(IntPtr window);
 
-    // 実コマンドから独立窓の表示だけが再生パネルへ伝わることを確認します。
-    private static void AssertPlaybackModal(MainWindow owner, bool visible)
+    // 独立窓の表示中も閉じた後も、再生パネルへ重ね合わせを出さないことを確認します。
+    private static void AssertPlaybackOverlayHidden(MainWindow owner)
     {
         var playback = (PlaybackPanelView)owner.FindName("playbackPanelView");
-        Assert.AreEqual(visible ? Visibility.Visible : Visibility.Collapsed, playback.ModalWindowVisibility);
         Assert.AreNotEqual(Visibility.Visible, playback.OverlayVisibility);
     }
 

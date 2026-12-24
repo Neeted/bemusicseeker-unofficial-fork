@@ -54,9 +54,6 @@ public sealed class MainWindowPlaybackCaptionTests
             {
                 values.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
                 values.PlayerPanelExpandedView = PlayerPanelExpandedView.SOUND_ONLY;
-                values.UsePlayerBMIIDXView = false;
-                values.UsePlayeruBMplay = false;
-                values.UsePlayerLR2body = false;
                 values.SinglePlayMode = true;
                 values.StartupSelectInstallPending = false;
             });
@@ -104,7 +101,7 @@ public sealed class MainWindowPlaybackCaptionTests
                 viewModel.MainChartList.SelectedIndex = 0;
 
                 (InternalBMSAutoPlayerSoundOnly? player, PlaybackPracticeTestSupport.SeekClockPlayer _) = PlaybackPracticeTestSupport.CreateSeekPlayer(path);
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.PlaybackPanel.ReplacePlayerAsync(player), "caption-attach-internal-player");
+                ((ISettingsDialogPlaybackRuntimePort)viewModel.PlaybackPanel).UsePlayerForNextPlayback(() => player);
                 MainWindowViewHostTests.ShowMainWindow(scope, owner);
                 owner.Width = 1000;
                 owner.Height = 720;
@@ -217,7 +214,6 @@ public sealed class MainWindowPlaybackCaptionTests
                         Assert.IsTrue(activeSettings.IsVisible);
                         Assert.AreSame(owner, activeSettings.Owner);
                         Assert.IsFalse(IsWindowEnabled(ownerHandle));
-                        Assert.AreEqual(Visibility.Visible, panel.ModalWindowVisibility);
                         Assert.AreNotEqual(Visibility.Visible, panel.OverlayVisibility);
                         Assert.IsTrue(IsWindowVisible(viewer), "設定の背後でも譜面を退避しません。");
                         Assert.AreEqual(viewer, AwaitProjectedChart(owner, panel, projection));
@@ -233,7 +229,6 @@ public sealed class MainWindowPlaybackCaptionTests
                 if (modalFailure != null) { throw new AssertFailedException($"設定表示中の譜面・投影の確認に失敗しました。{modalFailure.Message}", modalFailure); }
                 Assert.IsTrue(observedModal);
                 Assert.IsTrue(IsWindowEnabled(ownerHandle));
-                Assert.AreEqual(Visibility.Collapsed, panel.ModalWindowVisibility);
                 Assert.AreEqual(projection, AssertProjection(ownerHandle, presenter, original, frame));
 
                 owner.Hide();

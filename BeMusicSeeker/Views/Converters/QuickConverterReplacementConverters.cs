@@ -172,26 +172,6 @@ internal sealed class mainWindowMinWidthConverter : IMultiValueConverter
     }
 }
 
-internal sealed class playerTitleVisibilityConverter : IValueConverter
-{
-    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
-    {
-        if (value is not Visibility visibility)
-        {
-            return DependencyProperty.UnsetValue;
-        }
-
-        return visibility == Visibility.Visible
-            ? Visibility.Collapsed
-            : Visibility.Visible;
-    }
-
-    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
-    {
-        throw new NotSupportedException();
-    }
-}
-
 internal sealed class positiveTimeSpanToVisibilityHiddenConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)

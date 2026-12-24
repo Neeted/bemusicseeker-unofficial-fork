@@ -305,11 +305,13 @@ public sealed class NullOutputPlaybackRuntimeTests
             return song;
         });
         internalPlayer = player;
+        // 一覧には開始する一曲だけを置き、次曲の先読みはテストが明示して行います。
+        var rows = new MainChartListViewModel();
         var panel = new PlaybackPanelViewModel(player, new PlaybackPanelTestSupport.ImmediatePlaybackUiDispatcher(),
-            new MainChartListPlaybackQueue(new MainChartListViewModel()), new SettingsPlaybackSettingsStore(() => saved),
+            new MainChartListPlaybackQueue(rows), new SettingsPlaybackSettingsStore(() => saved),
             new PlaybackPanelTestSupport.FakePlaybackDialogService(), _ => Assert.Fail("再生失敗"),
             new ChartFileOperationSynchronizer());
-        Task<bool>? start = null;
+        Task? start = null;
         try
         {
             Task<float[]> firstPcm = CaptureTonePair();
@@ -320,7 +322,8 @@ public sealed class NullOutputPlaybackRuntimeTests
             panel.PlaybackPitch = 7;
             release.Set();
 
-            Assert.IsTrue(await start.WaitAsync(TimeSpan.FromSeconds(10)));
+            await start.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.IsTrue(panel.IsPlaying);
             await AssertPlayback(firstPcm, speed: 1.5d, pitch: 7, key: 0, bgm: bgmVolume);
 
             panel.TogglePause();
@@ -352,7 +355,8 @@ public sealed class NullOutputPlaybackRuntimeTests
             Assert.IsTrue(panel.IsPaused);
             Task<float[]> nextPcm = CaptureTonePair();
             start = StartPanelChart(nextPath);
-            Assert.IsTrue(await start.WaitAsync(TimeSpan.FromSeconds(10)));
+            await start.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.IsTrue(panel.IsPlaying);
             Assert.AreEqual(1, Volatile.Read(ref normalLoads), "先行準備した音源を採用します。");
             await AssertPlayback(nextPcm, speed: 0.75d, pitch: 12d * Math.Log2(0.75d), key: appliedKeyVolume, bgm: 0);
         }
@@ -373,10 +377,11 @@ public sealed class NullOutputPlaybackRuntimeTests
         }
         Assert.IsTrue(session.IsReleased);
 
-        Task<bool> StartPanelChart(string path)
+        Task StartPanelChart(string path)
         {
-            ChartFile chart = ChartTestValues.Empty() with { Path = path };
-            return panel.TryPlayStart(panel.BeginPlayback(chart, 0), path, onExitEventHandler: null);
+            rows.Rows = new List<object> { ChartTestValues.Empty() with { Path = path } };
+            // 開始中の演奏機構の待機をテストの呼出し元で塞がないようにします。
+            return Task.Run(() => panel.StartAtIndex(0));
         }
 
         Task<float[]> CaptureTonePair()

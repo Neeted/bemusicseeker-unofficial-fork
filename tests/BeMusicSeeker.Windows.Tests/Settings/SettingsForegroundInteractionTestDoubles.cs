@@ -15,13 +15,6 @@ internal sealed class TestSettingsDialogPlayerFactoryPort : ISettingsDialogPlaye
 
     internal Exception? DefaultFactoryFailure { get; set; }
 
-    internal Exception? ConfiguredFactoryFailure { get; set; }
-
-    internal StartupSettingsSnapshot? LastConfiguredSettings { get; private set; }
-
-    /// <summary>実player型の能力を確認するケースで、process起動を必要としない構成を返します。</summary>
-    internal Func<StartupSettingsSnapshot, IBMSPlayer>? ConfiguredPlayerFactory { get; set; }
-
     public IBMSPlayer CreateDefaultBmsPlayer()
     {
         sequence?.Add("factory-default");
@@ -31,18 +24,6 @@ internal sealed class TestSettingsDialogPlayerFactoryPort : ISettingsDialogPlaye
         }
         return new RecordingPlaybackPlayer();
     }
-
-    public IBMSPlayer CreateBmsPlayerForSettings(StartupSettingsSnapshot settings)
-    {
-        sequence?.Add("factory-configured");
-        LastConfiguredSettings = settings;
-        if (ConfiguredFactoryFailure != null)
-        {
-            throw ConfiguredFactoryFailure;
-        }
-        return ConfiguredPlayerFactory?.Invoke(settings) ?? new RecordingPlaybackPlayer();
-    }
-
 }
 
 internal sealed class TestSettingsDialogPlaybackRuntimePort : ISettingsDialogPlaybackRuntimePort
@@ -60,7 +41,7 @@ internal sealed class TestSettingsDialogPlaybackRuntimePort : ISettingsDialogPla
 
     internal IBMSPlayer? LastReplacementPlayer { get; private set; }
 
-    public void UsePlayerForNextPlayback(PlaybackPlayerKind kind, Func<IBMSPlayer> createPlayer, bool supportsBmson, bool allowsTemporaryInstall)
+    public void UsePlayerForNextPlayback(Func<IBMSPlayer> createPlayer)
     {
         ApplyCount++;
         LastReplacementPlayer = null;

@@ -664,9 +664,6 @@ title:re:^alpha
   <data name="Language" xml:space="preserve">
     <value>言語</value>
   </data>
-  <data name="Player_LR2_savewpos" xml:space="preserve">
-    <value>ウィンドウ位置を保存</value>
-  </data>
   <data name="Details_show_diag_diff_install" xml:space="preserve">
     <value>差分インストール時に確認メッセージを表示する</value>
   </data>
@@ -723,9 +720,6 @@ title:re:^alpha
   </data>
   <data name="Record_setting_encoder_dir_dialog" xml:space="preserve">
     <value>エンコーダの保存されているフォルダを選択</value>
-  </data>
-  <data name="Player_BMIIDXView_desc" xml:space="preserve">
-    <value>※連続再生はできません</value>
   </data>
   <data name="Msg_conversion_completed" xml:space="preserve">
     <value>変換が完了しました</value>
@@ -1358,9 +1352,6 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="PlaylistProp_ftype_etc_tooltip" xml:space="preserve">
     <value>MY BEST、NEW SONGS、REMOVED SONGS の各フォルダを出力します。</value>
   </data>
-  <data name="Player_uBMplay_desc" xml:space="preserve">
-    <value>※Windows 8 以降では別ウィンドウで再生します</value>
-  </data>
   <data name="Failure" xml:space="preserve">
     <value>失敗</value>
   </data>
@@ -1369,9 +1360,6 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   </data>
   <data name="Record_setting_quality" xml:space="preserve">
     <value>クオリティ:</value>
-  </data>
-  <data name="Player_LR2_wsize" xml:space="preserve">
-    <value>ウィンドウサイズ:</value>
   </data>
   <data name="PlaylistProp_playlist_name" xml:space="preserve">
     <value>プレイリスト名: </value>
@@ -3000,20 +2988,8 @@ BMS ディレクトリ一覧を見直し、親子関係になっている登録�
   <data name="Error_InvalidStagefilePath" xml:space="preserve">
     <value>パネル画像のファイルパスが正しくありません</value>
   </data>
-  <data name="Error_InvalidUBMPlayExecutablePath" xml:space="preserve">
-    <value>uBMplay実行ファイルのパスが正しくありません</value>
-  </data>
   <data name="Error_InvalidLR2RootPath" xml:space="preserve">
     <value>LR2ディレクトリのパスが正しくありません</value>
-  </data>
-  <data name="Error_LR2ExecutableNotFoundFormat" xml:space="preserve">
-    <value>LR2実行ファイルが見つかりません: {0}</value>
-  </data>
-  <data name="Error_InvalidLR2WindowSize" xml:space="preserve">
-    <value>LR2ウィンドウサイズが正しくありません</value>
-  </data>
-  <data name="Error_InvalidBMIIDXViewPath" xml:space="preserve">
-    <value>BMIIDXViewのパスが正しくありません</value>
   </data>
   <data name="Error_CustomFolderOutputPathNotSet" xml:space="preserve">
     <value>通常出力先が設定されていません</value>
@@ -3189,7 +3165,6 @@ BMS ディレクトリ一覧を見直し、親子関係になっている登録�
   <data name="Settings_appearance_font_description" xml:space="preserve"><value>ツリー、メニュー、ダイアログなどに使うフォントを選びます。</value></data>
   <data name="Settings_appearance_table_description" xml:space="preserve"><value>譜面、プレイリスト、統合候補の一覧に使うフォントと行の密度を調整します。</value></data>
   <data name="Settings_player_executable_path" xml:space="preserve"><value>プレイヤー実行ファイル</value></data>
-  <data name="Settings_player_lr2_description" xml:space="preserve"><value>LR2 の実行ファイルで譜面を再生します。</value></data>
   <data name="Settings_audio_output_description" xml:space="preserve"><value>再生に使用するドライバー、デバイス、音声形式を選択します。</value></data>
   <data name="Settings_audio_advanced" xml:space="preserve"><value>詳細な音声設定</value></data>
   <data name="Settings_recording_format_description" xml:space="preserve"><value>録音ファイルの形式、品質、正規化、ゲインを設定します。</value></data>
@@ -3432,26 +3407,11 @@ BMS ディレクトリ一覧を見直し、親子関係になっている登録�
   <data name="Error_BmsSearchDirectoriesOverlap" xml:space="preserve">
     <value>登録済みディレクトリまたはその親・子ディレクトリは追加できません。</value>
   </data>
-  <data name="Error_PositiveValueRequired" xml:space="preserve">
-    <value>値は0より大きい必要があります。</value>
-  </data>
-  <data name="Error_NonNegativeValueRequired" xml:space="preserve">
-    <value>値は0以上である必要があります。</value>
-  </data>
-  <data name="Error_ValueMustNotExceedFormat" xml:space="preserve">
-    <value>値は{0}以下である必要があります。</value>
-  </data>
   <data name="Error_InvalidLR2SongDbFile" xml:space="preserve">
     <value>ファイルが見つからないか、song.db ではありません。</value>
   </data>
   <data name="Error_InvalidLR2ScoreDbFile" xml:space="preserve">
     <value>ファイルが見つからないか、拡張子が .db ではありません。</value>
-  </data>
-  <data name="Error_InvalidPlayerExecutableFormat" xml:space="preserve">
-    <value>実行ファイルが見つからないか、{0} ではありません。</value>
-  </data>
-  <data name="Error_ExecutableNotFound" xml:space="preserve">
-    <value>実行ファイルが見つかりません。</value>
   </data>
   <data name="Error_InvalidBmsonInputFormat" xml:space="preserve">
     <value>bmson 入力が不正です: {0}</value>
@@ -3480,34 +3440,6 @@ BMS ディレクトリ一覧を見直し、親子関係になっている登録�
   </data>
   <data name="Error_PlaylistDataParseFailed" xml:space="preserve">
     <value>データの解析に失敗しました。</value>
-  </data>
-  <data name="Error_PlayerMainWindowTimeoutFormat" xml:space="preserve">
-    <value>{0}のメインウィンドウ待機がタイムアウトしました。</value>
-  </data>
-  <data name="Error_PlayerStartupTimeoutFormat" xml:space="preserve">
-    <value>{0}の起動がタイムアウトしました。</value>
-  </data>
-  <data name="Error_PlayerStartupFailedFormat" xml:space="preserve">
-    <value>{0}の起動に失敗しました。</value>
-  </data>
-  <data name="Error_PlayerFocusTimeoutFormat" xml:space="preserve">
-    <value>{0}の操作対象ウィンドウへのフォーカス待機がタイムアウトしました。</value>
-  </data>
-  <data name="Error_PlayerForegroundRestoreAfterOperationTimeoutFormat" xml:space="preserve">
-    <value>{0}操作後の前面ウィンドウの復元がタイムアウトしました。</value>
-  </data>
-  <data name="Error_LR2WindowStyleTimeout" xml:space="preserve">
-    <value>LR2のウィンドウスタイル適用がタイムアウトしました。</value>
-  </data>
-  <data name="Error_UbmplayStartupFailed" xml:space="preserve">
-    <value>uBMplayを起動できませんでした。
-uBMplayが正常に動作するか確認してください。</value>
-  </data>
-  <data name="Error_UbmplayPlaybackRequestTimeout" xml:space="preserve">
-    <value>uBMplayの再生要求の受付待機がタイムアウトしました。</value>
-  </data>
-  <data name="Error_UbmplayChartLoadTimeout" xml:space="preserve">
-    <value>uBMplayの譜面読込み待機がタイムアウトしました。</value>
   </data>
   <data name="Open_file_title_format" xml:space="preserve">
     <value>{0} を開く</value>
@@ -5247,8 +5179,6 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
     <value>{0}～{1}の整数で入力してください。</value>
   </data>
   <data name="Settings_playback_custom_player" xml:space="preserve"><value>任意の外部プレイヤー</value></data>
-  <data name="Settings_playback_legacy_players" xml:space="preserve"><value>プレイヤー (レガシー)</value></data>
-  <data name="Settings_playback_legacy_players_description" xml:space="preserve"><value>レガシープレイヤーは非推奨です。潜在的な不具合を今後修正する予定はありません。可能であれば、mBMplayなどへの移行をおすすめします。</value></data>
   <data name="Settings_playback_install_notice" xml:space="preserve"><value>保留譜面を INSTL DST に仮配置して試聴できるのは、内蔵プレイヤーだけです。</value></data>
   <data name="Settings_playback_bms_timing" xml:space="preserve"><value>譜面解釈</value></data>
   <data name="Settings_playback_bms_timing_description" xml:space="preserve"><value>BMS系譜面の音声・曲長・シークに使う時刻を、再生開始時に決めます。LR2風は負のSTOPでスキップし、負のBPMで逆走し、SCROLLとSPEEDを無視します。bmsonは対象外です。</value></data>

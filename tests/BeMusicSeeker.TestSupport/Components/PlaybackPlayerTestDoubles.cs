@@ -1,25 +1,13 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using BeMusicSeeker.Models;
-using BeMusicSeeker.Models.Utils;
 
 namespace BeMusicSeeker.TestSupport.Components;
 
-
-internal class FakeBmsPlayer : IBMSPlayer, IExternalWindowPlayer
+/// <summary>製品の再生開始境界（ReadyとCompletion）を代替し、受け付けた命令を記録します。</summary>
+internal sealed class FakeBmsPlayer : IBMSPlayer
 {
-    public bool SupportsBmson { get; set; }
-
     public event PropertyChangedEventHandler? PropertyChanged;
-
-    public string ExePath { get; set; } = string.Empty;
-
-    public IExternalPlayerWindowHost? WindowHost { get; private set; }
-
-    public void AttachWindowHost(IExternalPlayerWindowHost windowHost)
-    {
-        WindowHost = windowHost;
-    }
 
     private TimeSpan duration;
 
@@ -72,9 +60,29 @@ internal class FakeBmsPlayer : IBMSPlayer, IExternalWindowPlayer
 
     public int CloseProcessCount { get; private set; }
 
+    /// <summary>指定すると、開始の呼出しが命令を記録した後に同期で失敗します。</summary>
     public Exception? PlayStartException { get; set; }
 
-    public Task? PlayStartTask { get; set; }
+    internal Task Ready { get; set; } = Task.CompletedTask;
+
+    internal Task Completion { get; set; } = Task.CompletedTask;
+
+    internal bool LastAllowPreload { get; private set; }
+
+    internal ConcurrentQueue<NextSongPreloadInput> Preloads { get; } = new();
+
+    internal ConcurrentQueue<string> Starts { get; } = new();
+
+    internal Func<Task>? CloseCompletion { get; set; }
+
+    internal Func<string, PlaybackStartOperation>? BeginOperation { get; set; }
+
+    internal TaskCompletionSource<string> StartObserved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    internal string? NextSongPath { get; private set; }
+
+    /// <summary>直近の開始が受け取った、演奏中の故障の通知先です。</summary>
+    internal Action<Exception>? PlaybackFailureHandler { get; private set; }
 
     public Action? BeforePlayStart { get; set; }
 
@@ -120,23 +128,38 @@ internal class FakeBmsPlayer : IBMSPlayer, IExternalWindowPlayer
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
     }
 
-    public void CloseProcess()
+    public PlaybackStartOperation BeginStart(string path, Action<object, EventArgs>? onExit, bool allowPreload,
+        Action<Exception>? onPlaybackFailure = null, Func<PlaybackPanelAudioSnapshot>? capturePanelAudio = null)
     {
-        CloseProcessCount++;
-        RecordCommand("Close");
-        BeforeClose?.Invoke();
-    }
-
-    public Task PlayStart(string bmsFilePath, Action<object, EventArgs>? onExitEventHandler = null)
-    {
-        RecordCommand("PlayStart:" + bmsFilePath);
-        ExitHandler = onExitEventHandler;
+        RecordCommand("PlayStart:" + path);
+        ExitHandler = onExit;
+        PlaybackFailureHandler = onPlaybackFailure;
         BeforePlayStart?.Invoke();
         if (PlayStartException != null)
         {
             throw PlayStartException;
         }
-        return PlayStartTask ?? Task.CompletedTask;
+        NextSongPath = null;
+        LastAllowPreload = allowPreload;
+        Starts.Enqueue(path);
+        StartObserved.TrySetResult(path);
+        return BeginOperation?.Invoke(path) ?? new PlaybackStartOperation(Ready, Completion);
+    }
+
+    public Task PrepareNextAsync(NextSongPreloadInput input, Action<Exception> onFailure)
+    {
+        NextSongPath = input.Path;
+        Preloads.Enqueue(input);
+        return Task.CompletedTask;
+    }
+
+    public Task CloseAsync()
+    {
+        NextSongPath = null;
+        CloseProcessCount++;
+        RecordCommand("Close");
+        BeforeClose?.Invoke();
+        return CloseCompletion?.Invoke() ?? Task.CompletedTask;
     }
 
     public void RestartPlayingBMSfile() => RecordCommand("Restart");
@@ -161,16 +184,6 @@ internal class FakeBmsPlayer : IBMSPlayer, IExternalWindowPlayer
 
     public void FastBackwardPlayingBMSfileEnd() => RecordCommand("FastBackwardEnd");
 
-    public void ShowInfo() => RecordCommand("ShowInfo");
-
-    public void ShowEffect() => RecordCommand("ShowEffect");
-
-    public void ChangePlayside() => RecordCommand("ChangePlayside");
-
-    public void IncreaseHighSpeed() => RecordCommand("IncreaseHighSpeed");
-
-    public void DecreaseHighSpeed() => RecordCommand("DecreaseHighSpeed");
-
     internal int LastVolume { get; private set; }
     public void VolumeChanged(int volume) { LastVolume = volume; RecordCommand("VolumeChanged"); }
 
@@ -182,43 +195,5 @@ internal class FakeBmsPlayer : IBMSPlayer, IExternalWindowPlayer
         {
             signal!.TrySetResult(null);
         }
-    }
-}
-
-internal sealed class PreloadBmsPlayer : FakeBmsPlayer, INextSongPreloadPlayer
-{
-    internal Task Ready { get; set; } = Task.CompletedTask;
-    internal Task Completion { get; set; } = Task.CompletedTask;
-    internal bool LastAllowPreload { get; private set; }
-    internal ConcurrentQueue<NextSongPreloadInput> Preloads { get; } = new();
-    internal ConcurrentQueue<string> Starts { get; } = new();
-    internal Func<Task>? CloseCompletion { get; set; }
-    internal Func<string, PlaybackStartOperation>? BeginOperation { get; set; }
-    internal TaskCompletionSource<string> StartObserved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    internal string? NextSongPath { get; private set; }
-
-    public PlaybackStartOperation BeginStart(string path, Action<object, EventArgs>? onExit, bool allowPreload,
-        Action<Exception>? onPlaybackFailure = null, Func<PlaybackPanelAudioSnapshot>? capturePanelAudio = null)
-    {
-        _ = PlayStart(path, onExit);
-        NextSongPath = null;
-        LastAllowPreload = allowPreload;
-        Starts.Enqueue(path);
-        StartObserved.TrySetResult(path);
-        return BeginOperation?.Invoke(path) ?? new PlaybackStartOperation(Ready, Completion);
-    }
-
-    public Task PrepareNextAsync(NextSongPreloadInput input, Action<Exception> onFailure)
-    {
-        NextSongPath = input.Path;
-        Preloads.Enqueue(input);
-        return Task.CompletedTask;
-    }
-
-    public Task CloseAsync()
-    {
-        NextSongPath = null;
-        CloseProcess();
-        return CloseCompletion?.Invoke() ?? Task.CompletedTask;
     }
 }

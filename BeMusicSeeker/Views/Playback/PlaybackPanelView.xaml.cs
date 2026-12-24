@@ -24,15 +24,10 @@ public partial class PlaybackPanelView : UserControl
 {
     private const double CompactPanelHeight = 110d;
     private const double ExpandedPanelHeight = 286d;
-    private static readonly bool SupportsUbmplaySurface =
-        !Environment.OSVersion.IsLaterOrEqual(OperatingSystemExt.WindowsProductName.WindowsServer2012);
 
     /// <summary>同じ画面内の重ね合わせの表示状態を受け取ります。</summary>
     public static readonly DependencyProperty OverlayVisibilityProperty = DependencyProperty.Register(
         nameof(OverlayVisibility), typeof(Visibility), typeof(PlaybackPanelView), new PropertyMetadata(Visibility.Collapsed, PlaybackOcclusionChanged));
-    /// <summary>独立したモーダル窓の表示状態を受け取ります。</summary>
-    public static readonly DependencyProperty ModalWindowVisibilityProperty = DependencyProperty.Register(
-        nameof(ModalWindowVisibility), typeof(Visibility), typeof(PlaybackPanelView), new PropertyMetadata(Visibility.Collapsed, PlaybackOcclusionChanged));
     public static readonly DependencyProperty EffectivePlayerPanelStateProperty = DependencyProperty.Register(nameof(EffectivePlayerPanelState), typeof(PlayerPanelSurface), typeof(PlaybackPanelView), new PropertyMetadata(PlayerPanelSurface.TitleImage));
     public static readonly DependencyProperty SettingsCommandProperty = DependencyProperty.Register(nameof(SettingsCommand), typeof(ICommand), typeof(PlaybackPanelView), new PropertyMetadata(null));
     private readonly PlaybackPreviousButtonGesture previousButtonGesture = new();
@@ -54,13 +49,13 @@ public partial class PlaybackPanelView : UserControl
 
     /// <summary>
     /// 左ボタンを押している間、再生面と操作帯の余白・表示文字からウィンドウを移動できます。
-    /// 外部プレイヤーと操作部品には本来の入力を残します。
+    /// 操作部品には本来の入力を残します。
     /// </summary>
     internal bool CanStartWindowDrag(object originalSource, MouseButtonState leftButton)
         => leftButton == MouseButtonState.Pressed
             && (originalSource == gridBMSPlayerControls || originalSource == playerTimeTextBlock
                 || originalSource == gridBMSPlayerControlsTitle2 || originalSource == gridBMSPlayerBody
-                || originalSource is Visual visual && visual != externalPlayerHost && gridBMSPlayerBody.IsAncestorOf(visual));
+                || originalSource is Visual visual && gridBMSPlayerBody.IsAncestorOf(visual));
 
     /// <summary>同じUI Dispatcher上の500msタイマーで前曲ボタンを判定するパネルを作成します。</summary>
     public PlaybackPanelView() : this(dispatcher => new PreviousButtonDispatcherTimer(dispatcher))
@@ -315,23 +310,17 @@ public partial class PlaybackPanelView : UserControl
 
     public event RoutedEventHandler PlaybackStarting;
     public event RoutedEventHandler PlaybackStarted;
-    /// <summary>画面内に重ねて表示する間は、内蔵・外部とも子ウィンドウを隠します。</summary>
+    /// <summary>画面内に重ねて表示する間は、再生面の子ウィンドウを隠します。</summary>
     public Visibility OverlayVisibility { get => (Visibility)GetValue(OverlayVisibilityProperty); set => SetValue(OverlayVisibilityProperty, value); }
-    /// <summary>独立したモーダル窓の表示中は、埋め込み外部プレイヤーだけを隠します。</summary>
-    public Visibility ModalWindowVisibility { get => (Visibility)GetValue(ModalWindowVisibilityProperty); set => SetValue(ModalWindowVisibilityProperty, value); }
     /// <summary>保存された開閉と拡大時の表示、プレイヤー面を表示できるかから決めた、実際の表示面です。</summary>
     public PlayerPanelSurface EffectivePlayerPanelState { get => (PlayerPanelSurface)GetValue(EffectivePlayerPanelStateProperty); private set => SetValue(EffectivePlayerPanelStateProperty, value); }
     public ICommand SettingsCommand { get => (ICommand)GetValue(SettingsCommandProperty); set => SetValue(SettingsCommandProperty, value); }
-    /// <summary>WPFへの接続時に生成される外部プレーヤーの親HWNDを返します。未接続時はゼロです。</summary>
-    public IntPtr PlayerHostHandle => externalPlayerHost.Handle;
-
-    /// <summary>最終ウィンドウ終了時に、大型再生面と外部プレーヤーのホストをUIスレッドで解放します。</summary>
+    /// <summary>最終ウィンドウ終了時に、大型再生面のホストをUIスレッドで解放します。</summary>
     internal void DisposePlayerHost()
     {
         Dispatcher.VerifyAccess();
         CloseNativeViewerAsync().ObserveFault("PlaybackViewer.Dispose");
         viewerHwndHost.Dispose();
-        externalPlayerHost.Dispose();
     }
     private PlaybackPanelViewModel PlaybackPanel => DataContext as PlaybackPanelViewModel ?? throw new InvalidOperationException("Playback panel DataContext is unavailable.");
 
@@ -519,10 +508,7 @@ public partial class PlaybackPanelView : UserControl
             RefreshArtwork(expectedPanel.DisplayedChart);
         }
         if (e.PropertyName is nameof(PlaybackPanelViewModel.ControlsPlayerKind)
-            or nameof(PlaybackPanelViewModel.NowPlayingChart)
-            or nameof(PlaybackPanelViewModel.UsesUbMplay)
-            or nameof(PlaybackPanelViewModel.UsesLr2Body)
-            or nameof(PlaybackPanelViewModel.UsesBmiIdxView))
+            or nameof(PlaybackPanelViewModel.NowPlayingChart))
         {
             ApplyPlaybackPanelState(expectedPanel, useTransitions: true);
         }
@@ -815,73 +801,26 @@ public partial class PlaybackPanelView : UserControl
     {
         if (sender is not PlaybackPanelView { IsLoaded: true } view || view.isClosingOrClosed) { return; }
 
-        view.UpdateExternalPlayerVisibility(view.subscribedPlaybackPanel);
-        if (e.Property == OverlayVisibilityProperty) { view.UpdateNativeViewerVisibility(); }
+        view.UpdateNativeViewerVisibility();
     }
 
-    private void UpdateExternalPlayerVisibility(PlaybackPanelViewModel playbackPanel)
-    {
-        // 退避前の可視値ではなく、解除時点の選択・接続・再生対象から表示を決め直します。
-        externalPlayerHost.Visibility = EffectivePlayerPanelState == PlayerPanelSurface.PlayerSurface
-            && IsExternalPlayerSurfaceAvailable(playbackPanel)
-            && playbackPanel.HasNowPlayingChart
-            && OverlayVisibility != Visibility.Visible
-            && ModalWindowVisibility != Visibility.Visible
-                ? Visibility.Visible : Visibility.Collapsed;
-    }
-
+    /// <summary>保存された要求と現在の再生対象から、実効の表示面を決め直します。</summary>
     public void RestoreSelectedSurface() =>
         ApplyPlaybackPanelState(PlaybackPanel, useTransitions: true);
-
-    public void EnsureSelectedSurfaceAvailable() => RestoreSelectedSurface();
-
-    /// <summary>入力時の接続期間を捕捉し、受付後も同じ接続が生存する場合だけ面を選択します。</summary>
-    internal Action CaptureBmsPlayerSurfaceRequest()
-    {
-        PlaybackPanelViewModel expectedPanel = PlaybackPanel;
-        long subscriptionVersion = playbackPanelSubscriptionVersion;
-        return () =>
-        {
-            if (IsCurrentPlaybackPanelSubscription(expectedPanel, subscriptionVersion, expectedPanel))
-            {
-                RequestPlayerSurface();
-            }
-        };
-    }
-
-    /// <summary>外部プレイヤーの面を表示できるときだけ、再生パネルの面の要求を渡します。内蔵プレイヤーの開閉は変えません。</summary>
-    public void RequestPlayerSurface() => PlaybackPanel.RequestExternalPlayerSurface(IsExternalPlayerSurfaceAvailable(PlaybackPanel));
 
     private static bool IsInternalPlayerSurfaceAvailable(PlaybackPanelViewModel playbackPanel) =>
         playbackPanel?.SupportsAbsoluteSeek == true
         && playbackPanel.HasNowPlayingChart;
 
-    private bool IsExternalPlayerSurfaceAvailable(PlaybackPanelViewModel playbackPanel) =>
-        externalPlayerHost?.IsEnabled == true
-        && playbackPanel?.HasAttachedWindowHost == true
-        && (playbackPanel.UsesBmiIdxView || (SupportsUbmplaySurface && playbackPanel.UsesUbMplay));
-
-    private void ApplySurfaceButtonAvailability(PlaybackPanelViewModel playbackPanel, bool bmsPlayerSurfaceAvailable)
-    {
-        // 停止中は次回の方式を表示する。面を選べるのは実際のプレイヤーとホストも対応している場合だけ。
-        bool providesSurface = IsInternalPlayerSurfaceAvailable(playbackPanel)
-            || playbackPanel?.ControlsPlayerKind is PlaybackPlayerKind.BmiIdxView
-            || (SupportsUbmplaySurface && playbackPanel?.ControlsPlayerKind is PlaybackPlayerKind.Ubmplay);
-        buttonBMSPlayerControlsRotatePanelState.Visibility = providesSurface ? Visibility.Visible : Visibility.Collapsed;
-        buttonBMSPlayerControlsRotatePanelState.IsEnabled = providesSurface && bmsPlayerSurfaceAvailable;
-    }
-
     private void ApplySelectedSurface(PlaybackPanelViewModel playbackPanel)
     {
-        bool externalAvailable = IsExternalPlayerSurfaceAvailable(playbackPanel);
-        bool playerSurfaceAvailable = externalAvailable || IsInternalPlayerSurfaceAvailable(playbackPanel);
-        ApplySurfaceButtonAvailability(playbackPanel, playerSurfaceAvailable);
-        PlayerPanelSurface surface = PlayerPanelSurfaces.Resolve(
+        bool playerSurfaceAvailable = IsInternalPlayerSurfaceAvailable(playbackPanel);
+        buttonBMSPlayerControlsRotatePanelState.Visibility = playerSurfaceAvailable ? Visibility.Visible : Visibility.Collapsed;
+        buttonBMSPlayerControlsRotatePanelState.IsEnabled = playerSurfaceAvailable;
+        EffectivePlayerPanelState = PlayerPanelSurfaces.Resolve(
             playbackPanel?.PlayerPanelState ?? PlayerPanelState.TITLE_LARGE,
             playbackPanel?.PlayerPanelExpandedView ?? PlayerPanelExpandedView.SOUND_ONLY,
             playerSurfaceAvailable);
-        EffectivePlayerPanelState = surface;
-        UpdateExternalPlayerVisibility(playbackPanel);
     }
     private void gridBMSPlayerControlsRotatePanelStateButtonClicked(object sender = null, RoutedEventArgs e = null)
     {
@@ -893,13 +832,6 @@ public partial class PlaybackPanelView : UserControl
         PlaybackPanel.ToggleExpandedView();
     }
     private void gridBMSPlayerControlsRotatePanelStateButtonClicked2(object sender, RoutedEventArgs e) => PlaybackPanel.ToggleCompactPanel();
-    private void externalPlayerHostIsEnabledChanged(object sender, DependencyPropertyChangedEventArgs e)
-    {
-        if (DataContext is PlaybackPanelViewModel playbackPanel)
-        {
-            ApplyPlaybackPanelState(playbackPanel, useTransitions: true);
-        }
-    }
     private void gridBMSPlayerControlsNextButtonClicked(object sender, MouseButtonEventArgs e)
     {
         if (DataContext is PlaybackPanelViewModel viewModel)
@@ -1031,11 +963,11 @@ public partial class PlaybackPanelView : UserControl
         }
     }
 
-    /// <summary>再生ボタンの要求を現在のownerへ渡し、面選択は受付後に現在のView接続へ適用します。</summary>
-    /// <returns>転送した再生要求の実終端。面要求のUI配送は別に進みます。</returns>
+    /// <summary>再生ボタンの要求を現在のownerへ渡します。</summary>
+    /// <returns>転送した再生要求の実終端。</returns>
     /// <param name="receipt">当該入力だけの受取先。通常入力では省略し、再生・通知・停止の所有は変えません。</param>
     internal Task RequestPlaybackFromPlayButton(PlaybackInputReceipt receipt = null) => DataContext is PlaybackPanelViewModel viewModel
-        ? viewModel.HandlePlayButton(CaptureBmsPlayerSurfaceRequest(), receipt)
+        ? viewModel.HandlePlayButton(receipt)
         : Task.CompletedTask;
 
     /// <summary>次ボタンの通常workerへ当該入力の受取先を渡します。</summary>
@@ -1111,18 +1043,11 @@ public partial class PlaybackPanelView : UserControl
 
     private void gridBMSPlayerControlsShowInfoButtonClicked(object sender, RoutedEventArgs e)
     {
-        if (DataContext is not PlaybackPanelViewModel { IsInfoAvailable: true } viewModel)
+        if (DataContext is not PlaybackPanelViewModel { CanShowInfo: true })
         {
             return;
         }
-        if (viewModel.ControlsPlayerKind == PlaybackPlayerKind.Ubmplay)
-        {
-            viewModel.ShowInfoCommand.Execute();
-        }
-        else
-        {
-            gridPlayngBmsInfo.Visibility = ((gridPlayngBmsInfo.Visibility != Visibility.Hidden) ? Visibility.Hidden : Visibility.Visible);
-        }
+        gridPlayngBmsInfo.Visibility = ((gridPlayngBmsInfo.Visibility != Visibility.Hidden) ? Visibility.Hidden : Visibility.Visible);
     }
 
 

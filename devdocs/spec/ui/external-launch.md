@@ -13,8 +13,6 @@
 | [譜面ビューアの登録済み情報と永続除外](#譜面ビューアの登録済み情報と永続除外) | 公開一覧の準備、個別照会、登録済み情報と除外理由の共有。 |
 | [譜面ビューア登録時のファイル送信](#譜面ビューア登録時のファイル送信) | 登録先へ送る要求の形式。 |
 | [一覧再生の外部プレイヤー所有範囲](#一覧再生の外部プレイヤー所有範囲) | 一覧から起動した再生プレイヤーのプロセスを、アプリがどこまで所有するか。 |
-| [BMIIDXView2015とuBMplayのINI保全](#bmiidxview2015とubmplayのini保全) | 外部プレイヤーの設定ファイルを一時的に書き換えるときの保全と復元。 |
-| [LR2試聴時の設定保全](#lr2試聴時の設定保全) | LR2で試聴するときの設定XMLの一時変更と復元。 |
 
 一覧再生の選曲・開始・停止は[再生パネル](playback-panel.md)、ファイルの原子的な保存は[ファイルとDBの整合性](../library/file-db-consistency.md)に従います。
 
@@ -213,115 +211,12 @@ mBMplayと任意の外部プレイヤーは「再生」設定で指定する実�
 
 別窓の起動の終端は、OSが一回の起動要求を受け付けた時点です。プロセスの終了通知を購読せず、ハンドルは起動要求の後に解放します。mBMplayの明示停止は、同じ実行ファイルに引数 `-t` だけを渡します。アプリの終了、ライブラリ変更、選曲では `-t` を送信しません。実際の演奏の制御と表示は[再生パネル](playback-panel.md#別窓を起動する方式)に従います。
 
-レガシーのuBMplay、BMIIDXView2015、LR2は、停止、次曲、終了通知、一時設定の復元のためにプロセスを保持します。次の起動・終了の規則はレガシーの所有中のプロセスに適用します。
-
-#### 起動失敗の範囲
-
-次の場合だけを起動失敗とします。
-
-- プロセスを開始できない場合
-- 起動直後に終了した場合
-- プレイヤーの操作に必要なメインウィンドウを、有限時間内に確立できない場合
-
-`PlayStart` が失敗した場合、共通のUI層はBeMusicSeeker側の再生状態と失敗通知を更新しますが、その例外だけを理由に `CloseProcess` を呼びません。開始途中のプロセスを片付ける必要があるプレイヤーは、自身の起動契約に基づいて処理します。明示的な停止、プレイヤーの置換、アプリの終了では、所有中のプロセスを終了します。
-
-#### 必須でないデスクトップ操作
-
-ウィンドウの前面化や装飾など、再生に必須でないデスクトップ操作は、試行するだけの操作です。OSや外部アプリが要求した状態を維持しなくても、開始済みのプレイヤーを起動失敗にしたり終了したりしません。
-
-再生後のメイン画面の復元と表へのフォーカスも任意の表示です。Dispatcherへの予約と実際のコールバックの故障は局所の診断で止め、再生結果を変更しません。既存の画面の生存・終了保護、前面表示の条件、有限回数の確認だけを使い、故障後の再試行や高頻度の同期診断は追加しません。
-
-#### 有界待機
-
-外部プレイヤーの有界待機は、`ExternalPlayerWaitPolicy` の単調時計で判定します。終了待機では、期限の半分で一回だけ強制終了を試み、期限までに終了を確認できなければ失敗とします。キー送信の前後などの短い待機も同じ待機手段を使います。
-
-### BMIIDXView2015とuBMplayのINI保全
-
-#### 準備の順序
-
-次の順に進め、前段が失敗した場合は後段へ進みません。
-
-1. 既存INIの読取りと一時値の編集
-2. 同じディレクトリへの一時ファイルの書込み
-3. 原子的な公開
-4. 開始前の同名プレイヤーの置換と、今回のプロセスの起動
-
-別途起動された同名のプレイヤーも終了して置換しますが、INIの準備に失敗した場合は終了させません。既存INIが読取り不能な場合や、同名のディレクトリである場合は、不在として扱わず、旧バイト列を保全して、パスと原因を既存の再生失敗の経路へ返します。初回の失敗で、不完全な正式INIを公開しません。
-
-#### INIの内容
-
-| プレイヤー | INIがない場合 | 編集の規則 |
-| --- | --- | --- |
-| BMIIDXView2015 | 新規に作らず、そのまま起動する。 | - |
-| uBMplay | 不足している節とキーを補って生成し、補完の保存に成功した場合はそのINIを残す。 | Shift_JISの日本語、LF/CRLFと末尾改行の有無、無関係な値とコメントを保ち、音量は0～100に制限する。 |
-
-#### uBMplayの復元
-
-uBMplayは、必要な節とキーが元からすべて揃っている場合に元のバイト列を保持し、所有するmainとrequestの両プロセスの終了後に、原子的に復元します。
-
-- プロセスの生存中による復元の保留と、実際の復元の失敗を区別します。
-- 復元に失敗したら退避したバイト列を保持して新規起動を阻止し、次の明示的な停止・開始で再試行します。成功した後にだけ退避を解除します。
-- 失敗時の後片付けは、今回所有したプロセスだけを対象にします。
-- 復元結果は退避ごとに同じ要求の中で共有し、同じ退避の失敗を再試行・重複して包装せず、次の明示操作へ引き継ぎます。旧退避の復元後に準備した新しい退避で起動に失敗した場合の後片付けも省略しません。
-
-#### uBMplayの終了の観測と通知
-
-uBMplayは、所有するmainプロセスの終了の確認と、終了イベントの配送を区別します。
-
-- 次の明示的な開始が、終了済みのmainを先に検出した場合も、イベントの経路と同じ整理処理で購読・参照・ウィンドウハンドルを外してから、新しいmainを開始します。
-- 遅れて配送された旧プロセスの終了通知は、新しいmainや現在のコールバックを解除しません。
-- 確定した終了コールバックは、プレイヤー内部のロックを解放した後に順に配送します。個々の通知・診断の故障は、残りの配送や元の例外を変更しません。
-
-自然終了でも、復元の後に現在の要求のコールバックへ一回だけ通知します。
-
-- 復元の失敗は `PlaybackExitEventArgs` で再生パネルの世代付きの終了観測へ渡し、一度通知して自動の次曲送りを止めます。
-- 同じ故障を最外の開始・停止要求へ返す場合は、故障を受け取る呼出元が通知を所有します（`FailureNotificationOwnedByCaller`）。終了観測は状態の解除・処理済みの判定・通知を先取りせず、呼出元が一度通知します。開始失敗では、開始側が現在の観測を終えます。通知責務の受渡しの詳細は[再生パネルの開始成功と自然終了](playback-panel.md#開始成功と自然終了)に従います。
-- それ以外の古い世代の故障は、現在の曲の表示を消さず、故障自体は通知します。
-- 失敗通知の終端で元の例外とINIのパスを局所診断へ残します。診断・コールバック・通知自身の故障は局所診断で止め、通知や再生結果を変更せず、プロセスのイベントから未処理の例外を返しません。外部開始のTaskをプロセスの寿命まで延長しません。
-
-### LR2試聴時の設定保全
-
-#### 一時変更する項目
-
-LR2の試聴で一時的に変更するXML項目は、次の五つです。
-
-- `system/windowsize_x`
-- `system/windowsize_y`
-- `system/screenmode`
-- `sound/volumemaster`
-- `sound/volumeflag`
-
-設定の管理主体が保持する正本のコピーへ五項目だけを重ね、原子的に一時公開してからプロセスを開始します。外部のXMLは読み直しません。
-
-#### 試聴中の設定の扱い
-
-- 試聴中も、設定の読取りと設定画面の候補は通常値だけを使います。
-- 初回の復元に成功するまでの通常の保存は、通常の文書を正本として採用し、実ファイルにだけ試聴用の五項目を維持します。
-- 初回の復元に成功した時点で一時値の重ね書きを終えます。一時変更の管理範囲自体は、終了時の後片付けまで保持します。
-- 五項目の旧値を別に退避せず、現在の正本から復元します。そのため、元の欠落した要素と親要素も再現します。
-- ウィンドウ設定の後と終了時は、同じ管理主体の現在の正本を出力し、後から保存した登録と、通常値・欠落を保ちます。
-
-#### ウィンドウの設定
-
-LR2のウィンドウの装飾の変更は、有限時間だけ試みる操作です。通常のスタイル（`GWL_STYLE`）が試聴用の値へ収束するまで設定を試み、収束した場合だけ拡張スタイル（`GWL_EXSTYLE`）を一度設定します。拡張スタイルの読戻しの一致は成功条件にしません。時間内に装飾が収束しなくても、メインウィンドウを確立したLR2が生存していれば再生を続けます。前面化も一度だけ試みます。
-
-#### 失敗と後片付け
-
-| 状況 | 扱い |
-| --- | --- |
-| 復元の失敗 | プロセスの終了後も一時変更の管理範囲を保持し、既存のStop・Close・次の明示的な開始で復元を再試行する。未了の管理範囲を新しい試聴で覆わない。 |
-| プロセス開始前の失敗 | `HasExited`、終了要求、強制終了を呼ばず、参照と購読だけを片付ける。 |
-| 開始後、メインウィンドウを確立できない起動失敗 | 開始途中のプロセスを終了の対象にする。 |
-| メインウィンドウの確立後の補助的な失敗 | ウィンドウ操作や設定復元の失敗だけを理由に、再生中のLR2を終了しない。明示的な終了の再試行に必要な所有状態を保持する。 |
-
-開始と復元の失敗は、既存のプレイヤーの失敗通知へ返します。主な失敗と後片付けの失敗が重なった場合は、対象の設定パスと副次的な失敗を保持します。
-
 ## 実装とテストの対応
 
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
 | 既定値、厳密な解析、順序・形式・ハッシュによる解決 | [`RightClickActionSettingsStore`](../../../BeMusicSeeker/Models/ExternalActions/RightClickActionSettingsStore.cs) | [`RightClickActionSettingsStoreTests`](../../../tests/BeMusicSeeker.Core.Tests/ExternalActions/RightClickActionSettingsStoreTests.cs)、[`ApplicationSettingsMetadataTests`](../../../tests/BeMusicSeeker.Core.Tests/Settings/ApplicationSettingsMetadataTests.cs) |
-| 日時に見える操作名の文字列保持 | `RightClickActionSettingsStore`、設定画面でのレコードの確定 | `RightClickActionSettingsStoreTests.SerializeRoundTripPreservesOrderAndDefinitions` は原文・JSONの型・順序・定義を確認する。[`SettingsRecordAndResolutionTests.RightClickRecordCommitPreservesLiteralNameAndRejectsInvalidUrl`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsRecordAndResolutionTests.cs) はレコードを確定して読み直したときの操作名と、不正なURLの拒否を確認する。 |
+| 日時に見える操作名の文字列保持 | `RightClickActionSettingsStore`、設定画面でのレコードの確定 | `RightClickActionSettingsStoreTests.SerializeRoundTripPreservesOrderAndDefinitions` は原文・JSONの型・順序・定義を確認する。[`SettingsRecordCommitTests.RightClickRecordCommitPreservesLiteralNameAndRejectsInvalidUrl`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsRecordCommitTests.cs) はレコードを確定して読み直したときの操作名と、不正なURLの拒否を確認する。 |
 | 引数テンプレートの分解と引数列 | [`ExternalProgramArgumentTemplate`](../../../BeMusicSeeker/Models/ExternalActions/ExternalProgramArgumentTemplate.cs) | [`ExternalProgramArgumentTemplateTests`](../../../tests/BeMusicSeeker.Core.Tests/ExternalActions/ExternalProgramArgumentTemplateTests.cs): 引用内の対、引用外の空区間、空引数、バックスラッシュの奇偶、単一引用符、埋込み・反復置換、未知名・不均衡の拒否を、置換前後の引数列で確認する。 |
 | 編集時の欄別検証、保存拒否と不正行の選択、言語切替、既定への復帰、取消と閉じる操作 | [`RightClickActionSettingsEditor`](../../../BeMusicSeeker/ViewModels/Settings/RightClickActionSettingsEditor.cs) | [`RightClickActionSettingsEditorTests`](../../../tests/BeMusicSeeker.Core.Tests/ExternalActions/RightClickActionSettingsEditorTests.cs)、[`SettingsDialogBehaviorTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsDialogBehaviorTests.cs)、[`SettingsWindowPresentationTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsWindowPresentationTests.cs)、[`SettingsWindowCompiledBehaviorTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsWindowCompiledBehaviorTests.cs) |
 | 行の種類ごとのファイル条件、クリック時の再解決、プロセスの起動条件 | [`SelectedChartExternalActionWorkflowOwner`](../../../BeMusicSeeker/ViewModels/ChartOperations/SelectedChartExternalActionWorkflowOwner.cs)、[`ExternalProgramLaunchGateway`](../../../BeMusicSeeker/Models/Utils/Processes/ExternalProgramLaunchGateway.cs) | [`SelectedChartExternalActionWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/SelectedChartExternalActionWorkflowOwnerTests.cs) の `Execute_ConfiguredProgramRechecksActionAndPassesResolvedTokens`: 通常所持と保留のBMS/bmsonで、空白を含むパスと引用符を含むラベルが起動要求まで保たれ、設定削除後は起動しないこと。`ResolveConfiguredProgram_RejectsUnavailableFileTargetsWithoutLaunching`: 未所持のプレイリスト行、ハッシュだけの行、保留ファイルの欠落、開く権限なしで起動しないこと。プロセスの起動条件は [`ExternalProgramLaunchGatewayTests`](../../../tests/BeMusicSeeker.Core.Tests/Processes/ExternalProgramLaunchGatewayTests.cs)。 |
@@ -333,12 +228,7 @@ LR2のウィンドウの装飾の変更は、有限時間だけ試みる操作�
 | 譜面ビューア登録のUTF-8ファイル名、本体、応答BOM | [`AppHttpClient.PostFile`](../../../BeMusicSeeker/Ribbit/Net/AppHttpClient.cs) | [`AppHttpClientTests`](../../../tests/BeMusicSeeker.Core.Tests/Runtime/AppHttpClientTests.cs) の `PostFile_PreservesUtf8FileNameAndBytesAndStripsResponseBom`: 非ASCII名とASCII名のファイルをループバックへ送り、フィールド名・ファイル名の生バイト列、本体の一致、応答BOMだけの除去を確認する。 |
 | 譜面ビューア登録の応答解釈と結果通知 | [`AppScoreViewerRegistrationGateway`](../../../BeMusicSeeker/ViewModels/ChartOperations/ScoreViewerRegistration.cs)、[`ScoreViewerRegistrationWorkflowOwner`](../../../BeMusicSeeker/ViewModels/ChartOperations/ScoreViewerRegistrationWorkflowOwner.cs) | [`ScoreViewerRegistrationWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/ScoreViewerRegistrationWorkflowOwnerTests.cs)と[公開一覧と永続除外のケース](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/ScoreViewerRegistrationCatalogueTests.cs)は、実HTTP窓口の `Accept` と応答分類、非公開と重複の照会、確定結果と保存回復、再起動後の除外判定、今回の結果に応じた件数と警告の組合せを確認する。 |
 | 譜面ビューアの項目の判定（3つのメニューの見出し・表示・可否とクリック時の処理）、確認と通知 | [`ScoreViewerMenuDecision`](../../../BeMusicSeeker/ViewModels/ChartOperations/ScoreViewerMenuDecision.cs)、[`MainWindowScoreViewerTerminal`](../../../BeMusicSeeker/Views/MainWindow/MainWindowSelectedChartContextMenuTerminals.cs)、[`PlayHistoryContextMenuState`](../../../BeMusicSeeker/ViewModels/PlayHistory/PlayHistoryContextMenuState.cs)、[`ScoreViewerRegistrationWorkflowOwner.RunAsync`](../../../BeMusicSeeker/ViewModels/ChartOperations/ScoreViewerRegistrationWorkflowOwner.cs)、[`WpfScoreViewerRegistrationInteraction`](../../../BeMusicSeeker/ViewModels/ChartOperations/ScoreViewerRegistration.cs) | [`ScoreViewerMenuDecisionTests`](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/ScoreViewerMenuDecisionTests.cs) は表示時の実在判定と、クリック時の選択からBMS・有効MD5・パスの条件で候補を固定することを確認する。[`ScoreViewerRegistrationWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/ScoreViewerRegistrationWorkflowOwnerTests.cs) の `Open_*`・`Register_*`・`Click_*`・`WpfInteraction_SingleConfirmationSettingAppliesToOpenOnly` は、開く・登録の確認の件数と設定の適用、照会・アップロードの対象、通知の組合せ、ビューアを開くか、ファイルがない単一行と複数行の場合の結果の違いを確認する。[コピーのケース](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/ScoreViewerRegistrationCopyTests.cs) は、同じMD5の別行に対する照会・確認件数・送信を確認する。[`MainWindowContextMenuResourceTests`](../../../tests/BeMusicSeeker.Core.Tests/MainWindow/MainWindowContextMenuResourceTests.cs) は実際の履歴投影からプレイログの候補を、[`MainWindowSelectedChartContextMenuWpfTests.ScoreViewerMenu_FollowsTheSharedDecisionAndRedecidesOnClick`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowSelectedChartContextMenuWpfTests.cs) と [`MainWindowPlayHistoryWpfTests.PlayHistoryScoreViewerMenu_DecidesFromTheRightClickedRowOnly`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPlayHistoryWpfTests.cs) は実メニューの見出し・表示・可否とクリックで渡す候補を確認する。 |
-| 一覧再生のプロセス所有、開始失敗時の状態解除、必須でないウィンドウ操作 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs)、[`Win32ExternalPlayerWindowHost`](../../../BeMusicSeeker/Models/Utils/Processes/ExternalPlayerWindowHost.cs) | [`PlaybackPanelViewModelTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackPanelViewModelTests.cs)、[`PlaybackPanelViewModelTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playback/PlaybackPanelViewModelTests.cs)、[`ExternalPlayerProcessGatewayTests`](../../../tests/BeMusicSeeker.Core.Tests/Processes/ExternalPlayerProcessGatewayTests.cs) |
-| 有界待機とキー送信 | [`ExternalPlayerWaitPolicy`](../../../BeMusicSeeker/Models/Playback/ExternalPlayerWaitPolicy.cs)、`uBMplay`、`BMIIDXView2015` | `ExternalPlayerProcessGatewayTests`: 手動の時計で期限・中止・期限の半分での一回の強制終了と終了確認。`UbmplayUsesWindowHostForAttachAndKeyMapping`: キー送信の順序と回数。実OSでの終了の観測は [`ExternalPlayerProcessGatewayTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Processes/ExternalPlayerProcessGatewayTests.cs)。 |
-| INIの準備、旧バイト列の保全、開始前の置換、初回の不在 | [`BMIIDXView2015`](../../../BeMusicSeeker/Models/Playback/BMIIDXView2015.cs)、[`uBMplay`](../../../BeMusicSeeker/Models/Playback/uBMplay.cs)、[`AtomicFileWriter`](../../../BeMusicSeeker/Models/Utils/FileOperations/AtomicFileWriter.cs) | `ExternalPlayerProcessGatewayTests.ExternalViewerIniFailurePreservesBytesAndDoesNotReplaceProcess`: 読取り禁止・削除共有禁止・同名ディレクトリで起動せず、旧プロセスとバイト列を保ち、明示的に再試行できること。`ExternalViewerMissingIniPreservesCreationContract`: 初回の不在。一時ファイルの書込み・公開・回収の失敗は [`AtomicFileWriterTests`](../../../tests/BeMusicSeeker.Core.Tests/FileOperations/AtomicFileWriterTests.cs)。 |
-| uBMplayの一時INIの生成、値の制限、元のバイト列の復元 | [`uBMplay`](../../../BeMusicSeeker/Models/Playback/uBMplay.cs) | [`UbmplaySettingsTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/UbmplaySettingsTests.cs): Shift_JIS・無関係な値・コメント・音量の範囲・補完の保持。`TemporarilyRewriteSettings_PreservesPlayerContractAndRestoresOriginalBytes`: 改行の種類と末尾改行、元のバイト列の復元。 |
-| uBMplayの復元、退避の保持、終了の観測と自然終了の通知 | [`uBMplay`](../../../BeMusicSeeker/Models/Playback/uBMplay.cs)、[`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs) | `ExternalPlayerProcessGatewayTests` の `UbmplayRestoreFailureRetainsBackupAndBlocksNewStartUntilExplicitRetry`（復元失敗後の起動阻止と明示的な再試行）、`UbmplayReusedProcessNotifiesCurrentRequestCallback`（再利用時の現在のコールバック）、`UbmplayExitedMainStartsReplacementBeforeDelayedOldNotification`（終了済みmainの整理と遅れた旧通知の無効化）、`UbmplaySynchronousExitNotifiesOutsideOutermostLock`（ロック外での一回の通知と同じ原因）、`UbmplaySynchronousExitsKeepEverySnapshotWhenEarlierNotificationFails`（複数コールバックの順序と通知故障の分離）。`PlaybackPanelViewModelTests` の `NaturalExit_UbmplayRestoreFailureNotifiesOnceWithoutAdvancing`（一回の通知・診断、次曲へ進まないこと）、`NaturalExit_StaleFailurePreservesReplacementAndStillNotifies`（旧世代の故障で新しい表示を消さないこと）。 |
-| LR2試聴の五項目、ウィンドウ設定、他のXML値、設定編集、開始・終了の失敗 | [`LR2body`](../../../BeMusicSeeker/Models/LR2/LR2body.cs)、[`Win32ExternalPlayerWindowHost`](../../../BeMusicSeeker/Models/Utils/Processes/ExternalPlayerWindowHost.cs) | [`ExternalPlayerProcessGatewayTests`](../../../tests/BeMusicSeeker.Core.Tests/Processes/ExternalPlayerProcessGatewayTests.cs)、[`Lr2PreviewOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Processes/Lr2PreviewOwnerTests.cs)、[`SettingsDialogBehaviorTests`](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingsDialogBehaviorTests.cs) |
+| 一覧再生の別窓の起動、停止の送信、起動失敗 | [`PlaybackPanelViewModel`](../../../BeMusicSeeker/ViewModels/Playback/PlaybackPanelViewModel.cs)、[`ExternalProgramLaunchGateway`](../../../BeMusicSeeker/Models/Utils/Processes/ExternalProgramLaunchGateway.cs) | [`PlaybackPanelViewModelTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playback/PlaybackPanelViewModelTests.cs) の `ExternalPlayback_*`: 要求した譜面だけの一回の起動と引数の展開、mBMplayの送りと停止の引数、保存した方式の次回適用、旧演奏の停止待ち、欠落した譜面の一回の案内。 |
 
 ## 関連資料
 

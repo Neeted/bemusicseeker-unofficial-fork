@@ -24,8 +24,6 @@ public partial class SettingsDialogViewModel
     private bool bmtKeepBeatorajaBmtFilesWhenOutputDisabled;
     private string bmtBeatorajaBmtHashOutputMode;
     private bool bmtRegisterBeatorajaBmtUrls;
-    private string externalPlayeruBMplayPath;
-    private string externalPlayerBMIIDXViewPath;
     private PlaybackPlayerKind playbackPlayerCandidate;
     private string mbmplayExecutablePath;
     private string mbmplayArguments;
@@ -51,8 +49,6 @@ public partial class SettingsDialogViewModel
         bmtKeepBeatorajaBmtFilesWhenOutputDisabled = ApplicationSettings.KeepBeatorajaBmtFilesWhenOutputDisabled;
         bmtBeatorajaBmtHashOutputMode = ApplicationSettings.BeatorajaBmtHashOutputMode;
         bmtRegisterBeatorajaBmtUrls = ApplicationSettings.RegisterBeatorajaBmtUrls;
-        externalPlayeruBMplayPath = ApplicationSettings.uBMplayPath;
-        externalPlayerBMIIDXViewPath = ApplicationSettings.BMIIDXViewPath;
         playbackPlayerCandidate = PlaybackPlayerSelection.Read(ApplicationSettings);
         (mbmplayExecutablePath, mbmplayArguments) = PlaybackPlayerSelection.ReadProgram(ApplicationSettings, PlaybackPlayerKind.Mbmplay);
         mbmplayPlaysBmson = ApplicationSettings.MbmplayPlaysBmson;
@@ -189,8 +185,6 @@ public partial class SettingsDialogViewModel
         RaisePropertyChanged(nameof(EnvironmentBeatorajaPlayerId));
         RaisePropertyChanged(nameof(EnvironmentBeatorajaScoreDbPath));
         RaisePropertyChanged(nameof(EnvironmentBeatorajaBmtTablePath));
-        RaisePropertyChanged(nameof(uBMplayPath));
-        RaisePropertyChanged(nameof(BMIIDXViewPath));
         RaisePlaybackPlayerSelectionChanged();
         RaisePropertyChanged(nameof(MbmplayExecutablePath));
         RaisePropertyChanged(nameof(MbmplayArguments));
@@ -995,7 +989,6 @@ public partial class SettingsDialogViewModel
                 CancelBmsRoots();
                 RaisePropertyChanged(nameof(CanUseLr2Features));
                 RaisePropertyChanged(nameof(ShowLr2ScoreSourceGuidance));
-                RaisePropertyChanged(nameof(LR2bodyPath));
                 RaiseValidationStateChanged();
             }
             catch (Exception exception) { if (!operationAdmission.IsAdmissionClosed) { reportApplyFailure(exception); } }

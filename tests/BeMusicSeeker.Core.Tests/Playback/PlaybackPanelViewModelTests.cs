@@ -3,8 +3,6 @@ using System.ComponentModel;
 using System.Diagnostics;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
-using BeMusicSeeker.Models.LR2;
-using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Wpf;
@@ -32,7 +30,7 @@ public sealed class PlaybackPanelViewModelTests
         var secondEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         int starts = 0;
-        var player = new PreloadBmsPlayer
+        var player = new FakeBmsPlayer
         {
             BeginOperation = _ =>
             {
@@ -118,7 +116,7 @@ public sealed class PlaybackPanelViewModelTests
         var entered = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
         var dialogs = new FakePlaybackDialogService();
         var notices = new List<Exception>();
-        var player = new PreloadBmsPlayer
+        var player = new FakeBmsPlayer
         {
             BeginOperation = path =>
             {
@@ -156,7 +154,7 @@ public sealed class PlaybackPanelViewModelTests
             if (condition == "restore") { File.WriteAllText(bad, "third party"); }
             if (condition == "stop")
             {
-                stop = panel.StopPlayback(closeProcess: true);
+                stop = panel.StopPlayback();
                 Assert.IsNull(panel.NowPlayingChart);
                 Assert.IsFalse(stop.IsCompleted, "Ready所有gateの実終端までStopも待ちます。");
             }
@@ -200,8 +198,8 @@ public sealed class PlaybackPanelViewModelTests
         }
     }
 
-    /// <summary>方式の確定は現再生を維持し、候補のない送り・Pause/Resume/Restart/Stop・L Busyではfactoryを消費せず、次の開始だけが捕捉した形式能力を適用し、成功後は再生成しません。</summary>
-    /// <remarks>外部から内蔵へのbmson明示起動と、内蔵から外部への通常送りでbmsonを除外することを同じ利用フローで確認します。変更の停止順はFileMutation系列が担当します。</remarks>
+    /// <summary>方式の確定は現再生を維持し、候補のない送り・Pause/Resume/Restart/Stop・L Busyではfactoryを消費せず、次の開始だけが一度実行して採用し、成功後は再生成しません。</summary>
+    /// <remarks>内蔵のplayer同士の切替を、bmsonの明示起動と通常送りで確認します。次回方式がbmsonを開けない場合はPlaybackPanelDoesNotSendBmsonToAnExternalPlayerWithoutThatCapability、変更の停止順はFileMutation系列が担当します。</remarks>
     [TestMethod]
     public async Task ConfirmedPlayerFactoryIsUsedOnlyAtNextPlaybackStart()
     {
@@ -209,9 +207,9 @@ public sealed class PlaybackPanelViewModelTests
         string[] paths = Enumerable.Range(0, 4).Select(_ => workspace.GetPath(Guid.NewGuid().ToString("N") + ".tmp")).ToArray();
         foreach (string temporaryPath in paths) { File.WriteAllBytes(temporaryPath, []); }
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var first = new PreloadBmsPlayer { Completion = completion.Task };
-        var second = new PreloadBmsPlayer { SupportsBmson = true, Completion = completion.Task };
-        var third = new PreloadBmsPlayer { Completion = completion.Task };
+        var first = new FakeBmsPlayer { Completion = completion.Task };
+        var second = new FakeBmsPlayer { Completion = completion.Task };
+        var third = new FakeBmsPlayer { Completion = completion.Task };
         object[] charts = paths.Select((path, index) => (object)(ChartTestValues.Empty(index is 1 or 2 ? ChartFileKind.Bmson : ChartFileKind.Bms) with { Path = path })).ToArray();
         var rows = new MainChartListViewModel { Rows = charts.ToList(), SelectedIndex = 0 };
         var operations = new ChartFileOperationSynchronizer();
@@ -223,7 +221,7 @@ public sealed class PlaybackPanelViewModelTests
         {
             await panel.StartAtIndex(0);
             ChartFile? current = panel.NowPlayingChart;
-            runtime.UsePlayerForNextPlayback(PlaybackPlayerKind.Internal, () => { created++; return second; }, supportsBmson: true);
+            runtime.UsePlayerForNextPlayback(() => { created++; return second; });
             await panel.Previous();
             Assert.AreSame(current, panel.NowPlayingChart);
             Assert.AreEqual(0, created, "先頭で候補のないPreviousは次回要求を消費しません。");
@@ -238,7 +236,7 @@ public sealed class PlaybackPanelViewModelTests
             Assert.AreSame(current, panel.NowPlayingChart);
             Assert.IsTrue(panel.IsPlaying);
             panel.RestartPlayingBmsFile();
-            await panel.StopPlayback(closeProcess: true);
+            await panel.StopPlayback();
             Assert.AreEqual(0, created, "一時停止・再開・再演奏・停止は次回要求を消費しません。");
             Assert.IsTrue(operations.TryEnter(out IDisposable busy));
             using (busy) { await panel.StartAtIndex(1); }
@@ -256,12 +254,13 @@ public sealed class PlaybackPanelViewModelTests
             Assert.AreEqual(closedAfterReplacement, first.CloseProcessCount, "採用成功後の開始で旧playerを再び終了しません。");
             CollectionAssert.AreEqual(new[] { paths[1], paths[0] }, second.Starts.ToArray());
             Assert.AreEqual(paths[0], panel.NowPlayingChart?.Path);
-            runtime.UsePlayerForNextPlayback(PlaybackPlayerKind.Internal, () => { created++; return third; }, supportsBmson: false);
+            runtime.UsePlayerForNextPlayback(() => { created++; return third; });
             await panel.Next();
             Assert.AreEqual(2, created);
-            CollectionAssert.AreEqual(new[] { paths[3] }, third.Starts.ToArray(), "置換後の外部playerには途中のbmsonを渡しません。");
+            CollectionAssert.AreEqual(new[] { paths[1] }, third.Starts.ToArray(), "Nextの開始で次回方式を採用します。");
+            await panel.StartAtIndex(3);
             Assert.AreEqual(paths[3], panel.NowPlayingChart?.Path);
-            runtime.UsePlayerForNextPlayback(PlaybackPlayerKind.Internal, () => { created++; return second; }, supportsBmson: true);
+            runtime.UsePlayerForNextPlayback(() => { created++; return second; });
             int closed = third.CloseProcessCount;
             ChartFile? last = panel.NowPlayingChart;
             await panel.Next();
@@ -292,9 +291,9 @@ public sealed class PlaybackPanelViewModelTests
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var first = new PreloadBmsPlayer { Completion = completion.Task };
-        var second = new PreloadBmsPlayer { SupportsBmson = true, Completion = completion.Task };
-        var third = new PreloadBmsPlayer { Completion = completion.Task };
+        var first = new FakeBmsPlayer { Completion = completion.Task };
+        var second = new FakeBmsPlayer { Completion = completion.Task };
+        var third = new FakeBmsPlayer { Completion = completion.Task };
         object[] charts = paths.Select((path, index) => (object)(ChartTestValues.Empty(index == 1 ? ChartFileKind.Bmson : ChartFileKind.Bms) with { Path = path })).ToArray();
         var rows = new MainChartListViewModel { Rows = charts.ToList(), SelectedIndex = 0 };
         var panel = new PlaybackPanelViewModel(first, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
@@ -308,13 +307,13 @@ public sealed class PlaybackPanelViewModelTests
         {
             await panel.StartAtIndex(0);
             first.CloseCompletion = () => { entered.TrySetResult(); return release.Task; };
-            runtime.UsePlayerForNextPlayback(PlaybackPlayerKind.Internal, () => { secondCreated++; return second; }, supportsBmson: true);
+            runtime.UsePlayerForNextPlayback(() => { secondCreated++; return second; });
             Task acceptedStart = panel.StartAtIndex(2);
             start = acceptedStart;
             await TestUiDispatcherHost.AwaitNotificationAsync(entered.Task, acceptedStart, "pending-player-close");
             if (saveNewRequest)
             {
-                runtime.UsePlayerForNextPlayback(PlaybackPlayerKind.Internal, () => { thirdCreated++; return third; }, supportsBmson: false);
+                runtime.UsePlayerForNextPlayback(() => { thirdCreated++; return third; });
             }
             if (failReplacement) { release.SetException(failure); }
             else { release.SetResult(); }
@@ -352,7 +351,7 @@ public sealed class PlaybackPanelViewModelTests
     }
 
     /// <summary>通常/一時配置のClose待ち・採用後UI待ちをStopで失効させ、未採用要求の保持と採用済みplayerの再利用、新保存の保持を確認します。</summary>
-    /// <remarks>実queue・次回設定port・置換を通し、Close/UIのgateを解放して開始と停止の実終端を回収します。停止中の不要copy、故障通知、自動再開がなく、受理済み面要求だけを一度配送することを観測します。</remarks>
+    /// <remarks>実queue・次回設定port・置換を通し、Close/UIのgateを解放して開始と停止の実終端を回収します。停止中の不要copy、故障通知、自動再開がないことを観測します。</remarks>
     [TestMethod]
     [DataRow(false, false, false)]
     [DataRow(false, true, false)]
@@ -387,9 +386,9 @@ public sealed class PlaybackPanelViewModelTests
             var closeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var releaseClose = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var first = new PreloadBmsPlayer { Completion = completion.Task, Duration = TimeSpan.FromSeconds(1) };
-            var second = new PreloadBmsPlayer { Completion = completion.Task, Duration = TimeSpan.FromSeconds(2), SupportsBmson = true };
-            var third = new PreloadBmsPlayer { Completion = completion.Task };
+            var first = new FakeBmsPlayer { Completion = completion.Task, Duration = TimeSpan.FromSeconds(1) };
+            var second = new FakeBmsPlayer { Completion = completion.Task, Duration = TimeSpan.FromSeconds(2) };
+            var third = new FakeBmsPlayer { Completion = completion.Task };
             ChartFile target = ChartTestValues.Empty() with { Path = targetPath };
             if (temporaryInstall) { target = ChartPackageTestExtensions.CreateEntryWithInstallDestination(target, destination).Chart; }
             var rows = new MainChartListViewModel { Rows = new List<object> { ChartTestValues.Empty() with { Path = firstPath }, target }, SelectedIndex = 0 };
@@ -407,7 +406,6 @@ public sealed class PlaybackPanelViewModelTests
             var settingsRuntime = (ISettingsDialogPlaybackRuntimePort)panel;
             int secondCreated = 0;
             int thirdCreated = 0;
-            int surfaces = 0;
             int started = 0;
             Task start = Task.CompletedTask;
             Task stop = Task.CompletedTask;
@@ -417,8 +415,8 @@ public sealed class PlaybackPanelViewModelTests
                 dispatcher.RunAll();
                 panel.PlaybackStarted += (_, _) => started++;
                 first.CloseCompletion = () => { closeEntered.TrySetResult(); return releaseClose.Task; };
-                settingsRuntime.UsePlayerForNextPlayback(PlaybackPlayerKind.Internal, () => { secondCreated++; return second; }, true);
-                start = panel.ExecuteTableRowActivation(1, target, () => surfaces++);
+                settingsRuntime.UsePlayerForNextPlayback(() => { secondCreated++; return second; });
+                start = panel.ExecuteTableRowActivation(1, target);
                 await TestUiDispatcherHost.AwaitNotificationAsync(closeEntered.Task, start, "stop-replacement-close-entered");
                 Assert.IsFalse(start.IsCompleted, "旧Closeの実終端前には開始要求を返しません。");
                 if (afterAdoption)
@@ -426,9 +424,9 @@ public sealed class PlaybackPanelViewModelTests
                     releaseClose.TrySetResult();
                     await TestUiDispatcherHost.AwaitNotificationAsync(dispatcher.WaitForPendingActionsAsync(1), start, "stop-replacement-ui-pending");
                 }
-                stop = panel.StopPlayback(closeProcess: true);
+                stop = panel.StopPlayback();
                 Assert.IsNull(panel.NowPlayingChart, "Stopが世代と表示を先に失効させます。");
-                if (saveNewRequest) { settingsRuntime.UsePlayerForNextPlayback(PlaybackPlayerKind.Internal, () => { thirdCreated++; return third; }, false); }
+                if (saveNewRequest) { settingsRuntime.UsePlayerForNextPlayback(() => { thirdCreated++; return third; }); }
                 Assert.AreEqual(0, Directory.EnumerateFiles(destination, "*", SearchOption.AllDirectories).Count());
                 releaseClose.TrySetResult();
                 await CompleteQueuedPlaybackUiAsync(Task.WhenAll(start, stop), dispatcher);
@@ -436,7 +434,6 @@ public sealed class PlaybackPanelViewModelTests
                 Assert.AreEqual(0, second.Starts.Count);
                 Assert.AreEqual(0, third.Starts.Count);
                 Assert.AreEqual(0, started);
-                Assert.AreEqual(1, surfaces, "受理済みの面選択意図は取消でも一度配送します。");
                 Assert.IsNull(panel.NowPlayingChart);
                 Assert.IsFalse(panel.IsPlaying);
                 Assert.AreEqual(0, rows.SelectedIndex);
@@ -485,11 +482,11 @@ public sealed class PlaybackPanelViewModelTests
         var panel = new PlaybackPanelViewModel(first, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
             new InMemoryPlaybackSettingsStore(), new FakePlaybackDialogService(), _ => Assert.Fail("停止は故障ではありません。"), new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
         int created = 0;
-        ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(PlaybackPlayerKind.Internal, () =>
+        ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(() =>
         {
             if (++created == 1) { panel.StopPlayback().GetAwaiter().GetResult(); }
             return second;
-        }, false);
+        });
         try
         {
             await panel.StartAtIndex(0);
@@ -512,7 +509,7 @@ public sealed class PlaybackPanelViewModelTests
         File.WriteAllBytes(path, []);
         var closeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseClose = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var first = new PreloadBmsPlayer();
+        var first = new FakeBmsPlayer();
         var second = new FakeBmsPlayer();
         var dialogs = new FakePlaybackDialogService();
         var rows = new MainChartListViewModel { Rows = new List<object> { ChartTestValues.Empty() with { Path = path } } };
@@ -520,14 +517,14 @@ public sealed class PlaybackPanelViewModelTests
             new InMemoryPlaybackSettingsStore(), dialogs, _ => Assert.Fail("Close故障を入力故障へ変えません。"), new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
         first.CloseCompletion = () => { closeEntered.TrySetResult(); return releaseClose.Task; };
         int created = 0;
-        ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(PlaybackPlayerKind.Internal, () => { created++; return second; }, false);
+        ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(() => { created++; return second; });
         var failure = new IOException("旧Closeの実故障");
         Task start = panel.HandleTableRowActivation(0, rows.Rows[0]);
         Task stop = Task.CompletedTask;
         try
         {
             await TestUiDispatcherHost.AwaitNotificationAsync(closeEntered.Task, start, "stop-close-failure");
-            stop = panel.StopPlayback(closeProcess: true);
+            stop = panel.StopPlayback();
             first.CloseCompletion = null;
             releaseClose.TrySetException(failure);
             await Task.WhenAll(start, stop);
@@ -548,7 +545,7 @@ public sealed class PlaybackPanelViewModelTests
     }
 
     /// <summary>通常・一時配置の受理後に実player交換の統計準備が失敗しても候補を保持し、次の明示開始で再採用し、成功後は再生成しません。</summary>
-    /// <remarks>旧曲の実開始から設定runtime portへfactoryを渡し、実queue・受付・ReplacePlayerAsyncと既存probeを通します。故障通知と要求Taskの終端で自動再試行なし・旧session保全・一時経路のL解放を確認し、直接交換自体の失敗保証は既存SettingsRuntimeApplyFailureケースへ分担します。</remarks>
+    /// <remarks>旧曲の実開始から設定runtime portへfactoryを渡し、実queue・受付・player交換と既存probeを通します。故障通知と要求Taskの終端で自動再試行なし・旧session保全・一時経路のL解放を確認し、失敗後の変更通知で元playerの購読の維持を確認します。</remarks>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -594,7 +591,7 @@ public sealed class PlaybackPanelViewModelTests
                 await operation;
                 Assert.AreSame(oldChart, panel.NowPlayingChart);
                 Assert.IsTrue(panel.IsPlaying);
-                ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(PlaybackPlayerKind.Internal, () => { created++; return replacement; }, supportsBmson: false);
+                ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(() => { created++; return replacement; });
                 Task notified = dialogs.WaitForPlaybackFailureAsync();
                 operation = panel.HandleTableRowActivation(1, target);
                 await TestUiDispatcherHost.AwaitNotificationAsync(notified, operation, "next-player-apply-failure");
@@ -611,6 +608,9 @@ public sealed class PlaybackPanelViewModelTests
                 Assert.AreEqual(0, replacement.Commands.Count);
                 Assert.IsFalse(operations.IsActive, "採用準備が失敗しても一時試聴のLを解放します。");
                 Assert.AreEqual(0, Directory.GetFiles(destination).Length);
+                first.Duration = TimeSpan.FromSeconds(20);
+                first.Raise(nameof(IBMSPlayer.Duration));
+                Assert.AreEqual(TimeSpan.FromSeconds(20), panel.CurrentlyPlayingDuration, "採用準備が失敗しても元playerの変更通知を受け取ります。");
 
                 replacement.ThrowOnTelemetryRead = false;
                 operation = panel.StartAtIndex(1);
@@ -699,7 +699,10 @@ public sealed class PlaybackPanelViewModelTests
             IDisposable? otherOperation = null;
             try
             {
+                // 開始後の先読みも次の行を解決するため、待機は対象の入力の候補だけに掛けます。
+                queue.Armed = false;
                 if (entry != "PlayButton") { await panel.StartAtIndex(entry == "Previous" ? 2 : 0); }
+                queue.Armed = true;
                 if (entry is "Start" or "PlayButton") { rows.SelectedIndex = 1; }
                 if (entry == "Activate") { panel.TogglePause(); }
                 ChartFile? oldChart = panel.NowPlayingChart;
@@ -711,16 +714,14 @@ public sealed class PlaybackPanelViewModelTests
                 panel.PlaybackStarting += (_, _) => starting++;
                 panel.PlaybackStarted += (_, _) => started++;
                 Action<object, EventArgs>? oldExit = player.ExitHandler;
-                ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(PlaybackPlayerKind.Internal, () => { createdPlayers++; return replacementPlayer; }, supportsBmson: false);
-                int surfaceRequests = 0;
-                Action requestSurface = () => surfaceRequests++;
+                ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(() => { createdPlayers++; return replacementPlayer; });
                 attempt = entry switch
                 {
-                    "Activate" => panel.HandleTableRowActivation(1, pendingRow, requestSurface),
-                    "PlayButton" => panel.HandlePlayButton(requestSurface),
+                    "Activate" => panel.HandleTableRowActivation(1, pendingRow),
+                    "PlayButton" => panel.HandlePlayButton(),
                     _ => Task.Run(() => entry switch
                     {
-                        "Start" => panel.Start(requestPlayerSurface: requestSurface),
+                        "Start" => panel.Start(),
                         "Next" => panel.Next(),
                         _ => panel.Previous()
                     })
@@ -736,9 +737,8 @@ public sealed class PlaybackPanelViewModelTests
                 Assert.AreEqual(0, Directory.GetFiles(destination).Length);
                 Assert.AreEqual(0, starting);
                 Assert.AreEqual(0, started);
-                Assert.AreEqual(0, surfaceRequests, "停止/一時停止からの競合拒否でも面選択を投稿しません。");
                 Assert.AreEqual(0, createdPlayers, "受付拒否では確定済みの次player factoryを消費しません。");
-                Assert.AreEqual(0, player.CloseProcessCount, "受付拒否では旧player/processを終了しません。");
+                Assert.AreEqual(0, player.CloseProcessCount, "受付拒否では旧playerを終了しません。");
                 Assert.AreEqual(0, replacementPlayer.Commands.Count);
                 Assert.AreEqual(entry == "PlayButton" ? 0 : 1, player.Commands.Count(command => command.StartsWith("PlayStart:", StringComparison.Ordinal)));
                 Assert.AreEqual(1, dialogs.LibraryOperationBusyNotificationCount, "一時コピーの受付競合で拒否した明示開始は一度だけ警告します。");
@@ -758,7 +758,7 @@ public sealed class PlaybackPanelViewModelTests
                 Assert.AreEqual("[新しい字幕]", panel.PlayerHeaderSubtitle);
                 Assert.AreEqual("新しい作者", panel.PlayerHeaderArtist);
                 Assert.AreEqual(source, panel.DisplayedChart?.Path);
-                await panel.StopPlayback(closeProcess: true);
+                await panel.StopPlayback();
                 await panel.CloseForShutdown();
                 Assert.IsFalse(operations.IsActive);
                 Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount);
@@ -779,158 +779,46 @@ public sealed class PlaybackPanelViewModelTests
         finally { DisposeWorkspace(); }
     }
 
-    /// <summary>入力時の停止・一時停止だけが受付後の面要求を作り、再生中Pauseでは要求しません。受理後失敗/取消と空選択でも面意図を維持します。</summary>
-    [TestMethod]
-    [DataRow("Stopped", 1)]
-    [DataRow("Paused", 1)]
-    [DataRow("Playing", 0)]
-    [DataRow("Failure", 1)]
-    [DataRow("Cancel", 1)]
-    [DataRow("Empty", 1)]
-    public async Task SurfaceRequest_UsesInputStateAndKeepsAcceptedIntent(string condition, int expectedRequests)
-    {
-        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        string path = workspace.GetPath("path.tmp");
-        File.WriteAllBytes(path, []);
-        var player = new FakeBmsPlayer();
-        var dialogs = new FakePlaybackDialogService();
-        var rows = new MainChartListViewModel { Rows = new List<object> { ChartTestValues.Empty() with { Path = path } }, SelectedIndex = condition == "Empty" ? -1 : 0 };
-        var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
-            new InMemoryPlaybackSettingsStore(), dialogs, _ => { }, new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
-        int requests = 0;
-        try
-        {
-            if (condition is "Paused" or "Playing")
-            {
-                await panel.StartAtIndex(0);
-                if (condition == "Paused") { panel.TogglePause(); }
-            }
-            if (condition == "Failure") { player.PlayStartException = new InvalidOperationException("開始故障"); }
-            if (condition == "Cancel") { player.PlayStartException = new OperationCanceledException(); }
-            await panel.Start(false, () => requests++);
-            Assert.AreEqual(expectedRequests, requests);
-            Assert.AreEqual(condition is "Stopped" or "Paused", panel.IsPlaying);
-            Assert.AreEqual(condition == "Empty" ? 0 : 1, player.Commands.Count(command => command.StartsWith("PlayStart:", StringComparison.Ordinal)));
-            Assert.AreEqual(condition == "Failure" ? 1 : 0, dialogs.PlaybackFailureNotificationCount);
-        }
-        finally { await panel.CloseForShutdown(); File.Delete(path); }
-    }
-
-    /// <summary>Ready待ち中のボタン入力が元々面を要求しない場合、順次実行で後続要求がPause状態を見ても入力時の条件を変えません。</summary>
-    [TestMethod]
-    public async Task SurfaceRequest_PlayButtonKeepsInputConditionWhileEarlierReadyIsPending()
-    {
-        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        string path = workspace.GetPath("path.tmp");
-        File.WriteAllBytes(path, []);
-        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var player = new PreloadBmsPlayer { Ready = ready.Task };
-        var rows = new MainChartListViewModel { Rows = new List<object> { ChartTestValues.Empty() with { Path = path } } };
-        var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
-            new InMemoryPlaybackSettingsStore(), new FakePlaybackDialogService(), _ => { }, new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
-        Task start = panel.StartAtIndex(0);
-        Task buttons = Task.CompletedTask;
-        int requests = 0;
-        try
-        {
-            await TestUiDispatcherHost.AwaitNotificationAsync(player.StartObserved.Task, start, "surface-input-ready-pending");
-            Assert.IsFalse(panel.IsStoppedOrPaused);
-            buttons = Task.WhenAll(panel.HandlePlayButton(() => requests++), panel.HandlePlayButton(() => requests++));
-            ready.TrySetResult();
-            await Task.WhenAll(start, buttons);
-            Assert.IsTrue(panel.IsPlaying);
-            Assert.IsFalse(panel.IsPaused);
-            Assert.AreEqual(0, requests);
-            Assert.AreEqual(2, player.Commands.Count(command => command == "Pause"));
-        }
-        finally
-        {
-            ready.TrySetResult();
-            await Task.WhenAll(start, buttons);
-            await panel.CloseForShutdown();
-            File.Delete(path);
-        }
-    }
-
-    /// <summary>面要求をUIへ未配送でも後続の受理を完了でき、世代が変わっても受付順に配送します。投稿またはcallback故障は再生結果を変えません。</summary>
-    [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task SurfaceRequest_QueuedFifoAndOptionalFailureDoNotChangePlayback(bool failDispatch)
-    {
-        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        string[] paths = [workspace.GetPath(Guid.NewGuid().ToString("N") + ".tmp"), workspace.GetPath(Guid.NewGuid().ToString("N") + ".tmp")];
-        foreach (string temporaryPath in paths) { File.WriteAllBytes(temporaryPath, []); }
-        var player = new FakeBmsPlayer();
-        var dispatcher = new QueuedPlaybackUiDispatcher();
-        var rows = new MainChartListViewModel { Rows = paths.Select(path => (object)(ChartTestValues.Empty() with { Path = path })).ToList(), SelectedIndex = 0 };
-        var dialogs = new FakePlaybackDialogService();
-        var panel = new PlaybackPanelViewModel(player, dispatcher, new MainChartListPlaybackQueue(rows),
-            new InMemoryPlaybackSettingsStore(), dialogs, _ => { }, new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
-        var requests = new List<int>();
-        try
-        {
-            dispatcher.RunAll();
-            dispatcher.FailNextDispatch = failDispatch;
-            await panel.Start(requestPlayerSurface: () => { requests.Add(1); throw new IOException("任意の面選択故障"); });
-            Assert.IsTrue(panel.IsPlaying);
-            panel.TogglePause();
-            rows.SelectedIndex = 1;
-            await panel.Start(requestPlayerSurface: () => requests.Add(2));
-            Assert.IsTrue(panel.IsPlaying);
-            Assert.AreEqual(0, requests.Count, "面要求の配送を待ちません。");
-            dispatcher.RunAll();
-            CollectionAssert.AreEqual(failDispatch ? new[] { 2 } : new[] { 1, 2 }, requests);
-            Assert.AreEqual(paths[1], panel.NowPlayingChart?.Path);
-            Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount);
-            panel.TogglePause();
-            await panel.Start(false, () => requests.Add(3));
-            panel.BeginShutdown();
-            dispatcher.RunAll();
-            CollectionAssert.AreEqual(failDispatch ? new[] { 2 } : new[] { 1, 2 }, requests, "終了後は受理済み面要求も配送しません。");
-        }
-        finally { await panel.CloseForShutdown(); dispatcher.RunAll(); foreach (string path in paths) { File.Delete(path); } }
-    }
-
-    /// <summary>先行開始のReady待機中にbmson行を起動してから外部方式を保存すると、FIFO後に拒否し、現在曲・選択・header・面・要求を維持します。</summary>
+    /// <summary>先行開始のReady待機中にbmson行を起動してから外部方式を保存すると、FIFO後に拒否し、現在曲・選択・header・パネルの開閉・要求を維持します。</summary>
     /// <remarks>実Handle入口のTaskで行解決への到達と拒否終端を観測し、後続bmsの明示開始で要求の残存を確認します。finallyでReadyと行gateを解放し、開始・起動Taskとownerを回収します。</remarks>
     [TestMethod]
     public async Task QueuedRowActivationRechecksPendingCapabilityWithoutChangingCurrentHeader()
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        string[] paths = Enumerable.Range(0, 3).Select(_ => workspace.GetPath(Guid.NewGuid().ToString("N") + ".tmp")).ToArray();
+        string[] paths = Enumerable.Range(0, 3).Select(index => workspace.GetPath(Guid.NewGuid().ToString("N") + (index == 1 ? ".bmson" : ".bms"))).ToArray();
         foreach (string temporaryPath in paths) { File.WriteAllBytes(temporaryPath, []); }
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var enteredRow = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var releaseRow = new ManualResetEventSlim();
-        var player = new PreloadBmsPlayer { SupportsBmson = true, Ready = ready.Task, Completion = completion.Task };
-        var replacement = new PreloadBmsPlayer { Completion = completion.Task };
+        var player = new FakeBmsPlayer { Ready = ready.Task, Completion = completion.Task };
+        var starter = new RecordingExternalProgramStarter();
+        string executable = workspace.GetPath("mBMplay.exe");
+        File.WriteAllBytes(executable, []);
         object[] charts = paths.Select((path, index) => (object)(ChartTestValues.Empty(index == 1 ? ChartFileKind.Bmson : ChartFileKind.Bms) with { Path = path, RawTitle = index == 1 ? "拒否対象" : "現在曲" })).ToArray();
         var rows = new MainChartListViewModel { Rows = charts.ToList(), SelectedIndex = 2 };
         var queue = new GatedPlaybackChartQueue(new MainChartListPlaybackQueue(rows), enteredRow, releaseRow);
         var dialogs = new FakePlaybackDialogService();
         var settings = new InMemoryPlaybackSettingsStore { PlayerPanelState = PlayerPanelState.TITLE_LARGE };
         var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), queue,
-            settings, dialogs, _ => Assert.Fail("再生失敗"), new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
-        int created = 0;
-        int surfaceRequests = 0;
+            settings, dialogs, _ => Assert.Fail("再生失敗"), new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold,
+            externalProgramLaunchGateway: starter.Gateway);
         Task start = panel.StartAtIndex(2);
         Task? activation = null;
         try
         {
             await TestUiDispatcherHost.AwaitNotificationAsync(player.StartObserved.Task, start, "queued-activation-ready");
             ChartFile? current = panel.NowPlayingChart;
-            activation = panel.HandleTableRowActivation(1, charts[1], () => surfaceRequests++);
+            activation = panel.HandleTableRowActivation(1, charts[1]);
             Assert.AreSame(current, panel.DisplayedChart, "FIFO待機中の未確定行をheaderへ先行表示しません。");
             Assert.AreEqual("現在曲", panel.PlayerHeaderTitle);
-            ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(PlaybackPlayerKind.Internal, () => { created++; return replacement; }, supportsBmson: false);
+            ((ISettingsDialogPlaybackRuntimePort)panel).UseExternalProgramForNextPlayback(CreateExternalPlaybackProgram(PlaybackPlayerKind.Mbmplay, executable, "{filePath}", mbmplayPlaysBmson: false));
             ready.SetResult();
             await start;
             await TestUiDispatcherHost.AwaitNotificationAsync(enteredRow.Task, activation, "queued-activation-row");
             releaseRow.Set();
             await activation;
-            Assert.AreEqual(0, created);
+            Assert.AreEqual(0, starter.Starts.Length);
             Assert.AreEqual(0, player.CloseProcessCount);
             CollectionAssert.AreEqual(new[] { paths[2] }, player.Starts.ToArray());
             Assert.AreSame(current, panel.NowPlayingChart);
@@ -938,13 +826,12 @@ public sealed class PlaybackPanelViewModelTests
             Assert.AreEqual("現在曲", panel.PlayerHeaderTitle);
             Assert.AreEqual(2, rows.SelectedIndex);
             Assert.IsTrue(panel.IsPlaying);
-            Assert.AreEqual(0, surfaceRequests);
             Assert.AreEqual(PlayerPanelState.TITLE_LARGE, settings.PlayerPanelState);
             Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount);
             await panel.HandleTableRowActivation(0, charts[0]);
-            Assert.AreEqual(1, created, "拒否した行起動は次回方式の要求を消費しません。");
-            CollectionAssert.AreEqual(new[] { paths[0] }, replacement.Starts.ToArray());
-            Assert.AreEqual(paths[0], panel.NowPlayingChart?.Path);
+            CollectionAssert.AreEqual(new[] { paths[0] }, starter.Starts.Select(info => info.ArgumentList.Single()).ToArray(),
+                "拒否した行起動は次回方式の要求を消費しません。");
+            Assert.IsNull(panel.NowPlayingChart, "別窓の起動は再生状態を持ちません。");
         }
         finally
         {
@@ -977,8 +864,8 @@ public sealed class PlaybackPanelViewModelTests
         object[] charts = paths.Select(path => (object)(ChartTestValues.Empty() with { Path = path })).ToArray();
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var player = new PreloadBmsPlayer { Ready = ready.Task, Completion = completion.Task };
-        var replacement = new PreloadBmsPlayer { Completion = completion.Task };
+        var player = new FakeBmsPlayer { Ready = ready.Task, Completion = completion.Task };
+        var replacement = new FakeBmsPlayer { Completion = completion.Task };
         var rows = new MainChartListViewModel { Rows = charts.ToList() };
         var dialogs = new FakePlaybackDialogService();
         var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
@@ -993,7 +880,7 @@ public sealed class PlaybackPanelViewModelTests
             await TestUiDispatcherHost.AwaitNotificationAsync(player.StartObserved.Task, start, "stop-queued-ready");
             second = panel.HandleTableRowActivation(1, charts[1]);
             third = panel.HandleTableRowActivation(2, charts[2]);
-            ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(PlaybackPlayerKind.Internal, () => { created++; return replacement; }, true);
+            ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(() => { created++; return replacement; });
             stop = panel.HandleStopButton();
             Assert.IsNull(panel.NowPlayingChart, "StopのUI受付で現在曲を解除します。");
             ready.SetResult();
@@ -1029,7 +916,7 @@ public sealed class PlaybackPanelViewModelTests
         object[] charts = paths.Select(path => (object)(ChartTestValues.Empty() with { Path = path })).ToArray();
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var player = new PreloadBmsPlayer { Ready = ready.Task, Completion = completion.Task };
+        var player = new FakeBmsPlayer { Ready = ready.Task, Completion = completion.Task };
         var rows = new MainChartListViewModel { Rows = charts.ToList() };
         var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
             new InMemoryPlaybackSettingsStore(), new FakePlaybackDialogService(), _ => Assert.Fail("入力不良"), new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
@@ -1074,7 +961,7 @@ public sealed class PlaybackPanelViewModelTests
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var closeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseClose = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var player = new PreloadBmsPlayer { Completion = completion.Task };
+        var player = new FakeBmsPlayer { Completion = completion.Task };
         var rows = new MainChartListViewModel { Rows = charts.ToList() };
         var dialogs = new FakePlaybackDialogService();
         var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
@@ -1088,7 +975,7 @@ public sealed class PlaybackPanelViewModelTests
             await panel.StartAtIndex(0);
             Func<Task>? second = panel.AcceptTableRowActivation(1, charts[1]);
             Func<Task>? third = panel.AcceptTableRowActivation(2, charts[2]);
-            Func<Task> stop = panel.AcceptStopPlayback(closeProcess: true);
+            Func<Task> stop = panel.AcceptStopPlayback();
             Func<Task>? last = panel.AcceptTableRowActivation(3, charts[3]);
             Assert.IsNotNull(second);
             Assert.IsNotNull(third);
@@ -1151,7 +1038,7 @@ public sealed class PlaybackPanelViewModelTests
         using var releaseSelection = new ManualResetEventSlim();
         var closeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseClose = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var player = new PreloadBmsPlayer { Completion = completion.Task };
+        var player = new FakeBmsPlayer { Completion = completion.Task };
         var rows = new MainChartListViewModel { Rows = new List<object> { ChartTestValues.Empty() with { Path = path } } };
         var queue = new GatedPlaybackChartQueue(new MainChartListPlaybackQueue(rows), selectionEntered, releaseSelection);
         var dialogs = new FakePlaybackDialogService();
@@ -1161,12 +1048,11 @@ public sealed class PlaybackPanelViewModelTests
         Task play = Task.CompletedTask;
         Task stop = Task.CompletedTask;
         bool closeFinished = false;
-        int surfaces = 0;
         try
         {
             await panel.StartAtIndex(0);
             CollectionAssert.AreEqual(new[] { path }, player.Starts.ToArray());
-            firstStop = panel.AcceptStopPlayback(closeProcess: true);
+            firstStop = panel.AcceptStopPlayback();
             Assert.IsNull(panel.NowPlayingChart);
             Assert.AreEqual(0, player.CloseProcessCount, "最初のStopは受付だけで、AのCloseは未実行です。");
             rows.SelectedIndex = -1;
@@ -1179,17 +1065,16 @@ public sealed class PlaybackPanelViewModelTests
                     releaseSelection.Wait();
                 };
             }
-            play = panel.HandlePlayButton(() => surfaces++);
+            play = panel.HandlePlayButton();
             Func<Task> capturedStop = firstStop;
             if (stopAgain)
             {
                 await TestUiDispatcherHost.AwaitNotificationAsync(selectionEntered.Task, play, "empty-selection-entered");
-                capturedStop = panel.AcceptStopPlayback(closeProcess: true);
+                capturedStop = panel.AcceptStopPlayback();
                 releaseSelection.Set();
             }
             await play;
             CollectionAssert.AreEqual(new[] { path }, player.Starts.ToArray(), "空選択では別の開始を行いません。");
-            Assert.AreEqual(1, surfaces, "空選択でも入力時に受理した面要求を維持します。");
             player.CloseCompletion = async () =>
             {
                 closeEntered.TrySetResult();
@@ -1227,7 +1112,7 @@ public sealed class PlaybackPanelViewModelTests
         }
     }
 
-    /// <summary>遅い旧世代の終了故障を一度通知し、現在曲とそのPLAY表示は保全します。</summary>
+    /// <summary>遅い旧世代の演奏中の故障を一度通知し、現在曲とそのPLAY表示は保全します。</summary>
     [TestMethod]
     public async Task NaturalExit_StaleFailurePreservesReplacementAndStillNotifies()
     {
@@ -1242,11 +1127,10 @@ public sealed class PlaybackPanelViewModelTests
         try
         {
             await panel.StartAtIndex(0);
-            Action<object, EventArgs> oldExit = player.ExitHandler ?? throw new AssertFailedException("旧終了通知がありません。");
+            Action<Exception> oldFailure = player.PlaybackFailureHandler ?? throw new AssertFailedException("旧故障通知先がありません。");
             await panel.StartAtIndex(1);
-            var failure = new IOException("遅い復元故障");
-            oldExit(player, new PlaybackExitEventArgs(failure));
-            oldExit(player, new PlaybackExitEventArgs(failure));
+            var failure = new IOException("遅い演奏故障");
+            oldFailure(failure);
             Assert.AreEqual(1, dialogs.PlaybackFailureNotificationCount);
             Assert.AreSame(failure, dialogs.LastPlaybackFailure);
             Assert.IsNotNull(panel.NowPlayingChart);
@@ -1265,7 +1149,7 @@ public sealed class PlaybackPanelViewModelTests
         string[] paths = [workspace.GetPath(Guid.NewGuid().ToString("N") + ".tmp"), workspace.GetPath(Guid.NewGuid().ToString("N") + ".tmp"), workspace.GetPath(Guid.NewGuid().ToString("N") + ".tmp")];
         foreach (string temporaryPath in paths) { File.WriteAllBytes(temporaryPath, []); }
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var player = new PreloadBmsPlayer { Completion = completion.Task };
+        var player = new FakeBmsPlayer { Completion = completion.Task };
         var rows = new MainChartListViewModel { Rows = paths.Select(path => (object)(ChartTestValues.Empty() with { Path = path })).ToList() };
         var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
             new InMemoryPlaybackSettingsStore(), new FakePlaybackDialogService(), _ => System.Threading.Interlocked.Increment(ref unexpectedNotificationCount),
@@ -1286,7 +1170,7 @@ public sealed class PlaybackPanelViewModelTests
         }
         finally
         {
-            await panel.StopPlayback(closeProcess: true);
+            await panel.StopPlayback();
             completion.TrySetResult();
             foreach (string path in paths) { File.Delete(path); }
         }
@@ -1295,7 +1179,7 @@ public sealed class PlaybackPanelViewModelTests
 
     /// <summary>
     /// Lの使用中に受けた試聴の各明示開始（Start・再生ボタン・Next・Previous・行の起動・StartAtIndex）は、受付使用中の警告を一度だけ表示し、
-    /// 再生開始・現在曲の停止・process終了を行わず現在曲を保ちます。解放だけでは何も実行せず、次の明示開始は警告なしで一回だけ開始します。
+    /// 再生開始・現在曲の停止・playerの終了を行わず現在曲を保ちます。解放だけでは何も実行せず、次の明示開始は警告なしで一回だけ開始します。
     /// 明示開始の黙った拒否・警告の重複・拒否時の停止・予約による自動開始を検出します。
     /// </summary>
     [TestMethod]
@@ -1341,7 +1225,7 @@ public sealed class PlaybackPanelViewModelTests
             Assert.AreEqual(1, dialogs.LibraryOperationBusyNotificationCount, "明示開始の拒否は一度だけ警告します。");
             Assert.AreSame(current, panel.NowPlayingChart, "拒否では現在曲を変えません。");
             Assert.AreEqual(startsBefore, PlayStarts(), "拒否では再生を開始しません。");
-            Assert.AreEqual(0, player.CloseProcessCount, "拒否では現在のprocessを終了しません。");
+            Assert.AreEqual(0, player.CloseProcessCount, "拒否では現在のplayerを終了しません。");
             held.Dispose();
             held = null;
             Assert.AreEqual(startsBefore, PlayStarts(), "解放だけでは予約した開始を実行しません。");
@@ -1371,7 +1255,7 @@ public sealed class PlaybackPanelViewModelTests
         string[] paths = [workspace.GetPath("natural-0.tmp"), workspace.GetPath("natural-1.tmp")];
         foreach (string path in paths) { File.WriteAllBytes(path, []); }
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var player = new PreloadBmsPlayer { Completion = completion.Task };
+        var player = new FakeBmsPlayer { Completion = completion.Task };
         var rows = new MainChartListViewModel { Rows = paths.Select(path => (object)(ChartTestValues.Empty() with { Path = path })).ToList() };
         var operations = new ChartFileOperationSynchronizer();
         var dialogs = new FakePlaybackDialogService();
@@ -1420,7 +1304,7 @@ public sealed class PlaybackPanelViewModelTests
             Rows = new List<object> { charts[0], charts[1], LibraryChartRow.FromChartFile(pending), charts[3] }
         };
         var operations = new ChartFileOperationSynchronizer();
-        var player = new PreloadBmsPlayer();
+        var player = new FakeBmsPlayer();
         var dialogs = new FakePlaybackDialogService();
         var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
             new InMemoryPlaybackSettingsStore(), dialogs, _ => Assert.Fail("通常の試聴で失敗を通知しません。"), operations);
@@ -1486,7 +1370,7 @@ public sealed class PlaybackPanelViewModelTests
         ChartFile pending = ChartPackageTestExtensions.CreateEntryWithInstallDestination(charts[1], destination).Chart;
         var rows = new MainChartListViewModel { Rows = new List<object> { charts[0], LibraryChartRow.FromChartFile(pending), charts[2] } };
         var operations = new ChartFileOperationSynchronizer();
-        var player = new PreloadBmsPlayer();
+        var player = new FakeBmsPlayer();
         var dialogs = new FakePlaybackDialogService();
         var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
             new InMemoryPlaybackSettingsStore(), dialogs, _ => Assert.Fail("受付拒否で再生の失敗を通知しません。"), operations);
@@ -1559,7 +1443,7 @@ public sealed class PlaybackPanelViewModelTests
         var readyEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var failure = new InvalidDataException("次曲の譜面を読み込めません。");
-        var player = new PreloadBmsPlayer
+        var player = new FakeBmsPlayer
         {
             BeginOperation = path =>
             {
@@ -1640,7 +1524,7 @@ public sealed class PlaybackPanelViewModelTests
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var stopAccepted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!laterUiStop) { ready.SetResult(); }
-        var player = new PreloadBmsPlayer { Ready = ready.Task, Completion = completion.Task };
+        var player = new FakeBmsPlayer { Ready = ready.Task, Completion = completion.Task };
         var rows = new MainChartListViewModel { Rows = paths.Select(path => (object)(ChartTestValues.Empty() with { Path = path })).ToList() };
         var operations = new ChartFileOperationSynchronizer();
         var playbackDialogs = new FakePlaybackDialogService();
@@ -1674,7 +1558,7 @@ public sealed class PlaybackPanelViewModelTests
             {
                 await TestUiDispatcherHost.AwaitNotificationAsync(stopAccepted.Task, deletion, "playback.mutation-stop-accepted");
                 Assert.IsTrue(operations.IsActive);
-                delayedUiStop = panel.AcceptStopPlayback(closeProcess: true);
+                delayedUiStop = panel.AcceptStopPlayback();
                 ready.SetResult();
             }
             await TestUiDispatcherHost.AwaitNotificationAsync(entered.Task, deletion, "playback.mutation-stop");
@@ -1711,7 +1595,7 @@ public sealed class PlaybackPanelViewModelTests
                 try { if (delayedUiStop != null) { await delayedUiStop(); } }
                 finally
                 {
-                    await panel.StopPlayback(closeProcess: true);
+                    await panel.StopPlayback();
                     foreach (string path in paths) { File.Delete(path); }
                 }
             }
@@ -1731,15 +1615,14 @@ public sealed class PlaybackPanelViewModelTests
         File.WriteAllBytes(secondPath, []);
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var player = new PreloadBmsPlayer { Ready = ready.Task, Completion = completion.Task };
+        var player = new FakeBmsPlayer { Ready = ready.Task, Completion = completion.Task };
         var rows = new MainChartListViewModel { Rows = new List<object> { (ChartTestValues.Empty() with { Path = firstPath }), (ChartTestValues.Empty() with { Path = secondPath }) } };
         var dispatcher = new QueuedPlaybackUiDispatcher();
         var panel = new PlaybackPanelViewModel(player, dispatcher, new MainChartListPlaybackQueue(rows),
             new InMemoryPlaybackSettingsStore(), new FakePlaybackDialogService(), _ => System.Threading.Interlocked.Increment(ref unexpectedNotificationCount),
             new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
         rows.SelectedIndex = 0;
-        int surfaceRequests = 0;
-        Task start = panel.Start(requestPlayerSurface: () => surfaceRequests++);
+        Task start = panel.Start();
         try
         {
             await player.StartObserved.Task;
@@ -1752,15 +1635,13 @@ public sealed class PlaybackPanelViewModelTests
             Assert.IsFalse(completion.Task.IsCompleted);
             Assert.AreEqual(secondPath, player.Preloads.Single().Path);
             Assert.AreEqual(0, rows.SelectedIndex);
-            Assert.AreEqual(0, surfaceRequests);
             dispatcher.RunAll();
-            Assert.AreEqual(1, surfaceRequests);
         }
         finally
         {
             ready.TrySetResult();
             await start;
-            await panel.StopPlayback(closeProcess: true);
+            await panel.StopPlayback();
             completion.TrySetResult();
             dispatcher.RunAll();
             File.Delete(firstPath);
@@ -1779,7 +1660,7 @@ public sealed class PlaybackPanelViewModelTests
         foreach (string temporaryPath in paths) { File.WriteAllBytes(temporaryPath, []); }
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var player = new PreloadBmsPlayer { Completion = completion.Task };
+        var player = new FakeBmsPlayer { Completion = completion.Task };
         var rows = new MainChartListViewModel { Rows = paths.Select(path => (object)(ChartTestValues.Empty() with { Path = path })).ToList() };
         var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
             new InMemoryPlaybackSettingsStore(), new FakePlaybackDialogService(), _ => System.Threading.Interlocked.Increment(ref unexpectedNotificationCount), new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
@@ -1805,14 +1686,14 @@ public sealed class PlaybackPanelViewModelTests
             ready.TrySetResult();
             if (firstNext != null) { await firstNext; }
             if (secondNext != null) { await secondNext; }
-            await panel.StopPlayback(closeProcess: true);
+            await panel.StopPlayback();
             completion.TrySetResult();
             foreach (string path in paths) { File.Delete(path); }
         }
         Assert.AreEqual(0, unexpectedNotificationCount, "想定外の通知を呼び出しません。");
     }
 
-    /// <summary>Readyの入力不良が開始時または非同期に届いても一回通知して次の有効曲へ進み、同じ失敗や面要求を重ねず、同じ開始内では待機中に保存された次回player要求を消費しません。</summary>
+    /// <summary>Readyの入力不良が開始時または非同期に届いても一回通知して次の有効曲へ進み、同じ失敗を重ねず、同じ開始内では待機中に保存された次回player要求を消費しません。</summary>
     /// <remarks>同期失敗は既存のskip保証、非同期失敗はReady待機中の次回設定保存と後続の明示開始までを確認します。</remarks>
     [TestMethod]
     [DataRow("bmson", 0)]
@@ -1841,33 +1722,31 @@ public sealed class PlaybackPanelViewModelTests
         };
         if (!asynchronous) { ready.SetException(failure); }
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var player = new PreloadBmsPlayer
+        var player = new FakeBmsPlayer
         {
             BeginOperation = path => path == firstPath
                 ? failureBoundary == 0 ? throw failure : new PlaybackStartOperation(ready.Task, ready.Task)
                 : new PlaybackStartOperation(Task.CompletedTask, completion.Task)
         };
-        var replacement = new PreloadBmsPlayer { Completion = completion.Task };
+        var replacement = new FakeBmsPlayer { Completion = completion.Task };
         int created = 0;
         int notices = 0;
         var rows = new MainChartListViewModel { Rows = new List<object> { (ChartTestValues.Empty() with { Path = firstPath }), (ChartTestValues.Empty() with { Path = nextPath }) } };
         var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
             new InMemoryPlaybackSettingsStore(), new FakePlaybackDialogService(), observed => { Assert.AreSame(failure, observed); notices++; }, new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
         rows.SelectedIndex = 0;
-        int surfaceRequests = 0;
-        Task start = panel.Start(requestPlayerSurface: () => surfaceRequests++);
+        Task start = panel.Start();
         try
         {
             await player.StartObserved.Task;
             if (asynchronous)
             {
                 Assert.IsTrue(((ChartFileStatus)panel.PlaybackStatusValue).HasFlag(ChartFileStatus.LOADING));
-                ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(PlaybackPlayerKind.Internal, () => { created++; return replacement; }, supportsBmson: false);
+                ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(() => { created++; return replacement; });
                 ready.SetException(failure);
             }
             await start;
             Assert.AreEqual(1, notices);
-            Assert.AreEqual(1, surfaceRequests, "次候補へのskipでも面要求を重ねません。");
             CollectionAssert.AreEqual(new[] { firstPath, nextPath }, player.Starts.ToArray());
             Assert.IsNotNull(panel.NowPlayingChart);
             Assert.AreEqual(nextPath, panel.NowPlayingChart.Path);
@@ -1901,7 +1780,7 @@ public sealed class PlaybackPanelViewModelTests
         string path = workspace.GetPath("path.tmp");
         File.WriteAllBytes(path, []);
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var player = new PreloadBmsPlayer { Ready = ready.Task };
+        var player = new FakeBmsPlayer { Ready = ready.Task };
         var rows = new MainChartListViewModel { Rows = new List<object> { (ChartTestValues.Empty() with { Path = path }) } };
         var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
             new InMemoryPlaybackSettingsStore(), new FakePlaybackDialogService(), _ => System.Threading.Interlocked.Increment(ref unexpectedNotificationCount), new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
@@ -1940,7 +1819,7 @@ public sealed class PlaybackPanelViewModelTests
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var closeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var closeCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var player = new PreloadBmsPlayer { Completion = completion.Task };
+        var player = new FakeBmsPlayer { Completion = completion.Task };
         var dialogs = new FakePlaybackDialogService();
         var rows = new MainChartListViewModel { Rows = paths.Select(path => (object)(ChartTestValues.Empty() with { Path = path })).ToList() };
         var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
@@ -1990,7 +1869,7 @@ public sealed class PlaybackPanelViewModelTests
         var firstCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var nextPreparation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var nextStartEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var player = new PreloadBmsPlayer
+        var player = new FakeBmsPlayer
         {
             BeginOperation = path =>
             {
@@ -2013,7 +1892,7 @@ public sealed class PlaybackPanelViewModelTests
             Assert.AreEqual(paths[1], player.Preloads.Single().Path);
             next = panel.Next();
             await TestUiDispatcherHost.AwaitNotificationAsync(nextStartEntered.Task, next, "playback.next-start");
-            stop = panel.StopPlayback(closeProcess: true);
+            stop = panel.StopPlayback();
             Assert.IsNull(panel.NowPlayingChart);
             Assert.IsFalse(next.IsCompleted);
             Assert.IsFalse(stop.IsCompleted);
@@ -2050,14 +1929,16 @@ public sealed class PlaybackPanelViewModelTests
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var cleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var player = new PreloadBmsPlayer
+        var player = new FakeBmsPlayer
         {
             Duration = TimeSpan.FromSeconds(10),
             CloseCompletion = () => { entered.TrySetResult(); return cleanup.Task; }
         };
         var replacement = new FakeBmsPlayer { Duration = TimeSpan.FromSeconds(20) };
-        PlaybackPanelViewModel panel = CreatePanel(testSettings, player);
-        Task terminal = shutdown ? panel.CloseForShutdown() : panel.ReplacePlayerAsync(replacement);
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        (PlaybackPanelViewModel panel, _) = CreatePanelWithCharts(workspace, player, 1);
+        if (!shutdown) { ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(() => replacement); }
+        Task terminal = shutdown ? panel.CloseForShutdown() : panel.StartAtIndex(0);
         try
         {
             await TestUiDispatcherHost.AwaitNotificationAsync(entered.Task, terminal, "playback.terminal-close");
@@ -2104,7 +1985,7 @@ public sealed class PlaybackPanelViewModelTests
             ChartFile nextChart = ChartPackageTestExtensions.CreateEntryWithInstallDestination((ChartTestValues.Empty() with { Path = nextPath }), destination).Chart;
             var rows = new MainChartListViewModel { Rows = new List<object> { (ChartTestValues.Empty() with { Path = currentPath }), LibraryChartRow.FromChartFile(nextChart), (ChartTestValues.Empty() with { Path = thirdPath }) } };
             var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var player = new PreloadBmsPlayer { Completion = completion.Task };
+            var player = new FakeBmsPlayer { Completion = completion.Task };
             var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
                 new InMemoryPlaybackSettingsStore(), new FakePlaybackDialogService(), _ => System.Threading.Interlocked.Increment(ref unexpectedNotificationCount), new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
             try
@@ -2118,110 +1999,8 @@ public sealed class PlaybackPanelViewModelTests
             }
             finally
             {
-                await panel.StopPlayback(closeProcess: true);
+                await panel.StopPlayback();
                 completion.TrySetResult();
-                DisposeWorkspace();
-            }
-            Assert.AreEqual(0, unexpectedNotificationCount, "想定外の通知を呼び出しません。");
-        }
-        finally { DisposeWorkspace(); }
-    }
-
-    /// <summary>通常入力の従来方式の開始は旧Closeの実終端を待ち、開始呼出しまで入力を保持します。同期失敗と返却Taskの遅い失敗を各一回通知することも確認します。</summary>
-    [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task LegacyStart_WaitsForPreviousCloseAndRetainsInputUntilInvocation(bool failAtInvocation)
-    {
-        var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        bool workspaceDisposed = false;
-        void DisposeWorkspace()
-        {
-            if (workspaceDisposed) { return; }
-            workspaceDisposed = true;
-            workspace.Dispose();
-        }
-        try
-        {
-            int unexpectedNotificationCount = 0;
-            string directory = workspace.RootDirectory;
-            string currentPath = Path.Combine(directory, "current.bms");
-            string targetPath = Path.Combine(directory, "next.bms");
-            File.WriteAllText(currentPath, string.Empty);
-            File.WriteAllText(targetPath, string.Empty);
-            ChartFile currentFile = (ChartTestValues.Empty() with { Path = currentPath });
-            ChartFile targetFile = (ChartTestValues.Empty() with { Path = targetPath });
-            var chartList = new MainChartListViewModel { Rows = new List<object> { currentFile, targetFile } };
-            var player = new FakeBmsPlayer();
-            var dialogs = new FakePlaybackDialogService();
-            var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(),
-                new MainChartListPlaybackQueue(chartList), new InMemoryPlaybackSettingsStore(),
-                dialogs, _ => System.Threading.Interlocked.Increment(ref unexpectedNotificationCount), new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
-            var closeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            using var releaseClose = new ManualResetEventSlim();
-            Task close = Task.CompletedTask;
-            Task start = Task.CompletedTask;
-            int startedCount = 0;
-            bool inputExistedAtInvocation = false;
-            var failure = new InvalidOperationException("external player start failed");
-            try
-            {
-                long generation = panel.BeginPlayback(currentFile, 0);
-                Assert.IsTrue(await panel.TryPlayStart(generation, currentPath, null));
-                panel.PlaybackStarted += (_, _) => Interlocked.Increment(ref startedCount);
-                player.BeforeClose = () => { closeEntered.TrySetResult(); releaseClose.Wait(); };
-                close = panel.StopPlayback(closeProcess: true);
-                await TestUiDispatcherHost.AwaitNotificationAsync(closeEntered.Task, close, "playback.close-process");
-                player.PlayStartTask = completion.Task;
-                player.PlayStartException = failAtInvocation ? failure : null;
-                player.BeforePlayStart = () => inputExistedAtInvocation = File.Exists(targetPath);
-
-                start = panel.StartAtIndex(1);
-
-                Assert.IsFalse(start.IsCompleted, "旧playerの終了中は新しい開始呼出しを待ちます。");
-                Assert.IsTrue(File.Exists(targetPath), "開始呼出し前の入力を除去しません。");
-                Assert.IsFalse(player.Commands.Contains("PlayStart:" + targetPath));
-                Assert.AreEqual(0, startedCount);
-                Assert.IsTrue(((ChartFileStatus)panel.PlaybackStatusValue).HasFlag(ChartFileStatus.LOADING));
-                Assert.IsFalse(panel.IsPlaying);
-                releaseClose.Set();
-                await close;
-                await start;
-
-                Assert.IsTrue(inputExistedAtInvocation);
-                Assert.AreEqual(1, player.Commands.Count(command => command == "PlayStart:" + targetPath));
-                Assert.IsTrue(File.Exists(targetPath));
-                if (failAtInvocation)
-                {
-                    Assert.AreSame(failure, dialogs.LastPlaybackFailure);
-                    Assert.AreEqual(1, dialogs.PlaybackFailureNotificationCount);
-                    Assert.AreEqual(0, startedCount);
-                    Assert.IsNull(panel.NowPlayingChart);
-                }
-                else
-                {
-                    Assert.IsFalse(completion.Task.IsCompleted, "選曲はplayerの返却Taskの終了まで保持しません。");
-                    Assert.AreEqual(1, startedCount);
-                    Assert.IsTrue(panel.IsPlaying);
-                    Assert.IsNotNull(panel.NowPlayingChart);
-                    Assert.AreEqual(targetPath, panel.NowPlayingChart.Path);
-                    Task notified = dialogs.WaitForPlaybackFailureAsync();
-                    completion.SetException(failure);
-                    await notified;
-                    Assert.AreSame(failure, dialogs.LastPlaybackFailure);
-                    Assert.AreEqual(1, dialogs.PlaybackFailureNotificationCount);
-                    Assert.AreEqual(1, startedCount);
-                    Assert.IsNull(panel.NowPlayingChart);
-                }
-            }
-            finally
-            {
-                releaseClose.Set();
-                completion.TrySetResult();
-                await Task.WhenAll(close, start);
-                player.BeforeClose = null;
-                await panel.StopPlayback(closeProcess: true);
                 DisposeWorkspace();
             }
             Assert.AreEqual(0, unexpectedNotificationCount, "想定外の通知を呼び出しません。");
@@ -2320,7 +2099,7 @@ public sealed class PlaybackPanelViewModelTests
                 Assert.IsTrue(package.ChartEntries.Any(entry => entry.Chart.Path == Path.Combine(source, "root.bms")));
                 var failure = new InvalidOperationException("内蔵Readyの元原因");
                 var dialogs = new FakePlaybackDialogService();
-                var player = new PreloadBmsPlayer { Ready = ready.Task, Completion = completion.Task };
+                var player = new FakeBmsPlayer { Ready = ready.Task, Completion = completion.Task };
                 var operations = new ChartFileOperationSynchronizer();
                 panel = CreateTemporaryInstallPanel(testSettings, chartPath, destination, songDb,
                     player, dialogs, out _, operations, discoveredPackage: package, uiScheduler: new TestUiScheduler(() => null));
@@ -2386,7 +2165,7 @@ public sealed class PlaybackPanelViewModelTests
                 }
                 if (collision == 0 || failReady || stopBeforeReady)
                 {
-                    await panel.StopPlayback(closeProcess: true);
+                    await panel.StopPlayback();
                     player.Ready = Task.CompletedTask;
                     player.BeforePlayStart = () =>
                     {
@@ -2432,7 +2211,7 @@ public sealed class PlaybackPanelViewModelTests
         finally { DisposeWorkspace(); }
     }
 
-    /// <summary>停止・早送り・効果表示・プレイ側・速度の各commandが再生ownerを通して対象playerへ届くことを、実際の呼出し通知で確認します。</summary>
+    /// <summary>停止と早送りの開始・終了の各commandが再生ownerを通して対象playerへ届くことを、実際の呼出し通知で確認します。</summary>
     [TestMethod]
     public async Task PlaybackCommands_ExecuteThroughPlaybackOwner()
     {
@@ -2450,22 +2229,6 @@ public sealed class PlaybackPanelViewModelTests
         Task fastForwardEndObserved = player.WaitForCommandAsync("FastForwardEnd");
         panel.FastForwardEndCommand.Execute();
         await fastForwardEndObserved;
-
-        Task showEffectObserved = player.WaitForCommandAsync("ShowEffect");
-        panel.ShowEffectCommand.Execute();
-        await showEffectObserved;
-
-        Task changePlaysideObserved = player.WaitForCommandAsync("ChangePlayside");
-        panel.ChangePlaysideCommand.Execute();
-        await changePlaysideObserved;
-
-        Task increaseHighSpeedObserved = player.WaitForCommandAsync("IncreaseHighSpeed");
-        panel.IncreaseHighSpeedCommand.Execute();
-        await increaseHighSpeedObserved;
-
-        Task decreaseHighSpeedObserved = player.WaitForCommandAsync("DecreaseHighSpeed");
-        panel.DecreaseHighSpeedCommand.Execute();
-        await decreaseHighSpeedObserved;
     }
 
     /// <summary>指定したplayer統計とその変更を表示へ反映し、seek・pause・restart・方向操作・音量変更が同じplayerへ正しく渡ることを確認します。</summary>
@@ -2491,7 +2254,8 @@ public sealed class PlaybackPanelViewModelTests
             Measure = 16,
             LastMeasure = 64
         };
-        PlaybackPanelViewModel panel = CreatePanel(testSettings, player);
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        (PlaybackPanelViewModel panel, string[] paths) = CreatePanelWithCharts(workspace, player, 1);
 
         Assert.AreEqual(player.Duration, panel.CurrentlyPlayingDuration);
         Assert.AreEqual(player.StopTime, panel.CurrentlyPlayingStopTime);
@@ -2520,19 +2284,14 @@ public sealed class PlaybackPanelViewModelTests
         panel.CurrentlyPlayingTime = TimeSpan.FromSeconds(15);
         Assert.AreEqual(TimeSpan.FromSeconds(15), player.CurrentTime);
 
-        long playbackGeneration = panel.BeginPlayback(ChartTestValues.Empty(), 0);
-        Assert.IsTrue(panel.TryPlayStart(playbackGeneration, "chart.bms", null).GetAwaiter().GetResult());
+        panel.StartAtIndex(0).GetAwaiter().GetResult();
+        Assert.IsTrue(panel.IsPlaying);
         panel.TogglePause();
         panel.RestartPlayingBmsFile();
         panel.FastForwardStart();
         panel.FastForwardEnd();
         panel.FastBackwardStart();
         panel.FastBackwardEnd();
-        panel.ShowInfo();
-        panel.ShowEffect();
-        panel.ChangePlayside();
-        panel.IncreaseHighSpeed();
-        panel.DecreaseHighSpeed();
         int originalVolume = testSettings.uBMplayVolume;
         try
         {
@@ -2547,18 +2306,13 @@ public sealed class PlaybackPanelViewModelTests
         CollectionAssert.AreEqual(
             new[]
             {
-                "PlayStart:chart.bms",
+                "PlayStart:" + paths[0],
                 "Pause",
                 "Restart",
                 "FastForwardStart",
                 "FastForwardEnd",
                 "FastBackwardStart",
                 "FastBackwardEnd",
-                "ShowInfo",
-                "ShowEffect",
-                "ChangePlayside",
-                "IncreaseHighSpeed",
-                "DecreaseHighSpeed",
                 "VolumeChanged"
             },
             player.Commands.ToArray());
@@ -2591,7 +2345,8 @@ public sealed class PlaybackPanelViewModelTests
         Assert.AreEqual(TimeSpan.FromSeconds(10), panel.CurrentlyPlayingDuration);
         Assert.AreEqual(0, startingCount);
         Assert.AreEqual(0, startedCount);
-        Assert.AreEqual(2, dispatcher.PendingCount);
+        // 内訳はDurationの通知、再生開始イベント、停止でplayerを閉じた後の表示値の再取得です。
+        Assert.AreEqual(3, dispatcher.PendingCount);
 
         dispatcher.RunAll();
 
@@ -2609,14 +2364,8 @@ public sealed class PlaybackPanelViewModelTests
     {
         var first = new FakeBmsPlayer { Duration = TimeSpan.FromSeconds(10) };
         var dispatcher = new QueuedPlaybackUiDispatcher();
-        var panel = new PlaybackPanelViewModel(
-            first,
-            dispatcher,
-            new MainChartListPlaybackQueue(new MainChartListViewModel()),
-            new SettingsPlaybackSettingsStore(() => testSettings),
-            new FakePlaybackDialogService(),
-            _ => { },
-            new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        (PlaybackPanelViewModel panel, _) = CreatePanelWithCharts(workspace, first, 1, dispatcher: dispatcher);
 
         first.Duration = TimeSpan.FromSeconds(20);
         panel.CloseProcess().GetAwaiter().GetResult();
@@ -2627,17 +2376,25 @@ public sealed class PlaybackPanelViewModelTests
         first.Duration = TimeSpan.FromSeconds(30);
         panel.CloseProcess().GetAwaiter().GetResult();
         var replacement = new FakeBmsPlayer { Duration = TimeSpan.FromSeconds(40) };
-        Task pendingActions = dispatcher.WaitForPendingActionsAsync(2);
-        Task replacementTask = panel.ReplacePlayerAsync(replacement);
-        await Task.WhenAny(pendingActions, replacementTask);
-        if (replacementTask.IsCompleted)
+        ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(() => replacement);
+        var displayed = new List<TimeSpan>();
+        panel.PropertyChanged += (_, e) =>
         {
-            await replacementTask;
+            if (e.PropertyName == nameof(PlaybackPanelViewModel.CurrentlyPlayingDuration)) { displayed.Add(panel.CurrentlyPlayingDuration); }
+        };
+        Task replacementTask = panel.StartAtIndex(0);
+        // 旧playerの未受信更新を残したまま採用を終え、採用後の反映と合わせて配送します。
+        await TestUiDispatcherHost.AwaitNotificationAsync(dispatcher.WaitForPendingActionsAsync(2), replacementTask, "replaced-player-refresh");
+        Assert.AreEqual(0, displayed.Count);
+        while (!replacementTask.IsCompleted)
+        {
+            dispatcher.RunAll();
+            await Task.WhenAny(dispatcher.WaitForPendingActionsAsync(1), replacementTask);
         }
-        await pendingActions;
-        dispatcher.RunAll();
         await replacementTask;
+        dispatcher.RunAll();
 
+        Assert.IsFalse(displayed.Contains(TimeSpan.FromSeconds(30)), "交換した旧playerの未受信更新は一度も表示しません。");
         Assert.AreEqual(TimeSpan.FromSeconds(40), panel.CurrentlyPlayingDuration);
     }
 
@@ -2656,7 +2413,7 @@ public sealed class PlaybackPanelViewModelTests
         };
 
         panel.BeginPlayback(ChartTestValues.Empty(), 3);
-        panel.StopPlayback(closeProcess: true).GetAwaiter().GetResult();
+        panel.StopPlayback().GetAwaiter().GetResult();
 
         Assert.IsNotNull(sessionProbe);
         sessionProbe.GetAwaiter().GetResult();
@@ -2668,7 +2425,8 @@ public sealed class PlaybackPanelViewModelTests
     public void PlaybackPanel_StopSerializesWithInFlightPlayerStartAndClosesItAfterward()
     {
         var player = new FakeBmsPlayer();
-        PlaybackPanelViewModel panel = CreatePanel(testSettings, player);
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        (PlaybackPanelViewModel panel, string[] paths) = CreatePanelWithCharts(workspace, player, 1);
         var startEntered = new ManualResetEventSlim();
         var releaseStart = new ManualResetEventSlim();
         player.BeforePlayStart = () =>
@@ -2676,169 +2434,103 @@ public sealed class PlaybackPanelViewModelTests
             startEntered.Set();
             releaseStart.Wait();
         };
-        long generation = panel.BeginPlayback(ChartTestValues.Empty(), 0);
 
-        Task<bool> start = Task.Run(
-            () => panel.TryPlayStart(generation, "race.bms", null));
+        var start = Task.Run(() => panel.StartAtIndex(0));
         startEntered.Wait();
-        var stop = Task.Run(() => panel.StopPlayback(closeProcess: true));
+        var stop = Task.Run(() => panel.StopPlayback());
         Assert.IsFalse(stop.Wait(TimeSpan.FromMilliseconds(100)));
 
         releaseStart.Set();
         stop.Wait();
         start.Wait();
         CollectionAssert.AreEqual(
-            new[] { "PlayStart:race.bms", "Close" },
+            new[] { "PlayStart:" + paths[0], "Close" },
             player.Commands.ToArray());
         Assert.IsNull(panel.NowPlayingChart);
     }
 
-    /// <summary>player交換で旧playerを閉じ購読を解除し、既存window hostを新playerへ接続して旧統計通知を無視することを確認します。</summary>
+    /// <summary>player交換で旧playerを閉じ購読を解除し、旧統計通知を無視することを確認します。</summary>
     [TestMethod]
-    public void PlaybackPanel_ReplacementClosesOldPlayerDetachesEventsAndKeepsWindowHost()
+    public async Task PlaybackPanel_ReplacementClosesOldPlayerAndDetachesEvents()
     {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         var first = new FakeBmsPlayer { Duration = TimeSpan.FromSeconds(10) };
         var second = new FakeBmsPlayer { Duration = TimeSpan.FromSeconds(20) };
-        PlaybackPanelViewModel panel = CreatePanel(testSettings, first);
-        IExternalPlayerWindowHost host = new Win32ExternalPlayerWindowHost(new IntPtr(42));
-        panel.AttachWindowHost(host);
+        (PlaybackPanelViewModel panel, _) = CreatePanelWithCharts(workspace, first, 1);
+        ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(() => second);
 
-        panel.ReplacePlayerAsync(second).GetAwaiter().GetResult();
+        await panel.StartAtIndex(0);
 
         Assert.AreEqual(1, first.CloseProcessCount);
-        Assert.AreSame(host, second.WindowHost);
         Assert.AreEqual(second.Duration, panel.CurrentlyPlayingDuration);
 
         first.Duration = TimeSpan.FromSeconds(99);
         first.Raise(nameof(IBMSPlayer.Duration));
         Assert.AreEqual(second.Duration, panel.CurrentlyPlayingDuration);
 
-        panel.CloseProcess().GetAwaiter().GetResult();
-        Assert.AreEqual(1, second.CloseProcessCount);
+        int closed = second.CloseProcessCount;
+        await panel.CloseProcess();
+        Assert.AreEqual(closed + 1, second.CloseProcessCount);
     }
 
-    /// <summary>設定適用portの交換が旧playerと現在曲を回収しhostを引き継ぎ、機器テストportの停止は交換後playerを閉じることを確認します。</summary>
+    /// <summary>設定適用portの次回方式は明示開始まで現在のplayerを維持し、機器テストportの停止は交換後playerを閉じることを確認します。</summary>
     [TestMethod]
-    public void PlaybackPanel_SettingsRuntimePortSeparatesReplacementAndAudioTestStop()
+    public async Task PlaybackPanel_SettingsRuntimePortSeparatesReplacementAndAudioTestStop()
     {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         var first = new FakeBmsPlayer();
         var replacement = new FakeBmsPlayer();
-        PlaybackPanelViewModel panel = CreatePanel(testSettings, first);
-        IExternalPlayerWindowHost host = new Win32ExternalPlayerWindowHost(new IntPtr(42));
-        panel.AttachWindowHost(host);
-        ChartFile playingFile = ChartTestValues.Empty();
-        panel.BeginPlayback(playingFile, 0);
-
+        (PlaybackPanelViewModel panel, _) = CreatePanelWithCharts(workspace, first, 1);
         var settingsRuntime = (ISettingsDialogPlaybackRuntimePort)panel;
-        panel.ReplacePlayerAsync(replacement, clearPlaybackStatus: true).GetAwaiter().GetResult();
 
+        settingsRuntime.UsePlayerForNextPlayback(() => replacement);
+        Assert.AreEqual(0, first.CloseProcessCount);
+        await panel.StartAtIndex(0);
         Assert.AreEqual(1, first.CloseProcessCount);
-        Assert.AreSame(host, replacement.WindowHost);
+
+        int closed = replacement.CloseProcessCount;
+        await ((IAudioDeviceTestPlaybackPort)panel).StopPlayback();
+
+        Assert.AreEqual(closed + 1, replacement.CloseProcessCount);
         Assert.IsNull(panel.NowPlayingChart);
-
-        ((IAudioDeviceTestPlaybackPort)panel).StopPlayback().GetAwaiter().GetResult();
-
-        Assert.AreEqual(1, replacement.CloseProcessCount);
         settingsRuntime.NotifySettingsChanged();
     }
 
-    /// <summary>設定適用の呼出しは旧Closeが保留でもTaskを返し、解放後の実終端で交換を確定して呼出しlaneを塞がないことを確認します。</summary>
+    /// <summary>現在曲のsessionだけが終了で次曲へ進み、旧世代および停止後の終了callbackでは現在状態を変更しないことを確認します。</summary>
     [TestMethod]
-    public void PlaybackPanel_SettingsReplacementReturnsTaskWhilePreviousPlayerClosesOffCallerLane()
+    public async Task PlaybackPanel_OwnsSessionStateAndIgnoresStaleExitCallbacks()
     {
-        using var closeEntered = new ManualResetEventSlim();
-        using var releaseClose = new ManualResetEventSlim();
-        var first = new FakeBmsPlayer
-        {
-            BeforeClose = () =>
-            {
-                closeEntered.Set();
-                releaseClose.Wait();
-            }
-        };
-        var replacement = new FakeBmsPlayer();
-        PlaybackPanelViewModel panel = CreatePanel(testSettings, first);
-
-        Task replacementTask =
-            panel.ReplacePlayerAsync(replacement, clearPlaybackStatus: true);
-
-        closeEntered.Wait();
-        Assert.IsFalse(replacementTask.IsCompleted);
-        releaseClose.Set();
-        replacementTask.Wait();
-        Assert.AreEqual(1, first.CloseProcessCount);
-        Assert.AreEqual(replacement.Duration, panel.CurrentlyPlayingDuration);
-    }
-
-    /// <summary>交換候補の統計準備が失敗した場合、元player・session・通知購読を維持しどちらのplayerも閉じないことを確認します。</summary>
-    [TestMethod]
-    public void PlaybackPanel_SettingsRuntimeApplyFailurePreservesPreviousPlayerAndSession()
-    {
-        var first = new FakeBmsPlayer { Duration = TimeSpan.FromSeconds(10) };
-        var replacement = new FakeBmsPlayer { ThrowOnTelemetryRead = true };
-        PlaybackPanelViewModel panel = CreatePanel(testSettings, first);
-        ChartFile playingFile = ChartTestValues.Empty();
-        panel.BeginPlayback(playingFile, 0);
-
-        try
-        {
-            panel
-                .ReplacePlayerAsync(replacement, clearPlaybackStatus: true)
-                .GetAwaiter()
-                .GetResult();
-            Assert.Fail("Expected replacement preparation to fail.");
-        }
-        catch (InvalidOperationException)
-        {
-        }
-
-        Assert.AreSame(playingFile, panel.NowPlayingChart);
-        Assert.AreEqual(0, first.CloseProcessCount);
-        Assert.AreEqual(0, replacement.CloseProcessCount);
-        first.Duration = TimeSpan.FromSeconds(20);
-        first.Raise(nameof(IBMSPlayer.Duration));
-        Assert.AreEqual(TimeSpan.FromSeconds(20), panel.CurrentlyPlayingDuration);
-    }
-
-    /// <summary>現在曲のsessionだけが開始・終了を通知し、旧世代および停止後の終了callbackでは現在状態を変更しないことを確認します。</summary>
-    [TestMethod]
-    public void PlaybackPanel_OwnsSessionStateAndIgnoresStaleExitCallbacks()
-    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         var player = new FakeBmsPlayer();
-        PlaybackPanelViewModel panel = CreatePanel(testSettings, player);
-        ChartFile first = ChartTestValues.Empty();
-        ChartFile second = ChartTestValues.Empty();
-        int exitCount = 0;
+        (PlaybackPanelViewModel panel, string[] paths) = CreatePanelWithCharts(workspace, player, 3);
         int startingCount = 0;
         int startedCount = 0;
         panel.PlaybackStarting += (_, _) => startingCount++;
         panel.PlaybackStarted += (_, _) => startedCount++;
 
-        long firstGeneration = panel.BeginPlayback(first, 3);
-        Assert.IsTrue(panel.TryPlayStart(firstGeneration, "first.bms", (_, _) => exitCount++).GetAwaiter().GetResult());
+        await panel.StartAtIndex(0);
         Action<object, EventArgs> firstExit = player.ExitHandler!;
-        panel.NotifyPlaybackStarted(firstGeneration);
-
-        Assert.AreSame(first, panel.NowPlayingChart);
+        Assert.AreEqual(paths[0], panel.NowPlayingChart?.Path);
         Assert.IsTrue(panel.IsPlaying);
         Assert.AreEqual(1, startingCount);
         Assert.AreEqual(1, startedCount);
 
-        long secondGeneration = panel.BeginPlayback(second, 4);
-        Assert.IsTrue(panel.TryPlayStart(secondGeneration, "second.bms", (_, _) => exitCount++).GetAwaiter().GetResult());
+        await panel.StartAtIndex(1);
         Action<object, EventArgs> secondExit = player.ExitHandler!;
         firstExit(player, EventArgs.Empty);
-        Assert.AreEqual(0, exitCount);
+        Assert.AreEqual(2, player.Starts.Count);
 
         secondExit(player, EventArgs.Empty);
-        Assert.AreEqual(1, exitCount);
+        Action<object, EventArgs> thirdExit = player.ExitHandler!;
+        CollectionAssert.AreEqual(paths, player.Starts.ToArray());
 
-        panel.StopPlayback().GetAwaiter().GetResult();
-        secondExit(player, EventArgs.Empty);
-        Assert.AreEqual(1, exitCount);
+        await panel.StopPlayback();
+        int closed = player.CloseProcessCount;
+        thirdExit(player, EventArgs.Empty);
+        CollectionAssert.AreEqual(paths, player.Starts.ToArray());
         Assert.IsNull(panel.NowPlayingChart);
         Assert.IsTrue(panel.IsStoppedOrPaused);
-        Assert.AreEqual(0, player.CloseProcessCount);
+        Assert.AreEqual(closed, player.CloseProcessCount);
     }
 
     /// <summary>同じ曲への開始操作でpauseと再開を切り替え、再生中・停止中のbindingへ状態通知を揃えて公開することを確認します。</summary>
@@ -2846,12 +2538,11 @@ public sealed class PlaybackPanelViewModelTests
     public void PlaybackPanel_TogglePausePublishesPlayingAndPausedStates()
     {
         var player = new FakeBmsPlayer();
-        PlaybackPanelViewModel panel = CreatePanel(testSettings, player);
-        ChartFile file = ChartTestValues.Empty();
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        (PlaybackPanelViewModel panel, _) = CreatePanelWithCharts(workspace, player, 1);
         var changed = new List<string>();
         panel.PropertyChanged += (_, e) => changed.Add(e.PropertyName ?? string.Empty);
-        long generation = panel.BeginPlayback(file, 0);
-        Assert.IsTrue(panel.TryPlayStart(generation, "chart.bms", null).GetAwaiter().GetResult());
+        panel.StartAtIndex(0).GetAwaiter().GetResult();
 
         Assert.IsTrue(panel.IsPlaying);
         Assert.IsFalse(panel.IsPaused);
@@ -2888,7 +2579,7 @@ public sealed class PlaybackPanelViewModelTests
         string[] paths = [workspace.GetPath(Guid.NewGuid().ToString("N") + ".tmp"), workspace.GetPath(Guid.NewGuid().ToString("N") + ".tmp"), workspace.GetPath(Guid.NewGuid().ToString("N") + ".tmp")];
         foreach (string temporaryPath in paths) { File.WriteAllBytes(temporaryPath, []); }
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var player = new PreloadBmsPlayer { SupportsBmson = true, Ready = ready.Task };
+        var player = new FakeBmsPlayer { Ready = ready.Task };
         var chartList = new MainChartListViewModel { SelectedIndex = 0 };
         var settings = new InMemoryPlaybackSettingsStore();
         var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(chartList),
@@ -2967,7 +2658,7 @@ public sealed class PlaybackPanelViewModelTests
             Assert.AreEqual(paths[2], panel.NowPlayingChart.Path);
             Assert.AreEqual(ChartFileStatus.NONE, bmsonRow.status & ChartFileStatus.PLAYALL);
             CollectionAssert.AreEqual(paths, player.Starts.ToArray());
-            await panel.StopPlayback(closeProcess: true);
+            await panel.StopPlayback();
             Assert.AreEqual(ChartFileStatus.NONE, panel.GetPlaybackStatus((last)));
             Assert.AreEqual(212, firstRow.score);
             Assert.AreEqual(212, searchingRow.score);
@@ -2986,41 +2677,38 @@ public sealed class PlaybackPanelViewModelTests
         }
         Assert.AreEqual(0, unexpectedNotificationCount, "想定外の通知を呼び出しません。");
     }
-    /// <summary>現在playerまたはpending要求がbmson非対応なら、明示行を副作用前に拒否して現在曲・選択・header・状態を保ちます。</summary>
+
+    /// <summary>次回方式がbmson非対応なら、明示行を副作用前に拒否して現在曲・選択・header・状態を保ちます。</summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task PlaybackPanelDoesNotSendBmsonToAnExternalPlayerWithoutThatCapability(bool pendingExternal)
+    public async Task PlaybackPanelDoesNotSendBmsonToAnExternalPlayerWithoutThatCapability()
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string[] paths = [workspace.GetPath(Guid.NewGuid().ToString("N") + ".tmp"), workspace.GetPath(Guid.NewGuid().ToString("N") + ".tmp")];
         foreach (string temporaryPath in paths) { File.WriteAllBytes(temporaryPath, []); }
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var player = new PreloadBmsPlayer { SupportsBmson = pendingExternal, Completion = completion.Task };
+        var player = new FakeBmsPlayer { Completion = completion.Task };
+        var starter = new RecordingExternalProgramStarter();
+        string executable = workspace.GetPath("mBMplay.exe");
+        File.WriteAllBytes(executable, []);
         ChartFile current = ChartTestValues.Empty() with { Path = paths[0], RawTitle = "現在曲" };
         var row = LibraryChartRow.FromChartFile(ChartTestValues.Empty(ChartFileKind.Bmson) with { Path = paths[1], RawTitle = "拒否対象" });
         var list = new MainChartListViewModel { Rows = new List<object> { current, row }, SelectedIndex = 0 };
         var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(list),
-            new InMemoryPlaybackSettingsStore(), new FakePlaybackDialogService(), _ => Assert.Fail("再生失敗"), new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
-        int created = 0;
+            new InMemoryPlaybackSettingsStore(), new FakePlaybackDialogService(), _ => Assert.Fail("再生失敗"), new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold,
+            externalProgramLaunchGateway: starter.Gateway);
         try
         {
             await panel.StartAtIndex(0);
-            if (pendingExternal)
-            {
-                ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(PlaybackPlayerKind.Internal, () => { created++; return new FakeBmsPlayer(); }, supportsBmson: false);
-            }
+            ((ISettingsDialogPlaybackRuntimePort)panel).UseExternalProgramForNextPlayback(CreateExternalPlaybackProgram(PlaybackPlayerKind.Mbmplay, executable, "{filePath}", mbmplayPlaysBmson: false));
             panel.TogglePause();
             string[] commands = player.Commands.ToArray();
-            int surfaceRequests = 0;
-            await panel.HandleTableRowActivation(1, row, () => surfaceRequests++);
-            Assert.AreEqual(0, surfaceRequests);
+            await panel.HandleTableRowActivation(1, row);
             await panel.ExecuteTableRowActivation(1, row);
             Assert.AreSame(current, panel.NowPlayingChart);
             Assert.AreEqual(0, list.SelectedIndex);
             Assert.AreEqual("現在曲", panel.PlayerHeaderTitle);
-            Assert.IsTrue(panel.IsPaused, "面要求の対象となる一時停止入力も、形式拒否で状態を変えません。");
-            Assert.AreEqual(0, created);
+            Assert.IsTrue(panel.IsPaused, "形式拒否は一時停止の状態を変えません。");
+            Assert.AreEqual(0, starter.Starts.Length);
             CollectionAssert.AreEqual(commands, player.Commands.ToArray());
         }
         finally
@@ -3090,33 +2778,35 @@ public sealed class PlaybackPanelViewModelTests
         }
     }
 
-    /// <summary>停止・交換で準備済み開始を拒否し、Close後は実行済みsessionの終了callbackも失効することを確認します。</summary>
+    /// <summary>停止、置換を伴う開始、player終了のそれぞれで失効した開始の終了callbackを引き渡さないことを確認します。</summary>
     [TestMethod]
-    public void PlaybackPanel_StopReplaceAndCloseInvalidatePreparedOrRunningSessions()
+    public async Task PlaybackPanel_StopReplaceAndCloseInvalidateRunningSessions()
     {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         var firstPlayer = new FakeBmsPlayer();
         var replacementPlayer = new FakeBmsPlayer();
-        PlaybackPanelViewModel panel = CreatePanel(testSettings, firstPlayer);
+        (PlaybackPanelViewModel panel, string[] paths) = CreatePanelWithCharts(workspace, firstPlayer, 3);
 
-        long stoppedGeneration = panel.BeginPlayback(ChartTestValues.Empty(), 1);
-        panel.StopPlayback().GetAwaiter().GetResult();
-        Assert.IsFalse(panel.TryPlayStart(stoppedGeneration, "stopped.bms", null).GetAwaiter().GetResult());
-        Assert.IsFalse(firstPlayer.Commands.Any(command => command == "PlayStart:stopped.bms"));
+        await panel.StartAtIndex(0);
+        Action<object, EventArgs> stoppedExit = firstPlayer.ExitHandler!;
+        await panel.StopPlayback();
+        stoppedExit(firstPlayer, EventArgs.Empty);
+        Assert.AreEqual(1, firstPlayer.Starts.Count);
 
-        long replacedGeneration = panel.BeginPlayback(ChartTestValues.Empty(), 2);
-        panel.ReplacePlayerAsync(replacementPlayer).GetAwaiter().GetResult();
-        Assert.IsFalse(panel.TryPlayStart(replacedGeneration, "replaced.bms", null).GetAwaiter().GetResult());
-        Assert.IsFalse(replacementPlayer.Commands.Any(command => command == "PlayStart:replaced.bms"));
+        await panel.StartAtIndex(0);
+        Action<object, EventArgs> replacedExit = firstPlayer.ExitHandler!;
+        ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(() => replacementPlayer);
+        await panel.StartAtIndex(1);
+        replacedExit(firstPlayer, EventArgs.Empty);
+        CollectionAssert.AreEqual(new[] { paths[1] }, replacementPlayer.Starts.ToArray());
 
-        long runningGeneration = panel.BeginPlayback(ChartTestValues.Empty(), 3);
-        int exitCount = 0;
-        Assert.IsTrue(panel.TryPlayStart(runningGeneration, "running.bms", (_, _) => exitCount++).GetAwaiter().GetResult());
-        Action<object, EventArgs> exit = replacementPlayer.ExitHandler!;
-        panel.CloseProcess().GetAwaiter().GetResult();
-        exit(replacementPlayer, EventArgs.Empty);
+        Action<object, EventArgs> closedExit = replacementPlayer.ExitHandler!;
+        int closed = replacementPlayer.CloseProcessCount;
+        await panel.CloseProcess();
+        closedExit(replacementPlayer, EventArgs.Empty);
 
-        Assert.AreEqual(0, exitCount);
-        Assert.AreEqual(1, replacementPlayer.CloseProcessCount);
+        CollectionAssert.AreEqual(new[] { paths[1] }, replacementPlayer.Starts.ToArray());
+        Assert.AreEqual(closed + 1, replacementPlayer.CloseProcessCount);
     }
 
     /// <summary>正常曲の再生中でも、明示Startのリピート対象一万件がすべて利用不能なら有限探索で停止し、現在曲を解除します。</summary>
@@ -3244,16 +2934,16 @@ public sealed class PlaybackPanelViewModelTests
         }
     }
 
-    /// <summary>外部開始の返却Taskが遅れて失敗した場合、元例外を通知して表示状態だけ解除し追加Closeを行わないことを確認します。</summary>
+    /// <summary>開始のReadyが遅れて失敗した場合、元例外を通知して表示状態だけ解除し追加Closeを行わないことを確認します。</summary>
     [TestMethod]
     public async Task PlaybackPanel_ObservesAsynchronousPlayerStartFailure()
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string chartPath = workspace.GetPath("chartPath.tmp");
         File.WriteAllBytes(chartPath, []);
-        var failure = new IOException("async player start failed");
+        var failure = new InvalidOperationException("async player start failed");
         var completion = new TaskCompletionSource<object>();
-        var player = new FakeBmsPlayer { PlayStartTask = completion.Task };
+        var player = new FakeBmsPlayer { Ready = completion.Task };
         var dialogs = new FakePlaybackDialogService();
         var chartList = new MainChartListViewModel
         {
@@ -3270,7 +2960,7 @@ public sealed class PlaybackPanelViewModelTests
             new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
         try
         {
-            panel.Start().GetAwaiter().GetResult();
+            Task start = panel.Start();
 
             Assert.IsNotNull(panel.NowPlayingChart);
             Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount);
@@ -3278,6 +2968,7 @@ public sealed class PlaybackPanelViewModelTests
             Task failureNotification = dialogs.WaitForPlaybackFailureAsync();
             completion.SetException(failure);
 
+            await start;
             await failureNotification;
             Assert.AreSame(failure, dialogs.LastPlaybackFailure);
             Assert.IsNull(panel.NowPlayingChart);
@@ -3289,52 +2980,26 @@ public sealed class PlaybackPanelViewModelTests
         }
     }
 
-    /// <summary>非同期開始の成功前に届いた終了callbackを保留し、成功確定後に一回引き渡すことを確認します。</summary>
-    [TestMethod]
-    public async Task PlaybackPanel_DefersExitUntilAsynchronousStartSucceeds()
-    {
-        var completion = new TaskCompletionSource<object>();
-        var player = new FakeBmsPlayer { PlayStartTask = completion.Task };
-        PlaybackPanelViewModel panel = CreatePanel(testSettings, player);
-        ChartFile file = ChartTestValues.Empty();
-        int exitCount = 0;
-        long generation = panel.BeginPlayback(file, 0);
-        Task<bool> playStartTask = panel.TryPlayStart(generation, "chart.bms", (_, _) => exitCount++);
-
-        Action<object, EventArgs> exitHandler = player.ExitHandler!;
-        exitHandler(player, EventArgs.Empty);
-
-        Assert.AreEqual(0, exitCount);
-        Assert.AreSame(file, panel.NowPlayingChart);
-
-        completion.SetResult(new object());
-
-        Assert.IsTrue(await playStartTask);
-        Assert.AreEqual(1, exitCount);
-        Assert.AreSame(file, panel.NowPlayingChart);
-    }
-
     /// <summary>非同期開始が失敗した場合、表示を停止へ戻しそのsessionの終了callbackを引き渡さないことを確認します。</summary>
     [TestMethod]
     public async Task PlaybackPanel_DropsExitAfterAsynchronousStartFailure()
     {
-        var completion = new TaskCompletionSource<object>();
-        var player = new FakeBmsPlayer { PlayStartTask = completion.Task };
-        var failure = new IOException("async player start failed before exit");
-        PlaybackPanelViewModel panel = CreatePanel(testSettings, player);
-        ChartFile file = ChartTestValues.Empty();
-        int exitCount = 0;
-        long generation = panel.BeginPlayback(file, 0);
-        Task<bool> playStartTask = panel.TryPlayStart(generation, "chart.bms", (_, _) => exitCount++);
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var player = new FakeBmsPlayer { Ready = completion.Task };
+        var dialogs = new FakePlaybackDialogService();
+        (PlaybackPanelViewModel panel, _) = CreatePanelWithCharts(workspace, player, 2, dialogs);
+        Task start = panel.StartAtIndex(0);
+        Action<object, EventArgs> exit = player.ExitHandler!;
 
-        completion.SetException(failure);
-
-        await Assert.ThrowsExactlyAsync<IOException>(async () => await playStartTask);
+        completion.SetException(new InvalidOperationException("async player start failed before exit"));
+        await start;
         Assert.IsNull(panel.NowPlayingChart);
-        player.ExitHandler!(player, EventArgs.Empty);
+        exit(player, EventArgs.Empty);
 
-        Assert.AreEqual(0, exitCount);
+        Assert.AreEqual(1, player.Starts.Count);
         Assert.IsNull(panel.NowPlayingChart);
+        Assert.AreEqual(1, dialogs.PlaybackFailureNotificationCount);
     }
 
     /// <summary>commandから開始した未完了Taskが取消された場合、現在曲解除の通知まで到達し故障ダイアログを出さないことを確認します。</summary>
@@ -3345,7 +3010,7 @@ public sealed class PlaybackPanelViewModelTests
         string chartPath = workspace.GetPath("chartPath.tmp");
         File.WriteAllBytes(chartPath, []);
         var completion = new TaskCompletionSource<object>();
-        var player = new FakeBmsPlayer { PlayStartTask = completion.Task };
+        var player = new FakeBmsPlayer { Ready = completion.Task };
         var dialogs = new FakePlaybackDialogService();
         var chartList = new MainChartListViewModel
         {
@@ -3402,7 +3067,7 @@ public sealed class PlaybackPanelViewModelTests
         File.WriteAllBytes(chartPath, []);
         var player = new FakeBmsPlayer
         {
-            PlayStartTask = Task.FromCanceled<object>(new CancellationToken(canceled: true))
+            Ready = Task.FromCanceled<object>(new CancellationToken(canceled: true))
         };
         var dialogs = new FakePlaybackDialogService();
         var chartList = new MainChartListViewModel
@@ -3431,69 +3096,46 @@ public sealed class PlaybackPanelViewModelTests
         }
     }
 
-    /// <summary>旧開始の遅い失敗は元Taskへ返しても、新世代の曲を解除せず故障通知を追加しないことを確認します。</summary>
+    /// <summary>停止後の遅い開始失敗は新しい要求の表示を消さず、入力不良は通知しないことと、新要求の取消が表示を解除することを確認します。</summary>
     [TestMethod]
     public async Task PlaybackPanel_IgnoresLateStartFailureAfterNewGenerationBegins()
     {
-        var firstCompletion = new TaskCompletionSource<object>();
-        var secondCompletion = new TaskCompletionSource<object>();
-        var player = new FakeBmsPlayer { PlayStartTask = firstCompletion.Task };
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var firstCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var player = new FakeBmsPlayer();
         var dialogs = new FakePlaybackDialogService();
-        PlaybackPanelViewModel panel = CreatePanel(testSettings, player, dialogs);
-        ChartFile firstFile = ChartTestValues.Empty();
-        ChartFile secondFile = ChartTestValues.Empty();
+        (PlaybackPanelViewModel panel, string[] paths) = CreatePanelWithCharts(workspace, player, 2, dialogs);
+        player.BeginOperation = path =>
+        {
+            if (path == paths[1]) { secondStarted.TrySetResult(); }
+            return new PlaybackStartOperation(path == paths[0] ? firstCompletion.Task : secondCompletion.Task, Task.CompletedTask);
+        };
 
-        long firstGeneration = panel.BeginPlayback(firstFile, 0);
-        Task<bool> firstObservationTask = panel.TryPlayStart(firstGeneration, "first.bms", null);
-
-        panel.StopPlayback().GetAwaiter().GetResult();
-        long secondGeneration = panel.BeginPlayback(secondFile, 1);
-        player.PlayStartTask = secondCompletion.Task;
-        Task<bool> secondObservationTask = panel.TryPlayStart(secondGeneration, "second.bms", null);
-
-        firstCompletion.SetException(new IOException("stale player start failed"));
-
-        await Assert.ThrowsExactlyAsync<IOException>(
-            async () => await firstObservationTask);
-        Assert.AreSame(secondFile, panel.NowPlayingChart);
-        Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount);
-        secondCompletion.SetCanceled();
-        await Assert.ThrowsExactlyAsync<TaskCanceledException>(
-            async () => await secondObservationTask);
-        Assert.IsNull(panel.NowPlayingChart);
-    }
-
-    /// <summary>停止後およびplayer交換後の遅い開始失敗が新しい表示状態を消したり通知を追加したりしないことを確認します。</summary>
-    [TestMethod]
-    public async Task PlaybackPanel_IgnoresLateStartFailureAfterStopAndReplacement()
-    {
-        var firstCompletion = new TaskCompletionSource<object>();
-        var secondCompletion = new TaskCompletionSource<object>();
-        var firstPlayer = new FakeBmsPlayer { PlayStartTask = firstCompletion.Task };
-        var replacementPlayer = new FakeBmsPlayer { PlayStartTask = secondCompletion.Task };
-        var dialogs = new FakePlaybackDialogService();
-        PlaybackPanelViewModel panel = CreatePanel(testSettings, firstPlayer, dialogs);
-        ChartFile firstFile = ChartTestValues.Empty();
-        long firstGeneration = panel.BeginPlayback(firstFile, 0);
-        Task<bool> firstStart = panel.TryPlayStart(firstGeneration, "first.bms", null);
-
-        panel.StopPlayback().GetAwaiter().GetResult();
-        firstCompletion.SetException(new IOException("stale after stop"));
-        await Assert.ThrowsExactlyAsync<IOException>(async () => await firstStart);
-        Assert.IsNull(panel.NowPlayingChart);
-        Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount);
-
-        ChartFile secondFile = ChartTestValues.Empty();
-        long secondGeneration = panel.BeginPlayback(secondFile, 1);
-        firstPlayer.PlayStartTask = secondCompletion.Task;
-        Task<bool> secondStart = panel.TryPlayStart(secondGeneration, "second.bms", null);
-        panel.ReplacePlayerAsync(replacementPlayer).GetAwaiter().GetResult();
-        secondCompletion.SetException(new IOException("stale after replacement"));
-
-        await Assert.ThrowsExactlyAsync<IOException>(async () => await secondStart);
-        Assert.AreSame(secondFile, panel.NowPlayingChart);
-        Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount);
-        panel.StopPlayback().GetAwaiter().GetResult();
+        Task firstStarted = player.WaitForCommandAsync("PlayStart:" + paths[0]);
+        Task first = panel.StartAtIndex(0);
+        await TestUiDispatcherHost.AwaitNotificationAsync(firstStarted, first, "first-start-before-stop");
+        Task stop = panel.StopPlayback();
+        Task second = panel.StartAtIndex(1);
+        try
+        {
+            firstCompletion.SetException(new IOException("stale player start failed"));
+            await TestUiDispatcherHost.AwaitNotificationAsync(secondStarted.Task, second, "second-start-after-stale-failure");
+            await Task.WhenAll(first, stop);
+            Assert.AreEqual(paths[1], panel.NowPlayingChart?.Path);
+            Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount);
+            secondCompletion.SetCanceled();
+            await second;
+            Assert.IsNull(panel.NowPlayingChart);
+        }
+        finally
+        {
+            firstCompletion.TrySetResult();
+            secondCompletion.TrySetResult();
+            panel.BeginShutdown();
+            await panel.CloseForShutdown();
+        }
     }
 
     /// <summary>非同期開始失敗を通知した後も同じplayerで明示再生を受け付け、余分なCloseや再通知なしで開始できることを確認します。</summary>
@@ -3504,7 +3146,7 @@ public sealed class PlaybackPanelViewModelTests
         string chartPath = workspace.GetPath("chartPath.tmp");
         File.WriteAllBytes(chartPath, []);
         var completion = new TaskCompletionSource<object>();
-        var player = new FakeBmsPlayer { PlayStartTask = completion.Task };
+        var player = new FakeBmsPlayer { Ready = completion.Task };
         var dialogs = new FakePlaybackDialogService();
         var chartList = new MainChartListViewModel
         {
@@ -3521,12 +3163,13 @@ public sealed class PlaybackPanelViewModelTests
             new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
         try
         {
-            panel.Start().GetAwaiter().GetResult();
+            Task start = panel.Start();
             Task failureNotification = dialogs.WaitForPlaybackFailureAsync();
-            completion.SetException(new IOException("recoverable player start failed"));
+            completion.SetException(new InvalidOperationException("recoverable player start failed"));
+            await start;
             await failureNotification;
 
-            player.PlayStartTask = Task.CompletedTask;
+            player.Ready = Task.CompletedTask;
             panel.Start().GetAwaiter().GetResult();
 
             Assert.IsNotNull(panel.NowPlayingChart);
@@ -3612,10 +3255,10 @@ public sealed class PlaybackPanelViewModelTests
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string chartPath = workspace.GetPath("chartPath.tmp");
         File.WriteAllBytes(chartPath, []);
-        var playerFailure = new IOException("async player start failed");
+        var playerFailure = new InvalidOperationException("async player start failed");
         var notificationFailure = new InvalidOperationException("async notification failed");
         var completion = new TaskCompletionSource<object>();
-        var player = new FakeBmsPlayer { PlayStartTask = completion.Task };
+        var player = new FakeBmsPlayer { Ready = completion.Task };
         var dialogs = new FakePlaybackDialogService { PlaybackFailureException = notificationFailure };
         var chartList = new MainChartListViewModel
         {
@@ -3632,10 +3275,11 @@ public sealed class PlaybackPanelViewModelTests
             new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
         try
         {
-            panel.Start().GetAwaiter().GetResult();
+            Task start = panel.Start();
             Task failureNotification = dialogs.WaitForPlaybackFailureAsync();
             completion.SetException(playerFailure);
 
+            await start;
             await failureNotification;
             Assert.AreSame(playerFailure, dialogs.LastPlaybackFailure);
         }
@@ -3645,91 +3289,7 @@ public sealed class PlaybackPanelViewModelTests
         }
     }
 
-    /// <summary>同期失敗済み開始の呼出し中にplayerを交換しても、旧失敗が交換後の曲を停止したり新playerを閉じたりしないことを確認します。</summary>
-    [TestMethod]
-    public void PlaybackPanel_DoesNotStopReplacementAfterSynchronousStartFailure()
-    {
-        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        string chartPath = workspace.GetPath("chartPath.tmp");
-        File.WriteAllBytes(chartPath, []);
-        var failure = new IOException("synchronous player start failed");
-        var player = new FakeBmsPlayer { PlayStartTask = Task.FromException<object>(failure) };
-        var replacement = new FakeBmsPlayer();
-        var dialogs = new FakePlaybackDialogService();
-        var chartList = new MainChartListViewModel
-        {
-            Rows = new List<object> { (ChartTestValues.Empty() with { Path = chartPath }) },
-            SelectedIndex = 0
-        };
-        var panel = new PlaybackPanelViewModel(
-            player,
-            new ImmediatePlaybackUiDispatcher(),
-            new MainChartListPlaybackQueue(chartList),
-            new SettingsPlaybackSettingsStore(() => testSettings),
-            dialogs,
-            _ => { },
-            new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
-        Task replacementTask = Task.CompletedTask;
-        player.BeforePlayStart = () => replacementTask = panel.ReplacePlayerAsync(replacement);
-        try
-        {
-            panel.Start().GetAwaiter().GetResult();
-            replacementTask.GetAwaiter().GetResult();
-
-            Assert.IsNotNull(panel.NowPlayingChart);
-            Assert.AreEqual(0, replacement.CloseProcessCount);
-            Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount);
-        }
-        finally
-        {
-            File.Delete(chartPath);
-        }
-    }
-
-    /// <summary>同期取消済み開始の呼出し中にplayerを交換しても、新playerの表示と寿命を旧取消で破壊しないことを確認します。</summary>
-    [TestMethod]
-    public void PlaybackPanel_DoesNotStopReplacementAfterSynchronousStartCancellation()
-    {
-        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        string chartPath = workspace.GetPath("chartPath.tmp");
-        File.WriteAllBytes(chartPath, []);
-        var player = new FakeBmsPlayer
-        {
-            PlayStartTask = Task.FromCanceled<object>(new CancellationToken(canceled: true))
-        };
-        var replacement = new FakeBmsPlayer();
-        var dialogs = new FakePlaybackDialogService();
-        var chartList = new MainChartListViewModel
-        {
-            Rows = new List<object> { (ChartTestValues.Empty() with { Path = chartPath }) },
-            SelectedIndex = 0
-        };
-        var panel = new PlaybackPanelViewModel(
-            player,
-            new ImmediatePlaybackUiDispatcher(),
-            new MainChartListPlaybackQueue(chartList),
-            new SettingsPlaybackSettingsStore(() => testSettings),
-            dialogs,
-            _ => { },
-            new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
-        Task replacementTask = Task.CompletedTask;
-        player.BeforePlayStart = () => replacementTask = panel.ReplacePlayerAsync(replacement);
-        try
-        {
-            panel.Start().GetAwaiter().GetResult();
-            replacementTask.GetAwaiter().GetResult();
-
-            Assert.IsNotNull(panel.NowPlayingChart);
-            Assert.AreEqual(0, replacement.CloseProcessCount);
-            Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount);
-        }
-        finally
-        {
-            File.Delete(chartPath);
-        }
-    }
-
-    /// <summary>一時配置からの外部開始で非同期失敗と取消を順に起こし、表示を解除してもplayerを閉じず失敗だけ一回通知することを確認します。</summary>
+    /// <summary>一時配置からの開始で非同期失敗と取消を順に起こし、表示を解除してもplayerを閉じず失敗だけ一回通知することを確認します。</summary>
     /// <remarks>一時配置の物理コピー・回収と開始への接続を通すため実ライブラリを接続し、playerの実行は局所probeで制御します。</remarks>
     [TestMethod]
     public async Task PlaybackPanel_TemporaryInstallAsyncStartFailureAndCancellationClearStateWithoutClosingPlayer()
@@ -3756,7 +3316,7 @@ public sealed class PlaybackPanelViewModelTests
             File.WriteAllBytes(songDbPath, []);
             var firstCompletion = new TaskCompletionSource<object>();
             var secondCompletion = new TaskCompletionSource<object>();
-            var player = new FakeBmsPlayer { PlayStartTask = firstCompletion.Task };
+            var player = new FakeBmsPlayer { Ready = firstCompletion.Task };
             var dialogs = new FakePlaybackDialogService();
             try
             {
@@ -3768,12 +3328,13 @@ public sealed class PlaybackPanelViewModelTests
                     player,
                     dialogs, uiScheduler: new TestUiScheduler(() => null));
 
-                panel.Start().GetAwaiter().GetResult();
+                Task failedStart = panel.Start();
                 Task failureNotification = dialogs.WaitForPlaybackFailureAsync();
-                firstCompletion.SetException(new IOException("temporary install start failed"));
+                firstCompletion.SetException(new InvalidOperationException("temporary install start failed"));
+                await failedStart;
                 await failureNotification;
 
-                player.PlayStartTask = secondCompletion.Task;
+                player.Ready = secondCompletion.Task;
                 var stopped = new TaskCompletionSource<object?>(
                     TaskCreationOptions.RunContinuationsAsynchronously);
                 PropertyChangedEventHandler stoppedHandler = (_, args) =>
@@ -3787,8 +3348,9 @@ public sealed class PlaybackPanelViewModelTests
                 panel.PropertyChanged += stoppedHandler;
                 try
                 {
-                    panel.Start().GetAwaiter().GetResult();
+                    Task canceledStart = panel.Start();
                     secondCompletion.SetCanceled();
+                    await canceledStart;
                     await stopped.Task;
                 }
                 finally
@@ -3810,65 +3372,6 @@ public sealed class PlaybackPanelViewModelTests
         finally { DisposeWorkspace(); }
     }
 
-    /// <summary>実LR2アダプターは仮配置必須行を起動せず、候補を進めません。配置先未設定の同じ譜面は元パスで通常起動・停止できます。</summary>
-    [TestMethod]
-    public async Task ExternalPlayback_LegacyLr2RejectsTemporaryChartAndStartsOriginalWithoutDestination()
-    {
-        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        string chart = workspace.GetPath("pending.bms");
-        string alternate = workspace.GetPath("alternate.bms");
-        string destination = workspace.GetPath("install");
-        Directory.CreateDirectory(destination);
-        File.WriteAllText(chart, "#TITLE test");
-        File.WriteAllText(alternate, "#TITLE alternate");
-        var gateway = new RecordingExternalPlayerProcessGateway();
-        gateway.Session.KeepRunning = true;
-        gateway.Session.MainWindowHandle = new ExternalWindowHandle(new IntPtr(21));
-        var nextSession = new RecordingExternalPlayerProcessSession
-        {
-            KeepRunning = true,
-            MainWindowHandle = new ExternalWindowHandle(new IntPtr(22))
-        };
-        gateway.EnqueuePreparedSession(gateway.Session);
-        gateway.EnqueuePreparedSession(nextSession);
-        ChartFile pending = ChartTestValues.Empty() with { Path = chart, InstallDestination = destination };
-        ChartFile next = ChartTestValues.Empty() with { Path = alternate };
-        var list = new MainChartListViewModel { Rows = new List<object> { pending, next }, SelectedIndex = 0 };
-        var dialogs = new FakePlaybackDialogService();
-        var panel = new PlaybackPanelViewModel(CreateLr2Player(workspace.RootDirectory, gateway),
-            new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(list), new InMemoryPlaybackSettingsStore(),
-            dialogs, _ => Assert.Fail("Unexpected invalid chart."), new ChartFileOperationSynchronizer());
-        try
-        {
-            await panel.HandleTableRowActivation(0, pending);
-            Assert.AreEqual(1, dialogs.TemporaryPlaybackRequiresInternalPlayerCount);
-            Assert.IsFalse(gateway.Session.Started);
-            Assert.IsNull(panel.NowPlayingChart);
-            CollectionAssert.AreEqual(Array.Empty<string>(), Directory.GetFileSystemEntries(destination));
-
-            list.Rows = new List<object> { pending with { InstallDestination = workspace.GetPath("missing") }, pending, next };
-            list.SelectedIndex = 0;
-            await panel.Start();
-            Assert.IsTrue(gateway.Session.Started);
-            StringAssert.Contains(gateway.LaunchRequest.Arguments, chart);
-            Assert.AreEqual(chart, panel.NowPlayingChart?.Path);
-            gateway.Session.KeepRunning = false;
-            await panel.Next();
-            Assert.AreEqual(alternate, panel.NowPlayingChart?.Path, "前後送りは仮配置必須の候補を飛ばします。");
-            Assert.AreEqual(1, dialogs.TemporaryPlaybackRequiresInternalPlayerCount);
-            nextSession.KeepRunning = false;
-            await panel.HandleStopButton();
-            Assert.IsNull(panel.NowPlayingChart);
-        }
-        finally
-        {
-            gateway.Session.KeepRunning = false;
-            nextSession.KeepRunning = false;
-            panel.BeginShutdown();
-            await panel.CloseForShutdown();
-        }
-    }
-
     /// <summary>mBMplayのbmson再生設定を行起動と再生ボタンに適用します。任意の外部プレイヤーでは常にbmsonを開けます。</summary>
     [TestMethod]
     [DataRow(false)]
@@ -3888,7 +3391,7 @@ public sealed class PlaybackPanelViewModelTests
         })];
         var list = new MainChartListViewModel { Rows = charts.Cast<object>().ToList() };
         var starter = new RecordingExternalProgramStarter();
-        var player = new FakeBmsPlayer { SupportsBmson = true };
+        var player = new FakeBmsPlayer();
         var dialogs = new FakePlaybackDialogService();
         PlaybackPanelViewModel panel = CreateExternalPlaybackPanel(player, list, starter, dialogs);
         try
@@ -3995,7 +3498,7 @@ public sealed class PlaybackPanelViewModelTests
             Assert.AreEqual(5, list.SelectedIndex);
             list.SelectedIndex = -1;
             await panel.HandleStopButton();
-            await panel.StopPlayback(closeProcess: true);
+            await panel.StopPlayback();
             CollectionAssert.AreEqual(new[] { "--preview", paths[forwardIndex] }, starter.Starts[0].ArgumentList.ToArray());
             CollectionAssert.AreEqual(new[] { "--preview", paths[backwardIndex] }, starter.Starts[1].ArgumentList.ToArray());
             CollectionAssert.AreEqual(new[] { "--preview", paths[0] }, starter.Starts[2].ArgumentList.ToArray());
@@ -4076,7 +3579,7 @@ public sealed class PlaybackPanelViewModelTests
         };
         var starter = new RecordingExternalProgramStarter { Failure = new InvalidOperationException("start failed") };
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var player = new PreloadBmsPlayer { Completion = completion.Task };
+        var player = new FakeBmsPlayer { Completion = completion.Task };
         var dialogs = new FakePlaybackDialogService();
         PlaybackPanelViewModel panel = CreateExternalPlaybackPanel(player, list, starter, dialogs);
         try
@@ -4145,7 +3648,7 @@ public sealed class PlaybackPanelViewModelTests
         };
         var enteredClose = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseClose = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var player = new PreloadBmsPlayer();
+        var player = new FakeBmsPlayer();
         var starter = new RecordingExternalProgramStarter();
         var dialogs = new FakePlaybackDialogService();
         PlaybackPanelViewModel panel = CreateExternalPlaybackPanel(player, list, starter, dialogs);
@@ -4546,12 +4049,12 @@ public sealed class PlaybackPanelViewModelTests
         try
         {
             panel.Start().GetAwaiter().GetResult();
-            panel.StopPlayback(closeProcess: true).GetAwaiter().GetResult();
+            panel.StopPlayback().GetAwaiter().GetResult();
             panel.Start().GetAwaiter().GetResult();
             Assert.AreEqual(2, player.Commands.Count(command => command == "PlayStart:" + firstPath));
             Action<object, EventArgs> exit = player.ExitHandler!;
             panel.BeginShutdown();
-            long prepared = panel.BeginPlayback((ChartFile)rows.Rows[0]!, 0);
+            panel.BeginPlayback((ChartFile)rows.Rows[0]!, 0);
             string[] before = player.Commands.ToArray();
 
             await Task.Run(() =>
@@ -4562,7 +4065,7 @@ public sealed class PlaybackPanelViewModelTests
                 panel.Start().GetAwaiter().GetResult();
                 panel.StartAtIndex(1).GetAwaiter().GetResult();
                 panel.ExecuteTableRowActivation(1, rows.Rows[1]).GetAwaiter().GetResult();
-                panel.StopPlayback(closeProcess: true).GetAwaiter().GetResult();
+                panel.StopPlayback().GetAwaiter().GetResult();
                 panel.CloseProcess().GetAwaiter().GetResult();
                 panel.TogglePause();
                 panel.RestartPlayingBmsFile();
@@ -4570,20 +4073,12 @@ public sealed class PlaybackPanelViewModelTests
                 panel.FastForwardEnd();
                 panel.FastBackwardStart();
                 panel.FastBackwardEnd();
-                panel.ShowInfo();
-                panel.ShowEffect();
-                panel.ChangePlayside();
-                panel.IncreaseHighSpeed();
-                panel.DecreaseHighSpeed();
                 panel.PlayerVolume = 37;
                 panel.CurrentlyPlayingTime = TimeSpan.FromSeconds(17);
             });
-            Assert.IsFalse(await panel.TryPlayStart(prepared, firstPath, (sender, args) => panel.Next(sender, args).GetAwaiter().GetResult()));
-            int surfaceRequests = 0;
-            await panel.HandleTableRowActivation(1, rows.Rows[1], () => surfaceRequests++);
-            await panel.HandlePlayButton(() => surfaceRequests++);
-            await panel.Start(requestPlayerSurface: () => surfaceRequests++);
-            Assert.AreEqual(0, surfaceRequests);
+            await panel.HandleTableRowActivation(1, rows.Rows[1]);
+            await panel.HandlePlayButton();
+            await panel.Start();
             Assert.IsFalse(panel.NextCommand.CanExecute);
             Assert.IsFalse(panel.StartCommand.CanExecute);
             CollectionAssert.AreEqual(before, player.Commands.ToArray());
@@ -4624,7 +4119,10 @@ public sealed class PlaybackPanelViewModelTests
         Task? terminal = null;
         try
         {
+            // 開始後の先読みも次の行を解決するため、待機はNextの行解決だけに掛けます。
+            queue.Armed = false;
             panel.Start().GetAwaiter().GetResult();
+            queue.Armed = true;
             next = Task.Run(() => panel.Next());
             await TestUiDispatcherHost.AwaitNotificationAsync(enteredRow.Task, next, "playback.next-row");
             panel.BeginShutdown();
@@ -4665,7 +4163,7 @@ public sealed class PlaybackPanelViewModelTests
         foreach (string temporaryPath in paths) { File.WriteAllBytes(temporaryPath, []); }
         using var releaseRow = new ManualResetEventSlim();
         var enteredRow = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var player = new PreloadBmsPlayer();
+        var player = new FakeBmsPlayer();
         var rows = new MainChartListViewModel { Rows = paths.Select(path => (object)(ChartTestValues.Empty() with { Path = path })).ToList() };
         var queue = new GatedPlaybackChartQueue(new MainChartListPlaybackQueue(rows), enteredRow, releaseRow);
         var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), queue,
@@ -4698,11 +4196,9 @@ public sealed class PlaybackPanelViewModelTests
 
     /// <summary>準備時除外後も要求方向の有効曲だけへ送り、手動送り先がなければ現在曲・再生状態・選択を維持します。</summary>
     [TestMethod]
-    [DataRow("Bmson", false)]
     [DataRow("Missing", false)]
     [DataRow("Multiple", false)]
     [DataRow("None", false)]
-    [DataRow("Bmson", true)]
     [DataRow("Unowned", false)]
     [DataRow("Unowned", true)]
     public async Task Navigation_UnavailableCandidatesKeepRequestedDirection(string unavailable, bool forward)
@@ -4710,9 +4206,7 @@ public sealed class PlaybackPanelViewModelTests
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string[] paths = CreateNavigationChartFiles(workspace, 5);
         ChartFile[] charts = paths.Select(path => ChartTestValues.Empty() with { Path = path }).ToArray();
-        charts[1] = unavailable == "Missing"
-            ? charts[1] with { Path = paths[1] + ".missing" }
-            : CreatePlaybackTargetChart(ChartFileKind.Bmson, paths[1]);
+        charts[1] = charts[1] with { Path = paths[1] + ".missing" };
         if (unavailable == "None") { charts[0] = charts[0] with { Path = paths[0] + ".missing" }; }
         int current = unavailable == "Multiple" ? 3 : 2;
         if (unavailable == "Multiple") { charts[2] = charts[2] with { Path = paths[2] + ".missing" }; }
@@ -4746,7 +4240,7 @@ public sealed class PlaybackPanelViewModelTests
     }
 
     /// <summary>手動送りの初回候補ゼロはfolder設定や不備種別によらず現在曲・PLAY/PAUSE・次回方式を保ち、自然終曲だけは停止します。</summary>
-    /// <remarks>同folder正常曲は中央から前後と自然終了を、未所持・別folder欠落・非対応形式は手動を、混在は自然終了を確認します。実ロード後の枯渇はLegacy/Readyケースへ分担します。</remarks>
+    /// <remarks>同folder正常曲は中央から前後と自然終了を、未所持・別folder欠落・非対応形式は手動を、未所持と欠落の混在は自然終了を確認します。非対応形式の行の次回方式は、bmsonを無効にしたmBMplayです。Readyの入力不良を経た枯渇はPrevious_InvalidReadyWithMissingRemainderStopsが担当します。</remarks>
     [TestMethod]
     [DataRow("SameFolder", "Next", true, false)]
     [DataRow("SameFolder", "Previous", true, false)]
@@ -4787,23 +4281,33 @@ public sealed class PlaybackPanelViewModelTests
                 "Unowned" => [currentChart, unowned],
                 "Missing" => [missing, currentChart],
                 "Unsupported" => [currentChart, unsupported],
-                _ => [currentChart, unowned, missing, unsupported]
+                _ => [currentChart, unowned, missing]
             };
             int currentIndex = unavailable is "SameFolder" or "Missing" ? 1 : 0;
             var rows = new MainChartListViewModel { Rows = candidates, SelectedIndex = currentIndex };
             var player = new FakeBmsPlayer();
             var replacement = new FakeBmsPlayer();
             int factoryCalls = 0;
+            bool launchOnly = unavailable == "Unsupported";
+            var starter = new RecordingExternalProgramStarter();
+            string executable = Path.Combine(root, "mBMplay.exe");
+            File.WriteAllBytes(executable, []);
             var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
                 new InMemoryPlaybackSettingsStore { FolderSkipPlay = folderSkip }, new FakePlaybackDialogService(),
-                _ => Assert.Fail("ロード前の候補除外で入力不良を通知しません。"), new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
+                _ => Assert.Fail("ロード前の候補除外で入力不良を通知しません。"), new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold,
+                externalProgramLaunchGateway: starter.Gateway);
             try
             {
                 await panel.StartAtIndex(currentIndex);
                 if (paused) { panel.TogglePause(); }
                 ChartFile? original = panel.NowPlayingChart;
                 int closes = player.CloseProcessCount;
-                ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(PlaybackPlayerKind.Internal, () => { factoryCalls++; return replacement; }, supportsBmson: false);
+                var runtime = (ISettingsDialogPlaybackRuntimePort)panel;
+                if (launchOnly)
+                {
+                    runtime.UseExternalProgramForNextPlayback(CreateExternalPlaybackProgram(PlaybackPlayerKind.Mbmplay, executable, "{filePath}", mbmplayPlaysBmson: false));
+                }
+                else { runtime.UsePlayerForNextPlayback(() => { factoryCalls++; return replacement; }); }
 
                 if (operation == "Previous") { await panel.Previous(); }
                 else { await panel.Next(operation == "Natural" ? player : null, EventArgs.Empty); }
@@ -4811,6 +4315,7 @@ public sealed class PlaybackPanelViewModelTests
                 CollectionAssert.AreEqual(new[] { "PlayStart:" + currentPath },
                     player.Commands.Where(command => command.StartsWith("PlayStart:", StringComparison.Ordinal)).ToArray());
                 Assert.AreEqual(0, factoryCalls);
+                Assert.AreEqual(0, starter.Starts.Length);
                 if (operation == "Natural")
                 {
                     Assert.IsNull(panel.NowPlayingChart);
@@ -4828,10 +4333,18 @@ public sealed class PlaybackPanelViewModelTests
 
                     rows.Rows = new List<object> { ChartTestValues.Empty() with { Path = healthyPath } };
                     await panel.StartAtIndex(0);
-                    Assert.AreEqual(1, factoryCalls, "候補ゼロで消費しなかった次回要求を、次の正常な明示Startで採用します。");
-                    Assert.AreEqual(healthyPath, panel.NowPlayingChart?.Path);
-                    CollectionAssert.AreEqual(new[] { "PlayStart:" + healthyPath },
-                        replacement.Commands.Where(command => command.StartsWith("PlayStart:", StringComparison.Ordinal)).ToArray());
+                    if (launchOnly)
+                    {
+                        CollectionAssert.AreEqual(new[] { healthyPath }, starter.Starts.Select(info => info.ArgumentList.Single()).ToArray(),
+                            "候補ゼロで消費しなかった次回要求を、次の正常な明示Startで採用します。");
+                    }
+                    else
+                    {
+                        Assert.AreEqual(1, factoryCalls, "候補ゼロで消費しなかった次回要求を、次の正常な明示Startで採用します。");
+                        Assert.AreEqual(healthyPath, panel.NowPlayingChart?.Path);
+                        CollectionAssert.AreEqual(new[] { "PlayStart:" + healthyPath },
+                            replacement.Commands.Where(command => command.StartsWith("PlayStart:", StringComparison.Ordinal)).ToArray());
+                    }
                 }
             }
             finally
@@ -4843,19 +4356,22 @@ public sealed class PlaybackPanelViewModelTests
         finally { DisposeWorkspace(); }
     }
 
-    /// <summary>前曲のロード入力不良後は後方の正常曲へ進み、後続が欠落だけなら停止します。初回候補ゼロの無作用へ読み替えません。</summary>
+    /// <summary>前曲が入力不良で、その先が欠落だけなら一回通知して停止し、選択は最後に試した曲に残します。</summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task Previous_LegacyInvalidStartContinuesBackward(bool remainingMissing)
+    public async Task Previous_InvalidReadyWithMissingRemainderStops()
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string[] paths = CreateNavigationChartFiles(workspace, 4);
-        if (remainingMissing) { File.Delete(paths[0]); }
+        File.Delete(paths[0]);
         var rows = new MainChartListViewModel { Rows = paths.Select(path => (object)(ChartTestValues.Empty() with { Path = path })).ToList(), SelectedIndex = 2 };
-        var player = new FakeBmsPlayer();
-        player.BeforePlayStart = () => player.PlayStartException = player.Commands.Last() == "PlayStart:" + paths[1]
-            ? new InvalidDataException("invalid previous input") : null;
+        var player = new FakeBmsPlayer
+        {
+            BeginOperation = path =>
+            {
+                Task ready = path == paths[1] ? Task.FromException(new InvalidDataException("invalid previous input")) : Task.CompletedTask;
+                return new PlaybackStartOperation(ready, ready);
+            }
+        };
         int notices = 0;
         var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
             new InMemoryPlaybackSettingsStore(), new FakePlaybackDialogService(), _ => notices++, new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
@@ -4863,12 +4379,12 @@ public sealed class PlaybackPanelViewModelTests
         {
             await panel.Start();
             await panel.Previous();
-            CollectionAssert.AreEqual(remainingMissing ? new[] { paths[2], paths[1] } : new[] { paths[2], paths[1], paths[0] },
+            CollectionAssert.AreEqual(new[] { paths[2], paths[1] },
                 player.Commands.Where(command => command.StartsWith("PlayStart:", StringComparison.Ordinal)).Select(command => command[10..]).ToArray());
-            Assert.AreEqual(remainingMissing ? null : paths[0], panel.NowPlayingChart?.Path);
-            Assert.AreEqual(!remainingMissing, panel.IsPlaying);
+            Assert.IsNull(panel.NowPlayingChart);
+            Assert.IsFalse(panel.IsPlaying);
             Assert.IsFalse(panel.IsPaused);
-            Assert.AreEqual(remainingMissing ? 1 : 0, rows.SelectedIndex);
+            Assert.AreEqual(1, rows.SelectedIndex);
             Assert.AreEqual(1, notices);
         }
         finally { await panel.CloseForShutdown(); foreach (string path in paths) { File.Delete(path); } }
@@ -4888,7 +4404,7 @@ public sealed class PlaybackPanelViewModelTests
         File.WriteAllText(paths[2], "#BPM 120\n#RANDOM 2147483647\n");
         BMSFile.InvalidBmsFileException failure = Assert.ThrowsExactly<Ribbit.BMS.BMSFile.InvalidBmsFileException>(() => Ribbit.BMS.PlaybackChart.Load(paths[2]));
         if (!asynchronous) { ready.SetException(failure); }
-        var player = new PreloadBmsPlayer
+        var player = new FakeBmsPlayer
         {
             BeginOperation = path =>
             {
@@ -4897,7 +4413,7 @@ public sealed class PlaybackPanelViewModelTests
                 return new PlaybackStartOperation(ready.Task, ready.Task);
             }
         };
-        var replacement = new PreloadBmsPlayer { Completion = completion.Task };
+        var replacement = new FakeBmsPlayer { Completion = completion.Task };
         var rows = new MainChartListViewModel { Rows = paths.Select(path => (object)(ChartTestValues.Empty() with { Path = path })).ToList(), SelectedIndex = 2 };
         int notices = 0;
         int created = 0;
@@ -4911,7 +4427,7 @@ public sealed class PlaybackPanelViewModelTests
             await TestUiDispatcherHost.AwaitNotificationAsync(entered.Task, previous, "previous.invalid-ready");
             if (asynchronous)
             {
-                ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(PlaybackPlayerKind.Internal, () => { created++; return replacement; }, false);
+                ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(() => { created++; return replacement; });
                 ready.SetException(failure);
             }
             await previous;
@@ -5177,7 +4693,7 @@ public sealed class PlaybackPanelViewModelTests
             string[] paths = [Path.Combine(root, "A", "one.bms"), Path.Combine(root, "A", "two.bms"), Path.Combine(root, "B", "one.bms")];
             foreach (string path in paths) { File.WriteAllText(path, ""); }
             var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var player = new PreloadBmsPlayer { Completion = completion.Task };
+            var player = new FakeBmsPlayer { Completion = completion.Task };
             var rows = new MainChartListViewModel
             {
                 Rows = new List<object>
@@ -5233,7 +4749,7 @@ public sealed class PlaybackPanelViewModelTests
             FakeBmsPlayer player;
             if (delayedReady)
             {
-                player = new PreloadBmsPlayer
+                player = new FakeBmsPlayer
                 {
                     Completion = completion.Task,
                     BeginOperation = path =>
@@ -5439,6 +4955,8 @@ public sealed class PlaybackPanelViewModelTests
         private int rowResolved;
         private int claimed;
         internal bool RowResolved => Volatile.Read(ref rowResolved) != 0;
+        /// <summary>待機を掛ける期間だけを指定します。通常は常に有効です。</summary>
+        internal bool Armed { get; set; } = true;
         public int Count => inner.Count;
         /// <summary>空選択の判定と停止受付の順序だけを制御します。通常は指定しません。</summary>
         internal Action? BeforeSelectedIndexRead { get; set; }
@@ -5464,7 +4982,7 @@ public sealed class PlaybackPanelViewModelTests
         }
         private void ObserveResolution(int index)
         {
-            if (index == gatedIndex && Interlocked.Exchange(ref claimed, 1) == 0)
+            if (Armed && index == gatedIndex && Interlocked.Exchange(ref claimed, 1) == 0)
             {
                 entered.TrySetResult();
                 release.Wait();
@@ -5827,7 +5345,7 @@ public sealed class PlaybackPanelViewModelTests
         }
     }
 
-    /// <summary>稼働中の操作欄は現曲の方式に従い、停止後はファクトリを実行せず保留方式の項目を通知します。</summary>
+    /// <summary>稼働中の操作欄は現曲の方式に従い、停止後は起動せずに保留方式の項目を通知し、内蔵へ戻すと操作欄も戻ります。</summary>
     [TestMethod]
     public async Task PlaybackPanel_UsesPendingControlsOnlyAfterCurrentChartStops()
     {
@@ -5837,10 +5355,13 @@ public sealed class PlaybackPanelViewModelTests
         ChartFile chart = ChartTestValues.Empty() with { Path = path };
         var rows = new MainChartListViewModel { Rows = new List<object> { chart } };
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var player = new PreloadBmsPlayer { Duration = TimeSpan.FromSeconds(20), Completion = completion.Task };
+        var player = new FakeBmsPlayer { Duration = TimeSpan.FromSeconds(20), Completion = completion.Task };
+        var starter = new RecordingExternalProgramStarter();
         var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
             new InMemoryPlaybackSettingsStore(), new FakePlaybackDialogService(), _ => Assert.Fail("再生失敗"),
-            new ChartFileOperationSynchronizer());
+            new ChartFileOperationSynchronizer(), externalProgramLaunchGateway: starter.Gateway);
+        string executable = workspace.GetPath("mBMplay.exe");
+        File.WriteAllBytes(executable, []);
         var changed = new HashSet<string>(StringComparer.Ordinal);
         panel.PropertyChanged += (_, e) => changed.Add(e.PropertyName ?? string.Empty);
         try
@@ -5848,9 +5369,8 @@ public sealed class PlaybackPanelViewModelTests
             await panel.StartAtIndex(0);
             Assert.IsTrue(panel.IsPlaybackReady);
             Assert.IsTrue(panel.CanSeekToPosition);
-            ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(PlaybackPlayerKind.Ubmplay,
-                () => throw new AssertFailedException("設定の確定と停止はファクトリを実行しません。"),
-                supportsBmson: false, allowsTemporaryInstall: false);
+            var runtime = (ISettingsDialogPlaybackRuntimePort)panel;
+            runtime.UseExternalProgramForNextPlayback(CreateExternalPlaybackProgram(PlaybackPlayerKind.Mbmplay, executable, "{filePath}"));
 
             Assert.AreEqual(PlaybackPlayerKind.Internal, panel.ControlsPlayerKind);
             Assert.IsTrue(panel.ShowsInternalAudioControls);
@@ -5858,47 +5378,37 @@ public sealed class PlaybackPanelViewModelTests
             panel.PlaybackPitch = -4;
             Assert.IsTrue(panel.SupportsAbsoluteSeek);
             Assert.IsTrue(panel.CanSeekToPosition);
-            Assert.IsFalse(panel.CanChangeHighSpeed);
-            Assert.IsFalse(panel.CanShowEffect);
-            Assert.IsTrue(panel.IsInfoAvailable);
+            Assert.IsTrue(panel.CanShowInfo);
             Assert.IsTrue(panel.CanNavigatePlayback);
-            Assert.IsTrue(panel.CanConfigureAutomaticPlayback);
+            Assert.IsFalse(panel.CanConfigureAutomaticPlayback, "別窓起動の保留中は自動の曲送りを設定できません。");
             Assert.AreEqual(0, player.CloseProcessCount);
 
             changed.Clear();
-            await panel.StopPlayback(closeProcess: true);
+            await panel.StopPlayback();
 
-            Assert.AreEqual(PlaybackPlayerKind.Ubmplay, panel.ControlsPlayerKind);
+            Assert.AreEqual(0, starter.Starts.Length, "停止だけでは保留した外部プログラムを起動しません。");
+            Assert.AreEqual(PlaybackPlayerKind.Mbmplay, panel.ControlsPlayerKind);
             Assert.IsFalse(panel.ShowsInternalAudioControls);
-            Assert.IsFalse(panel.UsesUbMplay, "実プレイヤーは置換されていません。");
-            Assert.IsTrue(panel.CanSeek);
+            Assert.IsFalse(panel.CanSeek);
             Assert.IsFalse(panel.SupportsAbsoluteSeek);
             Assert.IsFalse(panel.CanSeekToPosition);
-            Assert.IsTrue(panel.CanChangeHighSpeed);
-            Assert.IsTrue(panel.CanShowEffect);
-            Assert.IsTrue(panel.CanChangePlayside);
-            Assert.IsTrue(panel.CanShowInfo);
-            Assert.IsFalse(panel.IsInfoAvailable);
+            Assert.IsFalse(panel.CanShowInfo);
             Assert.IsFalse(panel.IsPlaybackReady);
             Assert.IsTrue(panel.CanStopPlayback);
-            Assert.IsTrue(panel.CanControlPlaybackSession);
+            Assert.IsFalse(panel.CanControlPlaybackSession);
+            Assert.IsTrue(panel.CanNavigatePlayback);
             CollectionAssert.IsSubsetOf(new[]
             {
                 nameof(PlaybackPanelViewModel.ControlsPlayerKind), nameof(PlaybackPanelViewModel.SupportsAbsoluteSeek),
-                nameof(PlaybackPanelViewModel.CanSeekToPosition), nameof(PlaybackPanelViewModel.CanChangeHighSpeed),
-                nameof(PlaybackPanelViewModel.CanShowEffect), nameof(PlaybackPanelViewModel.IsInfoAvailable),
+                nameof(PlaybackPanelViewModel.CanSeekToPosition), nameof(PlaybackPanelViewModel.CanShowInfo),
                 nameof(PlaybackPanelViewModel.IsPlaybackReady), nameof(PlaybackPanelViewModel.ShowsInternalAudioControls)
             }, changed.ToArray());
-            await panel.ReplacePlayerAsync(CreateUbmPlayer(workspace.RootDirectory));
-            Assert.IsTrue(panel.UsesUbMplay);
-            Assert.IsFalse(panel.ShowsInternalAudioControls);
-            ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(PlaybackPlayerKind.Internal,
-                () => throw new AssertFailedException("設定の確定はファクトリを実行しません。"),
-                supportsBmson: true, allowsTemporaryInstall: false);
+
+            runtime.UsePlayerForNextPlayback(() => throw new AssertFailedException("設定の確定はファクトリを実行しません。"));
+            Assert.AreEqual(PlaybackPlayerKind.Internal, panel.ControlsPlayerKind);
             Assert.IsTrue(panel.ShowsInternalAudioControls);
-            await panel.ReplacePlayerAsync(PlaybackPracticeTestSupport.CreatePlayer());
-            Assert.IsFalse(panel.UsesUbMplay);
             Assert.AreEqual((0.75d, -4d), (panel.PlaybackSpeed, panel.PlaybackPitch));
+            Assert.AreEqual(0, starter.Starts.Length, "保留方式の確定・停止・取消では外部プログラムを起動しません。");
         }
         finally
         {
@@ -5908,90 +5418,51 @@ public sealed class PlaybackPanelViewModelTests
         }
     }
 
-    /// <summary>画像設定通知では現在playerの能力を変えず、実playerの置換完了が能力bindingを更新します。</summary>
+    /// <summary>画像設定の通知は画像とパネルの表示状態を更新し、player能力の通知を混在させません。</summary>
     [TestMethod]
-    public async Task PlaybackPanel_RefreshesCapabilityBindingsAfterSettingsChange()
+    public async Task PlaybackPanel_RefreshesImageBindingsAfterSettingsChange()
     {
-        var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        bool workspaceDisposed = false;
-        void DisposeWorkspace()
-        {
-            if (workspaceDisposed) { return; }
-            workspaceDisposed = true;
-            workspace.Dispose();
-        }
+        bool originalExternalPanelImage = testSettings.UseExternalPanelImage;
+        string originalStagefilePath = testSettings.StagefilePath;
+        PlaybackPanelViewModel panel = CreatePanel(testSettings, new FakeBmsPlayer());
+        var changed = new HashSet<string>(StringComparer.Ordinal);
+        panel.PropertyChanged += (_, e) => changed.Add(e.PropertyName ?? string.Empty);
         try
         {
-            string directory = workspace.RootDirectory;
-            bool originalExternalPanelImage = testSettings.UseExternalPanelImage;
-            string originalStagefilePath = testSettings.StagefilePath;
-            PlaybackPanelViewModel panel = CreatePanel(testSettings, CreateLr2Player(directory));
-            var changed = new HashSet<string>(StringComparer.Ordinal);
-            panel.PropertyChanged += (_, e) => changed.Add(e.PropertyName ?? string.Empty);
-            string[] capabilities = ["CanSeek", "CanChangeHighSpeed", "CanShowInfo", "CanShowEffect", "CanChangePlayside", "UsesUbMplay", "UsesLr2Body", "UsesBmiIdxView"];
-            try
-            {
-                testSettings.UseExternalPanelImage = !originalExternalPanelImage;
-                testSettings.StagefilePath = "playback-panel-stage.png";
-                panel.NotifySettingsChanged();
-                Assert.IsFalse(panel.CanSeek);
-                Assert.IsFalse(panel.CanChangeHighSpeed);
-                Assert.IsFalse(panel.CanShowInfo);
-                Assert.IsFalse(panel.CanShowEffect);
-                Assert.IsFalse(panel.CanChangePlayside);
-                Assert.IsTrue(panel.UsesLr2Body);
-                Assert.AreEqual(!originalExternalPanelImage, panel.UseExternalPanelImage);
-                Assert.AreEqual("playback-panel-stage.png", panel.StagefilePath);
-                CollectionAssert.IsSubsetOf(new[] { "PlayerPanelState", "UseExternalPanelImage", "StagefilePath" }, changed.ToArray());
-                Assert.IsFalse(capabilities.Any(changed.Contains), "画像通知にplayer能力通知を混在させません。");
-                changed.Clear();
-                await panel.ReplacePlayerAsync(CreateUbmPlayer(directory));
-                Assert.IsTrue(panel.CanSeek);
-                Assert.IsTrue(panel.CanChangeHighSpeed);
-                Assert.IsTrue(panel.CanShowInfo);
-                Assert.IsTrue(panel.CanShowEffect);
-                Assert.IsTrue(panel.CanChangePlayside);
-                Assert.IsTrue(panel.UsesUbMplay);
-                CollectionAssert.IsSubsetOf(capabilities, changed.ToArray());
-                await panel.ReplacePlayerAsync(CreateBmiPlayer(directory));
-                Assert.IsTrue(panel.CanSeek);
-                Assert.IsTrue(panel.CanChangeHighSpeed);
-                Assert.IsFalse(panel.CanShowInfo);
-                Assert.IsFalse(panel.CanShowEffect);
-                Assert.IsFalse(panel.CanChangePlayside);
-                Assert.IsTrue(panel.UsesBmiIdxView);
-            }
-            finally
-            {
-                panel.BeginShutdown();
-                await panel.CloseForShutdown();
-                testSettings.UseExternalPanelImage = originalExternalPanelImage;
-                testSettings.StagefilePath = originalStagefilePath;
-                DisposeWorkspace();
-            }
+            testSettings.UseExternalPanelImage = !originalExternalPanelImage;
+            testSettings.StagefilePath = "playback-panel-stage.png";
+            panel.NotifySettingsChanged();
+            Assert.AreEqual(!originalExternalPanelImage, panel.UseExternalPanelImage);
+            Assert.AreEqual("playback-panel-stage.png", panel.StagefilePath);
+            CollectionAssert.IsSubsetOf(new[] { "PlayerPanelState", "UseExternalPanelImage", "StagefilePath" }, changed.ToArray());
+            Assert.IsFalse(new[] { "CanSeek", "CanShowInfo" }.Any(changed.Contains), "画像通知にplayer能力通知を混在させません。");
         }
-        finally { DisposeWorkspace(); }
+        finally
+        {
+            panel.BeginShutdown();
+            await panel.CloseForShutdown();
+            testSettings.UseExternalPanelImage = originalExternalPanelImage;
+            testSettings.StagefilePath = originalStagefilePath;
+        }
     }
 
-    private static uBMplay CreateUbmPlayer(string directory)
+    /// <summary>実在する譜面の一覧を持つパネルを作り、開始と置換を利用者の開始入力から行えるようにします。</summary>
+    private (PlaybackPanelViewModel Panel, string[] Paths) CreatePanelWithCharts(TestWorkspace workspace, FakeBmsPlayer player, int count,
+        FakePlaybackDialogService? dialogs = null, IPlaybackUiDispatcher? dispatcher = null)
     {
-        string executable = Path.Combine(directory, "uBMplay.exe");
-        File.WriteAllBytes(executable, []);
-        return new uBMplay(executable, new RecordingPlayerSettingsGateway(),
-            new RecordingExternalPlayerProcessGateway());
-    }
-
-    private static LR2body CreateLr2Player(string directory, IExternalPlayerProcessGateway? processGateway = null)
-    {
-        string configPath = Path.Combine(directory, "config.xml");
-        File.WriteAllText(configPath, "<config><system><windowsize_x>800</windowsize_x><windowsize_y>600</windowsize_y><screenmode>1</screenmode></system><sound><volumemaster>100</volumemaster></sound><jukebox /></config>");
-        string executable = Path.Combine(directory, "LR2body.exe");
-        File.WriteAllBytes(executable, []);
-        var player = new LR2body(executable, new Lr2ConfigOwner(TestLr2ConfigFactory.Load(configPath)),
-            new RecordingPlayerSettingsGateway(),
-            processGateway ?? new RecordingExternalPlayerProcessGateway());
-        ((IExternalWindowPlayer)player).AttachWindowHost(new RecordingExternalPlayerWindowHost(default));
-        return player;
+        string[] paths = [.. Enumerable.Range(0, count).Select(index => workspace.GetPath($"panel-{index}.bms"))];
+        foreach (string path in paths) { File.WriteAllBytes(path, []); }
+        // 曲は同じフォルダに置くため、次曲への送りがフォルダ単位で飛ばされないようにします。
+        testSettings.FolderSkipPlayMode = false;
+        var rows = new MainChartListViewModel
+        {
+            Rows = paths.Select(path => (object)(ChartTestValues.Empty() with { Path = path })).ToList(),
+            SelectedIndex = 0
+        };
+        var panel = new PlaybackPanelViewModel(player, dispatcher ?? new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
+            new SettingsPlaybackSettingsStore(() => testSettings), dialogs ?? new FakePlaybackDialogService(), _ => { },
+            new ChartFileOperationSynchronizer(), temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
+        return (panel, paths);
     }
 
     /// <summary>二曲の一覧と代替playerで再生パネルを作り、先頭の曲を再生中にします。</summary>
@@ -6108,7 +5579,7 @@ public sealed class PlaybackPanelViewModelTests
                     panel.TogglePause();
                     break;
                 case "Stop":
-                    await panel.StopPlayback(closeProcess: true);
+                    await panel.StopPlayback();
                     break;
                 case "RestartSameChart":
                     await panel.StartAtIndex(0);

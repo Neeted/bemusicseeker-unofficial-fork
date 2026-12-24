@@ -67,8 +67,8 @@ public sealed class SettingsDeficiencyListTests
     [DataRow("beatoraja-root")]
     [DataRow("bmt-root")]
     [DataRow("image")]
-    [DataRow("ubmplay")]
-    [DataRow("lr2body")]
+    [DataRow("mbmplay")]
+    [DataRow("custom-arguments")]
     [DataRow("normal-unset")]
     [DataRow("root-unset")]
     [DataRow("root-sjis")]
@@ -195,20 +195,19 @@ public sealed class SettingsDeficiencyListTests
                     values.StagefilePath = Path.Combine(missing, "stagefile.png");
                     expected.Add((SettingsCategory.Appearance, SettingsDeficiencyField.ExternalImage, Resources.Error_InvalidStagefilePath));
                     break;
-                case "ubmplay":
-                    values.UsePlayeruBMplay = true;
-                    values.uBMplayPath = Path.Combine(missing, "uBMplay.exe");
-                    expected.Add((SettingsCategory.Playback, SettingsDeficiencyField.PlayeruBMplay, Resources.Error_InvalidUBMPlayExecutablePath));
+                case "mbmplay":
+                    values.ExternalPlaybackPlayer = "Mbmplay";
+                    values.MbmplayExecutablePath = Path.Combine(missing, "mBMplay.exe");
+                    expected.Add((SettingsCategory.Playback, SettingsDeficiencyField.MbmplayExecutable, Resources.Settings_playback_executable_invalid));
                     break;
-                case "lr2body":
+                case "custom-arguments":
                     {
-                        values.UsePlayerLR2body = true;
-                        string executable = StartupSettingsSnapshot.CreateCurrent(values).LR2bodyPath;
-                        File.Delete(executable);
-                        // 実行ファイルがないLR2ディレクトリは無効でもあるため、現行の検査順で二つの理由を同じ欄へ並べます。
-                        expected.Add((SettingsCategory.Playback, SettingsDeficiencyField.PlayerLR2body, Resources.Error_InvalidLR2RootPath));
-                        expected.Add((SettingsCategory.Playback, SettingsDeficiencyField.PlayerLR2body,
-                            string.Format(CultureInfo.CurrentCulture, Resources.Error_LR2ExecutableNotFoundFormat, executable)));
+                        string executable = Path.Combine(directory.Path, "custom.exe");
+                        File.WriteAllBytes(executable, []);
+                        values.ExternalPlaybackPlayer = "Custom";
+                        values.CustomPlaybackExecutablePath = executable;
+                        values.CustomPlaybackArguments = "\"{filePath}";
+                        expected.Add((SettingsCategory.Playback, SettingsDeficiencyField.CustomPlaybackArguments, null));
                         break;
                     }
                 case "normal-unset":
@@ -327,8 +326,8 @@ public sealed class SettingsDeficiencyListTests
             values.LR2BackupPath = missing;
             values.BMSInstallDir = missing;
             values.LR2CustomFolderOutputBaseDirRootType = string.Empty;
-            values.UsePlayeruBMplay = true;
-            values.uBMplayPath = Path.Combine(missing, "uBMplay.exe");
+            values.ExternalPlaybackPlayer = "Mbmplay";
+            values.MbmplayExecutablePath = Path.Combine(missing, "mBMplay.exe");
             values.UseExternalPanelImage = true;
             values.StagefilePath = Path.Combine(missing, "stagefile.png");
             string beatoraja = CreateBeatorajaRoot(directory.Path, "beatoraja");
@@ -347,7 +346,7 @@ public sealed class SettingsDeficiencyListTests
                     (SettingsCategory.General, SettingsDeficiencyField.BmsDirectories),
                     (SettingsCategory.PlayerIntegration, SettingsDeficiencyField.BeatorajaScoreDb),
                     (SettingsCategory.Appearance, SettingsDeficiencyField.ExternalImage),
-                    (SettingsCategory.Playback, SettingsDeficiencyField.PlayeruBMplay),
+                    (SettingsCategory.Playback, SettingsDeficiencyField.MbmplayExecutable),
                     (SettingsCategory.Playlist, SettingsDeficiencyField.RootOutput),
                     (SettingsCategory.Install, SettingsDeficiencyField.InstallDirectory),
                     (SettingsCategory.Backup, SettingsDeficiencyField.Lr2BackupOutput)
@@ -410,13 +409,13 @@ public sealed class SettingsDeficiencyListTests
                 dialog.UseExternalPanelImage = false;
 
                 // 画面外の確定値の変更は次の時機まで反映しません。
-                values.Commit((nameof(Settings.UsePlayeruBMplay), true), (nameof(Settings.uBMplayPath), Path.Combine(missing, "uBMplay.exe")));
+                values.Commit((nameof(Settings.ExternalPlaybackPlayer), "Mbmplay"), (nameof(Settings.MbmplayExecutablePath), Path.Combine(missing, "mBMplay.exe")));
                 Assert.AreSame(initial, dialog.Deficiencies);
 
                 // この画面からの項目採用時で作り直し、一覧と開始ボタンの可否を通知します。
                 changed.Clear();
                 dialog.ShowRecommUpdatedMsg = !dialog.ShowRecommUpdatedMsg;
-                CollectionAssert.AreEqual(new[] { SettingsDeficiencyField.PlayeruBMplay }, dialog.Deficiencies.Select(item => item.Field).ToArray());
+                CollectionAssert.AreEqual(new[] { SettingsDeficiencyField.MbmplayExecutable }, dialog.Deficiencies.Select(item => item.Field).ToArray());
                 CollectionAssert.Contains(changed, nameof(SettingsDialogViewModel.Deficiencies));
                 CollectionAssert.Contains(changed, nameof(SettingsDialogViewModel.HasDeficiencies));
                 CollectionAssert.Contains(changed, nameof(SettingsDialogViewModel.CanStartEnvironment));
@@ -430,7 +429,7 @@ public sealed class SettingsDeficiencyListTests
                 CollectionAssert.Contains(changed, nameof(SettingsDialogViewModel.CanStartEnvironment));
 
                 // 表示開始で作り直します。
-                values.Commit((nameof(Settings.UsePlayeruBMplay), false));
+                values.Commit((nameof(Settings.ExternalPlaybackPlayer), string.Empty));
                 Assert.AreEqual(1, dialog.Deficiencies.Count);
                 dialog.SetPresentationActive(false);
                 dialog.SetPresentationActive(true);
@@ -447,10 +446,10 @@ public sealed class SettingsDeficiencyListTests
                     dialog.Deficiencies.Single().DisplayText);
 
                 // 表示言語の変更で作り直し、行を新しい言語で作ります。
-                values.Commit((nameof(Settings.UsePlayerBMIIDXView), true), (nameof(Settings.BMIIDXViewPath), Path.Combine(missing, "BMIIDXView.exe")));
+                values.Commit((nameof(Settings.ExternalPlaybackPlayer), "Custom"), (nameof(Settings.CustomPlaybackExecutablePath), Path.Combine(missing, "custom.exe")));
                 dialog.Language = "English";
                 Assert.AreEqual("en-US", Resources.Culture?.Name);
-                CollectionAssert.AreEqual(new[] { SettingsDeficiencyField.ExternalImage, SettingsDeficiencyField.PlayerBMIIDXView },
+                CollectionAssert.AreEqual(new[] { SettingsDeficiencyField.ExternalImage, SettingsDeficiencyField.CustomPlaybackExecutable },
                     dialog.Deficiencies.Select(item => item.Field).ToArray());
                 Assert.AreEqual(string.Format(CultureInfo.CurrentCulture, Resources.SettingValidation_SectionMessageFormat, Resources.Appearance, Resources.Error_InvalidStagefilePath),
                     dialog.Deficiencies[0].DisplayText);
@@ -478,8 +477,8 @@ public sealed class SettingsDeficiencyListTests
     [DataRow("score-db")]
     [DataRow("image")]
     [DataRow("bmt-root")]
-    [DataRow("ubmplay")]
-    [DataRow("bmiidxview")]
+    [DataRow("mbmplay")]
+    [DataRow("custom")]
     public void UnmetPrerequisiteCandidates_ShowFieldReasonWithoutSavingAndClearWhenResolved(string kind)
     {
         RunOnUiDispatcher(async () =>
@@ -492,6 +491,8 @@ public sealed class SettingsDeficiencyListTests
             values.BeatorajaPlayerId = "player";
             values.BeatorajaScoreDbPath = Path.Combine(beatoraja, "player", "player", "score.db");
             if (kind == "score-db") { File.Delete(values.BeatorajaScoreDbPath); }
+            values.MbmplayExecutablePath = Path.Combine(missing, "mBMplay.exe");
+            values.CustomPlaybackExecutablePath = Path.Combine(missing, "custom.exe");
             values.Save();
             var dialogs = new RecordingDialogService { MessageResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.OK) };
             var failures = new List<Exception>();
@@ -503,8 +504,8 @@ public sealed class SettingsDeficiencyListTests
                 "score-db" => (SettingsDeficiencyField.BeatorajaScoreDb, Resources.Error_InvalidBeatorajaScoreDbPath),
                 "image" => (SettingsDeficiencyField.ExternalImage, Resources.Error_InvalidStagefilePath),
                 "bmt-root" => (SettingsDeficiencyField.BeatorajaBmtOutput, Resources.Error_InvalidBeatorajaRootPath),
-                "ubmplay" => (SettingsDeficiencyField.PlayeruBMplay, Resources.Error_InvalidUBMPlayExecutablePath),
-                "bmiidxview" => (SettingsDeficiencyField.PlayerBMIIDXView, Resources.Error_InvalidBMIIDXViewPath),
+                "mbmplay" => (SettingsDeficiencyField.MbmplayExecutable, Resources.Settings_playback_executable_invalid),
+                "custom" => (SettingsDeficiencyField.CustomPlaybackExecutable, Resources.Settings_playback_executable_invalid),
                 _ => throw new ArgumentOutOfRangeException(nameof(kind))
             };
             string key = field.ToString();
@@ -514,15 +515,15 @@ public sealed class SettingsDeficiencyListTests
                 case "score-root": case "score-db": dialog.ScoreSource = ActiveScoreSource.Beatoraja; break;
                 case "image": dialog.UseExternalPanelImage = true; break;
                 case "bmt-root": dialog.EnableBeatorajaBmtOutput = true; break;
-                case "ubmplay": dialog.UsePlayeruBMplay = true; break;
-                case "bmiidxview": dialog.UsePlayerBMIIDXView = true; break;
+                case "mbmplay": dialog.UsePlayerMbmplay = true; break;
+                case "custom": dialog.UseCustomPlaybackPlayer = true; break;
             }
             Assert.AreEqual(reason, dialog.FieldReasons[key]);
             Assert.AreEqual("Error", dialog.FieldReasonStatuses[key]);
             // 候補は保存せず、確定値だけから作る一覧も変えません。
             Assert.AreEqual(0, dialog.Deficiencies.Count);
             Settings saved = TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config"));
-            Assert.IsFalse(saved.ScoreSource == ActiveScoreSource.Beatoraja || saved.UseExternalPanelImage || saved.EnableBeatorajaBmtOutput || saved.UsePlayeruBMplay || saved.UsePlayerBMIIDXView);
+            Assert.IsFalse(saved.ScoreSource == ActiveScoreSource.Beatoraja || saved.UseExternalPanelImage || saved.EnableBeatorajaBmtOutput || saved.ExternalPlaybackPlayer is "Mbmplay" or "Custom");
             switch (kind)
             {
                 case "score-root":
@@ -553,16 +554,16 @@ public sealed class SettingsDeficiencyListTests
                     Assert.IsFalse(values.EnableBeatorajaBmtOutput);
                     dialog.CancelBmtSettings();
                     break;
-                case "ubmplay":
+                case "mbmplay":
                     {
-                        string player = Path.Combine(directory.Path, "uBMplay.exe");
+                        string player = Path.Combine(directory.Path, "mBMplay.exe");
                         File.WriteAllBytes(player, []);
-                        dialog.uBMplayPath = player;
-                        Assert.IsTrue(values.UsePlayeruBMplay);
+                        dialog.MbmplayExecutablePath = player;
+                        Assert.AreEqual("Mbmplay", values.ExternalPlaybackPlayer);
                         break;
                     }
-                case "bmiidxview":
-                    dialog.UsePlayerBMIIDXView = false;
+                case "custom":
+                    dialog.UseCustomPlaybackPlayer = false;
                     break;
             }
             Assert.AreEqual(string.Empty, dialog.FieldReasons[key]);

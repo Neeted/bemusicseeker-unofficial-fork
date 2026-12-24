@@ -21,7 +21,7 @@ public sealed partial class PlaybackPanelViewModel
         /// <summary>この一続きで、閉じていたパネルを自動で開いたかどうかです。</summary>
         internal bool OpenedByAuto { get; set; }
 
-        /// <summary>利用者の開閉、または外部プレイヤーの面の要求が開閉に関わり、以後は自動で閉じないかどうかです。</summary>
+        /// <summary>利用者の開閉が関わり、以後は自動で閉じないかどうかです。</summary>
         internal bool UserControlled { get; private set; }
 
         internal void MarkUserControlled() => UserControlled = true;

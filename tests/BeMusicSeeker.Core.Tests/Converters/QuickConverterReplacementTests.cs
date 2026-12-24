@@ -31,10 +31,6 @@ public sealed class QuickConverterReplacementTests
         Assert.AreEqual(286d, minHeight.Convert(new object[] { 286d, Visibility.Collapsed, 42d }, typeof(double), null, Culture));
         Assert.AreSame(DependencyProperty.UnsetValue, minHeight.Convert(new object[] { 286d, Visibility.Visible }, typeof(double), null, Culture));
 
-        var playerTitle = new playerTitleVisibilityConverter();
-        Assert.AreEqual(Visibility.Collapsed, playerTitle.Convert(Visibility.Visible, typeof(Visibility), null, Culture));
-        Assert.AreEqual(Visibility.Visible, playerTitle.Convert(Visibility.Hidden, typeof(Visibility), null, Culture));
-
         var duration = new positiveTimeSpanToVisibilityHiddenConverter();
         Assert.AreEqual(Visibility.Visible, duration.Convert(TimeSpan.FromSeconds(1), typeof(Visibility), null, Culture));
         Assert.AreEqual(Visibility.Hidden, duration.Convert(TimeSpan.Zero, typeof(Visibility), null, Culture));

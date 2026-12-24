@@ -23,9 +23,6 @@ internal sealed record PlaybackPanelAudioSnapshot(int MasterVolume, int KeyVolum
 
 public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INotifyPropertyChanged, INextSongPreloadPlayer
 {
-    /// <summary>内蔵parserと音声経路はbmsonを受理します。</summary>
-    public bool SupportsBmson => true;
-
     private readonly IPlayerSettingsGateway playerSettingsGateway;
 
     private readonly IAudioPlaybackRuntime audioPlaybackRuntime;
@@ -366,18 +363,6 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
         }
     }
 
-    public string ExePath
-    {
-        get
-        {
-            throw new NotImplementedException();
-        }
-        set
-        {
-            throw new NotImplementedException();
-        }
-    }
-
     public TimeSpan Duration
     {
         get
@@ -561,11 +546,7 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
         };
     }
 
-    public void ChangePlayside()
-    {
-    }
-
-    /// <summary>既存の同期player契約です。UI経路はCloseAsyncで停止終端を待ち、同期入口はworkerでのみ使います。</summary>
+    /// <summary><see cref="CloseAsync"/>の停止終端を同期で待ちます。製品はCloseAsyncを使うため、同期で閉じる利用者はUIスレッドの外から呼びます。</summary>
     public void CloseProcess()
     {
         CloseAsync().GetAwaiter().GetResult();
@@ -680,10 +661,6 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
         if (cleanupFailure != null) { ExceptionDispatchInfo.Capture(cleanupFailure).Throw(); }
     }
 
-    public void DecreaseHighSpeed()
-    {
-    }
-
     public void FastBackwardPlayingBMSfileEnd()
     {
         lock (_sharedObjectLock)
@@ -728,10 +705,6 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
         }
     }
 
-    public void IncreaseHighSpeed()
-    {
-    }
-
     public void PausePlayingBMSfileToggle()
     {
         lock (_sharedObjectLock)
@@ -740,7 +713,7 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
         }
     }
 
-    /// <summary>既存APIは準備だけでなく演奏と後片付けの終端まで待ちます。</summary>
+    /// <summary>先読みを許可して開始し、準備だけでなく演奏と後片付けの終端まで待つTaskを返します。開始の成功を別に観測する製品はBeginStartを使います。</summary>
     public Task PlayStart(string bmsFilePath, Action<object, EventArgs> onExitEventHandler = null) =>
         BeginStart(bmsFilePath, onExitEventHandler, allowPreload: true).Completion;
 
@@ -978,14 +951,6 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
                 _player.CurrentTime = TimeSpan.Zero;
             }
         }
-    }
-
-    public void ShowEffect()
-    {
-    }
-
-    public void ShowInfo()
-    {
     }
 
     /// <summary>保存済み設定を変更せず、現在再生の音量だけを即時更新します。</summary>

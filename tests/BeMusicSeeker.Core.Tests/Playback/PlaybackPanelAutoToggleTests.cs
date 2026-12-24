@@ -234,7 +234,7 @@ public sealed class PlaybackPanelAutoToggleTests
         Assert.IsFalse(scenario.IsClosed, "途中でオフにすると、終端で閉じません。");
     }
 
-    /// <summary>D9: 面を持たない外部方式（mBMplay）では、オンでも開きません。</summary>
+    /// <summary>D9: 別窓で再生する外部方式（mBMplay）では、オンでも開きません。</summary>
     [TestMethod]
     public async Task ExternalPlayersAreOutsideTheAutomaticToggle()
     {
@@ -283,21 +283,6 @@ public sealed class PlaybackPanelAutoToggleTests
         await scenario.StartAsync(0);
         scenario.Panel.BeginShutdown();
         Assert.IsFalse(scenario.Settings.PlayerPanelState.HasFlag(PlayerPanelState.TITLE_SMALL));
-    }
-
-    /// <summary>D12: 内蔵の一続きが外部方式への切替で終わり、同じ開始の面要求がパネルを開く場合は、開いた状態が最終結果です（要求が終端の前後どちらでも）。</summary>
-    [TestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    public async Task SurfaceRequestOfTheSameStartKeepsThePanelOpenWhenTheInternalSequenceEnds(bool requestBeforeEnd)
-    {
-        await using var scenario = new AutoToggleScenario(autoToggle: true);
-        await scenario.StartAsync(0);
-        Assert.IsFalse(scenario.IsClosed);
-        if (requestBeforeEnd) { scenario.Panel.RequestExternalPlayerSurface(externalSurfaceAvailable: true); }
-        await scenario.Panel.StopPlayback();
-        if (!requestBeforeEnd) { scenario.Panel.RequestExternalPlayerSurface(externalSurfaceAvailable: true); }
-        Assert.IsFalse(scenario.IsClosed);
     }
 
     /// <summary>実際の内蔵プレイヤーと、ケース専用の一覧・保存先・通知を接続して一つの再生パネルを構成します。</summary>

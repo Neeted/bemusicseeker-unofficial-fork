@@ -60,9 +60,9 @@ dotnet run --project tests/BeMusicSeeker.Core.Tests -- --filter "FullyQualifiedN
 | Desktopの各ケース | 3分 |
 | UIからの更新（`SC-15A`）、更新の再起動失敗からの回復（`SC-15C`） | 各240秒 |
 
-Windowsの日常検証には、外部プレイヤーの実起動、更新Gatewayの実プロセス、公開関数の復元・publish引数の検査を含みます。
+Windowsの日常検証には、更新Gatewayの実プロセス、公開関数の復元・publish引数の検査を含みます。
 
-- 外部プレイヤーの実起動と更新Gatewayは、既存のWindows probeを起動し、fresh playbackと同じ全終端360秒・独立した回収10秒・取消・唯一の成功JSONの判定を共用します。
+- 更新Gatewayは、既存のWindows probeを起動し、fresh playbackと同じ全終端360秒・独立した回収10秒・取消・唯一の成功JSONの判定を共用します。
 - 公開関数の引数の検査は、実PowerShell関数を直接 `OwnedProcess` で呼び、起動前からルート・両方のパイプ・プロセスの所有単位の終端まで60秒、失敗時の回収は一度だけ確定する独立した5秒を使います。実際のReadyToRun生成は候補生成の実publish、生成物の利用は `full` が担います。
 
 `ProcessIntegration` 属性を持つ更新マーカーのケースも、module全件を選択する標準入口では日常検証に含まれます。

@@ -1,5 +1,4 @@
 using System;
-using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Properties;
 using Ribbit.BMS;
 using Ribbit.Media.Audio;
@@ -106,43 +105,6 @@ internal sealed class AudioOutputRequest : IEquatable<AudioOutputRequest>
         HashCode.Combine(SampleRateConversionQuality, PlayerMixerThreadCount, Purpose));
 }
 
-public readonly struct PlayerResolution(double width, double height) : IEquatable<PlayerResolution>
-{
-    public double Width { get; } = width;
-
-    public double Height { get; } = height;
-
-    public bool Equals(PlayerResolution other)
-        => Width.Equals(other.Width) && Height.Equals(other.Height);
-
-    public override bool Equals(object obj)
-        => obj is PlayerResolution other && Equals(other);
-
-    public override int GetHashCode()
-        => unchecked((Width.GetHashCode() * 397) ^ Height.GetHashCode());
-
-    public static bool operator ==(PlayerResolution left, PlayerResolution right)
-        => left.Equals(right);
-
-    public static bool operator !=(PlayerResolution left, PlayerResolution right)
-        => !left.Equals(right);
-}
-
-/// <summary>既存設定の座標型とプレイヤーの解像度を接続します。</summary>
-internal static class PlayerResolutionSettingsAdapter
-{
-    /// <summary>保存形式の X と Y をプレイヤーで使う幅と高さとして読み取ります。</summary>
-    internal static PlayerResolution FromSettings(Settings settings)
-    {
-        if (settings == null)
-        {
-            throw new ArgumentNullException(nameof(settings));
-        }
-
-        return new PlayerResolution(settings.LR2bodyResolution.X, settings.LR2bodyResolution.Y);
-    }
-}
-
 /// <summary>一回の再生開始で使う利用者設定と変更不能な音声出力要求です。</summary>
 internal sealed class PlayerSettingsSnapshot
 {
@@ -161,9 +123,6 @@ internal sealed class PlayerSettingsSnapshot
         float playerBufferSize,
         bool playerWasapiParam,
         int playerVolume,
-        PlayerResolution lr2bodyResolution,
-        bool isSaveLr2bodyWindowPosition,
-        WindowPlacement lr2bodyWindowPlacement,
         int sampleRateConversionQuality = AudioResamplingQuality.Default,
         int playerMixerThreadCount = BassMixerThreadConfigurator.RealtimeDefaultThreadCount,
         BmsPlaybackTimingMode internalBmsPlaybackTimingMode = BmsPlaybackTimingMode.Standard,
@@ -196,9 +155,6 @@ internal sealed class PlayerSettingsSnapshot
             SampleRateConversionQuality,
             AudioOutputPurpose.Playback,
             PlayerMixerThreadCount);
-        LR2bodyResolution = lr2bodyResolution;
-        IsSaveLR2bodyWindowPosition = isSaveLr2bodyWindowPosition;
-        LR2bodyWindowPlacement = lr2bodyWindowPlacement;
     }
 
     internal AudioDriver PlayerDriver { get; }
@@ -234,23 +190,14 @@ internal sealed class PlayerSettingsSnapshot
 
     /// <summary>通常再生へ渡す一回分の音声出力条件を取得します。</summary>
     internal AudioOutputRequest AudioOutputRequest { get; }
-
-    internal PlayerResolution LR2bodyResolution { get; }
-
-    internal bool IsSaveLR2bodyWindowPosition { get; }
-
-    internal WindowPlacement LR2bodyWindowPlacement { get; }
 }
 
 /// <summary>
-/// Owns the settings snapshot and runtime window-placement boundary used by players.
+/// Owns the settings snapshot boundary used by players.
 /// </summary>
 internal interface IPlayerSettingsGateway
 {
     PlayerSettingsSnapshot CaptureSnapshot();
-
-    /// <summary>終了時の状態保存に備え、実際のウィンドウ配置をメモリに保持します。</summary>
-    void UpdateWindowPlacement(WindowPlacement windowPlacement);
 }
 
 /// <summary>
@@ -284,19 +231,10 @@ internal sealed class SettingsPlayerSettingsGateway : IPlayerSettingsGateway
             values.PlayerBufferSize,
             values.PlayerWASAPIParam,
             values.uBMplayVolume,
-            PlayerResolutionSettingsAdapter.FromSettings(values),
-            values.IsSaveLR2bodyWindowPosition,
-            Win32WindowPlacementAdapter.FromNative(values.LR2bodyWindowPlacement),
             values.PlayerResamplingQuality,
             values.PlayerMixerThreadCount,
             values.InternalBmsPlaybackTimingMode,
             values.InternalPlayerKeyVolume,
             values.InternalPlayerBgmVolume);
-    }
-
-    /// <summary>再生終了時に取得した配置を更新し、終了時の状態保存に渡します。</summary>
-    public void UpdateWindowPlacement(WindowPlacement windowPlacement)
-    {
-        Values.LR2bodyWindowPlacement = Win32WindowPlacementAdapter.ToNative(windowPlacement);
     }
 }

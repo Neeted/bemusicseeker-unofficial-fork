@@ -39,9 +39,6 @@ public sealed partial class ApplicationCompositionTests
         values.ScoreSource = ActiveScoreSource.Lr2;
         values.EnableBeatorajaBmtOutput = false;
         values.UseExternalPanelImage = false;
-        values.UsePlayeruBMplay = false;
-        values.UsePlayerLR2body = false;
-        values.UsePlayerBMIIDXView = false;
         values.IsLR2BackupEnabled = false;
         var session = new FakeSettingsEditSession { Values = values };
         var player = new FakeBmsPlayer();

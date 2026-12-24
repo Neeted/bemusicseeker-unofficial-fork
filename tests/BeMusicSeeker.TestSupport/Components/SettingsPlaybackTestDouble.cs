@@ -8,8 +8,6 @@ internal sealed class RecordingPlaybackPlayer : IBMSPlayer
 {
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public string ExePath { get; set; } = string.Empty;
-
     public TimeSpan Duration => TimeSpan.Zero;
 
     public TimeSpan CurrentTime { get; set; }
@@ -51,14 +49,13 @@ internal sealed class RecordingPlaybackPlayer : IBMSPlayer
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
     }
 
-    public void CloseProcess()
-    {
-    }
+    public PlaybackStartOperation BeginStart(string path, Action<object, EventArgs>? onExit, bool allowPreload,
+        Action<Exception>? onPlaybackFailure = null, Func<PlaybackPanelAudioSnapshot>? capturePanelAudio = null)
+        => new(Task.CompletedTask, Task.CompletedTask);
 
-    public Task PlayStart(string bmsFilePath, Action<object, EventArgs>? onExitEventHandler = null)
-    {
-        return Task.CompletedTask;
-    }
+    public Task PrepareNextAsync(NextSongPreloadInput input, Action<Exception> onFailure) => Task.CompletedTask;
+
+    public Task CloseAsync() => Task.CompletedTask;
 
     public void RestartPlayingBMSfile()
     {
@@ -81,26 +78,6 @@ internal sealed class RecordingPlaybackPlayer : IBMSPlayer
     }
 
     public void FastBackwardPlayingBMSfileEnd()
-    {
-    }
-
-    public void ShowInfo()
-    {
-    }
-
-    public void ShowEffect()
-    {
-    }
-
-    public void ChangePlayside()
-    {
-    }
-
-    public void IncreaseHighSpeed()
-    {
-    }
-
-    public void DecreaseHighSpeed()
     {
     }
 

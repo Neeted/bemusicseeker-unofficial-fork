@@ -49,9 +49,6 @@ public sealed class MainWindowCatalogProjectionTests
         saved.ScoreSource = ActiveScoreSource.Bmz;
         saved.BmzDataDirectory = fixture.DataDirectory;
         saved.BmzProfileId = BmzPlayHistoryTestFixture.ProfileId;
-        saved.UsePlayeruBMplay = false;
-        saved.UsePlayerLR2body = false;
-        saved.UsePlayerBMIIDXView = false;
         saved.IsLR2BackupEnabled = false;
         saved.TableListURL = UnreachableHttpEndpoint.TableListUrl;
         saved.Save();
@@ -243,9 +240,6 @@ public sealed class MainWindowCatalogProjectionTests
                 values.BeatorajaRootPath = beatoraja;
                 values.BeatorajaPlayerId = "fixture";
                 values.BeatorajaScoreDbPath = scorePath;
-                values.UsePlayeruBMplay = false;
-                values.UsePlayerLR2body = false;
-                values.UsePlayerBMIIDXView = false;
                 values.IsLR2BackupEnabled = false;
                 values.TableListURL = UnreachableHttpEndpoint.TableListUrl;
             });

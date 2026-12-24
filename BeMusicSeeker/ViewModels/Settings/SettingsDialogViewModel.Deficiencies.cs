@@ -240,20 +240,6 @@ public partial class SettingsDialogViewModel
             if (GetPlaybackExecutableError(path) is string pathError) { Add(SettingsCategory.Playback, pathField, pathError); }
             if (GetPlaybackArgumentsError(arguments) is string argumentsError) { Add(SettingsCategory.Playback, argumentsField, argumentsError); }
         }
-        if (playbackPlayer == PlaybackPlayerKind.Ubmplay && !IsuBMplayPathValid(settings.uBMplayPath))
-        { Add(SettingsCategory.Playback, SettingsDeficiencyField.PlayeruBMplay, Resources.Error_InvalidUBMPlayExecutablePath); }
-        if (playbackPlayer == PlaybackPlayerKind.BmiIdxView && !IsBMIIDXViewPathValid(settings.BMIIDXViewPath))
-        { Add(SettingsCategory.Playback, SettingsDeficiencyField.PlayerBMIIDXView, Resources.Error_InvalidBMIIDXViewPath); }
-        if (playbackPlayer == PlaybackPlayerKind.Lr2)
-        {
-            if (!IsLR2PlayerRootPathValid(ConfirmedEffectiveLr2RootPath) || !lr2ConfigSession.TryResolve(settings.LR2ConfigXmlPath, ConfirmedEffectiveLr2RootPath, out _))
-            { Add(SettingsCategory.Playback, SettingsDeficiencyField.PlayerLR2body, Resources.Error_InvalidLR2RootPath); }
-            string executable = StartupSettingsSnapshot.CreateCurrent(settings).LR2bodyPath;
-            if (!System.IO.File.Exists(executable))
-            { Add(SettingsCategory.Playback, SettingsDeficiencyField.PlayerLR2body, FormatResource(Resources.Error_LR2ExecutableNotFoundFormat, executable)); }
-            if ((int)settings.LR2bodyResolution.X <= 0 || (int)settings.LR2bodyResolution.Y <= 0)
-            { Add(SettingsCategory.Playback, SettingsDeficiencyField.PlayerLR2body, Resources.Error_InvalidLR2WindowSize); }
-        }
         if (GetInstallDirectoryDeficiencyReason() is string installReason)
         { Add(SettingsCategory.Install, SettingsDeficiencyField.InstallDirectory, installReason); }
         if (settings.IsLR2BackupEnabled && settings.OperationModeLR2DB && !IsLR2BackupPathValid(settings.LR2BackupPath))
@@ -381,9 +367,6 @@ public partial class SettingsDialogViewModel
         SettingsDeficiencyField.MbmplayArguments => UsePlayerMbmplay ? GetPlaybackArgumentsError(mbmplayArguments) : null,
         SettingsDeficiencyField.CustomPlaybackExecutable => UseCustomPlaybackPlayer ? GetPlaybackExecutableError(customPlaybackExecutablePath) : null,
         SettingsDeficiencyField.CustomPlaybackArguments => UseCustomPlaybackPlayer ? GetPlaybackArgumentsError(customPlaybackArguments) : null,
-        SettingsDeficiencyField.PlayeruBMplay => UsePlayeruBMplay ? ExternalPlayerValidationError : null,
-        SettingsDeficiencyField.PlayerBMIIDXView => UsePlayerBMIIDXView ? ExternalPlayerValidationError : null,
-        SettingsDeficiencyField.PlayerLR2body => UsePlayerLR2body ? ExternalPlayerValidationError : null,
         SettingsDeficiencyField.Lr2BackupOutput => lr2BackupEnabledCandidate && ApplicationSettings.OperationModeLR2DB
             && !IsLR2BackupPathValid(ApplicationSettings.LR2BackupPath) ? Resources.Error_LR2BackupPathNotSet : null,
         _ => null

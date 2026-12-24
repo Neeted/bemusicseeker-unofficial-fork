@@ -19,7 +19,7 @@ namespace BeMusicSeeker.Tests;
 
 public sealed partial class PlaybackViewerPanelTests
 {
-    /// <summary>大型の実提示は別窓の背後でも時計に沿ってノーツとBGAを更新し、一時停止、リサイズ、画面内の重ね合わせの後も現在位置を描きます。曲替え・停止・終端では旧曲の面を残しません。</summary>
+    /// <summary>大型の実提示は時計に沿ってノーツとBGAを更新し、一時停止、リサイズ、画面内の重ね合わせの後も現在位置を描きます。曲替え・停止・終端では旧曲の面を残しません。</summary>
     [TestMethod]
     public void NativeViewerPresentsCurrentNotesAcrossResizePauseHideAndSongSwitch()
     {
@@ -82,11 +82,10 @@ public sealed partial class PlaybackViewerPanelTests
                 PlaybackViewerPlayback first = StartAt(0);
                 AdvanceClock(0.10);
                 BitmapSource earlier = At(first, 0.10, "最初のノーツ提示");
-                AwaitBgaPixels(view, bga, "別窓を開く前の赤いBGA", [new(3, Colors.Red)]);
-                view.ModalWindowVisibility = Visibility.Visible;
+                AwaitBgaPixels(view, bga, "時計を進める前の赤いBGA", [new(3, Colors.Red)]);
                 AdvanceClock(0.18);
-                BitmapSource later = At(first, 0.28, "別窓を開いて時計を進めた後の提示");
-                AwaitBgaPixels(view, bga, "別窓の背後で更新した青いBGA", [new(3, Colors.Blue)]);
+                BitmapSource later = At(first, 0.28, "時計を進めた後の提示");
+                AwaitBgaPixels(view, bga, "時計を進めて更新した青いBGA", [new(3, Colors.Blue)]);
                 Assert.IsTrue(IsWhiteNote(earlier, 1, 0.10));
                 Assert.IsFalse(IsWhiteNote(earlier, 1, 0.28));
                 Assert.IsTrue(IsWhiteNote(later, 1, 0.28));
@@ -115,9 +114,8 @@ public sealed partial class PlaybackViewerPanelTests
                 AdvanceClock(0.18);
                 view.OverlayVisibility = Visibility.Collapsed;
                 TestUiDispatcherHost.ProcessQueuedPresentation();
-                BitmapSource restored = At(first, 0.46, "別窓を開いたまま画面内の重ね合わせから復帰");
+                BitmapSource restored = At(first, 0.46, "画面内の重ね合わせから復帰");
                 AwaitBgaPixels(view, bga, "復帰時の現在位置の赤いBGA", [new(3, Colors.Red)]);
-                view.ModalWindowVisibility = Visibility.Collapsed;
                 Assert.IsTrue(IsWhiteNote(restored, 1, 0.46));
                 Assert.IsFalse(IsWhiteNote(restored, 1, 0.28));
 

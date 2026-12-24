@@ -47,8 +47,8 @@
 | `LibraryFileEnumerationDone` | 譜面・リソースの列挙を完了した。 |
 | `LibraryFileDiffDone` | 差分を反映した。 |
 | `StartupReadyData` | 導入判定用のデータがそろった。 |
-| `StartupReadyUi` | 親のLとPの解放後に、必須の表示と実際のホスト接続のUIのTaskを終えた。 |
-| `StartupReadyOperable` | 必須処理・親の解放・必須UIとホスト接続が終わり、成功の公開と通常入力の解禁が成立した。 |
+| `StartupReadyUi` | 親のLとPの解放後に、必須の表示のUIのTaskを終えた。 |
+| `StartupReadyOperable` | 必須処理・親の解放・必須UIが終わり、成功の公開と通常入力の解禁が成立した。 |
 | `ScoreHydrationDone` | 現在のスコアを適用した。 |
 | `ChartInfoHydrationDone` | 現在の譜面情報を読み込んだ。 |
 | `PlaylistEntriesHydrationDone` | ローカルのプレイリスト項目を読み込んだ。 |

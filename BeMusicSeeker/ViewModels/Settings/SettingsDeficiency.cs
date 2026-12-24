@@ -51,12 +51,6 @@ public enum SettingsDeficiencyField
     BeatorajaBmtOutput,
     /// <summary>外観ページの外部画像。</summary>
     ExternalImage,
-    /// <summary>再生ページのuBMplay。</summary>
-    PlayeruBMplay,
-    /// <summary>再生ページのBMIIDXView。</summary>
-    PlayerBMIIDXView,
-    /// <summary>再生ページのLR2本体。</summary>
-    PlayerLR2body,
     /// <summary>mBMplayの実行ファイル欄です。</summary>
     MbmplayExecutable,
     /// <summary>mBMplayの再生引数欄です。</summary>

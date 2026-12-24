@@ -28,7 +28,7 @@ public sealed class Lr2ConfigOwnerTests
     [TestMethod]
     public void AdoptedDocumentIgnoresExternalChangesAndPreservesUnknownXmlOnSave()
     {
-        WithConfig("<config vendor='original'><system><customfolder>7</customfolder><titleflash>12</titleflash></system><player><id>original</id></player><jukebox vendor='jukebox'><unknown value='keep'/><path marker='retained'>{ROOT}\\A\\</path></jukebox><future>keep</future></config>", (path, owner) =>
+        WithConfig("<config vendor='original'><system><customfolder>7</customfolder><titleflash>12</titleflash><windowsize_x>800</windowsize_x><windowsize_y>600</windowsize_y><screenmode>1</screenmode></system><sound><volumemaster>75</volumemaster><volumeflag>1</volumeflag></sound><player><id>original</id></player><jukebox vendor='jukebox'><unknown value='keep'/><path marker='retained'>{ROOT}\\A\\</path></jukebox><future>keep</future></config>", (path, owner) =>
         {
             Lr2ConfigSnapshot first = owner.Capture();
             Assert.AreEqual("original", first.PlayerId);
@@ -47,6 +47,12 @@ public sealed class Lr2ConfigOwnerTests
             XElement config = saved.Element("config") ?? throw new AssertFailedException();
             Assert.AreEqual("original", config.Attribute("vendor")?.Value);
             Assert.AreEqual("keep", config.Element("future")?.Value);
+            CollectionAssert.AreEqual(new[] { "customfolder=7", "titleflash=12", "windowsize_x=800", "windowsize_y=600", "screenmode=1" },
+                config.Element("system")?.Elements().Select(element => element.Name.LocalName + "=" + element.Value).ToArray(),
+                "窓と画面モードの既存値は通常保存で変えず、要素も増やしません。");
+            CollectionAssert.AreEqual(new[] { "volumemaster=75", "volumeflag=1" },
+                config.Element("sound")?.Elements().Select(element => element.Name.LocalName + "=" + element.Value).ToArray(),
+                "音量の既存値は通常保存で変えず、要素も増やしません。");
             XElement jukebox = config.Element("jukebox") ?? throw new AssertFailedException();
             Assert.AreEqual("jukebox", jukebox.Attribute("vendor")?.Value);
             Assert.AreEqual("keep", jukebox.Element("unknown")?.Attribute("value")?.Value);
@@ -104,32 +110,6 @@ public sealed class Lr2ConfigOwnerTests
             Assert.AreEqual("Old", oldInput.Placement.LR2CustomFolderOutputBaseDir);
             Assert.AreEqual(2, oldInput.RegisteredRoots.Count);
             Assert.AreEqual("New", owner.Capture().Placement.LR2CustomFolderOutputBaseDir);
-        });
-    }
-
-    /// <summary>overlay中の通常保存は実ファイルだけに試聴値を維持し、初回復元後は再適用せず、欠落親と後続登録を現在正本から復元します。</summary>
-    [TestMethod]
-    public void PreviewOverlayEndsOnFirstRestoreAndRetainsLaterNormalChanges()
-    {
-        WithConfig("<config><jukebox /></config>", (path, owner) =>
-        {
-            var other = new Lr2ConfigOwner(TestLr2ConfigFactory.Load(path));
-            Lr2ConfigOwner.PreviewScope scope = owner.BeginPreview();
-            Assert.ThrowsExactly<ArgumentException>(() => other.RestorePreview(scope));
-            owner.PublishPreview(scope, 800, 600, true, 75, true);
-            owner.SaveRoots(new Lr2RootChange([], ["B"]));
-            Assert.AreEqual("800", XDocument.Load(path).Element("config")?.Element("system")?.Element("windowsize_x")?.Value);
-            Assert.AreEqual(640, owner.Capture().WindowSizeX);
-            Assert.AreEqual(100, owner.Capture().MasterVolume);
-            owner.RestorePreview(scope);
-            Assert.IsNull(XDocument.Load(path).Element("config")?.Element("system"));
-            Assert.IsNull(XDocument.Load(path).Element("config")?.Element("sound"));
-            owner.SaveRoots(new Lr2RootChange([], ["C"]));
-            Assert.IsNull(XDocument.Load(path).Element("config")?.Element("system"));
-            owner.RestorePreview(scope);
-            CollectionAssert.AreEquivalent(new[] { "B", "C" }, TestLr2ConfigFactory.Load(path).GetBMSSearchDirectoriesForChangeTracking().Select(Path.GetFileName).ToArray());
-            owner.EndPreview(scope);
-            Assert.ThrowsExactly<InvalidOperationException>(() => owner.RestorePreview(scope));
         });
     }
 

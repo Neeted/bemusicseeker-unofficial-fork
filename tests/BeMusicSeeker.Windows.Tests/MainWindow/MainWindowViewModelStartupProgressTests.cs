@@ -399,12 +399,10 @@ public sealed class MainWindowViewModelStartupProgressTests
                 if (presenterThrows) { throw new InvalidOperationException("failure presenter failed"); }
             }));
             UseOwnedEmptyCatalog(fixture);
-            bool failUi = true;
-            fixture.Owner.RequiredStartupUiApplying += () => { if (failUi) { throw failure; } };
             fixture.Ui.Arm();
             Task<bool> initialization = fixture.Start();
             AwaitArrival(fixture.Ui.Entered.Task, initialization, "startup-ui-failure-arrival");
-            fixture.Ui.Release.TrySetResult();
+            fixture.Ui.Release.TrySetException(failure);
             TestUiDispatcherHost.AwaitTaskOnDispatcher(initialization, "startup-ui-failure-terminal");
             Assert.IsFalse(initialization.GetAwaiter().GetResult());
             Assert.AreEqual(1, recorded.Count);
@@ -419,7 +417,6 @@ public sealed class MainWindowViewModelStartupProgressTests
             Assert.IsFalse(fixture.Composition.OperationAdmission.IsActive);
             Assert.IsFalse(fixture.Composition.PlaylistOperationAdmission.IsActive);
             Assert.IsFalse(fixture.Scheduler.IsStarted);
-            failUi = false;
             Task<bool> retry = fixture.Start();
             TestUiDispatcherHost.AwaitTaskOnDispatcher(retry, "startup-ui-failure-next-explicit");
             Assert.IsTrue(retry.GetAwaiter().GetResult());
@@ -494,11 +491,10 @@ public sealed class MainWindowViewModelStartupProgressTests
                 UseOwnedEmptyCatalog(fixture);
                 attachedHub = fixture.Owner.ProgressHub;
                 attachedHub.AttachLanguagePresentation();
-                fixture.Owner.RequiredStartupUiApplying += () => throw failure;
                 fixture.Ui.Arm();
                 Task<bool> initialization = fixture.Start();
                 AwaitArrival(fixture.Ui.Entered.Task, initialization, "startup-preflight-language-arrival");
-                fixture.Ui.Release.TrySetResult();
+                fixture.Ui.Release.TrySetException(failure);
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(initialization, "startup-preflight-language-terminal");
                 StartupProgressWorkflowOwner progress = attachedHub.StartupProgress;
                 Assert.IsTrue(progress.IsFailed);
@@ -817,51 +813,6 @@ public sealed class MainWindowViewModelStartupProgressTests
                     try { TestUiDispatcherHost.AwaitTaskOnDispatcher(fixture.Ui.JoinScheduledOperationsAsync(), "startup-ui-shutdown-presentation-cleanup"); }
                     finally { progress.PropertyChanged -= PresentationChanged; }
                 }
-            }
-        });
-    }
-
-    /// <summary>実player置換をawait中の終了は構成失敗へ読み替えず、開始済み置換Taskと終了Taskを両方回収します。</summary>
-    [TestMethod]
-    [DoNotParallelize]
-    public void StartupPlayerReplacement_ShutdownWaitsForActualReplacementAndKeepsFirstStartup()
-    {
-        TestUiDispatcherHost.Invoke(() =>
-        {
-            using var release = new ManualResetEventSlim();
-            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var player = new FakeBmsPlayer { BeforeClose = () => { entered.TrySetResult(); release.Wait(); } };
-            var failures = new List<StartupLibraryInitializationFailurePresentation>();
-            using var fixture = new CompletionFixture(new CallbackFailurePresenter(failures.Add), () => player);
-            UseOwnedEmptyCatalog(fixture);
-            fixture.Settings.UsePlayeruBMplay = true;
-            fixture.Settings.uBMplayPath = Path.Combine(fixture.Composition.ApplicationPathSnapshot.DataDirectoryPath, "uBMplay.exe");
-            File.WriteAllBytes(fixture.Settings.uBMplayPath, []);
-            Task<bool>? initialization = null;
-            try
-            {
-                initialization = fixture.Start();
-                AwaitArrival(entered.Task, initialization, "startup-player-replacement-close");
-                Assert.IsTrue(fixture.Composition.OperationAdmission.IsActive);
-                Assert.IsTrue(fixture.Composition.PlaylistOperationAdmission.IsActive);
-                Assert.IsFalse(initialization.IsCompleted);
-                Task shutdown = fixture.Owner.ShellShutdownWorkflow.RequestWindowCloseAsync();
-                fixture.Track(shutdown);
-                Assert.IsFalse(shutdown.IsCompleted);
-                release.Set();
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(Task.WhenAll(initialization, shutdown), "startup-player-replacement-shutdown");
-                Assert.IsFalse(initialization.GetAwaiter().GetResult());
-                Assert.IsTrue(fixture.Lifetime.IsFirstStartup);
-                Assert.IsFalse(fixture.Owner.IsInitializationCompleted);
-                Assert.IsFalse(fixture.Scheduler.IsStarted);
-                Assert.AreEqual(0, failures.Count);
-                Assert.IsFalse(fixture.Composition.OperationAdmission.IsActive);
-                Assert.IsFalse(fixture.Composition.PlaylistOperationAdmission.IsActive);
-            }
-            finally
-            {
-                release.Set();
-                if (initialization != null) { TestUiDispatcherHost.AwaitTaskOnDispatcher(initialization, "startup-player-replacement-cleanup"); }
             }
         });
     }
@@ -1249,7 +1200,7 @@ public sealed class MainWindowViewModelStartupProgressTests
             using var releaseWriter = new ManualResetEventSlim();
             var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             Task? writer = null;
-            fixture.Owner.RequiredStartupUiApplying += () =>
+            fixture.Ui.AfterBoundary = () =>
             {
                 // 必須一覧の反映が終わった後だけwriterを保持し、独立した最終readを止める。
                 writer = Task.Run(() =>
@@ -1520,9 +1471,6 @@ public sealed class MainWindowViewModelStartupProgressTests
                 values.BeatorajaRootPath = beatoraja;
                 values.BeatorajaPlayerId = "A";
                 values.BeatorajaScoreDbPath = scorePath;
-                values.UsePlayeruBMplay = false;
-                values.UsePlayerLR2body = false;
-                values.UsePlayerBMIIDXView = false;
                 values.IsLR2BackupEnabled = false;
                 values.TableListURL = UnreachableHttpEndpoint.TableListUrl;
             });
@@ -1689,9 +1637,6 @@ public sealed class MainWindowViewModelStartupProgressTests
                     values.EnablePlaylistUrlCompletion = false;
                     values.EnableBeatorajaBmtOutput = false;
                     values.ScoreSource = ActiveScoreSource.Lr2;
-                    values.UsePlayeruBMplay = false;
-                    values.UsePlayerLR2body = false;
-                    values.UsePlayerBMIIDXView = false;
                     values.IsLR2BackupEnabled = false;
                     values.TableListURL = UnreachableHttpEndpoint.TableListUrl;
                 });

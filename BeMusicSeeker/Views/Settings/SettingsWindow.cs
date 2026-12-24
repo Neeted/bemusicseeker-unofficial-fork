@@ -779,30 +779,6 @@ public partial class SettingsWindow : ThemedWindow, IComponentConnector
             BeMusicSeeker.Properties.Resources.RightClick_executable_filter, PathToDirectoryOrSelf(path));
     }
 
-    /// <summary>Owns the uBMplay executable picker route for the Playback page.</summary>
-    internal void HandleBrowseUbmplayPath()
-    {
-        SettingsDialogViewModel settingDialogViewModel = GetSettingDialogViewModel();
-        PickFileForSetting(
-            nameof(settingDialogViewModel.uBMplayPath),
-            string.Format(BeMusicSeeker.Properties.Resources.Open_file_title_format, "uBMplay.exe"),
-            "uBMplay.exe",
-            "|uBMplay.exe|" + BeMusicSeeker.Properties.Resources.All_file_exts,
-            PathToDirectoryOrSelf(settingDialogViewModel.uBMplayPath));
-    }
-
-    /// <summary>Owns the BMIIDXView executable picker route for the Playback page.</summary>
-    internal void HandleBrowseBmIdxViewPath()
-    {
-        SettingsDialogViewModel settingDialogViewModel = GetSettingDialogViewModel();
-        PickFileForSetting(
-            nameof(settingDialogViewModel.BMIIDXViewPath),
-            string.Format(BeMusicSeeker.Properties.Resources.Open_file_title_format, "BMIIDXView2015.exe"),
-            "BMIIDXView2015.exe",
-            "|BMIIDXView2015*.exe|" + BeMusicSeeker.Properties.Resources.All_file_exts,
-            PathToDirectoryOrSelf(settingDialogViewModel.BMIIDXViewPath));
-    }
-
     /// <summary>Owns the encoder directory picker route for the Recording page.</summary>
     internal void HandleBrowseEncoderExecutableDirectory()
     {

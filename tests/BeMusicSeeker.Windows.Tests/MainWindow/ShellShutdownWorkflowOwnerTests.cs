@@ -79,49 +79,6 @@ public sealed partial class ShellShutdownWorkflowOwnerTests
         Assert.IsFalse(viewModel.ProgressHub.StartupProgress.IsStartupUiInteractionBlocked);
     }
 
-    /// <summary>player終了で捕捉した最新の配置を一回だけ実XMLへ保存し、古い保存値・メモリ値の再保存を防ぎます。</summary>
-    [TestMethod]
-    public async Task TerminalSettingsPersistLatestPlayerCaptureOnlyOnce()
-    {
-        using var migrationWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        string directory = Path.Combine(migrationWorkspace.RootDirectory, "BmsTerminalPlacement-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
-        string path = Path.Combine(directory, "user.config");
-        MainWindowViewModel? viewModel = null;
-        try
-        {
-            Settings settings = TestSettingsFactory.OpenSettings(path);
-            var diskPlacement = new BeMusicSeeker.Models.Utils.WindowPlacement(0, 1, 0, 0, 0, 0, 10, 20, 810, 620);
-            var memoryPlacement = new BeMusicSeeker.Models.Utils.WindowPlacement(0, 1, 0, 0, 0, 0, 30, 40, 830, 640);
-            var finalPlacement = new BeMusicSeeker.Models.Utils.WindowPlacement(0, 1, 0, 0, 0, 0, 50, 60, 850, 660);
-            settings.LR2bodyWindowPlacement = BeMusicSeeker.Models.Utils.Win32WindowPlacementAdapter.ToNative(diskPlacement);
-            settings.Save();
-            settings.LR2bodyWindowPlacement = BeMusicSeeker.Models.Utils.Win32WindowPlacementAdapter.ToNative(memoryPlacement);
-            int saveRequests = 0;
-            settings.SettingsSaving += (_, _) => saveRequests++;
-            viewModel = MainWindowViewModelTestFactory.Create(settings);
-            var gateway = new SettingsPlayerSettingsGateway(() => settings);
-            var player = new FakeBmsPlayer(() => gateway.UpdateWindowPlacement(finalPlacement));
-            await viewModel.PlaybackPanel.ReplacePlayerAsync(player);
-            var session = new RecordingSettingsEditSession(settings.Save, settings);
-            ShellShutdownWorkflowOwner owner = CreateDirectOwner(viewModel, settingsEditSession: session);
-
-            await owner.CompleteTerminalShutdownAsync();
-            await owner.CompleteTerminalShutdownAsync();
-
-            Assert.AreEqual(1, session.SaveCount);
-            Assert.AreEqual(1, saveRequests);
-            Assert.AreEqual(1, player.CloseProcessCount);
-            Assert.AreEqual(BeMusicSeeker.Models.Utils.Win32WindowPlacementAdapter.ToNative(finalPlacement),
-                TestSettingsFactory.OpenSettings(path).LR2bodyWindowPlacement);
-        }
-        finally
-        {
-            viewModel?.SettingDialog.Dispose();
-            Directory.Delete(directory, true);
-        }
-    }
-
     /// <summary>資源解放だけではアプリを終了せず、明示終了要求を設定保存後に一回だけ実行します。</summary>
     [TestMethod]
     public async Task TerminalApplicationShutdownIsExplicitAndRequestedOnlyOnceAfterCleanup()
@@ -221,7 +178,8 @@ public sealed partial class ShellShutdownWorkflowOwnerTests
 
             async Task RunAsync()
             {
-                MainWindowViewModel viewModel = MainWindowViewModelTestFactory.Create();
+                var player = new FakeBmsPlayer();
+                MainWindowViewModel viewModel = MainWindowViewModelTestFactory.Create(defaultPlayer: () => player);
                 try
                 {
                     var warnings = new List<string>();
@@ -229,8 +187,6 @@ public sealed partial class ShellShutdownWorkflowOwnerTests
                     {
                         SaveException = new InvalidOperationException("settings unavailable")
                     };
-                    var player = new FakeBmsPlayer();
-                    await viewModel.PlaybackPanel.ReplacePlayerAsync(player);
                     var notices = new List<Exception>();
                     int exitCount = 0;
                     bool noticeOnUi = false;
@@ -860,15 +816,14 @@ public sealed partial class ShellShutdownWorkflowOwnerTests
 
             async Task RunAsync()
             {
-                MainWindowViewModel viewModel = MainWindowViewModelTestFactory.Create();
+                Dispatcher dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+                bool? closeOnUi = null;
+                var player = new FakeBmsPlayer(() => closeOnUi = dispatcher.CheckAccess());
+                MainWindowViewModel viewModel = MainWindowViewModelTestFactory.Create(defaultPlayer: () => player);
                 try
                 {
-                    Dispatcher dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
-                    bool? closeOnUi = null;
                     bool? saveOnUi = null;
                     int closesAtSave = 0;
-                    var player = new AsyncCloseBmsPlayer(() => closeOnUi = dispatcher.CheckAccess());
-                    await viewModel.PlaybackPanel.ReplacePlayerAsync(player);
                     var settingsSession = new RecordingSettingsEditSession(() =>
                     {
                         saveOnUi = dispatcher.CheckAccess();
@@ -1983,7 +1938,7 @@ public sealed partial class ShellShutdownWorkflowOwnerTests
         }
     }
 
-    private class FakeBmsPlayer : IBMSPlayer
+    private sealed class FakeBmsPlayer : IBMSPlayer
     {
         private readonly Action? onClose;
 
@@ -1994,7 +1949,6 @@ public sealed partial class ShellShutdownWorkflowOwnerTests
 
         public event PropertyChangedEventHandler? PropertyChanged;
 
-        public string ExePath { get; set; } = string.Empty;
         public TimeSpan Duration { get; set; }
         public TimeSpan CurrentTime { get; set; }
         public TimeSpan StopTime { get; set; }
@@ -2014,41 +1968,27 @@ public sealed partial class ShellShutdownWorkflowOwnerTests
         public int LastMeasure { get; set; }
         public int CloseProcessCount { get; private set; }
 
-        public void CloseProcess()
+        public PlaybackStartOperation BeginStart(string path, Action<object, EventArgs>? onExit, bool allowPreload,
+            Action<Exception>? onPlaybackFailure = null, Func<PlaybackPanelAudioSnapshot>? capturePanelAudio = null)
+            => new(Task.CompletedTask, Task.CompletedTask);
+
+        public Task PrepareNextAsync(NextSongPreloadInput input, Action<Exception> onFailure) => Task.CompletedTask;
+
+        public Task CloseAsync()
         {
             CloseProcessCount++;
             onClose?.Invoke();
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CurrentTime)));
+            return Task.CompletedTask;
         }
-        public Task PlayStart(string bmsFilePath, Action<object, EventArgs>? onExitEventHandler = null) => Task.CompletedTask;
+
         public void RestartPlayingBMSfile() { }
         public void PausePlayingBMSfileToggle() { }
         public void FastForwardPlayingBMSfileStart() { }
         public void FastForwardPlayingBMSfileEnd() { }
         public void FastBackwardPlayingBMSfileStart() { }
         public void FastBackwardPlayingBMSfileEnd() { }
-        public void ShowInfo() { }
-        public void ShowEffect() { }
-        public void ChangePlayside() { }
-        public void IncreaseHighSpeed() { }
-        public void DecreaseHighSpeed() { }
         public void VolumeChanged(int volume) { }
-    }
-
-    private sealed class AsyncCloseBmsPlayer(Action onClose) : FakeBmsPlayer(onClose), INextSongPreloadPlayer
-    {
-        public PlaybackStartOperation BeginStart(string path, Action<object, EventArgs>? onExit, bool allowPreload,
-            Action<Exception>? onPlaybackFailure = null, Func<PlaybackPanelAudioSnapshot>? capturePanelAudio = null)
-            => throw new NotSupportedException();
-
-        public Task PrepareNextAsync(NextSongPreloadInput input, Action<Exception> onFailure) => Task.CompletedTask;
-
-        public Task CloseAsync()
-        {
-            // 完了済みTaskでも、呼出側の同期部分をUIで実行しない契約を確認します。
-            CloseProcess();
-            return Task.CompletedTask;
-        }
     }
 
     /// <summary>

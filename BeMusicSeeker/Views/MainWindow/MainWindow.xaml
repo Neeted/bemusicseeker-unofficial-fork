@@ -732,8 +732,7 @@
             <RowDefinition Height="*" />
           </Grid.RowDefinitions>
           <v:PlaybackPanelView x:Name="playbackPanelView" MouseLeftButtonDown="PlaybackPanel_MouseLeftButtonDown" Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" ViewerAvailableHeight="{Binding ActualHeight, ElementName=grid}" DataContext="{Binding PlaybackPanel}" SettingsCommand="{Binding DataContext.SettingDialog.OpenCommand, ElementName=window}" PlaybackStarting="playbackPanelViewPlaybackStarting" PlaybackStarted="playbackPanelViewPlaybackStarted"
-                               OverlayVisibility="{Binding IsVisible, ElementName=initialSetupLanguageDialog, Converter={StaticResource booleanToVisibilityCollapsedConverter}}"
-                               ModalWindowVisibility="{Binding PlaybackOverlayVisibility, ElementName=window}" />
+                               OverlayVisibility="{Binding IsVisible, ElementName=initialSetupLanguageDialog, Converter={StaticResource booleanToVisibilityCollapsedConverter}}" />
           <Border x:Name="mainTableToolbar" BorderThickness="0" Grid.Row="1" Grid.ColumnSpan="1" Grid.Column="1" Background="{DynamicResource App.SurfaceBrush}">
             <DockPanel>
               <ComboBox Style="{StaticResource App.Canonical.CompactComboBoxStyle}" DockPanel.Dock="Right" Margin="0,0,4,0" VerticalAlignment="Center" FlowDirection="LeftToRight" Visibility="{Binding PlayHistory.IsViewActive, Converter={StaticResource booleanToVisibilityCollapsedConverter}}" Width="180" FontSize="12" ItemsSource="{Binding PlayHistory.DisplayTargets}" SelectedValue="{Binding PlayHistory.SelectedDisplayTargetIdentity, Mode=TwoWay}" SelectedValuePath="Identity" DisplayMemberPath="DisplayName" />
