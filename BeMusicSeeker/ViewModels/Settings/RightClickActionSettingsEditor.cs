@@ -231,25 +231,6 @@ public sealed partial class RightClickActionSettingsEditor : ViewModel
         Move(programActions, selectedProgramAction, 1);
     }
 
-    /// <summary>draft を既定 action に戻し、未保存変更として扱います。</summary>
-    public void ResetToDefaults()
-    {
-        Populate(RightClickActionSettingsDefaults.Create());
-        isInvalidPersistedSettings = false;
-        persistedSettingsError = string.Empty;
-        validationMessage = string.Empty;
-        RaisePropertyChanged(nameof(IsInvalidPersistedSettings));
-        RaisePropertyChanged(nameof(PersistedSettingsError));
-        RaisePropertyChanged(nameof(ValidationMessage));
-        MarkDirty();
-    }
-
-    /// <summary>Alias used by settings-page actions for the explicit recovery operation.</summary>
-    public void RestoreDefaults()
-    {
-        ResetToDefaults();
-    }
-
     /// <summary>
     /// Restores the saved raw snapshot after Cancel. Invalid persisted data is restored as invalid
     /// data rather than being replaced with a default draft.
@@ -393,12 +374,18 @@ public sealed partial class RightClickActionSettingsEditor : ViewModel
 
     private void Populate(RightClickActionSettings settings)
     {
+        PopulateWebActions(settings.WebActions);
+        PopulateProgramActions(settings.ProgramActions);
+    }
+
+    private void PopulateWebActions(IEnumerable<RightClickWebActionDefinition> definitions)
+    {
+        bool wasLoading = isLoading;
         isLoading = true;
         try
         {
             webActions.Clear();
-            programActions.Clear();
-            foreach (RightClickWebActionDefinition action in settings.WebActions)
+            foreach (RightClickWebActionDefinition action in definitions)
             {
                 webActions.Add(new RightClickWebActionEditorRow(
                     action.Id,
@@ -408,7 +395,22 @@ public sealed partial class RightClickActionSettingsEditor : ViewModel
                     action.ChartKind,
                     MarkDirty));
             }
-            foreach (RightClickProgramActionDefinition action in settings.ProgramActions)
+            SelectedWebAction = webActions.FirstOrDefault();
+        }
+        finally
+        {
+            isLoading = wasLoading;
+        }
+    }
+
+    private void PopulateProgramActions(IEnumerable<RightClickProgramActionDefinition> definitions)
+    {
+        bool wasLoading = isLoading;
+        isLoading = true;
+        try
+        {
+            programActions.Clear();
+            foreach (RightClickProgramActionDefinition action in definitions)
             {
                 programActions.Add(new RightClickProgramActionEditorRow(
                     action.Id,
@@ -418,12 +420,11 @@ public sealed partial class RightClickActionSettingsEditor : ViewModel
                     action.Enabled,
                     MarkDirty));
             }
-            SelectedWebAction = webActions.FirstOrDefault();
             SelectedProgramAction = programActions.FirstOrDefault();
         }
         finally
         {
-            isLoading = false;
+            isLoading = wasLoading;
         }
     }
 

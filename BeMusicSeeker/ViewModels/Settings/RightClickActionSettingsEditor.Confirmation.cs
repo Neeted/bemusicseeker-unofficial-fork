@@ -36,7 +36,10 @@ public sealed partial class RightClickActionSettingsEditor
         }
     }
 
-    /// <summary>一recordの編集または明示削除・並替だけを最新確定JSONへ適用し、他recordの候補を混ぜません。</summary>
+    /// <summary>
+    /// 一recordの編集・明示削除・並替、または指定した側の一覧の既定値への復帰だけを最新確定JSONへ適用し、他recordの候補を混ぜません。
+    /// 最新確定JSONが不正な場合の既定値への復帰は、残せる項目を読み取れないため、両側を既定値にします。
+    /// </summary>
     internal bool TryPrepareRecordChange(string rawConfirmed, bool web, string operation, out string json, out string error)
     {
         json = null;
@@ -48,8 +51,8 @@ public sealed partial class RightClickActionSettingsEditor
         if (operation == "defaults")
         {
             RightClickActionSettings defaults = RightClickActionSettingsDefaults.Create();
-            webDefinitions = defaults.WebActions.ToList();
-            programDefinitions = defaults.ProgramActions.ToList();
+            if (web) { webDefinitions = defaults.WebActions.ToList(); }
+            else { programDefinitions = defaults.ProgramActions.ToList(); }
         }
         else if (web)
         {
@@ -84,6 +87,21 @@ public sealed partial class RightClickActionSettingsEditor
         if (RightClickActionSettingsSerializer.TrySerialize(new RightClickActionSettings(webDefinitions, programDefinitions), out json, out _)) { return true; }
         error = Resources.RightClick_settings_invalid;
         return false;
+    }
+
+    /// <summary>
+    /// 既定値への復帰を保存した後に、指定した側の一覧だけを保存済みの内容で作り直し、他方の未確定入力と選択を保ちます。
+    /// 不正な保存値からの復旧では両側が既定値になるため、両方の一覧を作り直します。
+    /// </summary>
+    internal void AcceptRestoredDefaults(string rawJson, bool web)
+    {
+        bool recoversInvalidSettings = isInvalidPersistedSettings;
+        AcceptSavedSnapshot(rawJson);
+        if (recoversInvalidSettings) { DiscardChanges(); return; }
+        RightClickActionSettings settings = RightClickActionSettingsSerializer.Parse(rawJson).Settings;
+        if (web) { PopulateWebActions(settings.WebActions); }
+        else { PopulateProgramActions(settings.ProgramActions); }
+        RaiseSelectionStateChanged();
     }
 
     /// <summary>保存前の画面順に今回の操作だけを反映し、未確定行も含む表示位置を確定IDの投影に使います。</summary>

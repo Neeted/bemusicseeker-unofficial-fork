@@ -22,15 +22,14 @@
                                    Content="{Binding RightClickActionSettingsEditor.PersistedSettingsError}"
                                    Visibility="{Binding RightClickActionSettingsEditor.IsInvalidPersistedSettings, Converter={StaticResource BooleanToVisibilityConverter}}"
                                    AutomationProperties.AutomationId="RightClickSettingsInvalidBanner" />
-    <Button HorizontalAlignment="Left"
-            Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RightClick_restore_defaults, Mode=OneWay}"
-            Command="{x:Null}"
-            Click="restoreDefaultsButtonClicked"
-            AutomationProperties.AutomationId="RightClickRestoreDefaults" />
-
-    <settings:SettingsSection Margin="0,24,0,24"
+    <settings:SettingsSection Margin="0,0,0,24"
                               Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RightClick_web_actions, Mode=OneWay}"
                               Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RightClick_web_actions_description, Mode=OneWay}"><StackPanel>
+      <Button HorizontalAlignment="Left"
+              Margin="0,0,0,8"
+              Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RightClick_restore_defaults, Mode=OneWay}"
+              Click="restoreWebDefaultsButtonClicked"
+              AutomationProperties.AutomationId="RightClickWebRestoreDefaults" />
       <settings:SettingsListEditor IsHeaderVisible="False" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RightClick_web_actions, Mode=OneWay}">
         <Grid>
           <Grid.RowDefinitions>
@@ -118,6 +117,11 @@
     <settings:SettingsSection Margin="0"
                               Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RightClick_program_actions, Mode=OneWay}"
                               Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RightClick_program_actions_description, Mode=OneWay}"><StackPanel>
+      <Button HorizontalAlignment="Left"
+              Margin="0,0,0,8"
+              Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RightClick_restore_defaults, Mode=OneWay}"
+              Click="restoreProgramDefaultsButtonClicked"
+              AutomationProperties.AutomationId="RightClickProgramRestoreDefaults" />
       <settings:SettingsListEditor IsHeaderVisible="False" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RightClick_program_actions, Mode=OneWay}">
         <Grid>
           <Grid.RowDefinitions>

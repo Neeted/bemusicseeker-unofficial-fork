@@ -563,16 +563,20 @@ Edit `Open web pages` and `Open with a program` entries shared by normal lists, 
 
 #### Registering Web Pages
 
-Specify an absolute HTTP/HTTPS URL template and target chart type: BMS, bmson, or both. Include at least one `{md5}` or `{sha256}` placeholder; placeholders are case-sensitive. Rows with an unknown format, such as unowned playlist entries and unresolved history from beatoraja or BMZ Player, can use entries for any target chart type. LR2 history is treated as BMS. Entries are hidden for rows without a required hash. The six default entries below are all ON.
+Specify an absolute HTTP/HTTPS URL template and target chart type: BMS, bmson, or both. Include at least one `{md5}` or `{sha256}` placeholder; placeholders are case-sensitive. Rows with an unknown format, such as unowned playlist entries and unresolved history from beatoraja or BMZ Player, can use entries for any target chart type. Rows with an unknown format that have both an MD5 and a SHA-256 therefore show both `BMS-IR` and `BMS-IR(bmson)`. LR2 history is treated as BMS. Entries are hidden for rows without a required hash. The ten default entries below are all ON.
 
 | Order | Name | URL template | Target |
 | --- | --- | --- | --- |
 | 1 | BMS-IR | `https://bms-ir.org/new/song?songmd5={md5}&view=both` | BMS only |
-| 2 | Mocha | `https://mocha-repository.info/song.php?sha256={sha256}` | BMS / bmson |
-| 3 | MinIR | `https://www.gaftalk.com/minir/#/viewer/song/{sha256}/0` | BMS / bmson |
-| 4 | rianIR | `https://rianir.link/ranking?sha256={sha256}` | BMS / bmson |
-| 5 | STELLAVERSE IR | `https://ir.stellabms.xyz/charts/{md5}` | BMS / bmson |
-| 6 | Kaleid IR | `https://kaleidir.com/charts/{sha256}` | BMS / bmson |
+| 2 | BMS-IR(bmson) | `https://bms-ir.org/new/song?sha256={sha256}&view=both` | bmson only |
+| 3 | Mocha | `https://mocha-repository.info/songs/{sha256}` | BMS / bmson |
+| 4 | MinIR | `https://www.gaftalk.com/minir/#/viewer/song/{sha256}/0` | BMS / bmson |
+| 5 | rianIR | `https://rianir.link/ranking?sha256={sha256}` | BMS / bmson |
+| 6 | STELLAVERSE IR | `https://ir.stellabms.xyz/charts/{md5}` | BMS / bmson |
+| 7 | Kaleid IR | `https://kaleidir.com/charts/{sha256}` | BMS / bmson |
+| 8 | BMZ IR | `https://bmz-player.hyrorre.workers.dev/charts/{sha256}` | BMS / bmson |
+| 9 | STELLAVERSE | `https://stellabms.xyz/sha256/{sha256}` | BMS / bmson |
+| 10 | Bokutachi | `https://boku.tachi.ac/charts/md5/{md5}` | BMS / bmson |
 
 #### Registering Programs
 
@@ -580,7 +584,17 @@ Specify a name and executable, and include `{filePath}` in the arguments. The de
 
 Group arguments with double quotes, for example `--file="{filePath}"`. Chart paths containing spaces are passed as one argument. Single quotes are literal characters; `{filePath}` is the only supported placeholder. The working directory is the executable's folder. Program entries require a local chart; hash-only rows use web pages only.
 
-Correct field errors before confirming the selected action. Disabled entries also need valid contents. Discarding the selected action restores its unconfirmed input. Reordering saves as soon as you do it. Delete and `Restore defaults` save only when you choose `OK` in the confirmation.
+Correct field errors before confirming the selected action. Disabled entries also need valid contents. Discarding the selected action restores its unconfirmed input. Reordering saves as soon as you do it. Delete saves only when you choose `OK` in the confirmation.
+
+#### Restoring Defaults
+
+`Open web pages` and `Open with a program` each have a `Restore defaults` button. Press it and choose `OK` in the confirmation to reset only that list to its defaults and save it. The other list does not change.
+
+- `Open web pages`: Replaced with the ten entries in the table above.
+- `Open with a program`: Becomes empty, because there are no default entries.
+
+> [!CAUTION]
+> Entries in the list you reset are lost, including any changes you made to the default entries. To keep them, do not use `Restore defaults`; register the entries you need with `Add` instead. If the saved right-click settings cannot be read, choosing `OK` in the confirmation for either `Restore defaults` button replaces both lists with their defaults and saves them.
 
 ## Startup / Reload / Progress Display
 
@@ -711,7 +725,7 @@ Right-clicking a chart row or playlist row opens operations for the selected row
 
 #### Opening External Pages and Programs
 
-- `Open web pages`: Enabled items from `Settings > Right-click settings` are shown in their configured order. The defaults are BMS-IR, Mocha, MinIR, rianIR, STELLAVERSE IR, and Kaleid IR; BMS-IR is BMS-only. Each entry is hidden when its URL template requires a missing MD5 or SHA-256.
+- `Open web pages`: Enabled items from `Settings > Right-click settings` are shown in their configured order. See [Registering Web Pages](#registering-web-pages) for the default entries. Rows with a known format, such as charts you own, show only entries whose target chart type matches. Each entry is hidden when its URL template requires a missing MD5 or SHA-256.
 - `Open main URL in browser` / `Open diff URL in browser`: Opens the main URL / diff URL obtained from a playlist or URL completion in a browser. When multiple rows are selected, these actions are shown as `Import selected main URLs` / `Import selected diff URLs`; after confirmation, only URLs that can be downloaded as supported files are passed to install processing. URLs that need to open in a browser are skipped without opening them, and progress is shown in the status bar.
 - `Automatically collect selected charts`: Finds charts you do not own in the playlist selection and installs main packages and additional charts. See [Automatically Collecting Charts](#automatically-collecting-charts).
 - `Base candidates`: Appears on unowned rows in playlist detail when main-folder candidates exist. Choosing a candidate folder opens it in Explorer. See [Checking Base Candidates](#checking-base-candidates).

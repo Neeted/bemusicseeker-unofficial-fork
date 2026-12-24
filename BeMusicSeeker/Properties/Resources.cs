@@ -3561,8 +3561,12 @@ public class Resources
     public static string DatabaseConnectionCloseFailed => ResourceManager.GetString("DatabaseConnectionCloseFailed", resourceCulture);
     /// <summary>追加出力先の追加で拒否したフォルダの一覧に付ける見出しです。</summary>
     public static string Error_AdditionalOutputBaseRejectedHeading => ResourceManager.GetString("Error_AdditionalOutputBaseRejectedHeading", resourceCulture);
-    /// <summary>右クリック設定の「既定値へ戻す」を保存する前の確認文です。</summary>
-    public static string Confirm_RightClickRestoreDefaults => ResourceManager.GetString("Confirm_RightClickRestoreDefaults", resourceCulture);
+    /// <summary>右クリック設定で「Webページを開く」の一覧を既定値へ戻す前の確認文です。</summary>
+    public static string Confirm_RightClickRestoreWebDefaults => ResourceManager.GetString("Confirm_RightClickRestoreWebDefaults", resourceCulture);
+    /// <summary>右クリック設定で「プログラムから開く」の一覧を既定値へ戻す前の確認文です。</summary>
+    public static string Confirm_RightClickRestoreProgramDefaults => ResourceManager.GetString("Confirm_RightClickRestoreProgramDefaults", resourceCulture);
+    /// <summary>右クリック設定で読み取れない保存値を両方の一覧の既定値で置き換える前の確認文です。</summary>
+    public static string Confirm_RightClickRestoreInvalidDefaults => ResourceManager.GetString("Confirm_RightClickRestoreInvalidDefaults", resourceCulture);
     /// <summary>右クリック項目の削除を保存する前の確認の書式です。{0}は項目名です。</summary>
     public static string Confirm_RightClickDeleteActionFormat => ResourceManager.GetString("Confirm_RightClickDeleteActionFormat", resourceCulture);
     /// <summary>名前が空白だけの右クリック項目の削除を保存する前の確認文です。</summary>

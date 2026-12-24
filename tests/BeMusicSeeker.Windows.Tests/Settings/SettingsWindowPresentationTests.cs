@@ -884,10 +884,10 @@ public sealed class SettingsWindowPresentationTests
         });
     }
 
-    /// <summary>有効な下書きで実復元ボタンが有効であり、押すと確認を一回出し、OKの応答後にだけ既定 JSON を編集器と保存値へ反映することを確認します。</summary>
-    /// <remarks>取消・表示失敗で保存しないことと、現在値が既定値と同じ場合の確認はVM側の RightClickRecordDefaultsAndDelete_ConfirmBeforeSaving が分担します。</remarks>
+    /// <summary>Web・プログラムの各セクションの実復元ボタンが有効であり、それぞれ自分の側の確認を一回出して、自分の側の保存値だけを既定値へ戻すことを確認します。</summary>
+    /// <remarks>取消・表示失敗、不正な保存値、他方の未確定入力の保持はVM側の RightClickRestoreDefaults_ReplacesOnlyRequestedSideAfterConfirmation が分担します。</remarks>
     [TestMethod]
-    public void SettingsWindow_RightClickRestoreDefaultsIsEnabledForValidDraftAndConfirmsBeforeRestoring()
+    public void SettingsWindow_RightClickRestoreButtonsConfirmAndRestoreTheirOwnSection()
     {
         TestUiDispatcherHost.Invoke(() =>
         {
@@ -916,21 +916,28 @@ public sealed class SettingsWindowPresentationTests
                 navigation.SelectedItem = window.FindName("navigationRightClick");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 var page = (RightClickSettingsPage)SettingsTabs.SelectedPage(window);
-                Button restoreButton = FindDescendants<Button>(page).Single(button =>
-                    AutomationProperties.GetAutomationId(button) == "RightClickRestoreDefaults");
+                Button FindButton(string automationId) => FindDescendants<Button>(page).Single(button =>
+                    AutomationProperties.GetAutomationId(button) == automationId);
+                Button restoreWeb = FindButton("RightClickWebRestoreDefaults");
+                Button restorePrograms = FindButton("RightClickProgramRestoreDefaults");
+                Assert.IsTrue(restoreWeb.IsEnabled);
+                Assert.IsTrue(restorePrograms.IsEnabled);
+                Assert.AreEqual(0, dialogs.ConfirmationRequests.Count);
 
-                Assert.IsTrue(restoreButton.IsEnabled);
-                restoreButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, restoreButton));
+                restorePrograms.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, restorePrograms));
                 TestUiDispatcherHost.ProcessQueuedPresentation();
 
-                RightClickActionSettingsEditor editor = owner.SettingDialog.RightClickActionSettingsEditor;
-                Assert.IsFalse(editor.IsDirty);
-                Assert.IsFalse(editor.IsInvalidPersistedSettings);
-                Assert.IsTrue(editor.TryPrepareSave(out string restoredJson, out string error), error);
-                Assert.AreEqual(RightClickActionSettingsDefaults.SerializedJson, restoredJson);
+                Assert.AreEqual(Resources.Confirm_RightClickRestoreProgramDefaults, dialogs.ConfirmationRequests.Single().MessageBoxText);
+                RightClickActionSettings saved = RightClickActionSettingsSerializer.Parse(settings.RightClickActionsJson).Settings!;
+                Assert.AreEqual(0, saved.ProgramActions.Count);
+                Assert.AreEqual("custom", saved.WebActions.Single().Id);
+
+                restoreWeb.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, restoreWeb));
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+
+                Assert.AreEqual(2, dialogs.ConfirmationRequests.Count);
+                Assert.AreEqual(Resources.Confirm_RightClickRestoreWebDefaults, dialogs.ConfirmationRequests[1].MessageBoxText);
                 Assert.AreEqual(RightClickActionSettingsDefaults.SerializedJson, settings.RightClickActionsJson);
-                UiConfirmationRequest confirmation = dialogs.ConfirmationRequests.Single();
-                Assert.AreEqual(Resources.Confirm_RightClickRestoreDefaults, confirmation.MessageBoxText);
             }
             finally
             {

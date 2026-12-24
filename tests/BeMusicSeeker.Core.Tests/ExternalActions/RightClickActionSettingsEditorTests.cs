@@ -89,9 +89,9 @@ public sealed class RightClickActionSettingsEditorTests
         }
     }
 
-    /// <summary>不正な保存名を診断付きで保存拒否し、明示resetだけで有効な保存draftへ復旧します。</summary>
+    /// <summary>不正な保存名を診断付きで保存拒否し、既定定義で補いません。</summary>
     [TestMethod]
-    public void InvalidPersistedNullWebNameHasNoFallbackAndExplicitResetRecoversIt()
+    public void InvalidPersistedNullWebNameIsRejectedWithoutFallback()
     {
         const string invalidJson = "{\"webActions\":[{\"id\":\"bms-ir\",\"name\":null,\"urlTemplate\":\"https://example.test/{md5}\",\"enabled\":true,\"chartKind\":\"BmsOnly\"}],\"programActions\":[]}";
         var editor = new RightClickActionSettingsEditor(invalidJson);
@@ -107,35 +107,6 @@ public sealed class RightClickActionSettingsEditorTests
                 Resources.RightClick_settings_invalid),
             invalidError);
         Assert.IsFalse(invalidError.Contains("Argument template", StringComparison.Ordinal));
-
-        editor.ResetToDefaults();
-
-        Assert.IsFalse(editor.IsInvalidPersistedSettings);
-        Assert.IsTrue(editor.IsDirty);
-        Assert.IsTrue(editor.TryPrepareSave(out string json, out string error), error);
-        Assert.AreEqual(RightClickActionSettingsDefaults.SerializedJson, json);
-    }
-
-    /// <summary>利用者の有効draftを明示restoreで既定定義へ置き換え、保存可能な未保存変更として扱います。</summary>
-    [TestMethod]
-    public void RestoreDefaultsReplacesValidDraftAndMarksPendingSave()
-    {
-        const string originalJson = """
-        {"webActions":[{"id":"custom","name":"Custom","urlTemplate":"https://example.test/{md5}","enabled":true,"chartKind":"All"}],"programActions":[{"id":"viewer","name":"Viewer","executablePath":"C:\\Tools\\viewer.exe","argumentTemplate":"{filePath}","enabled":true}]}
-        """;
-        var editor = new RightClickActionSettingsEditor(originalJson);
-
-        Assert.AreEqual(1, editor.WebActions.Count);
-        Assert.AreEqual(1, editor.ProgramActions.Count);
-        Assert.IsFalse(editor.IsDirty);
-
-        editor.RestoreDefaults();
-
-        Assert.AreEqual(0, editor.ProgramActions.Count);
-        Assert.IsTrue(editor.IsDirty);
-        Assert.IsFalse(editor.IsInvalidPersistedSettings);
-        Assert.IsTrue(editor.TryPrepareSave(out string restoredJson, out string error), error);
-        Assert.AreEqual(RightClickActionSettingsDefaults.SerializedJson, restoredJson);
     }
 
     /// <summary>追加行を移動・削除して変更状態を保持し、名前の編集を表示へ反映して空名をエラーにします。</summary>

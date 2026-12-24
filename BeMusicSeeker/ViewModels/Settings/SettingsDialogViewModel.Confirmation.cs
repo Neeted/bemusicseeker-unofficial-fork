@@ -1358,7 +1358,7 @@ public partial class SettingsDialogViewModel
         && string.Equals(left.LR2CustomFolderOutputBaseDirRootType, right.LR2CustomFolderOutputBaseDirRootType, StringComparison.OrdinalIgnoreCase)
         && string.Equals(left.LR2CustomFolderAdditionalOutputBaseDirs, right.LR2CustomFolderAdditionalOutputBaseDirs, StringComparison.Ordinal);
 
-    /// <summary>右クリックの選択recordまたは明示的な削除・並替・既定値復帰だけを保存します。</summary>
+    /// <summary>右クリックの選択recordまたは明示的な削除・並替、指定した側の一覧の既定値復帰だけを保存します。</summary>
     internal void CommitRightClickRecord(bool web, string operation = "save")
     {
         if (!IsIndependentSectionEnabled) { return; }
@@ -1366,6 +1366,7 @@ public partial class SettingsDialogViewModel
         if (!rightClickActionSettingsEditor.TryPrepareRecordChange(ApplicationSettings.RightClickActionsJson, web, operation,
             out string json, out string error)) { ShowSettingValidationError(error); return; }
         if (!TryCommitSetting(nameof(RightClickActionSettingsEditor), (nameof(Settings.RightClickActionsJson), json))) { return; }
+        if (operation == "defaults") { rightClickActionSettingsEditor.AcceptRestoredDefaults(json, web); return; }
         rightClickActionSettingsEditor.AcceptSavedSnapshot(json);
         switch ((web, operation))
         {
@@ -1375,18 +1376,22 @@ public partial class SettingsDialogViewModel
             case (true, "down"): rightClickActionSettingsEditor.MoveSelectedWebActionDown(); break;
             case (false, "up"): rightClickActionSettingsEditor.MoveSelectedProgramActionUp(); break;
             case (false, "down"): rightClickActionSettingsEditor.MoveSelectedProgramActionDown(); break;
-            case (_, "defaults"): rightClickActionSettingsEditor.DiscardChanges(); break;
         }
     }
 
     /// <summary>
     /// 即時に保存する削除と既定値への復帰だけ、保存の前に確認します。並べ替えと項目の確定には確認を加えません。
+    /// 既定値への復帰の確認は、置き換える側を示し、保存値が不正な場合は両側を置き換えることを示します。
     /// 削除の確認は、行の現在の入力名（未確定の編集中の名前を含む）を示します。
     /// </summary>
     private bool ConfirmRightClickRecordChange(bool web, string operation)
     {
         string message;
-        if (operation == "defaults") { message = Resources.Confirm_RightClickRestoreDefaults; }
+        if (operation == "defaults")
+        {
+            message = rightClickActionSettingsEditor.IsInvalidPersistedSettings ? Resources.Confirm_RightClickRestoreInvalidDefaults
+                : web ? Resources.Confirm_RightClickRestoreWebDefaults : Resources.Confirm_RightClickRestoreProgramDefaults;
+        }
         else if (operation == "delete")
         {
             string name;

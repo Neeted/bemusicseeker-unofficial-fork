@@ -32,16 +32,20 @@
 
 ### 保存形式と既定値
 
-`Settings.RightClickActionsJson` は、`webActions` と `programActions` をまとめた利用者設定です。配列の順をメニューの順とし、スキーマ版は持ちません。設定値そのものが次の6件を既定値として持ち、新規設定と「既定値へ戻す」で使います。保存済みの利用者設定へ、後から追加された既定項目を自動では加えません。
+`Settings.RightClickActionsJson` は、`webActions` と `programActions` をまとめた利用者設定です。配列の順をメニューの順とし、スキーマ版は持ちません。設定値そのものが次の10件をWeb操作の既定値として持ちます。プログラム操作の既定値は0件です。既定値は、右クリック設定が保存されていない場合と「既定値へ戻す」で使います。保存済みの利用者設定へ、後から追加・変更された既定項目を自動では反映しません。
 
 | 固定ID | 名前 | URLテンプレート | 対象 |
 | --- | --- | --- | --- |
 | `bms-ir` | BMS-IR | `https://bms-ir.org/new/song?songmd5={md5}&view=both` | BMS |
-| `mocha` | Mocha | `https://mocha-repository.info/song.php?sha256={sha256}` | 全形式 |
+| `bms-ir-bmson` | BMS-IR(bmson) | `https://bms-ir.org/new/song?sha256={sha256}&view=both` | bmson |
+| `mocha` | Mocha | `https://mocha-repository.info/songs/{sha256}` | 全形式 |
 | `minir` | MinIR | `https://www.gaftalk.com/minir/#/viewer/song/{sha256}/0` | 全形式 |
 | `rianir` | rianIR | `https://rianir.link/ranking?sha256={sha256}` | 全形式 |
 | `stellaverse-ir` | STELLAVERSE IR | `https://ir.stellabms.xyz/charts/{md5}` | 全形式 |
 | `kaleid-ir` | Kaleid IR | `https://kaleidir.com/charts/{sha256}` | 全形式 |
+| `bmz-ir` | BMZ IR | `https://bmz-player.hyrorre.workers.dev/charts/{sha256}` | 全形式 |
+| `stellaverse` | STELLAVERSE | `https://stellabms.xyz/sha256/{sha256}` | 全形式 |
+| `bokutachi` | Bokutachi | `https://boku.tachi.ac/charts/md5/{md5}` | 全形式 |
 
 次の保存値は、型付きの解析失敗として返します。
 
@@ -57,7 +61,7 @@ Web操作とプログラム操作の名前は、日時のように見える値�
 
 設定画面は、永続設定とは独立した編集値を持ちます。入力と実行ファイルの選択は永続設定を変えません。項目の確定は一件ずつ検証・直列化し、既存の設定保存処理へ渡します。並べ替え・削除・既定値への復帰は操作の時点で保存し、削除と既定値への復帰は確認の後に行います（[設定](../runtime/settings.md#保存の受付と処理選択)）。取消と通常の閉じる操作は編集値を破棄します。
 
-「既定値へ戻す」は常に使え、現在値が既定値と同じでも確認（OK/キャンセル）の後にだけ両一覧を既定値へ置き換えて保存します。項目の削除も確認の後に保存します。キャンセルでは保存も一覧の変化もありません。詳細は[設定](../runtime/settings.md#保存の受付と処理選択)に従います。不正な保存値に対する案内は、編集値が有効になるまで残し、内部の解析の文言は画面へ出しません。
+「既定値へ戻す」は、Web操作とプログラム操作の各一覧に一つずつ置きます。常に使え、現在値が既定値と同じでも確認（OK/キャンセル）の後にだけ、対象の一覧を既定値へ置き換えて保存します。他方の一覧は、保存済みの項目・未確定の入力・選択を保ちます。保存値が不正で読み取れない場合は残せる項目がないため、どちらのボタンでも、その旨の確認の後に両一覧を既定値へ置き換えます。項目の削除も確認の後に保存します。キャンセルでは保存も一覧の変化もありません。詳細は[設定](../runtime/settings.md#保存の受付と処理選択)に従います。不正な保存値に対する案内は、編集値が有効になるまで残し、内部の解析の文言は画面へ出しません。
 
 | 項目 | Web操作 | プログラム操作 |
 | --- | --- | --- |

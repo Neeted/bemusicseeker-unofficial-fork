@@ -2257,15 +2257,11 @@ public sealed class SettingsDialogBehaviorTests
     }
 
     /// <summary>
-    /// 条件：右クリック設定ページの「既定値へ戻す」、保存済みのWeb項目・プログラム項目の削除、未保存の新規行の削除を、確認がOK・キャンセル・表示失敗の各結果のときに実行します。
-    /// 期待結果：表示失敗は取消へ置き換えず例外として呼出し元へ伝わり、確認は一回で本文は新しいリソース（削除は行の現在の入力名入り）です。OKのときだけ保存し（保存は一回、他行の未確定入力は保存しない）、キャンセル・表示失敗では保存0回でファイル・両一覧の内容と順序・各行の未確定入力・選択が変わりません。現在値が既定値と同じでも「既定値へ戻す」は確認します。
-    /// 検出する誤り：確認なしの即時保存、キャンセルでの保存や下書きの破棄、表示失敗を承認や取消へ置き換えて呼出し元へ伝えない、確認本文に別の項目名を入れる、他行の未確定入力を保存へ混ぜる。
+    /// 条件：右クリック設定ページで、保存済みのWeb項目・プログラム項目の削除、未保存の新規行の削除を、確認がOK・キャンセルの各結果のときに実行します。
+    /// 期待結果：確認は一回で本文は行の現在の入力名を含みます。OKのときだけ保存し（保存は一回、他行の未確定入力は保存しない）、キャンセルでは保存0回でファイル・両一覧の内容と順序・各行の未確定入力・選択が変わりません。
+    /// 検出する誤り：確認なしの即時保存、キャンセルでの保存や下書きの破棄、確認本文に別の項目名を入れる、他行の未確定入力を保存へ混ぜる。
     /// </summary>
     [TestMethod]
-    [DataRow("defaults", "ok")]
-    [DataRow("defaults", "cancel")]
-    [DataRow("defaults", "display-failed")]
-    [DataRow("defaults-already-default", "cancel")]
     [DataRow("delete-web", "ok")]
     [DataRow("delete-web", "cancel")]
     [DataRow("delete-program", "ok")]
@@ -2273,7 +2269,7 @@ public sealed class SettingsDialogBehaviorTests
     [DataRow("delete-unsaved", "ok")]
     [DataRow("delete-unsaved", "cancel")]
     [DoNotParallelize]
-    public void RightClickRecordDefaultsAndDelete_ConfirmBeforeSaving(string operation, string outcome)
+    public void RightClickRecordDelete_ConfirmBeforeSaving(string operation, string outcome)
     {
         RunOnUiDispatcher(async () =>
         {
@@ -2281,18 +2277,15 @@ public sealed class SettingsDialogBehaviorTests
             Settings values = OpenPersistedSettings(directory.Path);
             string path = Path.Combine(directory.Path, "user.config");
             string tool = Path.Combine(directory.Path, "tool.exe");
-            if (operation != "defaults-already-default")
-            {
-                Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse("{filePath}", out ExternalProgramArgumentTemplate? template, out string error), error);
-                var initial = new RightClickActionSettings(
-                    [new RightClickWebActionDefinition("web-a", "A", "https://example.com/a/{sha256}", true, ExternalChartKind.All),
-                     new RightClickWebActionDefinition("web-b", "B", "https://example.com/b/{sha256}", true, ExternalChartKind.All)],
-                    [new RightClickProgramActionDefinition("program-a", "PA", tool, template, true),
-                     new RightClickProgramActionDefinition("program-b", "PB", tool, template, true)]);
-                Assert.IsTrue(RightClickActionSettingsSerializer.TrySerialize(initial, out string json, out RightClickActionSettingsParseError parseError), parseError?.ToString());
-                values.RightClickActionsJson = json;
-                values.Save();
-            }
+            Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse("{filePath}", out ExternalProgramArgumentTemplate? template, out string error), error);
+            var initial = new RightClickActionSettings(
+                [new RightClickWebActionDefinition("web-a", "A", "https://example.com/a/{sha256}", true, ExternalChartKind.All),
+                 new RightClickWebActionDefinition("web-b", "B", "https://example.com/b/{sha256}", true, ExternalChartKind.All)],
+                [new RightClickProgramActionDefinition("program-a", "PA", tool, template, true),
+                 new RightClickProgramActionDefinition("program-b", "PB", tool, template, true)]);
+            Assert.IsTrue(RightClickActionSettingsSerializer.TrySerialize(initial, out string json, out RightClickActionSettingsParseError parseError), parseError?.ToString());
+            values.RightClickActionsJson = json;
+            values.Save();
             string savedJsonBefore = values.RightClickActionsJson;
             var dialogs = new RecordingRootDialogService { ConfirmationResult = ConfirmationFor(outcome) };
             SettingsProperty property = values.Properties[nameof(Settings.RightClickActionsJson)];
@@ -2304,30 +2297,21 @@ public sealed class SettingsDialogBehaviorTests
                 using var harness = SettingsDialogHarness.Create(values, dialogs: dialogs);
                 RightClickActionSettingsEditor editor = harness.Dialog.RightClickActionSettingsEditor;
                 bool web = operation is not "delete-program";
-                if (operation != "defaults-already-default")
-                {
-                    editor.WebActions[0].Name = "unsaved A";
-                    editor.ProgramActions[0].Name = "unsaved PA";
-                }
+                editor.WebActions[0].Name = "unsaved A";
+                editor.ProgramActions[0].Name = "unsaved PA";
                 if (operation == "delete-web") { editor.SelectedWebAction = editor.WebActions.Single(row => row.Id == "web-b"); }
                 else if (operation == "delete-program") { editor.SelectedProgramAction = editor.ProgramActions.Single(row => row.Id == "program-b"); }
-                else if (operation == "delete-unsaved")
+                else
                 {
                     editor.AddWebAction();
                     editor.SelectedWebAction!.Name = "C";
                     editor.SelectedWebAction.UrlTemplate = "https://example.com/c/{sha256}";
                 }
-                else
-                {
-                    editor.AddWebAction();
-                    editor.SelectedWebAction!.Name = "unsaved C";
-                }
                 string expectedMessage = operation switch
                 {
                     "delete-web" => string.Format(Resources.Confirm_RightClickDeleteActionFormat, "B"),
                     "delete-program" => string.Format(Resources.Confirm_RightClickDeleteActionFormat, "PB"),
-                    "delete-unsaved" => string.Format(Resources.Confirm_RightClickDeleteActionFormat, "C"),
-                    _ => Resources.Confirm_RightClickRestoreDefaults
+                    _ => string.Format(Resources.Confirm_RightClickDeleteActionFormat, "C")
                 };
                 string Snapshot() => string.Join("|", editor.WebActions.Select(row => $"{row.Id}:{row.Name}:{row.UrlTemplate}"))
                     + "||" + string.Join("|", editor.ProgramActions.Select(row => $"{row.Id}:{row.Name}:{row.ExecutablePath}"));
@@ -2336,11 +2320,7 @@ public sealed class SettingsDialogBehaviorTests
                 RightClickProgramActionEditorRow? selectedProgram = editor.SelectedProgramAction;
                 byte[] fileBefore = File.ReadAllBytes(path);
 
-                Exception? thrown = null;
-                try { harness.Dialog.CommitRightClickRecord(web, operation.StartsWith("defaults", StringComparison.Ordinal) ? "defaults" : "delete"); }
-                catch (Exception failure) { thrown = failure; }
-                if (outcome == "display-failed") { Assert.IsNotNull(thrown, "確認の表示失敗を取消へ置き換えず、呼出し元へ伝えます。"); }
-                else { Assert.IsNull(thrown); }
+                harness.Dialog.CommitRightClickRecord(web, "delete");
 
                 UiConfirmationRequest request = dialogs.ConfirmationRequests.Single();
                 Assert.AreEqual(expectedMessage, request.MessageBoxText);
@@ -2348,7 +2328,7 @@ public sealed class SettingsDialogBehaviorTests
                 Assert.AreEqual(0, dialogs.MessageCount);
                 if (outcome != "ok")
                 {
-                    Assert.AreEqual(0, provider.SaveCount, "取消・表示失敗では保存要求を出しません。");
+                    Assert.AreEqual(0, provider.SaveCount, "取消では保存要求を出しません。");
                     CollectionAssert.AreEqual(fileBefore, File.ReadAllBytes(path));
                     Assert.AreEqual(snapshotBefore, Snapshot(), "両一覧の順序と各行の未確定入力を変えません。");
                     Assert.AreSame(selectedWeb, editor.SelectedWebAction);
@@ -2359,12 +2339,6 @@ public sealed class SettingsDialogBehaviorTests
                 RightClickActionSettings saved = RightClickActionSettingsSerializer.Parse(TestSettingsFactory.OpenSettings(path).RightClickActionsJson).Settings!;
                 switch (operation)
                 {
-                    case "defaults":
-                        Assert.AreEqual(1, provider.SaveCount);
-                        Assert.AreEqual(RightClickActionSettingsDefaults.SerializedJson, TestSettingsFactory.OpenSettings(path).RightClickActionsJson);
-                        CollectionAssert.AreEqual(RightClickActionSettingsDefaults.Create().WebActions.Select(row => row.Id).ToArray(), editor.WebActions.Select(row => row.Id).ToArray());
-                        CollectionAssert.AreEqual(RightClickActionSettingsDefaults.Create().ProgramActions.Select(row => row.Id).ToArray(), editor.ProgramActions.Select(row => row.Id).ToArray());
-                        break;
                     case "delete-web":
                         Assert.AreEqual(1, provider.SaveCount);
                         CollectionAssert.AreEqual(new[] { "web-a" }, saved.WebActions.Select(row => row.Id).ToArray());
@@ -2387,7 +2361,152 @@ public sealed class SettingsDialogBehaviorTests
                 await Task.CompletedTask;
             }
             finally { property.Provider = originalProvider; }
-        }, nameof(RightClickRecordDefaultsAndDelete_ConfirmBeforeSaving));
+        }, nameof(RightClickRecordDelete_ConfirmBeforeSaving));
+    }
+
+    /// <summary>
+    /// 条件：保存値が有効・既定値と同じ・不正の各場合に、両側の未確定入力と未保存の追加行がある状態で、Web側またはプログラム側の一覧を既定値へ戻します。
+    /// 期待結果：確認は一回で、本文は対象の側（不正な保存値では両側の復旧）を示します。OKでは対象の側だけを既定値にし、他方の保存済み項目・未確定入力・選択を保ちます。不正な保存値では両側を既定値へ復旧します。キャンセル・表示失敗では何も変えず、表示失敗は呼出し元へ伝えます。
+    /// 検出する誤り：側の取違え、両側の置換や再読込み、他方の未確定入力の保存への混入、同値による確認の省略、不正な保存値の片側だけの復旧や確認前の修復。
+    /// </summary>
+    [TestMethod]
+    [DataRow(true, "custom", "ok")]
+    [DataRow(false, "custom", "ok")]
+    [DataRow(true, "custom", "cancel")]
+    [DataRow(true, "custom", "display-failed")]
+    [DataRow(true, "default", "ok")]
+    [DataRow(true, "invalid", "ok")]
+    [DataRow(false, "invalid", "ok")]
+    [DataRow(false, "invalid", "cancel")]
+    [DoNotParallelize]
+    public void RightClickRestoreDefaults_ReplacesOnlyRequestedSideAfterConfirmation(bool web, string saved, string outcome)
+    {
+        RunOnUiDispatcher(async () =>
+        {
+            using var directory = new TemporaryDirectory(CaseWorkspace, "rightclick-defaults");
+            Settings values = OpenPersistedSettings(directory.Path);
+            string path = Path.Combine(directory.Path, "user.config");
+            string tool = Path.Combine(directory.Path, "tool.exe");
+            if (saved == "custom")
+            {
+                Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse("{filePath}", out ExternalProgramArgumentTemplate? template, out string error), error);
+                var initial = new RightClickActionSettings(
+                    [new RightClickWebActionDefinition("web-a", "A", "https://example.com/a/{sha256}", true, ExternalChartKind.All),
+                     new RightClickWebActionDefinition("web-b", "B", "https://example.com/b/{sha256}", false, ExternalChartKind.BmsOnly)],
+                    [new RightClickProgramActionDefinition("program-a", "PA", tool, template, true),
+                     new RightClickProgramActionDefinition("program-b", "PB", tool, template, false)]);
+                Assert.IsTrue(RightClickActionSettingsSerializer.TrySerialize(initial, out string json, out RightClickActionSettingsParseError parseError), parseError?.ToString());
+                values.RightClickActionsJson = json;
+                values.Save();
+            }
+            else if (saved == "invalid")
+            {
+                values.RightClickActionsJson = "{broken JSON";
+                values.Save();
+            }
+            string savedJsonBefore = values.RightClickActionsJson;
+            var dialogs = new RecordingRootDialogService { ConfirmationResult = ConfirmationFor(outcome) };
+            SettingsProperty property = values.Properties[nameof(Settings.RightClickActionsJson)];
+            SettingsProvider originalProvider = property.Provider;
+            var provider = new InstallAdmissionObservingSettingsProvider(originalProvider, () => { });
+            property.Provider = provider;
+            try
+            {
+                using var harness = SettingsDialogHarness.Create(values, dialogs: dialogs);
+                RightClickActionSettingsEditor editor = harness.Dialog.RightClickActionSettingsEditor;
+                editor.AddWebAction();
+                editor.SelectedWebAction!.Name = "unsaved web";
+                editor.AddProgramAction();
+                editor.SelectedProgramAction!.Name = "unsaved program";
+                if (saved == "custom")
+                {
+                    editor.WebActions[0].Name = "unsaved A";
+                    editor.ProgramActions[0].Name = "unsaved PA";
+                    editor.SelectedWebAction = editor.WebActions.Single(row => row.Id == "web-b");
+                    editor.SelectedProgramAction = editor.ProgramActions.Single(row => row.Id == "program-b");
+                }
+                string WebSnapshot() => string.Join("|", editor.WebActions.Select(row => $"{row.Id}:{row.Name}:{row.UrlTemplate}:{row.Enabled}:{row.ChartKind}"));
+                string ProgramSnapshot() => string.Join("|", editor.ProgramActions.Select(row => $"{row.Id}:{row.Name}:{row.ExecutablePath}:{row.ArgumentTemplate}:{row.Enabled}"));
+                string webBefore = WebSnapshot();
+                string programBefore = ProgramSnapshot();
+                RightClickWebActionEditorRow[] webRows = [.. editor.WebActions];
+                RightClickProgramActionEditorRow[] programRows = [.. editor.ProgramActions];
+                RightClickWebActionEditorRow? selectedWeb = editor.SelectedWebAction;
+                RightClickProgramActionEditorRow? selectedProgram = editor.SelectedProgramAction;
+                byte[] fileBefore = File.ReadAllBytes(path);
+                Assert.AreEqual(0, provider.SaveCount);
+                Assert.AreEqual(0, dialogs.ConfirmationRequests.Count);
+                Assert.AreEqual(saved == "invalid", editor.IsInvalidPersistedSettings);
+
+                Exception? thrown = null;
+                try { harness.Dialog.CommitRightClickRecord(web, "defaults"); }
+                catch (Exception failure) { thrown = failure; }
+                if (outcome == "display-failed") { Assert.IsNotNull(thrown, "確認の表示失敗を取消へ置き換えず、呼出し元へ伝えます。"); }
+                else { Assert.IsNull(thrown); }
+
+                UiConfirmationRequest request = dialogs.ConfirmationRequests.Single();
+                Assert.AreEqual(saved == "invalid" ? Resources.Confirm_RightClickRestoreInvalidDefaults
+                    : web ? Resources.Confirm_RightClickRestoreWebDefaults : Resources.Confirm_RightClickRestoreProgramDefaults, request.MessageBoxText);
+                Assert.AreEqual(MessageBoxButton.OKCancel, request.Button);
+                Assert.AreEqual(0, dialogs.MessageCount);
+
+                void AssertWebKept()
+                {
+                    CollectionAssert.AreEqual(webRows, editor.WebActions.ToArray());
+                    Assert.AreEqual(webBefore, WebSnapshot());
+                    Assert.AreSame(selectedWeb, editor.SelectedWebAction);
+                }
+                void AssertProgramsKept()
+                {
+                    CollectionAssert.AreEqual(programRows, editor.ProgramActions.ToArray());
+                    Assert.AreEqual(programBefore, ProgramSnapshot());
+                    Assert.AreSame(selectedProgram, editor.SelectedProgramAction);
+                }
+                if (outcome != "ok")
+                {
+                    Assert.AreEqual(0, provider.SaveCount, "取消・表示失敗では保存要求を出しません。");
+                    CollectionAssert.AreEqual(fileBefore, File.ReadAllBytes(path));
+                    Assert.AreEqual(savedJsonBefore, values.RightClickActionsJson);
+                    AssertWebKept();
+                    AssertProgramsKept();
+                    Assert.AreEqual(saved == "invalid", editor.IsInvalidPersistedSettings);
+                    return;
+                }
+
+                // 既定値と同じ保存値では、書込みの省略を許容します。
+                if (saved == "default") { Assert.IsTrue(provider.SaveCount <= 1); }
+                else { Assert.AreEqual(1, provider.SaveCount); }
+                RightClickActionSettings defaults = RightClickActionSettingsDefaults.Create();
+                var defaultJson = JObject.Parse(RightClickActionSettingsDefaults.SerializedJson);
+                var after = JObject.Parse(TestSettingsFactory.OpenSettings(path).RightClickActionsJson);
+                JObject keptJson = saved == "invalid" ? defaultJson : JObject.Parse(savedJsonBefore);
+                Assert.IsTrue(JToken.DeepEquals((web ? defaultJson : keptJson)["webActions"], after["webActions"]), after.ToString());
+                Assert.IsTrue(JToken.DeepEquals((web ? keptJson : defaultJson)["programActions"], after["programActions"]), after.ToString());
+                if (web || saved == "invalid")
+                {
+                    CollectionAssert.AreEqual(defaults.WebActions.Select(row => $"{row.Id}:{row.Name}").ToArray(), editor.WebActions.Select(row => $"{row.Id}:{row.Name}").ToArray());
+                    Assert.AreSame(editor.WebActions.First(), editor.SelectedWebAction);
+                    Assert.IsFalse(editor.CanCancelWebRecord);
+                }
+                else { AssertWebKept(); }
+                if (!web || saved == "invalid")
+                {
+                    Assert.AreEqual(0, editor.ProgramActions.Count);
+                    Assert.IsNull(editor.SelectedProgramAction);
+                    Assert.IsFalse(editor.CanCancelProgramRecord);
+                }
+                else { AssertProgramsKept(); }
+                Assert.IsFalse(editor.IsInvalidPersistedSettings);
+                Assert.AreEqual(string.Empty, editor.PersistedSettingsError);
+                if (saved == "custom")
+                {
+                    if (web) { editor.SelectedProgramAction = editor.ProgramActions[0]; Assert.IsTrue(editor.CanCancelProgramRecord, "他方の入力は未確定のまま残します。"); }
+                    else { editor.SelectedWebAction = editor.WebActions[0]; Assert.IsTrue(editor.CanCancelWebRecord, "他方の入力は未確定のまま残します。"); }
+                }
+                await Task.CompletedTask;
+            }
+            finally { property.Provider = originalProvider; }
+        }, nameof(RightClickRestoreDefaults_ReplacesOnlyRequestedSideAfterConfirmation));
     }
 
     /// <summary>

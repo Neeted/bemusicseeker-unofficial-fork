@@ -516,6 +516,7 @@ hr {
 <li class="toc-level-3"><details open><summary><a href="#右クリック設定">右クリック設定</a></summary><ul>
 <li class="toc-level-4"><a href="#web-ページの登録">Web ページの登録</a></li>
 <li class="toc-level-4"><a href="#プログラムの登録">プログラムの登録</a></li>
+<li class="toc-level-4"><a href="#既定値へ戻す">既定値へ戻す</a></li>
 </ul></details></li>
 </ul></details></li>
 <li class="toc-level-2"><details open><summary><a href="#起動リロード進捗表示">起動・リロード・進捗表示</a></summary><ul>
@@ -1462,7 +1463,7 @@ hr {
 <p><img alt="設定 右クリック設定" src="img/manual/ja/settings-context.png"/></p>
 <p>通常一覧、プレイリスト、プレイログで使う <code>Webページを開く</code> と <code>プログラムから開く</code> を編集します。各一覧で項目を追加・削除し、名前、有効状態、順序を変更できます。</p>
 <h4 id="web-ページの登録">Web ページの登録</h4>
-<p>HTTP/HTTPS の絶対 URL テンプレートと対象形式（BMS、bmson、両方）を指定します。テンプレートには <code>{md5}</code> または <code>{sha256}</code> を少なくとも1つ含めます。置換記号は大文字・小文字を区別します。未所持のプレイリストや未所持の beatoraja・BMZ Player の履歴など、形式不明の行では対象形式にかかわらず利用できます。LR2履歴はBMSとして扱います。必要なハッシュがない行では項目を表示しません。既定は次の6項目で、すべて ON です。</p>
+<p>HTTP/HTTPS の絶対 URL テンプレートと対象形式（BMS、bmson、両方）を指定します。テンプレートには <code>{md5}</code> または <code>{sha256}</code> を少なくとも1つ含めます。置換記号は大文字・小文字を区別します。未所持のプレイリストや未所持の beatoraja・BMZ Player の履歴など、形式不明の行では対象形式にかかわらず利用できます。このため、形式不明で MD5 と SHA-256 が両方ある行では <code>BMS-IR</code> と <code>BMS-IR(bmson)</code> が並びます。LR2履歴はBMSとして扱います。必要なハッシュがない行では項目を表示しません。既定は次の10項目で、すべて ON です。</p>
 <div class="table-scroll"><table>
 <thead>
 <tr>
@@ -1481,32 +1482,56 @@ hr {
 </tr>
 <tr>
 <td>2</td>
-<td>Mocha</td>
-<td><code>https://mocha-repository.info/song.php?sha256={sha256}</code></td>
-<td>BMS / bmson</td>
+<td>BMS-IR(bmson)</td>
+<td><code>https://bms-ir.org/new/song?sha256={sha256}&amp;view=both</code></td>
+<td>bmson のみ</td>
 </tr>
 <tr>
 <td>3</td>
+<td>Mocha</td>
+<td><code>https://mocha-repository.info/songs/{sha256}</code></td>
+<td>BMS / bmson</td>
+</tr>
+<tr>
+<td>4</td>
 <td>MinIR</td>
 <td><code>https://www.gaftalk.com/minir/#/viewer/song/{sha256}/0</code></td>
 <td>BMS / bmson</td>
 </tr>
 <tr>
-<td>4</td>
+<td>5</td>
 <td>rianIR</td>
 <td><code>https://rianir.link/ranking?sha256={sha256}</code></td>
 <td>BMS / bmson</td>
 </tr>
 <tr>
-<td>5</td>
+<td>6</td>
 <td>STELLAVERSE IR</td>
 <td><code>https://ir.stellabms.xyz/charts/{md5}</code></td>
 <td>BMS / bmson</td>
 </tr>
 <tr>
-<td>6</td>
+<td>7</td>
 <td>Kaleid IR</td>
 <td><code>https://kaleidir.com/charts/{sha256}</code></td>
+<td>BMS / bmson</td>
+</tr>
+<tr>
+<td>8</td>
+<td>BMZ IR</td>
+<td><code>https://bmz-player.hyrorre.workers.dev/charts/{sha256}</code></td>
+<td>BMS / bmson</td>
+</tr>
+<tr>
+<td>9</td>
+<td>STELLAVERSE</td>
+<td><code>https://stellabms.xyz/sha256/{sha256}</code></td>
+<td>BMS / bmson</td>
+</tr>
+<tr>
+<td>10</td>
+<td>Bokutachi</td>
+<td><code>https://boku.tachi.ac/charts/md5/{md5}</code></td>
 <td>BMS / bmson</td>
 </tr>
 </tbody>
@@ -1514,7 +1539,14 @@ hr {
 <h4 id="プログラムの登録">プログラムの登録</h4>
 <p>項目名と実行ファイルを指定し、引数に <code>{filePath}</code> を含めます。引数の既定は <code>{filePath}</code> です。空欄の項目名は実行ファイル選択時にファイル名から補われます。</p>
 <p>二重引用符で引数をまとめられます。例: <code>--file="{filePath}"</code>。空白のある譜面パスも1引数で渡せます。単一引用符は通常文字で、置換記号は <code>{filePath}</code> だけに対応します。作業フォルダは実行ファイルのあるフォルダです。ローカル譜面がある行で使用でき、ハッシュだけの行は Web ページのみ利用できます。</p>
-<p>入力欄のエラーを修正してから、その項目を確定します。無効にした項目も有効な内容が必要です。選択項目の取消で未確定入力を戻せます。並べ替えはその操作で保存されます。削除と <code>既定値へ戻す</code> は、確認で <code>OK</code> を選んだときだけ保存されます。</p>
+<p>入力欄のエラーを修正してから、その項目を確定します。無効にした項目も有効な内容が必要です。選択項目の取消で未確定入力を戻せます。並べ替えはその操作で保存されます。削除は、確認で <code>OK</code> を選んだときだけ保存されます。</p>
+<h4 id="既定値へ戻す">既定値へ戻す</h4>
+<p><code>Webページを開く</code> と <code>プログラムから開く</code> のそれぞれにある <code>既定値へ戻す</code> を押し、確認で <code>OK</code> を選ぶと、その一覧だけが既定値に戻って保存されます。もう一方の一覧は変わりません。</p>
+<ul>
+<li><code>Webページを開く</code>: 上の表の10項目に置き換わります。</li>
+<li><code>プログラムから開く</code>: 既定の項目はないため、一覧が空になります。</li>
+</ul>
+<div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>戻した一覧に登録していた項目は、既定の項目への変更も含めて失われます。残したい項目がある場合は、<code>既定値へ戻す</code> を使わず、必要な項目を <code>追加</code> で登録してください。保存されている右クリック設定を読み取れない場合は、どちらの <code>既定値へ戻す</code> でも、確認で <code>OK</code> を選ぶと両方の一覧が既定値に置き換わって保存されます。</p></div>
 <h2 id="起動リロード進捗表示">起動・リロード・進捗表示</h2>
 <h3 id="自動アップデート">自動アップデート</h3>
 <p><img alt="自動アップデート" src="img/manual/ja/update-dialog.png"/></p>
@@ -1613,7 +1645,7 @@ hr {
 <p>譜面行やプレイリスト行を右クリックすると、選択中の行に対する操作を呼び出せます。表示される項目は、通常ライブラリ、プレイリスト詳細、未所持譜面、保留、新規、メンテナンス画面など、現在の画面と選択行の種類によって変わります。</p>
 <h4 id="外部ページプログラムで開く">外部ページ・プログラムで開く</h4>
 <ul>
-<li><code>Webページを開く</code>: <code>設定画面 &gt; 右クリック設定</code> で設定した有効な項目を、設定した順序で表示します。既定では BMS-IR、Mocha、MinIR、rianIR、STELLAVERSE IR、Kaleid IR が登録され、BMS-IR は BMS のみに対応します。各 URL のテンプレートが必要とする MD5 / SHA-256 がない行では、その項目は表示されません。</li>
+<li><code>Webページを開く</code>: <code>設定画面 &gt; 右クリック設定</code> で設定した有効な項目を、設定した順序で表示します。既定の項目は<a href="#web-ページの登録">Web ページの登録</a>を参照してください。所持譜面など形式が分かる行では、対象形式が合う項目だけを表示します。各 URL のテンプレートが必要とする MD5 / SHA-256 がない行では、その項目は表示されません。</li>
 <li><code>本体URLをブラウザで開く</code> / <code>差分URLをブラウザで開く</code>: プレイリスト由来または URL 補完で得られた本体 URL / 差分 URL をブラウザで開きます。複数行を選択している場合は <code>選択中の本体URLを取り込む</code> / <code>選択中の差分URLを取り込む</code> と表示され、確認後に対応ファイルとしてダウンロードできる URL だけを導入処理へ渡します。この一括取り込みではブラウザで開く必要がある URL は開かずにスキップし、進捗はステータスバーに表示されます。</li>
 <li><code>選択した譜面を自動収集</code>: プレイリスト詳細で、選択した譜面のうち未所持のものを探し、本体や差分を導入します。<a href="#譜面の自動収集">譜面の自動収集</a>を参照してください。</li>
 <li><code>本体候補</code>: プレイリスト詳細の未所持行で、本体フォルダの候補があるときに表示します。候補のフォルダを選ぶとエクスプローラーで開きます。詳しくは <a href="#本体候補の確認">本体候補の確認</a> を参照してください。</li>

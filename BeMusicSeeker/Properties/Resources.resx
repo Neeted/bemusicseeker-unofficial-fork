@@ -4395,7 +4395,13 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Error_InstallDestinationMissing" xml:space="preserve"><value>導入先フォルダーが見つかりません。INSTL DSTを選び直してください。</value></data>
   <data name="DatabaseConnectionCloseFailed" xml:space="preserve"><value>データベース接続の終了処理でエラーが発生しました。</value></data>
   <data name="Error_AdditionalOutputBaseRejectedHeading" xml:space="preserve"><value>次のフォルダは追加出力先に追加しませんでした。</value></data>
-  <data name="Confirm_RightClickRestoreDefaults" xml:space="preserve"><value>右クリック設定のWeb項目とプログラム項目を既定値に置き換えて保存します。登録済みの項目と未確定の入力は失われます。
+  <data name="Confirm_RightClickRestoreWebDefaults" xml:space="preserve"><value>「Webページを開く」の項目を既定値に置き換えて保存します。登録済みのWeb項目と、その未確定の入力は失われます。
+
+続行しますか？</value></data>
+  <data name="Confirm_RightClickRestoreProgramDefaults" xml:space="preserve"><value>「プログラムから開く」の項目を既定値（登録なし）に戻して保存します。登録済みのプログラム項目はすべて削除され、その未確定の入力も失われます。
+
+続行しますか？</value></data>
+  <data name="Confirm_RightClickRestoreInvalidDefaults" xml:space="preserve"><value>保存済みの右クリック設定を読み取れないため、「Webページを開く」と「プログラムから開く」の両方を既定値に置き換えて保存します。登録済みの項目と未確定の入力は失われます。
 
 続行しますか？</value></data>
   <data name="Confirm_RightClickDeleteActionFormat" xml:space="preserve"><value>右クリック項目「{0}」を削除して保存します。
