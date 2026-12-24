@@ -2924,6 +2924,72 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
         }, terminal, fillerGroups: 200);
     }
 
+    /// <summary>
+    /// 重複フォルダが3つの群でGキーを押すと、メニューキーで開いた直後でも毎回別の実体がフォルダ項目を基準に開き、自分以外の2フォルダを統合先にして「マージ先」が展開されることを確認します。
+    /// この経路だけ同じ実体を開き直す誤り、対象の設定漏れで統合先が空になる誤り、別の実体を展開する誤り、差し替えたメニューの残留を検出します。
+    /// </summary>
+    /// <remarks>画面上の実際の位置は実機確認の分担です。</remarks>
+    [TestMethod]
+    public void DuplicateFolderShortcut_WithThreeFoldersOpensFreshMenuAndExpandsMergeTargets()
+    {
+        int mutations = 0;
+        var terminal = new MainWindowDuplicateMaintenanceTerminal(
+            (_, _, _) => { mutations++; return Task.FromResult(DuplicateMaintenanceMutationResult.Rejected(null)); },
+            (_, _) => { mutations++; return Task.FromResult(DuplicateMaintenanceMutationResult.Rejected(null)); },
+            () => true);
+        RunDuplicateSelectionFixture((scope, viewModel, window, library, _, _) =>
+        {
+            MainWindowPresentationTestHarness.ShowCompiledContent(scope, viewModel, window);
+            var root = (TreeViewItem)window.FindName("treeViewItemSearchDuplicated");
+            DuplicateGroup group = library.DuplicateChartGroups.Single(value => value.Folders.Count == 3);
+            string source = group.Folders[0];
+            TreeViewItem folder = RealizeDuplicateFolderItem(root, group, source);
+            ContextMenu assigned = folder.ContextMenu;
+            var opened = new List<ContextMenu>();
+            MainWindowTreePresentationWpfTests.AssertStyleMenuAssignment(folder, assigned, opened);
+
+            var closed = new List<Task>();
+            ContextMenu OpenByShortcut()
+            {
+                var key = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(folder), 0, Key.G)
+                { RoutedEvent = UIElement.KeyDownEvent, Source = folder };
+                folder.RaiseEvent(key);
+                Assert.IsTrue(key.Handled);
+                ContextMenu menu = folder.ContextMenu;
+                MainWindowTreePresentationWpfTests.ObserveOpenedTreeMenu(menu, folder, opened, closed);
+                return menu;
+            }
+            try
+            {
+                ContextMenu byMenuKey = MainWindowTreePresentationWpfTests.OpenTreeItemMenuByKeyboard(folder, folder, opened, closed);
+                byMenuKey.IsOpen = false;
+                Assert.IsFalse(closed[0].IsCompleted, "前回のメニューが閉じきる前に開き直す。");
+
+                ContextMenu byShortcut = OpenByShortcut();
+                Assert.AreNotSame(byMenuKey, byShortcut);
+                MenuItem mergeInto = byShortcut.Items.OfType<MenuItem>().Single(item => item.Name == "treeViewDuplicateFolderContextMenuItemMergeInto");
+                Assert.IsTrue(mergeInto.IsEnabled);
+                CollectionAssert.AreEquivalent(group.Folders.Where(value => value != source).ToArray(), mergeInto.Items.Cast<string>().ToArray());
+                int expanded = 0;
+                mergeInto.SubmenuOpened += (_, _) => expanded++;
+                TestUiDispatcherHost.ProcessQueuedBackground();
+                Assert.AreEqual(1, expanded, "開いた実体の「マージ先」を展開する。");
+                byShortcut.IsOpen = false;
+
+                ContextMenu again = OpenByShortcut();
+                Assert.AreNotSame(byMenuKey, again);
+                Assert.AreNotSame(byShortcut, again);
+                again.IsOpen = false;
+                MainWindowTreePresentationWpfTests.AwaitMenusClosed(closed);
+                MainWindowTreePresentationWpfTests.AssertStyleMenuAssignment(folder, assigned, opened);
+                Assert.AreEqual(0, mutations, "メニューを開くだけで統合・整理を行わない。");
+            }
+            finally
+            {
+                MainWindowTreePresentationWpfTests.CloseMenus(opened);
+            }
+        }, terminal, largeGroupFolders: 3);
+    }
     private static void RunDuplicateSelectionFixture(
         Action<TestWindowPresentationScope, MainWindowViewModel, MainWindow, TestBmsLibrary, ChartFile[], DuplicateSelectionNavigationTasks> test,
         MainWindowDuplicateMaintenanceTerminal? terminal = null, bool hashSource = false,

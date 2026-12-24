@@ -411,7 +411,9 @@ TSVは可視列の順で出力し、nullの行を除いた選択行の順序と�
 
 カスタム右クリック操作、関連文書のファイル名、移動先、重複フォルダの統合先、プレイリスト未所持行の本体候補のフォルダの5か所は、利用者が決めた文字列を見出しにするため、名前の `_`（先頭・途中・連続・末尾）をアクセスキーとして扱わず、`TextBlock` の見出しテンプレート（`LiteralMenuHeader`）でそのまま表示します。クリック時に使う値（`DataContext`・`Tag`）は元の文字列のままです。既定のメニュー項目のスタイルは変えず、固定の見出しでは従来どおり `_` がアクセスキーになります。
 
-表の行・見出しの右クリックメニューは、要求ごとに新しいインスタンスで開きます（メニューの資源は `x:Shared="False"`）。マウスからの要求はカーソル位置、キーボード（メニューキー・Shift+F10）からの要求は表の下に出します。新しいメニューを開く前に、前回開いた表のメニューを閉じます。開いている表のメニューは、ウィンドウの終了要求を受理した時点で閉じます。メニューを開いたまま別の行を右クリックしたときに、閉じかけた同じメニューを開き直すと位置が求まらず画面の原点に出るため、資源を共有しません。
+表の行・見出しの右クリックメニューは、要求ごとに新しいインスタンスで開きます（メニューの資源は `x:Shared="False"`）。マウスからの要求はカーソル位置、キーボード（メニューキー・Shift+F10）からの要求は表の下に出します。新しいメニューを開く前に、前回開いた表のメニューを閉じます。開いている表のメニューは、ウィンドウの終了要求を受理した時点で閉じます。メニューを開いたまま別の行を右クリックしたときに、閉じかけた同じメニューを開き直すとモニターの左上に出ることがあるため、資源を共有しません（[採用理由](../../decisions/context-menu-fresh-instance.md)）。
+
+左サイドの両ツリーの項目の右クリックメニューも、マウスとキーボードのどちらでも、開くたびに新しいインスタンスを使います。開く直前に項目のメニューを差し替え、開く処理・位置決め・対象の項目はWPFの標準に従います。重複フォルダが3つ以上の群で、Gキーからメニューを開いて「マージ先」を展開する操作も同じです。項目は仮想化で使い回されるため、差し替えたメニューは、閉じた時または次のメニューを開く時の早い方で外し、項目を元の割当へ戻します。メニューのない項目では何も開きません。
 
 譜面ビューアの操作で使う行は、項目をクリックした時点の選択から固定します。メニューを開いた時点の表示判定と、クリック後の対象・実行条件は[外部起動](external-launch.md#譜面ビューアの項目と登録結果の通知)に従います。
 
@@ -1165,6 +1167,7 @@ BMTのドラッグだけは、実際に適用したドラッグ対象のIDの集
 | 問合せ回数と行の読取りがグループの大きさに依存しない | `CustomTableSurface.DrawRows` | [`CustomTablePhase6CacheTests.RowGroups_ProviderQueriesAndRowReadsDoNotDependOnTheGroupSize`](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTablePhase6CacheTests.cs) は20万行の中ほどで、グループの大きさ1,000と199,990の問合せ回数と行の読取り回数が等しく、結合列の値の取得が一回であることを確認する。 |
 | 結合列の選択でも問合せ回数と行の読取りがグループの大きさに依存しない、通知の選択行数、列挙しない | `CustomTableView.TryGetRowGroupSpan`・`MoveGroupSelection`、`CustomTableSelectionModel` の区間の操作 | `CustomTablePhase6CacheTests.RowGroupSelection_ProviderQueriesAndRowReadsDoNotDependOnTheGroupSize` は同じ20万行の入力で、クリック・Ctrl・Shift・再描画・通常の列から右で結合列へ入る操作・下・Shift+上の各操作について、問合せ回数が大きさによらず等しく少数であること、行の読取り回数が等しいこと（先頭へ戻る距離が大きさで異なる Shift+上 だけは上限で確認する）、通知の選択行数がグループの大きさと等しいこと、行集合を列挙しないことを確認する。 |
 | 表の行・見出しメニューの開き方（要求ごとの新しいインスタンス、マウスはカーソル位置・キーボードは表の下、前回のメニューを閉じる、終了要求の受理時に閉じる） | `MainWindow.OpenCustomTableContextMenu`、`MainWindow.xaml` の表のメニュー資源（`x:Shared="False"`）、`MainWindow.OnClosing` | `MainWindowDuplicateCandidateListWpfTests.CandidateList_RowMenuReopensAsNewInstanceAtCursorActsOnRowsAtOpenAndClosesOnShutdown`（統合候補一覧・整理候補一覧）は、開いたまま別の単位の行を右クリックすると前回を閉じて別のインスタンスを `MousePoint` で表を基準に開くこと、終了要求の受理時に閉じることを確認する。`MainWindowPlaylistWorkspaceWpfTests.PlaylistSummaryOpenPageMenu_IsEnabledOnlyForExternalPages` は、プレイリスト一覧でキーボードからの要求ごとに別のインスタンスを表の下に開き、前回を閉じることを確認する。通常一覧の行・見出しとプレイリスト一覧の見出しが同じ補助処理を使うことは静的に確認し、各経路は既存のメニューのテストで確認する。画面上の実際の位置は自動検証の保証に含めない。 |
+| ツリーの項目のメニューの開き方（開くたびに新しいインスタンス、元の割当への復元、Gキーの経路、メニューのない項目） | [`MainWindow.TreeContextMenu`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.TreeContextMenu.cs) の `treeViewContextMenuOpening`・`UseFreshTreeItemContextMenu`、`MainWindow.OpenDuplicateFolderContextMenu`、`MainWindow.xaml` の `treeView…ContextMenu` 資源（`x:Shared="False"`、`Name` はキーと同じ値） | [`MainWindowTreePresentationWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowTreePresentationWpfTests.cs) の `TreeContextMenus_EveryDefinitionOpensFreshInstanceAndRestoresAssignment` は、全定義で開くたびに別のインスタンスが同じ項目で開き、直接指定の割当へ戻ることを確認する。`TreeContextMenu_ReopenBeforePreviousClosedUsesFreshInstanceAndRestoresStyleAssignment` は、前回が閉じきる前の同じ項目・別の項目の開き直し、対象の項目、スタイル由来の割当への復元、メニューのない項目を確認する。`MainWindowPackageMaintenanceWpfTests.DuplicateFolderShortcut_WithThreeFoldersOpensFreshMenuAndExpandsMergeTargets` は、Gキーの経路の新しいインスタンス、統合先、「マージ先」の展開を確認する。いずれもキーボードの経路で開き、マウスとキーボードで分岐しないことは静的に確認する。画面上の実際の位置は自動検証の保証に含めない。 |
 
 提供元を持たない表の不変は、既存の表示・操作・UI Automationのテストを変えずに通すことで確認します。
 

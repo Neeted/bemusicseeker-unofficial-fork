@@ -6592,7 +6592,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
     /// </summary>
     private void OpenDuplicateFolderContextMenu(TreeViewItem folderItem)
     {
-        ContextMenu contextMenu = folderItem.ContextMenu;
+        ContextMenu contextMenu = UseFreshTreeItemContextMenu(folderItem);
         if (contextMenu == null)
         {
             return;

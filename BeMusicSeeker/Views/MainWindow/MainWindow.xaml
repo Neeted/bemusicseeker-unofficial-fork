@@ -272,13 +272,13 @@
         <MenuItem Name="playHistoryContextMenuItemRegisterScore" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Open_chart_viewer, Mode=OneWay}" Click="playHistoryContextMenuItemRegisterScoreViewerClick" />
         <MenuItem Name="playHistoryContextMenuItemAddDateRangeToSearch" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Play_history_add_date_range_to_search, Mode=OneWay}" Click="playHistoryContextMenuItemAddDateRangeToSearchClick" Visibility="Collapsed" />
       </ContextMenu>
-      <ContextMenu x:Key="treeViewPlaylistRootContextMenu" HasDropShadow="True" Opened="treeViewPlaylistRootContextMenuOpend">
+      <ContextMenu x:Key="treeViewPlaylistRootContextMenu" x:Shared="False" Name="treeViewPlaylistRootContextMenu" HasDropShadow="True" Opened="treeViewPlaylistRootContextMenuOpend">
         <MenuItem Name="treeViewPlaylistRootContextMenuItemCreateNewPlaylist" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Create_new, Mode=OneWay}" Click="treeViewPlaylistRootContextMenuItemCreateNewPlaylistClick" />
         <MenuItem Name="treeViewPlaylistRootContextMenuItemImport" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Playlist_import_title, Mode=OneWay}" Click="PlaylistImportClick" />
         <Separator />
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Reload, Mode=OneWay}" Click="treeViewPlaylistRootContextMenuItemReloadClick" />
       </ContextMenu>
-      <ContextMenu x:Key="treeViewPlaylistTableContextMenu" HasDropShadow="True" Opened="treeViewPlaylistTableContextMenuOpend">
+      <ContextMenu x:Key="treeViewPlaylistTableContextMenu" x:Shared="False" Name="treeViewPlaylistTableContextMenu" HasDropShadow="True" Opened="treeViewPlaylistTableContextMenuOpend">
         <MenuItem Name="treeViewPlaylistTableContextMenuItemReload" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Reload, Mode=OneWay}" Click="treeViewPlaylistTableContextMenuItemReloadClick" />
         <MenuItem Name="treeViewPlaylistTableContextMenuItemOpenPageURI" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Open_page, Mode=OneWay}" Click="treeViewPlaylistTableContextMenuItemOpenPageURIClick" />
         <MenuItem Name="treeViewPlaylistTableContextMenuItemOpenLampViewer" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Open_lamp_viewer, Mode=OneWay}" Click="treeViewPlaylistTableContextMenuItemOpenLampViewerClick" />
@@ -292,11 +292,11 @@
         <MenuItem Name="treeViewPlaylistTableContextMenuItemRemoveTable" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Remove_playlist, Mode=OneWay}" Click="treeViewPlaylistTableContextMenuItemRemoveTableClick" />
         <MenuItem Name="treeViewPlaylistTableCcontextMenuItemOpenPropertyDialog" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Property, Mode=OneWay}" Click="treeViewPlaylistTableCcontextMenuItemOpenPropertyDialogClick" />
       </ContextMenu>
-      <ContextMenu x:Key="treeViewPlaylistTableFolderContextMenu" HasDropShadow="True" Opened="treeViewPlaylistTableFolderContextMenuOpend">
+      <ContextMenu x:Key="treeViewPlaylistTableFolderContextMenu" x:Shared="False" Name="treeViewPlaylistTableFolderContextMenu" HasDropShadow="True" Opened="treeViewPlaylistTableFolderContextMenuOpend">
         <MenuItem Name="treeViewPlaylistTableFolderContextMenuItemDeleteFolder" AutomationProperties.AutomationId="DeletePlaylistFolder" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Remove_folder, Mode=OneWay}" Click="treeViewPlaylistTableFolderContextMenuItemDeleteFolderClick" />
         <MenuItem Name="treeViewPlaylistTableFolderContextMenuItemChangeFolderName" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Rename_folder, Mode=OneWay}" Click="treeViewPlaylistTableFolderContextMenuItemChangeFolderNameClick" />
       </ContextMenu>
-      <ContextMenu x:Key="treeViewLibraryFolderContextMenu" HasDropShadow="True">
+      <ContextMenu x:Key="treeViewLibraryFolderContextMenu" x:Shared="False" Name="treeViewLibraryFolderContextMenu" HasDropShadow="True">
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Reload, Mode=OneWay}" Click="treeViewLibraryFolderContextMenuItemReloadClick" />
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Reinitialize_library, Mode=OneWay}" Click="treeViewLibraryFolderContextMenuItemReinitializeClick" />
         <Separator />
@@ -304,10 +304,10 @@
         <Separator />
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Batch_rename_folders, Mode=OneWay}" Click="treeViewLibraryFolderContextMenuItemAutoRenameAllFoldersClick" />
       </ContextMenu>
-      <ContextMenu x:Key="treeViewInstalledContextMenu" HasDropShadow="True">
+      <ContextMenu x:Key="treeViewInstalledContextMenu" x:Shared="False" Name="treeViewInstalledContextMenu" HasDropShadow="True">
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Clear_all, Mode=OneWay}" Click="treeViewInstalledContextMenuClearAllClick" />
       </ContextMenu>
-      <ContextMenu x:Key="treeViewInstallPendingContextMenu" HasDropShadow="True">
+      <ContextMenu x:Key="treeViewInstallPendingContextMenu" x:Shared="False" Name="treeViewInstallPendingContextMenu" HasDropShadow="True">
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Clear_all, Mode=OneWay}" Click="treeViewInstallPendingContextMenuClearAllClick" />
         <Separator />
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Advanced_features, Mode=OneWay}">
@@ -316,7 +316,7 @@
           <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Rename_pending_zero_note_to_invalid_ext, Mode=OneWay}" Click="treeViewInstallPendingContextMenuRenameZeroNoteToInvalidExtClick" />
         </MenuItem>
       </ContextMenu>
-      <ContextMenu x:Key="treeViewInstallPackageContextMenu" HasDropShadow="True">
+      <ContextMenu x:Key="treeViewInstallPackageContextMenu" x:Shared="False" Name="treeViewInstallPackageContextMenu" HasDropShadow="True">
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Open_file_explorer, Mode=OneWay}" Click="treeViewInstallPackageContextMenuOpenExplorerClick" />
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Open_install_destination, Mode=OneWay}" Click="treeViewInstallPackageContextMenuOpenInstallDestinationClick" />
         <Separator />
@@ -332,15 +332,15 @@
         </MenuItem>
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Delete_from_list, Mode=OneWay}" Click="treeViewInstallPackageContextMenuClearFolderClick" />
       </ContextMenu>
-      <ContextMenu x:Key="treeViewInstalledFolderContextMenu" HasDropShadow="True">
+      <ContextMenu x:Key="treeViewInstalledFolderContextMenu" x:Shared="False" Name="treeViewInstalledFolderContextMenu" HasDropShadow="True">
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Open_file_explorer, Mode=OneWay}" Click="treeViewInstallPackageContextMenuOpenExplorerClick" />
         <Separator />
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Delete_from_list, Mode=OneWay}" Click="treeViewInstalledFolderContextMenuClearFolderClick" />
       </ContextMenu>
-      <ContextMenu x:Key="treeViewZeroNoteContextMenu" HasDropShadow="True">
+      <ContextMenu x:Key="treeViewZeroNoteContextMenu" x:Shared="False" Name="treeViewZeroNoteContextMenu" HasDropShadow="True">
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Recheck_zero_note, Mode=OneWay}" Click="treeViewZeroNoteContextMenuItemRecheckClick" />
       </ContextMenu>
-      <ContextMenu x:Key="treeViewDuplicateFolderContextMenu" HasDropShadow="True" Opened="treeViewDuplicateFolderContextMenuOpened">
+      <ContextMenu x:Key="treeViewDuplicateFolderContextMenu" x:Shared="False" Name="treeViewDuplicateFolderContextMenu" HasDropShadow="True" Opened="treeViewDuplicateFolderContextMenuOpened">
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Open_file_explorer, Mode=OneWay}" Click="treeViewDuplicateFolderContextMenuOpenExplorerClick" />
         <MenuItem Name="treeViewDuplicateFolderContextMenuItemMergeInto">
           <MenuItem.Header>
@@ -364,13 +364,13 @@
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Duplicate_merge_candidate_copy_details, Mode=OneWay}" Click="audioDuplicateCandidateContextMenuCopyDetailsClick" />
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Open_file_explorer, Mode=OneWay}" Click="audioDuplicateCandidateContextMenuOpenExplorerClick" />
       </ContextMenu>
-      <ContextMenu x:Key="treeViewAudioDuplicateFolderContextMenu" HasDropShadow="True">
+      <ContextMenu x:Key="treeViewAudioDuplicateFolderContextMenu" x:Shared="False" Name="treeViewAudioDuplicateFolderContextMenu" HasDropShadow="True">
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Open_file_explorer, Mode=OneWay}" Click="treeViewDuplicateFolderContextMenuOpenExplorerClick" />
       </ContextMenu>
-      <ContextMenu x:Key="treeViewSplitPlacementFolderContextMenu" HasDropShadow="True">
+      <ContextMenu x:Key="treeViewSplitPlacementFolderContextMenu" x:Shared="False" Name="treeViewSplitPlacementFolderContextMenu" HasDropShadow="True">
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Open_file_explorer, Mode=OneWay}" Click="treeViewDuplicateFolderContextMenuOpenExplorerClick" />
       </ContextMenu>
-      <ContextMenu x:Key="treeViewLibraryFolderRootContextMenu" HasDropShadow="True">
+      <ContextMenu x:Key="treeViewLibraryFolderRootContextMenu" x:Shared="False" Name="treeViewLibraryFolderRootContextMenu" HasDropShadow="True">
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Reload, Mode=OneWay}" Click="treeViewLibraryFolderContextMenuItemReloadClick" />
         <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Reinitialize_library, Mode=OneWay}" Click="treeViewLibraryFolderContextMenuItemReinitializeClick" />
       </ContextMenu>
@@ -1353,7 +1353,7 @@
     <RowDefinition Height="*" />
   </Grid.RowDefinitions>
   <Border Grid.RowSpan="2" BorderThickness="0" IsHitTestVisible="False" />
-  <TreeView Name="treeViewPlaylist" Grid.Row="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling" BorderThickness="0" Padding="1,5" Background="{DynamicResource App.BackgroundBrush}" Foreground="{DynamicResource App.TextBrush}" FocusVisualStyle="{DynamicResource App.FocusVisualStyle}" ItemContainerStyle="{DynamicResource TreeViewItemFullWidthStyle}" MouseRightButtonDown="treeViewItemOnRightClick" PreviewMouseLeftButtonDown="treeViewLeftClick" PreviewKeyDown="treeViewPreviewKeyDown" PreviewTextInput="treeViewPreviewTextInput" SelectedItemChanged="treeViewSelectedItemChanged">
+  <TreeView Name="treeViewPlaylist" Grid.Row="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling" BorderThickness="0" Padding="1,5" Background="{DynamicResource App.BackgroundBrush}" Foreground="{DynamicResource App.TextBrush}" FocusVisualStyle="{DynamicResource App.FocusVisualStyle}" ItemContainerStyle="{DynamicResource TreeViewItemFullWidthStyle}" MouseRightButtonDown="treeViewItemOnRightClick" ContextMenuOpening="treeViewContextMenuOpening" PreviewMouseLeftButtonDown="treeViewLeftClick" PreviewKeyDown="treeViewPreviewKeyDown" PreviewTextInput="treeViewPreviewTextInput" SelectedItemChanged="treeViewSelectedItemChanged">
     <TreeView.Resources>
       <Style x:Key="App.Canonical.ScrollBarStyle" TargetType="{x:Type ScrollBar}" BasedOn="{StaticResource MainWindowScrollBarStyle}" />
     </TreeView.Resources>
@@ -1470,7 +1470,7 @@
   </TreeView>
   <!-- 5px のドラッグ領域を境界に重ね、透明ヒットゾーンで上下 TreeView のレイアウトを削らない。 -->
   <GridSplitter Name="gridSplitterTree" Style="{StaticResource SidebarSplitterStyle}" Grid.Row="1" Height="5" HorizontalAlignment="Stretch" VerticalAlignment="Top" ResizeDirection="Rows" ResizeBehavior="PreviousAndCurrent" Margin="0,-2,0,0" Panel.ZIndex="1" />
-  <TreeView Name="treeView" Grid.Row="1" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling" BorderThickness="0" Padding="1,5" Background="{DynamicResource App.BackgroundBrush}" Foreground="{DynamicResource App.TextBrush}" FocusVisualStyle="{DynamicResource App.FocusVisualStyle}" ItemContainerStyle="{DynamicResource TreeViewItemFullWidthStyle}" MouseRightButtonDown="treeViewItemOnRightClick" PreviewMouseLeftButtonDown="treeViewLeftClick" PreviewKeyDown="treeViewPreviewKeyDown" PreviewTextInput="treeViewPreviewTextInput" SelectedItemChanged="treeViewSelectedItemChanged">
+  <TreeView Name="treeView" Grid.Row="1" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling" BorderThickness="0" Padding="1,5" Background="{DynamicResource App.BackgroundBrush}" Foreground="{DynamicResource App.TextBrush}" FocusVisualStyle="{DynamicResource App.FocusVisualStyle}" ItemContainerStyle="{DynamicResource TreeViewItemFullWidthStyle}" MouseRightButtonDown="treeViewItemOnRightClick" ContextMenuOpening="treeViewContextMenuOpening" PreviewMouseLeftButtonDown="treeViewLeftClick" PreviewKeyDown="treeViewPreviewKeyDown" PreviewTextInput="treeViewPreviewTextInput" SelectedItemChanged="treeViewSelectedItemChanged">
     <TreeView.Resources>
       <Style x:Key="App.Canonical.ScrollBarStyle" TargetType="{x:Type ScrollBar}" BasedOn="{StaticResource MainWindowBottomEdgeScrollBarStyle}" />
     </TreeView.Resources>

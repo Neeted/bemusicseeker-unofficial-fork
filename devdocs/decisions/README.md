@@ -19,5 +19,6 @@
 | [更新プログラムへのNative AOT採用](updater-distribution-size.md) | 配布サイズと実行時の依存。 |
 | [旧更新プログラムの受入範囲](legacy-updater-acceptance.md) | 旧GUIの検査を廃止し、配布構成の移行をC#で確認する理由と退役条件。 |
 | [一覧をDirect2Dで描く理由](table-direct2d-rendering.md) | 一覧の表示面の描画方式とGPU合成、WPFの保持描画・専用ウィンドウ・簡易な字形配置を採らない理由、デバイスを共有する理由。 |
+| [右クリックメニューを開くたびに新しく作る理由](context-menu-fresh-instance.md) | PerMonitorV2でメニューがモニターの左上に出るWPFの不具合を避ける理由、測定結果、待機・再配置・宣言の撤回を採らない理由、見直す条件。 |
 
 [開発資料の入口](../README.md)へ戻ります。

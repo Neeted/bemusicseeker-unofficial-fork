@@ -8412,7 +8412,6 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                 var root = (TreeViewItem)fixture.Window.FindName("treeViewItemPlaylist");
                 ContextMenu menu = root.ContextMenu;
                 Assert.IsNotNull(menu, "プレイリストルートにインポートメニューを接続します。");
-                Assert.AreSame(fixture.Window.FindResource("treeViewPlaylistRootContextMenu"), menu);
                 Assert.IsNull(fixture.Window.FindName("playlistImportButton"), "ツリー上部に独立ボタンを残しません。");
                 menu.PlacementTarget = root;
                 OpenContextMenu(menu);
