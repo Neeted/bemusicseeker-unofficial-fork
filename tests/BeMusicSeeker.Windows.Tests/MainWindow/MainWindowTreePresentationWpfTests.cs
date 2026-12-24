@@ -79,6 +79,119 @@ public sealed class MainWindowTreePresentationWpfTests
         });
     }
 
+    /// <summary>
+    /// 両ツリーがあふれた実画面で、連続する4つの物理px高さのどれでも分割線のドラッグどおりに上下の高さが変わり、端を越えても両方が60 DIP以上残ることと、
+    /// ウィンドウの最小の高さがツリーの下限で増えず、そこまで縮めて戻すと上下の比率も戻ることを確認します。
+    /// 行の高さの丸めによるドラッグの取消、片側だけの下限、最小の高さへの下限の加算、縮小中の配分による比率の上書きを検出します。
+    /// </summary>
+    [TestMethod]
+    public void SidebarSplitter_DragsAtEveryPixelHeightAndKeepsRatioAcrossMinimumWindowHeight()
+    {
+        MainWindowPresentationTestHarness.RunConstructorOnly(TestSettingsFactory.CreateIsolatedSettings(), (scope, viewModel, window) =>
+        {
+            MainWindowPresentationTestHarness.ShowCompiledContent(scope, viewModel, window);
+            Grid pane = GetNamedElement<Grid>(window, "gridTreePane");
+            Grid grid = GetNamedElement<Grid>(window, "grid");
+            FrameworkElement playbackPanel = GetNamedElement<FrameworkElement>(window, "playbackPanelView");
+            FrameworkElement windowBorder = GetNamedElement<FrameworkElement>(window, "windowBorder");
+            GridSplitter splitter = GetNamedElement<GridSplitter>(window, "gridSplitterTree");
+            TreeView upperTree = GetNamedElement<TreeView>(window, "treeViewPlaylist");
+            TreeView lowerTree = GetNamedElement<TreeView>(window, "treeView");
+            Window host = Window.GetWindow(pane)!;
+            // 表示用Windowへは移らない本番Windowの丸め指定を合わせる。丸めがないと取消の条件が生じない。
+            host.UseLayoutRounding = window.UseLayoutRounding;
+            foreach (TreeView tree in new[] { upperTree, lowerTree })
+            {
+                for (int i = 0; i < 60; i++) { tree.Items.Add(new TreeViewItem { Header = "item" + i }); }
+            }
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+            double scale = VisualTreeHelper.GetDpi(pane).DpiScaleY;
+            double pixel = 1d / scale;
+            // 目標位置へのドラッグでは、DragIncrement への丸め（半分まで）と配置の1物理pxの丸めを許容する。
+            double dragTolerance = splitter.DragIncrement / 2d + pixel + 0.01d;
+
+            // 修正前はペイン自身の高さも丸めで膨らむため、利用できる高さは外側の寸法から求める。
+            double Available() => grid.ActualHeight - playbackPanel.ActualHeight;
+            int AvailablePixels() => (int)Math.Round(Available() * scale);
+            double Upper() => lowerTree.TranslatePoint(new Point(), pane).Y;
+            double Lower() => Available() - Upper();
+            string Describe(string stage) => $"{stage}: 高さ{AvailablePixels()}px（4の剰余{AvailablePixels() % 4}）、上{Upper()}、下{Lower()}";
+
+            void SetAvailablePixels(int target)
+            {
+                host.Height += (target - AvailablePixels()) / scale;
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.AreEqual(target, AvailablePixels(), "前提: 狙った物理pxの高さにする。");
+            }
+
+            // 取消は配置を確定した後の2回目以降の移動で起きるため、中間点を挟んで移動する。
+            void DragTo(double targetUpper)
+            {
+                splitter.RaiseEvent(new DragStartedEventArgs(0d, 0d) { RoutedEvent = Thumb.DragStartedEvent });
+                foreach (double position in new[] { (Upper() + targetUpper) / 2d, targetUpper })
+                {
+                    splitter.RaiseEvent(new DragDeltaEventArgs(0d, position - Upper()) { RoutedEvent = Thumb.DragDeltaEvent });
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                }
+                splitter.RaiseEvent(new DragCompletedEventArgs(0d, 0d, false) { RoutedEvent = Thumb.DragCompletedEvent });
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+            }
+
+            void AssertTreesOverflow(string stage)
+            {
+                foreach (TreeView tree in new[] { upperTree, lowerTree })
+                {
+                    Assert.IsTrue(FindDescendants<ScrollViewer>(tree).First().ScrollableHeight > 0d, $"前提: {tree.Name} の内容があふれる。{Describe(stage)}");
+                }
+            }
+
+            Assert.IsTrue(host.UseLayoutRounding, "前提: 本番と同じ配置の丸めを使う。");
+            int basePixels = AvailablePixels() / 4 * 4;
+
+            // 一度もドラッグしていない1:1のまま、行の半分が端数になる高さから始める。
+            foreach (int extra in new[] { 3, 0, 1, 2 })
+            {
+                if (extra != 3)
+                {
+                    // ドラッグは DragIncrement 単位に丸められ、表示倍率によって正確な1:1へ戻せないため、初期の比率を直接戻す。
+                    foreach (RowDefinition row in pane.RowDefinitions) { row.Height = new GridLength(1d, GridUnitType.Star); }
+                }
+                SetAvailablePixels(basePixels + extra);
+                string stage = "基準+" + extra + "px";
+                AssertTreesOverflow(stage);
+                double start = Upper();
+                Assert.AreEqual(Lower(), start, pixel + 0.01d, "前提: 上下1:1から始める。" + Describe(stage));
+                DragTo(start + 40d);
+                Assert.AreEqual(start + 40d, Upper(), dragTolerance, "下へのドラッグ。" + Describe(stage));
+                DragTo(start - 40d);
+                Assert.AreEqual(start - 40d, Upper(), dragTolerance, "上へのドラッグ。" + Describe(stage));
+            }
+
+            Assert.IsTrue(Available() >= 200d, "前提: 両ツリーの下限を超える高さがある。");
+            foreach (double target in new[] { -100d, Available() + 100d })
+            {
+                double before = Upper();
+                DragTo(target);
+                Assert.IsTrue(Math.Abs(Upper() - before) > 40d, "前提: 端までのドラッグで位置が動く。" + Describe("端 " + target));
+                Assert.IsTrue(Upper() >= 60d - pixel && Lower() >= 60d - pixel, "両ツリーに60 DIP以上を残す。" + Describe("端 " + target));
+            }
+
+            DragTo(130d);
+            double savedUpper = Upper();
+            double savedLower = Lower();
+            double savedHeight = host.Height;
+            Assert.IsTrue(Math.Abs(savedUpper - savedLower) > 40d, "前提: 1:1以外の比率にする。" + Describe("縮小前"));
+            Assert.AreEqual(playbackPanel.ActualHeight, window.MinHeight, 0.01d, "最小の高さは再生パネルだけで決まる。");
+            host.Height += window.MinHeight - windowBorder.ActualHeight;
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+            Assert.AreEqual(window.MinHeight, windowBorder.ActualHeight, pixel + 0.01d, "前提: 最小の高さまで縮める。");
+            host.Height = savedHeight;
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+            Assert.AreEqual(savedUpper, Upper(), pixel + 0.01d, "上側の高さが戻る。" + Describe("復元後"));
+            Assert.AreEqual(savedLower, Lower(), pixel + 0.01d, "下側の高さが戻る。" + Describe("復元後"));
+        });
+    }
+
     /// <summary>通常フォルダとrootの再読込み入口で操作失敗を一回通知し、所有された終了取消だけを静穏に終えます。rootの末尾区切りなしとfolderの合法な区切り、両メニューの2操作配送も維持します。</summary>
     [TestMethod]
     [DataRow(false, false)] // 普通の失敗は一回ずつ通知し、次の要求へ過去の失敗を持ち越しません。

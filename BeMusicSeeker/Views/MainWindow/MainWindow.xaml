@@ -1349,11 +1349,13 @@
     </ResourceDictionary>
   </Grid.Resources>
   <Grid.RowDefinitions>
-    <RowDefinition Height="*" />
-    <RowDefinition Height="*" />
+    <RowDefinition Height="*" MinHeight="60" />
+    <RowDefinition Height="*" MinHeight="60" />
   </Grid.RowDefinitions>
   <Border Grid.RowSpan="2" BorderThickness="0" IsHitTestVisible="False" />
-  <TreeView Name="treeViewPlaylist" Grid.Row="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling" BorderThickness="0" Padding="1,5" Background="{DynamicResource App.BackgroundBrush}" Foreground="{DynamicResource App.TextBrush}" FocusVisualStyle="{DynamicResource App.FocusVisualStyle}" ItemContainerStyle="{DynamicResource TreeViewItemFullWidthStyle}" MouseRightButtonDown="treeViewItemOnRightClick" ContextMenuOpening="treeViewContextMenuOpening" PreviewMouseLeftButtonDown="treeViewLeftClick" PreviewKeyDown="treeViewPreviewKeyDown" PreviewTextInput="treeViewPreviewTextInput" SelectedItemChanged="treeViewSelectedItemChanged">
+  <!-- ツリーの必要な高さが行の下限になると、丸めで行の合計が変わり、GridSplitterがドラッグを取り消す。 -->
+  <v:AllocatedHeightDecorator Grid.Row="0">
+  <TreeView Name="treeViewPlaylist" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling" BorderThickness="0" Padding="1,5" Background="{DynamicResource App.BackgroundBrush}" Foreground="{DynamicResource App.TextBrush}" FocusVisualStyle="{DynamicResource App.FocusVisualStyle}" ItemContainerStyle="{DynamicResource TreeViewItemFullWidthStyle}" MouseRightButtonDown="treeViewItemOnRightClick" ContextMenuOpening="treeViewContextMenuOpening" PreviewMouseLeftButtonDown="treeViewLeftClick" PreviewKeyDown="treeViewPreviewKeyDown" PreviewTextInput="treeViewPreviewTextInput" SelectedItemChanged="treeViewSelectedItemChanged">
     <TreeView.Resources>
       <Style x:Key="App.Canonical.ScrollBarStyle" TargetType="{x:Type ScrollBar}" BasedOn="{StaticResource MainWindowScrollBarStyle}" />
     </TreeView.Resources>
@@ -1468,9 +1470,11 @@
               </ItemsControl.ItemContainerStyle>
             </TreeViewItem>
   </TreeView>
+  </v:AllocatedHeightDecorator>
   <!-- 5px のドラッグ領域を境界に重ね、透明ヒットゾーンで上下 TreeView のレイアウトを削らない。 -->
   <GridSplitter Name="gridSplitterTree" Style="{StaticResource SidebarSplitterStyle}" Grid.Row="1" Height="5" HorizontalAlignment="Stretch" VerticalAlignment="Top" ResizeDirection="Rows" ResizeBehavior="PreviousAndCurrent" Margin="0,-2,0,0" Panel.ZIndex="1" />
-  <TreeView Name="treeView" Grid.Row="1" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling" BorderThickness="0" Padding="1,5" Background="{DynamicResource App.BackgroundBrush}" Foreground="{DynamicResource App.TextBrush}" FocusVisualStyle="{DynamicResource App.FocusVisualStyle}" ItemContainerStyle="{DynamicResource TreeViewItemFullWidthStyle}" MouseRightButtonDown="treeViewItemOnRightClick" ContextMenuOpening="treeViewContextMenuOpening" PreviewMouseLeftButtonDown="treeViewLeftClick" PreviewKeyDown="treeViewPreviewKeyDown" PreviewTextInput="treeViewPreviewTextInput" SelectedItemChanged="treeViewSelectedItemChanged">
+  <v:AllocatedHeightDecorator Grid.Row="1">
+  <TreeView Name="treeView" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling" BorderThickness="0" Padding="1,5" Background="{DynamicResource App.BackgroundBrush}" Foreground="{DynamicResource App.TextBrush}" FocusVisualStyle="{DynamicResource App.FocusVisualStyle}" ItemContainerStyle="{DynamicResource TreeViewItemFullWidthStyle}" MouseRightButtonDown="treeViewItemOnRightClick" ContextMenuOpening="treeViewContextMenuOpening" PreviewMouseLeftButtonDown="treeViewLeftClick" PreviewKeyDown="treeViewPreviewKeyDown" PreviewTextInput="treeViewPreviewTextInput" SelectedItemChanged="treeViewSelectedItemChanged">
     <TreeView.Resources>
       <Style x:Key="App.Canonical.ScrollBarStyle" TargetType="{x:Type ScrollBar}" BasedOn="{StaticResource MainWindowBottomEdgeScrollBarStyle}" />
     </TreeView.Resources>
@@ -1929,6 +1933,7 @@
               <TreeViewItem Tag="Diagnostics" HeaderTemplate="{StaticResource templateTreeViewItemHeaderPlayHistoryPeriod}" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Play_history_period_diagnostics, Mode=OneWay}" />
             </TreeViewItem>
   </TreeView>
+  </v:AllocatedHeightDecorator>
 </Grid>
           <GridSplitter Name="gridSplitter" Style="{StaticResource SidebarSplitterStyle}" ResizeDirection="Columns" ResizeBehavior="CurrentAndNext" Margin="0" Grid.RowSpan="3" Width="5" HorizontalAlignment="Right" Grid.Row="1" Grid.Column="0" Panel.ZIndex="1" />
           <!-- 配置寸法とSplitterの入力領域を変えず、下側領域の上辺だけを仕切る。 -->
