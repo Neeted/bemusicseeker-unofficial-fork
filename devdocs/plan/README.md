@@ -4,6 +4,7 @@
 
 | 計画 | 内容 |
 | --- | --- |
+| [レガシープレイヤー連携の廃止](legacy-player-removal.md) | v3.6.3.0 で行うuBMplay・BMIIDXView2015・LR2による一覧再生の削除。 |
 | [テスト基盤の残課題](test-platform-migration.md) | 追加速度目標、環境不足で未実行の条件、テスト側の改善候補。 |
 | [既知の課題・未採用の任意改善](release-follow-up-candidates.md) | 共有URLのBMTなどの未採用案と、実装・検証まで残す既知の課題。 |
 
