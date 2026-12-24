@@ -26,6 +26,8 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
     private Action<PlayHistoryViewRequest> refreshView;
     private Func<PlaylistSourceRetirementRequest> prepareDetailSourceRetirement;
     private bool isViewActive;
+    // 履歴以外の画面から戻るたびに進め、離れる前の行集合から選択を引き継がないようにする。PresentationState.SyncRootで守る。
+    private long viewActivation;
     internal PlayHistoryWorkflowOwner()
     {
         PresentationState.CurrentSortSnapshot = new SortSnapshot(null, null, revision: 0L);
@@ -90,15 +92,15 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
             "playHistoryKeywordFilterUpdated");
     }
 
-    /// <summary>対象更新を既存queueへ渡します。同じ論理対象の依存更新は選択を保ち、版を進めない再queueでは現在要求の採用方針を継承します。</summary>
-    internal void QueueDisplayTargetRefresh(string identity, bool advanceRevision = true, bool? preserveSelection = null)
+    /// <summary>対象更新を既存queueへ渡します。</summary>
+    internal void QueueDisplayTargetRefresh(string identity, bool advanceRevision = true)
     {
         EnsureViewRefreshSchedulerConfigured();
         if (isViewRefreshShutdownRequested())
         {
             return;
         }
-        if (!TryBeginDisplayTargetRefresh(identity, advanceRevision, out PlayHistoryViewRequest request, preserveSelection))
+        if (!TryBeginDisplayTargetRefresh(identity, advanceRevision, out PlayHistoryViewRequest request))
         {
             return;
         }
@@ -344,7 +346,7 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
         if (acquisitionChanged) { readCache.ClearPeriodIndex(); }
         if (previous == null) { return false; }
         return BeginRequest(previous.PeriodRequest, keyword, target, targetRevision,
-            previous.DetailSourceRetirement, previous, preserveSelection: !acquisitionChanged,
+            previous.DetailSourceRetirement, previous,
             sourceSnapshot: acquisitionChanged ? sourceSnapshot : previous.SourceSnapshot) != null;
     }
 
@@ -898,9 +900,10 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
         var summary = PlayHistoryPeriodSummary.FromRows(
             sortedRows,
             state.SummaryOverride);
-        PlayHistoryViewRequest activeRequest = SnapshotActiveRequest();
+        long activation;
+        lock (PresentationState.SyncRoot) { activation = viewActivation; }
         System.Collections.IList nextRowsView = new PlayHistoryVirtualView(sortedRows,
-            CountDistinctFolderLabels(sortedRows), activeRequest?.SourceSnapshot, state.PeriodRequest, state.DisplayTargetIdentity);
+            CountDistinctFolderLabels(sortedRows), state.PeriodRequest, activation);
         long columnSettingStartMs = stopwatch.ElapsedMilliseconds;
         bool ownsCandidateRows = !ReferenceEquals(mainChartList.Rows, nextRowsView);
         try
@@ -925,7 +928,8 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
                     {
                         Rows = nextRowsView,
                         ColumnsSettings = columnSelection.ColumnsSettings,
-                        SelectionPolicy = activeRequest?.PreserveSelection == true
+                        // 残る選択は行集合の識別と期間が決める。行がなければ引き継ぐ対象もない。
+                        SelectionPolicy = sortedRows.Count > 0
                             ? MainChartListSelectionPolicy.Preserve : MainChartListSelectionPolicy.Reset,
                         Summary = MainChartListSummaryUpdate.Explicit(string.Empty),
                         ColumnSettingReuse = columnSelection.Reused,
@@ -1573,7 +1577,6 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
         long displayTargetRevision,
         PlaylistSourceRetirementRequest detailSourceRetirement = null,
         PlayHistoryViewRequest expectedRequest = null,
-        bool preserveSelection = false,
         ScorePlayHistorySnapshot sourceSnapshot = null)
     {
         CancellationTokenSource previousCancellation;
@@ -1585,6 +1588,7 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
             wasViewActive = isViewActive;
             previousCancellation = InvalidateRequestUnsafe();
             PresentationState.CurrentView = null;
+            if (!wasViewActive) { viewActivation++; }
             isViewActive = true;
             PresentationState.RequestCancellation = new CancellationTokenSource();
             PresentationState.CurrentKeywordIdentity = keywordIdentity ?? string.Empty;
@@ -1597,8 +1601,7 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
                 displayTargetRevision)
             {
                 DetailSourceRetirement = detailSourceRetirement,
-                SourceSnapshot = sourceSnapshot,
-                PreserveSelection = preserveSelection
+                SourceSnapshot = sourceSnapshot
             };
             ActiveRequest = request;
         }
@@ -1772,8 +1775,7 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
                 DisplayTargetRevision)
             {
                 DetailSourceRetirement = ActiveRequest.DetailSourceRetirement,
-                SourceSnapshot = ActiveRequest.SourceSnapshot,
-                PreserveSelection = false
+                SourceSnapshot = ActiveRequest.SourceSnapshot
             };
             ActiveRequest = request;
             keywordActiveCount++;
@@ -1781,9 +1783,8 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
         }
     }
 
-    /// <summary>対象版を予約し、明示切替または同対象の依存更新に応じた選択方針を現在要求へ引き継ぎます。</summary>
-    internal bool TryBeginDisplayTargetRefresh(string identity, bool advanceRevision, out PlayHistoryViewRequest request,
-        bool? preserveSelection = null)
+    /// <summary>対象版を予約し、現在要求を同じ期間・取得組の対象更新へ置き換えます。</summary>
+    internal bool TryBeginDisplayTargetRefresh(string identity, bool advanceRevision, out PlayHistoryViewRequest request)
     {
         lock (PresentationState.SyncRoot)
         {
@@ -1821,8 +1822,7 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
                 revision)
             {
                 DetailSourceRetirement = ActiveRequest.DetailSourceRetirement,
-                SourceSnapshot = ActiveRequest.SourceSnapshot,
-                PreserveSelection = preserveSelection ?? (!advanceRevision && ActiveRequest.PreserveSelection)
+                SourceSnapshot = ActiveRequest.SourceSnapshot
             };
             ActiveRequest = request;
             displayTargetActiveCount++;
@@ -2358,7 +2358,4 @@ internal sealed class PlayHistoryViewRequest
 
     /// <summary>この要求で読んだ取得組です。旧要求の退役とともに参照を解放します。</summary>
     internal ScorePlayHistorySnapshot SourceSnapshot { get; set; }
-
-    /// <summary>同じ取得組・期間の投影依存更新でだけ、履歴行識別による選択復元を許可します。</summary>
-    internal bool PreserveSelection { get; set; }
 }

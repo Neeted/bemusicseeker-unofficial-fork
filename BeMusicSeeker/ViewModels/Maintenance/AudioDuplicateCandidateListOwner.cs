@@ -595,7 +595,7 @@ public sealed class AudioDuplicateCandidateListOwner : ViewModel, ICandidateList
             built[index] = new AudioDuplicateCandidateRow(state, GetFolderName(state.Folder), title, artist, index);
         }
         visibleStates = ordered;
-        rows = new AudioDuplicateCandidateRowSet(built);
+        rows = new AudioDuplicateCandidateRowSet(built, this);
         RaisePropertyChanged(nameof(Rows));
         RefreshCounts();
     }

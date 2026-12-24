@@ -196,7 +196,7 @@ public sealed partial class PlayHistoryWorkflowOwner
             && IsViewActive
             && (previousSelected.UsesProjection || next.UsesProjection))
         {
-            QueueDisplayTargetRefresh(nextIdentity, advanceRevision: false, preserveSelection: !identityChanged);
+            QueueDisplayTargetRefresh(nextIdentity, advanceRevision: false);
         }
     }
 }

@@ -2,7 +2,7 @@
 
 ## 目的と適用範囲
 
-譜面、プレイリスト詳細、履歴、プレイリスト一覧、[統合候補一覧](../library/duplicate-files.md#統合候補一覧)で使う `CustomTableView` と、その行を供給する一覧の管理主体の契約を定めます。表示・選択・キー操作・セル編集・スクロールと、大規模な一覧を可視範囲だけで扱うための入力の捕捉・局所更新・採用の境界を扱います。
+譜面、プレイリスト詳細、履歴、プレイリスト一覧、[統合候補一覧](../library/duplicate-files.md#統合候補一覧)、[整理候補一覧](../library/audio-duplicates.md#整理候補一覧)で使う `CustomTableView` と、その行を供給する一覧の管理主体の契約を定めます。表示・選択・キー操作・セル編集・スクロールと、大規模な一覧を可視範囲だけで扱うための入力の捕捉・局所更新・採用の境界を扱います。
 
 列の保存値と既定値は[列と既定値](table-columns.md)、データの正本と更新は[譜面モデル](../library/chart-model.md)と[データと索引](../core/data-and-indexes.md)、プレイリストの保存は[保存仕様](../playlist/storage-and-export.md)、外観の共通部品は[外観](appearance.md)に従います。
 
@@ -327,22 +327,41 @@ DPIは変更通知と描画開始時の確認で追従します。配色・DPI�
 
 外部から同じ主行が入力された場合は、編集欄・未確定の入力・現在セル・手動のスクロール位置を保ちます。主行が変わらない一時停止・再開・停止・時刻・表示の更新も同じです。内部の選択の逆通知と識別による復元は通常の経路を使い、再生状態やコピー・編集の各入口へ個別の補正を加えません。次の詳細の編集の受付は、先行する保存の終端まで[詳細の編集開始の制限](#詳細の編集開始の制限)に従います。
 
-#### 確定変更の前後での選択の保持
+#### 一覧の更新での選択の追従
 
-通常一覧と専用の譜面一覧は、カタログ・スコア・参照・譜面情報の確定変更の前に、選択集合・主行・範囲基点を譜面の識別で捕捉し、最終的な順序で復元します。
+`CustomTableView` を使うすべての一覧は、選択を行の位置ではなく要素に対応付けます。並べ替え、検索・除外・カードなどの絞込み、行の値の更新、同じ一覧の作り直しでは、選択集合・主行・範囲基点を更新前の識別で捕捉し、更新後の順序で復元します。
 
-| 状況 | 復元 |
+| 状況 | 結果 |
 | --- | --- |
-| 主行の添字が変わらない | 副選択を旧い添字で転用しない。 |
+| 要素の位置が変わった | 移動先で選択し続ける。旧い位置へ来た別の要素を選択しない。 |
+| 要素が表示から消えた | その要素だけを選択から外す。後で再び表示されても選び直さない。 |
 | 主行だけが消えた | 残った選択の表示順で先頭を主行にする。 |
 | 範囲基点が消えた | 主行に寄せる。 |
-| 選択がすべて消えた | 解除する。未選択の譜面を代わりに選ばない。 |
+| 選択がすべて消えた | 解除する。未選択の要素を代わりに選ばない。 |
+| 別の一覧・別の対象集合へ移った | 選択・主行・範囲基点を解除する。旧い位置を新しい集合の選択へ転用しない。 |
+
+復元だけを理由に、主行へ自動でスクロールしません。要素の識別と、選択を引き継ぐ同じ一覧の範囲は次のとおりです。
+
+| 一覧 | 要素の識別 | 同じ一覧の範囲 |
+| --- | --- | --- |
+| 通常の譜面一覧、保留・導入済み・保守・重複グループなどの譜面一覧 | 所持項目の識別、パッケージ項目、未所持譜面の形式とパス | ライブラリと、選んだ区分・フォルダ・パッケージ・重複群 |
+| プレイリスト一覧 | `PlaylistId` | プレイリスト一覧 |
+| プレイリスト詳細 | 生存する `BMSTableEntry` の参照 | [プレイリストの選択の識別](#プレイリストの選択の識別) |
+| プレイログ | 取得元と記録の値 | プレイログを離れるまでの、選んだ期間（[履歴の選択](../playlist/play-history.md#一覧の選択の追従)） |
+| 統合候補一覧（重複・分裂配置） | `DuplicateGroup` のインスタンスとフォルダのパス | 重複と分裂配置のそれぞれの一覧主体 |
+| 整理候補一覧 | `DuplicateGroup` のインスタンス | 一覧主体 |
+
+統合候補一覧と整理候補一覧は、別の画面へ移っても表の選択を保ち、戻ったときの作り直しにも同じ規則を適用します。重複と分裂配置の統合候補一覧は一つの表を共用するため、両者の間を移ると解除します。その他の画面を表示している間は、共用の表と操作の行き先を最後に選んだ側に保ちます。表の行の選択と、候補一覧のSELECTのチェックは別の状態で、互いに影響しません。
+
+#### 確定変更の前後での選択の保持
+
+通常一覧と専用の譜面一覧は、カタログ・スコア・参照・譜面情報の確定変更の前に選択を捕捉し、最終的な順序で復元します。主行の添字が変わらない場合も、副選択を旧い添字で転用しません。結果は[一覧の更新での選択の追従](#一覧の更新での選択の追従)に従います。
 
 後続の削除・移動は、この復元済みの選択集合から要求を作ります。
 
-同じ元集合の再評価・並べ替え・絞込みで `SelectionPolicy.Preserve` を指定した行の差替えも同じ規則を使います。明示的な `Reset` は選択を解除します。別の区分・重複群・フォルダ・パッケージなど異なる元集合への差替えでは、旧い選択と主行を解除し、旧い添字を新しい集合の選択へ転用しません。プレイリスト一覧・詳細には、この識別による復元ではなく[プレイリストの選択の識別](#プレイリストの選択の識別)を使います。
+通常一覧と専用の譜面一覧の行の差替えでは、`SelectionPolicy.Preserve` がこの復元を、`Reset` が解除を指定します。プレイリスト一覧・詳細の捕捉と復元の境界は[プレイリストの選択の識別](#プレイリストの選択の識別)に従います。
 
-行の識別は、通常一覧では所持項目の識別、専用の一覧ではパッケージ項目・所持項目の識別・未所持譜面の形式とパスです。専用の一覧の逆引きは、初回の依存の登録と同時に作ります。更新時は選択と範囲基点だけを索引で照合し、非選択の行の実体化や、選択を保つための全件走査を増やしません。並びに影響しない変更では、同じ編集欄と未確定の入力を保ちます。
+専用の一覧の逆引きは、初回の依存の登録と同時に作ります。更新時は選択と範囲基点だけを索引で照合し、非選択の行の実体化や、選択を保つための全件走査を増やしません。並びに影響しない変更では、同じ編集欄と未確定の入力を保ちます。
 
 #### キー操作
 
@@ -852,9 +871,8 @@ FOLDERの変更不要の判定と改名の反映は、[ライブラリ変更](..
 プレイリスト一覧は `PlaylistId`、詳細は生存する `BMSTableEntry` の参照の同一性で、選択集合・主行・範囲基点を照合します。
 
 - 同じ文脈の並べ替え、編集による順序の変更、加入・離脱、行の投影や詳細の表示の交換でも、生存している対象を選び直します。同じハッシュの別のエントリへ選択を読み替えません。
-- 主行が消えたら残る選択の表示順で先頭、選択がすべて消えたら解除、範囲基点が消えたら主行を使います。
 - 詳細の同じ文脈は、表の参照・選択範囲・フォルダ名の順序付きの一致・絞込みの区分で定め、並べ替え・検索語・データの版は含めません。明示的な別の表・別のフォルダ・画面の移動では無条件に引き継ぎません。
-- 履歴など識別に対応しない表示から、詳細など識別に対応する表示へ移る場合は、別の文脈として公開した後に旧い添字の選択を解除します。移動先が識別に対応しない表示なら、その表示の選択保持の方針に従います。
+- 別の文脈の表示へ移る場合は、行集合を公開した後に旧い添字の選択を解除します。
 
 一般の更新は、反映の直前の選択だけを短い間捕捉し、一回の配送の複数の変更と公開の通知が終わった時点で一回復元します。要求開始時の選択を固定する状態や、新しい世代の管理は持ちません。
 
@@ -1140,6 +1158,7 @@ BMTのドラッグだけは、実際に適用したドラッグ対象のIDの集
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
 | 譜面一覧更新後の選択集合・主行・Shift基点、消失、後続操作対象 | [`ChartListVirtualView`](../../../BeMusicSeeker/ViewModels/ChartList/ChartListVirtualView.cs)、`RegularChartListOwner.CatalogChanges`、`MainChartListViewModel`、`CustomTableView` | [`RegularChartNormalLibraryRefreshTests.Selection`（Core）](../../../tests/BeMusicSeeker.Core.Tests/ChartList/RegularChartNormalLibraryRefreshTests.Selection.cs)、[`RegularChartNormalLibraryRefreshTests.Selection`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/ChartList/RegularChartNormalLibraryRefreshTests.Selection.cs) は通常/専用の実catalog・score・参照・解析確定から実表へ配送し、副選択移動、離脱と16/128件の未訪問行を確認します。`CustomTableSelectionModelTests.RestoreIndices_PreservesIndependentAnchorAndClearsMissingSelection` は主行と基点の独立・消失規則を分担します。`MainWindowSelectedChartContextMenuWpfTests.ChartReorderAndRowsReplacement_CompiledMutationRequestsKeepSelectedCharts` はcompiled Binding・行差替え・削除/移動要求・次のShift操作・別区分/元集合の選択解除・明示Resetを確認します。物理削除・移動の成否は既存mutation系列へ分担し、`MainWindowChartPresentationWpfTests.ChartScoreValueChange_KeepsActiveEditorAndUncommittedText` は非依存更新時の実editorを確認します。 |
+| 行集合の差替えでの選択の追従と別の一覧への切替での解除（統合候補一覧・整理候補一覧） | `CustomTableView.FollowSelectionToCurrentRows`、`DuplicateMergeCandidateRowSet`、`AudioDuplicateCandidateRowSet`、`MainWindowViewModel.DisplayedCandidateList` | [`DuplicateMergeCandidateListOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/DuplicateMergeCandidateListOwnerTests.cs) と [`AudioDuplicateCandidateListOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/AudioDuplicateCandidateListOwnerTests.cs) の `SelectionIdentity_` で始まるケースは識別と範囲を確認します。[`CustomTableNavigationTests.ItemsSourceReplacement_FollowsSelectedElementsAndAnchorWithoutScrolling`](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTableNavigationTests.cs) は選択集合・主行・基点の追従とスクロールしないこと、`MainWindowPackageMaintenanceWpfTests` の `CandidateList_NodeSwitchesToDedicatedTableAndKeepsStateAcrossScreens` は並べ替え・検索・除外、`CandidateList_LeavingForPendingOrPlayHistoryShowsThatScreensOwnBars` は別画面との往復、`SplitPlacementCandidateList_SharedTableFollowsTheDisplayedListAndKeepsBothStatesIndependent` は重複と分裂配置の間の解除と、別画面との往復での維持を確認します。履歴は[履歴の対応表](../playlist/play-history.md#実装とテストの対応)に示します。 |
 | プレイリスト一覧・詳細の選択識別、局所変更とview交換、BMT選択意図 | `PlaylistSummaryVersionedCollection`、`PlaylistDetailVirtualView`、`PlaylistWorkspaceViewModel`、`CustomTableView` | [`PlaylistWorkspacePresentationStateTests`](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspacePresentationStateTests.cs) の `SummaryApply_CapturesImmediatelyBeforeReplacementAndCompletesAfterNotifications` は一括反映直前の捕捉と公開後のID照合、`SummaryApply_SelectionCompletionFailureAggregatesWithBindingFailure` は開始・完了通知の失敗集約と次更新の終端を確認します。`PlaylistWorkspaceActionWorkflowTests.SummaryCellEdit_LocallyMaintainsOrderFilterAndDerivedValues` は局所編集のID索引・scopeとfilter離脱、`PlaylistCatalogViewChangeTests` の `EntryEdits_UpdateLevelOrderAndMemoFilterLocally` と `WorkspaceDeleteOrDrop_DoesNotRequestDuplicateDetailRefresh` は16/128背景で編集・複数削除のscopeと非選択行の未実体化を確認します。[`MainWindowPlaylistWorkspaceWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPlaylistWorkspaceWpfTests.cs) の `SummaryRowsReplacement_KeepsSelectedIdsAndPrioritizesBmtDropIntent` は実Binding後の副選択移動・行投影交換・直前選択・TSV対象・BMT意図優先（drop終端時点で意図付き完了が発行済みであること）・通知中の世代更新・購読解除を確認し、いずれの段も手動適用・drop・行捕捉の前にshellの予約と保留を本番の順序で消化して保留なし・build終端を表明します。`DetailRowsReplacement_KeepsEntrySelectionAndCompiledRemovalTargets` は同hashの別entry・同文脈view交換・採用前RowsReplacingのUI所属と直前選択変更・ViewModel主添字・次Shift・compiled削除対象と別folder解除を確認します。`PlaylistCatalogViewChangeTests.ChartInfoPatch_NormalDeliveryConsumesRegisteredProjectionBeforeUiApply` は実解析DB確定後にUI採用だけを保留し、通常配送の先行消費後に通知・仕事量・行実体化が増えないことを確認します。`PlaylistWorkspaceDetailRefreshTests.TryPatchDetailSourceChartInfo_RegisteredProjectionFollowsSourceLifetime` は登録後の失効・取消でも同sourceの投影消費を保ち、退役時には新source/viewを変更しないことを確認します。登録前の古い要求拒否は同系列の既存caseへ分担します。同Catalog系列の `ScoreRanges_CommittedDuringInitialProjectionAreAppliedBeforeAdoption` は共有DispatcherへのUI採用待ち中に別keyのscore確定を配送し、最初のRows公開から最新順序・版になることと候補投影・scoreコピーがUI外であること、`BuildingCandidate_WaitsForCommitDeliveryAndResumesWithoutRebuild` はUIの採用前callbackでcatalogを確定し、配送前の旧表示と配送後の局所追随を確認します。主行・基点の消失規則は既存 `CustomTableSelectionModelTests.RestoreIndices_PreservesIndependentAnchorAndClearsMissingSelection`、BMTのDB・config・出力bytes・受付Task終端は `PlaylistWorkspacePersistenceCommandTests.BmtOrderCommands_CompleteDatabaseSummaryAndConfigInOneAcceptedTask` へ分担します。 `DetailRowsReplacement_KeepsEntrySelectionAndCompiledRemovalTargets` は実beatoraja履歴treeの1行を選択してから実playlist treeで詳細へ移り、Binding後の表/VM主行と選択の解除、新clickなしのcompiled削除対象空を確認します。 `SummaryRowsReplacement_KeepsSelectedIdsAndPrioritizesBmtDropIntent` はOwnedCharts降順ABCからCABへのResetで同値Name編集を実F2から終端し、旧行対応での編集通知一回、保存Task終端、選択AB・主行A・Shift基点B・TSV操作対象を確認します。同identity再適用では未確定editorと文字列を保持します。 |
 | 行の受渡しと詳細・履歴の操作 | [`CustomTableDataTransfer`](../../../BeMusicSeeker/Views/CustomTable/CustomTableDataTransfer.cs) | [`MainWindowPlayHistoryWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPlayHistoryWpfTests.cs)、[`MainWindowChartPresentationWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowChartPresentationWpfTests.cs) |
 | 7種のモード選択、All/null/未列挙値、選択の保持と差分 | [`ChartModeFilter`](../../../BeMusicSeeker/ViewModels/ChartList/ChartListSortParameters.cs)、`RegularChartListFilterService`、`PlaylistDetailPresentationService`、`PlaylistDetailVirtualView`、`MainWindow.xaml` | Coreの `RegularChartListFilterServiceTests` が集合と順序、`ChartListFilterViewModelTests` / `FilterConverterTests` が初期値・snapshot・解除拒否とBinding変換を確認する。`RegularChartViewBuildAndOrderingTests` / `PlaylistViewPipelineTests` が入口と実体/仮想の件数、`PlaylistWorkspacePresentationStateTests` が受付と再入場、`RegularChartNormalLibraryRefreshTests` / `PlaylistCatalogViewChangeTests` が実確定・配送後の加入/離脱を確認する。Windowsの `RegularChartViewBuildAndOrderingTests` は新規/保留の全体/単一・警告と仕事量、`MainWindowChartPresentationWpfTests.SearchVariants_FilterMenusChangeOnlyCorrespondingOwner` はcompiledメニュー7項目・5だけ解除・最後のチェック復元・summary独立性を確認する。一覧モード生成と詳細25/50の解析保証は既存の `BmsonSongParserTests` へ分担する。 |

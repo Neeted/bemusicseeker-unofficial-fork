@@ -225,14 +225,14 @@ public partial class MainWindowViewModel : ViewModel,
         => DisplaysAudioDuplicateCandidateList ? AudioDuplicateCandidateList : DisplayedCandidateList;
 
     /// <summary>
-    /// 現在の画面種別が分裂配置かです。統合候補一覧の共用の表と操作の行き先を、重複と分裂配置のどちらの管理主体にするかを決めます。
-    /// 新しい独立した状態は持たず、画面種別から導きます。
+    /// 統合候補一覧の共用の表と操作の行き先が、分裂配置の管理主体かです。重複か分裂配置の画面種別を選んだときに決まり、
+    /// その他の画面種別では最後に選んだ側を保ちます。離れている間に共用の表の行集合を差し替えて、行の選択を失わないためです。
     /// </summary>
     public bool DisplaysSplitPlacementCandidateList
     {
         get
         {
-            lock (playHistoryViewRequestLock) { return treeViewFilterTypeSelected == MainViewUpdateMode.SplitPlacementFilterSelected; }
+            lock (playHistoryViewRequestLock) { return displaysSplitPlacementCandidateList; }
         }
     }
 
@@ -753,6 +753,8 @@ public partial class MainWindowViewModel : ViewModel,
 
     private MainViewUpdateMode treeViewFilterTypeSelected;
     private object treeViewFilterParameterSelected;
+    // 重複・分裂配置のどちらを最後に選んだか。共用の統合候補一覧の行き先で、画面種別と同じ排他区間で更新する。
+    private bool displaysSplitPlacementCandidateList;
     // UIへ適用した画面対象と受付参照を対応付け、依存更新で旧対象を後発要求へ付け替えないようにする。
     private RegularChartNavigationRequest appliedNavigation;
 
@@ -4156,8 +4158,7 @@ public partial class MainWindowViewModel : ViewModel,
             if (PlayHistory.SelectedDisplayTarget.UsesProjection)
             {
                 playHistoryWorkflowOwner.QueueDisplayTargetRefresh(
-                    PlayHistory.SelectedDisplayTarget?.Identity ?? string.Empty,
-                    preserveSelection: true);
+                    PlayHistory.SelectedDisplayTarget?.Identity ?? string.Empty);
             }
         }
         if (e?.CompletionReceipt != null)
@@ -4523,6 +4524,10 @@ public partial class MainWindowViewModel : ViewModel,
                 treeViewFilterTypeSelected = mode;
                 treeViewFilterParameterSelected = parameter;
                 appliedNavigation = navigation;
+                if (mode is MainViewUpdateMode.DuplicateFilterSelected or MainViewUpdateMode.SplitPlacementFilterSelected)
+                {
+                    displaysSplitPlacementCandidateList = mode == MainViewUpdateMode.SplitPlacementFilterSelected;
+                }
             }
         });
         MainChartList.SetScoreViewerViewSelected(mode == MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected);

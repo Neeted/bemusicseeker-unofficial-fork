@@ -259,6 +259,36 @@ public sealed class AudioDuplicateCandidateListOwnerTests
     }
 
     /// <summary>
+    /// 保証：行の選択の識別はグループのインスタンスで、並べ替え後の位置へ解決し、検索で隠れた行と同じパスの新しいインスタンスは見つからない。範囲は同じ一覧主体だけである。
+    /// 検出する誤り：行番号・パスでの識別、別の一覧主体との取り違え。表の復元は統合候補一覧と共通なので表のケースへ分担する。
+    /// </summary>
+    [TestMethod]
+    public void SelectionIdentity_FollowsGroupWithinTheSameOwner()
+    {
+        object library = new object();
+        AudioDuplicateFolder a = Folder(@"C:\S\a"), b = Folder(@"C:\S\b");
+        AudioDuplicateCandidateListOwner owner = CreateOwner(), other = CreateOwner();
+        Adopt(owner, library, [a, b]);
+        Adopt(other, library, [a, b]);
+        AudioDuplicateCandidateRowSet before = owner.RowSet;
+        object identity = before.GetSelectionIdentity(0);
+
+        owner.RequestSort("Path", ListSortDirection.Descending);
+        Assert.AreEqual(a.Folder, owner.RowSet[1].Path, "前提：並べ替えで位置が変わる");
+        Assert.AreEqual(1, owner.RowSet.IndexOfSelectionIdentity(identity));
+        Assert.IsTrue(before.SharesSelectionIdentityScope(owner.RowSet));
+        Assert.IsFalse(before.SharesSelectionIdentityScope(other.RowSet), "別の一覧主体");
+
+        owner.SearchText = @"path:S\b";
+        CollectionAssert.AreEqual(new[] { b.Folder }, Names(owner));
+        Assert.AreEqual(-1, owner.RowSet.IndexOfSelectionIdentity(identity), "検索で隠れた行");
+        owner.SearchText = string.Empty;
+        Assert.IsTrue(owner.Adopt(AudioDuplicateCandidateListOwner.Prepare(library, [Folder(a.Folder), b], new MemorySource(), CancellationToken.None)));
+        Assert.AreEqual(2, owner.RowSet.Count);
+        Assert.AreEqual(-1, owner.RowSet.IndexOfSelectionIdentity(identity), "同じパスの新しいインスタンス");
+    }
+
+    /// <summary>
     /// 保証：「表示中をすべて選択」「表示中をすべて解除」は検索と除外を当てた後の表示中のフォルダだけに作用し、整理不可を選択しない。
     /// Spaceは整理不可を除いてオンとオフが混在していればすべてオン、すべてオンならすべてオフにし、右クリックの「チェックを入れる」「外す」は整理不可を変えない。
     /// 検出する誤り：非表示のフォルダの選択、整理不可の選択、Spaceの混在時の挙動の誤り。

@@ -194,21 +194,52 @@ internal sealed class DuplicateMergeCandidateRow
 /// 採用済みの行集合です。行の集合と行グループの境界を同じ一覧が持ち、行ごとの表示グループ番号から問合せをO(1)で返します。
 /// 表は読取り専用の一覧として扱います。
 /// </summary>
-internal sealed class DuplicateMergeCandidateRowSet : IList, IReadOnlyList<DuplicateMergeCandidateRow>, ICustomTableRowGroupSource
+internal sealed class DuplicateMergeCandidateRowSet : IList, IReadOnlyList<DuplicateMergeCandidateRow>, ICustomTableRowGroupSource,
+    ICustomTableSelectionIdentitySource
 {
     private readonly DuplicateMergeCandidateRow[] rows;
     private readonly int[] groupFirstRowIndexes;
     private readonly int[] groupRowCounts;
+    private readonly object selectionScope;
+    private Dictionary<(DuplicateGroup Group, string Path), int> selectionIndexes;
 
     /// <summary>行を持たない集合です。</summary>
     internal static DuplicateMergeCandidateRowSet Empty { get; } = new([], [], []);
 
-    internal DuplicateMergeCandidateRowSet(DuplicateMergeCandidateRow[] rows, int[] groupFirstRowIndexes, int[] groupRowCounts)
+    /// <param name="selectionScope">行の選択を引き継ぐ範囲である一覧主体。nullなら引き継ぎません。</param>
+    internal DuplicateMergeCandidateRowSet(
+        DuplicateMergeCandidateRow[] rows, int[] groupFirstRowIndexes, int[] groupRowCounts, object selectionScope = null)
     {
         this.rows = rows;
         this.groupFirstRowIndexes = groupFirstRowIndexes;
         this.groupRowCounts = groupRowCounts;
+        this.selectionScope = selectionScope;
     }
+
+    // 不変の行集合なので、選択の捕捉と復元は行集合の差替えを受けた表が担います。
+    public event EventHandler SelectionUpdateStarting { add { } remove { } }
+    public event EventHandler SelectionUpdateCompleted { add { } remove { } }
+
+    /// <summary>並べ替え・絞込み・同じインスタンスの再採用で変わらない、グループとフォルダの組を返します。同じフォルダが複数のグループに属しても区別します。</summary>
+    public object GetSelectionIdentity(int index)
+        => (uint)index < (uint)rows.Length ? (rows[index].State.Group, rows[index].Path) : null;
+
+    /// <inheritdoc />
+    public int IndexOfSelectionIdentity(object identity)
+    {
+        if (identity is not ValueTuple<DuplicateGroup, string> key) { return -1; }
+        if (selectionIndexes == null)
+        {
+            // 選択を引き継ぐときだけ、行集合の寿命内で一度作る。
+            selectionIndexes = new Dictionary<(DuplicateGroup Group, string Path), int>(rows.Length);
+            for (int index = 0; index < rows.Length; index++) { selectionIndexes.TryAdd((rows[index].State.Group, rows[index].Path), index); }
+        }
+        return selectionIndexes.TryGetValue(key, out int position) ? position : -1;
+    }
+
+    /// <summary>同じ一覧主体の行集合だけを、選択を引き継ぐ範囲とします。重複と分裂配置は別の一覧主体です。</summary>
+    public bool SharesSelectionIdentityScope(ICustomTableSelectionIdentitySource other)
+        => selectionScope != null && other is DuplicateMergeCandidateRowSet after && ReferenceEquals(selectionScope, after.selectionScope);
 
     /// <summary>表示中のグループ数です。</summary>
     internal int GroupCount => groupFirstRowIndexes.Length;

@@ -798,7 +798,7 @@ public sealed partial class CustomTableView : Grid
         view.AttachCollectionChanged(e.NewValue as INotifyCollectionChanged);
         view.MarkItemsApplied();
         view.InvalidateAllCellValues();
-        view.CoerceSelectionToCurrentRows();
+        view.FollowSelectionToCurrentRows(e.OldValue as IList);
         view.UpdateScrollBars();
         view.MarkRetainedRowsRebuild("items_source_changed", logAlways: true);
         view.RequestRedraw("items_source_changed");
@@ -1157,6 +1157,29 @@ public sealed partial class CustomTableView : Grid
             : [.. CustomTableColumnFactory.CreateMainColumns(ColumnsSettings, CanEditInstallDestination)];
         InvalidateColumnLayoutSnapshot();
         InvalidateColumnCellValues();
+    }
+
+    /// <summary>
+    /// 差し替わった行集合へ選択を移します。双方が識別に対応すれば、同じ範囲では識別で復元し、別の範囲では解除します。
+    /// メインの譜面一覧は列・主行の公開後に復元するため、<see cref="MainChartListRowsSelectionPreserving"/> へ任せ、ここでは行数だけを補正します。
+    /// </summary>
+    private void FollowSelectionToCurrentRows(IList previousRows)
+    {
+        if (subscribedMainChartList != null
+            || previousRows is not ICustomTableSelectionIdentitySource before
+            || ItemsSource is not ICustomTableSelectionIdentitySource after)
+        {
+            CoerceSelectionToCurrentRows();
+            return;
+        }
+        if (before.SharesSelectionIdentityScope(after))
+        {
+            RestoreSelectionIdentities(after, CaptureSelectionIdentities(before));
+            return;
+        }
+        // 行数を先に縮めると選択の消失を検出できないため、解除してから行数を更新する。
+        ClearSelection();
+        selectionModel.SetItemCount(RowCount);
     }
 
     private void CoerceSelectionToCurrentRows()

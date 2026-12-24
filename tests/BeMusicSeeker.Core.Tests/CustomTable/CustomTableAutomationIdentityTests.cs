@@ -145,7 +145,7 @@ public sealed class CustomTableAutomationIdentityTests
         Assert.AreEqual(0, rows.RealizedRowCount); Assert.AreEqual(0, reordered.RealizedRowCount); Assert.AreEqual(0, replacement.RealizedRowCount); Assert.AreEqual(0, other.RealizedRowCount);
     }
 
-    /// <summary>同hash・同時刻の別playと、同history_idの別取得元を区別します。同じ保存値の再取得recordには旧参照を移しません。</summary>
+    /// <summary>同hash・同時刻の別playと、同history_idの別取得元を区別します。UI Automationは同じ保存値の再取得recordへ旧参照を移さず、行の選択は同じ値の記録へ移し、履歴を離れていない間の同じ期間だけで引き継ぎます。</summary>
     [TestMethod]
     public void HistoryRecords_RecordAndSourceIdentifyPlaysWithoutNewRows()
     {
@@ -170,6 +170,26 @@ public sealed class CustomTableAutomationIdentityTests
         Assert.AreEqual(1, rows.FindAutomationItem(b.AutomationId, 0));
         Assert.AreEqual(-1, rows.FindAutomationItem(a.AutomationId, 0));
         Assert.AreEqual(realized, rows.RealizedRowCount);
+
+        object selected = rows.GetSelectionIdentity(0);
+        Assert.AreNotEqual(selected, rows.GetSelectionIdentity(1), "同じ譜面・同じ時刻の別プレイ");
+        Assert.AreEqual(1, History(@"C:\LR2\score.db", Raw(2), Raw(1)).IndexOfSelectionIdentity(selected), "同じ値の再取得");
+        Assert.AreEqual(-1, otherSource.IndexOfSelectionIdentity(selected), "別のパス");
+        Assert.AreEqual(-1, otherProvider.IndexOfSelectionIdentity(selected), "別の提供元");
+        Lr2PlayHistoryRecord otherTime = Raw(1), otherHash = Raw(1);
+        otherTime.played_at = 1001;
+        otherHash.hash = new string('b', 32);
+        Assert.AreEqual(-1, History(@"C:\LR2\score.db", otherTime).IndexOfSelectionIdentity(selected), "同じ履歴IDの別時刻");
+        Assert.AreEqual(-1, History(@"C:\LR2\score.db", otherHash).IndexOfSelectionIdentity(selected), "同じ履歴IDの別譜面");
+
+        PlayHistoryVirtualView day = Scope(PlayHistoryPeriodRequest.CreateDay(2026, 1, 2, TimeZoneInfo.Utc));
+        Assert.IsTrue(day.SharesSelectionIdentityScope(Scope(PlayHistoryPeriodRequest.CreateDay(2026, 1, 2, TimeZoneInfo.Utc))), "同じ期間の別の要求");
+        Assert.IsFalse(day.SharesSelectionIdentityScope(Scope(PlayHistoryPeriodRequest.CreateDay(2026, 1, 3, TimeZoneInfo.Utc))), "別の日");
+        Assert.IsFalse(day.SharesSelectionIdentityScope(Scope(PlayHistoryPeriodRequest.All())), "別の種類");
+        Assert.IsFalse(day.SharesSelectionIdentityScope(Scope(PlayHistoryPeriodRequest.CreateDay(2026, 1, 2, TimeZoneInfo.Utc), 1L)), "履歴を離れて戻った後");
+        Assert.IsFalse(rows.SharesSelectionIdentityScope(reacquired), "期間のない行集合");
+
+        static PlayHistoryVirtualView Scope(PlayHistoryPeriodRequest period, long activation = 0L) => new([], 0, period, activation);
     }
 
     /// <summary>同playlist_idの表参照交換後も外部検索はでき、旧表のpeerは失効します。実体化済みsummaryの既存表参照索引を使います。</summary>

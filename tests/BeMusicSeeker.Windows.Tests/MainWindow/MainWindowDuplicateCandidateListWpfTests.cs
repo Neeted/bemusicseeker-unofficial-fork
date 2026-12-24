@@ -94,9 +94,24 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             Click(table, 1, "Select");
             Assert.AreEqual(1, candidates.SelectedGroupCount);
             Assert.AreEqual(string.Format(Resources.Duplicate_merge_candidate_summary, 2, 1), summary.Text);
-            candidates.RequestSort("Path", ListSortDirection.Descending);
             DuplicateGroup first = library.DuplicateChartGroups[0];
             DuplicateGroup second = library.DuplicateChartGroups[1];
+
+            // 行の選択は、並べ替えと絞込みで同じグループ・フォルダに追従する。SELECTのチェックとは独立する。
+            string primaryPath = candidates.RowSet[1].Path;
+            Assert.AreEqual(1, table.SelectedIndex);
+            CollectionAssert.AreEqual(new[] { first, first }, SelectedRows().Select(row => row.State.Group).ToArray(), "前提：グループ0の2行を選択している。");
+            candidates.RequestSort("Path", ListSortDirection.Descending);
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+            CollectionAssert.AreEqual(new[] { first, first }, SelectedRows().Select(row => row.State.Group).ToArray());
+            Assert.AreEqual(primaryPath, candidates.RowSet[table.SelectedIndex].Path);
+            string firstPath = candidates.RowSet.First(row => row.State.Group == first).Path;
+            string secondPath = candidates.RowSet.First(row => row.State.Group == second).Path;
+            table.SelectRowsByPredicate(
+                item => item is DuplicateMergeCandidateRow row && (row.Path == firstPath || row.Path == secondPath),
+                item => item is DuplicateMergeCandidateRow row && row.Path == firstPath);
+            Assert.AreEqual(2, SelectedRows().Length);
+            Assert.AreEqual(firstPath, candidates.RowSet[table.SelectedIndex].Path, "前提：主行はグループ0の行。");
 
             // 除外欄への入力は、束縛（遅延あり）を通って、条件に当たる行を持つグループを一覧から除く。選択済みのグループ0は表示外になり、件数の選択数から外れる。
             EnterCandidateText(candidates, excludeEditor, "group0", nameof(DuplicateMergeCandidateListOwner.ExcludeText), () => candidates.ExcludeText);
@@ -104,7 +119,9 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             CollectionAssert.AreEqual(new[] { second, second }, table.ItemsSource.Cast<DuplicateMergeCandidateRow>().Select(row => row.State.Group).ToArray(),
                 "表は除外後の行集合を表示します。");
             Assert.AreEqual(string.Format(Resources.Duplicate_merge_candidate_summary, 1, 0), summary.Text, "件数表示は除外後の表示中のグループを数えます。");
+            AssertOnlySecondSelected("主行が消えると、残った行が主行になります。");
             EnterCandidateText(candidates, excludeEditor, string.Empty, nameof(DuplicateMergeCandidateListOwner.ExcludeText), () => candidates.ExcludeText);
+            AssertOnlySecondSelected("除外を解除しても、非表示になった行を選び直しません。");
             Assert.AreEqual(string.Format(Resources.Duplicate_merge_candidate_summary, 2, 1), summary.Text, "除外を解除すると、非表示だったグループの選択も戻ります。");
 
             // 専用の検索欄への入力は、束縛（遅延あり）を通って一覧を絞り込む。選択済みのグループ0は表示外になり、件数の選択数から外れる。
@@ -113,6 +130,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             CollectionAssert.AreEqual(new[] { second, second }, table.ItemsSource.Cast<DuplicateMergeCandidateRow>().Select(row => row.State.Group).ToArray(),
                 "表は絞り込んだ行集合を表示します。");
             Assert.AreEqual(string.Format(Resources.Duplicate_merge_candidate_summary, 1, 0), summary.Text);
+            AssertOnlySecondSelected("検索で残る行の選択を保ちます。");
 
             // 表の見出し境界の操作で列幅を変える。一覧の列設定だけが変わり、保存される側の列設定は変わらない。
             string[] savedBefore = SnapshotSavedColumnLayouts(viewModel);
@@ -124,6 +142,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             // 検索で残ったグループ1を除外欄の語でも除く（検索で残り、かつ除外で除かれないグループが表示される）。別の画面から戻った後も保たれる。
             EnterCandidateText(candidates, excludeEditor, "group1", nameof(DuplicateMergeCandidateListOwner.ExcludeText), () => candidates.ExcludeText);
             Assert.AreEqual((0, 0), (candidates.VisibleGroupCount, candidates.SelectedGroupCount));
+            Assert.AreEqual((0, -1), (SelectedRows().Length, table.SelectedIndex), "すべて非表示になると選択を解除します。");
 
             // 別の画面（重複グループ）へ移る。専用の表・検索欄を隠し、メインの表・検索欄・件数表示を元の条件で表示する。
             TreeViewItem groupItem = RealizeDuplicateGroupItem(root, second);
@@ -161,7 +180,16 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             Assert.AreEqual(1, candidates.SelectedGroupCount, "別の画面へ移って戻っても状態を保ちます。");
             Assert.IsTrue(candidates.RowSet.Where(row => row.State.Group == first).All(row => row.State.IsSelected));
             Assert.AreSame(first, candidates.RowSet.Select(row => row.State.Group).Last(), "降順の並べ替えを保ちます。");
+            Assert.AreEqual((0, -1), (SelectedRows().Length, table.SelectedIndex), "再び表示されても選び直しません。");
             Assert.AreEqual(1, FindDescendants<TreeViewItem>(tree).Count(item => item.IsSelected));
+
+            DuplicateMergeCandidateRow[] SelectedRows() => [.. table.GetSelectedRowsSnapshot().Cast<DuplicateMergeCandidateRow>()];
+
+            void AssertOnlySecondSelected(string message)
+            {
+                Assert.AreEqual(secondPath, SelectedRows().Single().Path, message);
+                Assert.AreEqual(secondPath, candidates.RowSet[table.SelectedIndex].Path, message);
+            }
         });
     }
 
@@ -299,7 +327,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
 
     /// <summary>
     /// 保証：統合候補一覧から保留の画面・プレイログの画面へ移ると、一覧と専用の検索欄・ツールバーを隠し、移動先の元の条件でその画面のバーと件数表示を出す。
-    /// 保留の画面は保留譜面の操作バーとメインの件数表示を出し、プレイログの画面は集計バーを出してメインの件数表示を出さない。一覧へ戻るとそれらをすべて隠す。
+    /// 保留の画面は保留譜面の操作バーとメインの件数表示を出し、プレイログの画面は集計バーを出してメインの件数表示を出さない。一覧へ戻るとそれらをすべて隠し、離れる前に選んだ行の選択を保つ。
     /// 検出する誤り：一覧の表示が残って移動先のバーを覆う誤り、移動先のバーが出ない誤り、一覧へ戻ったときに前の画面のバー・件数表示が残る誤り。
     /// </summary>
     [TestMethod]
@@ -324,6 +352,11 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             TestUiDispatcherHost.ProcessQueuedPresentation();
             AssertCandidateListHidesMainBars(mainSummary, pendingBar, historyBar);
 
+            // 先頭でない行を選んで離れる。戻ると行集合は作り直されるが、同じグループ・フォルダを選び続ける。
+            table.SelectedIndex = 2;
+            object leftRows = table.ItemsSource;
+            (DuplicateGroup Group, string Path) selected = (candidates.RowSet[2].State.Group, candidates.RowSet[2].Path);
+
             // 保留の画面へ移る。
             SelectDuplicateTreeAndAwaitRows(viewModel, window, navigation, () => pendingRoot.IsSelected = true, [], null,
                 MainViewUpdateMode.PendingInstallFolderSelected);
@@ -337,6 +370,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             SelectCandidateListAndAwaitView(viewModel, navigation, RealizeCandidateListNode(root));
             TestUiDispatcherHost.ProcessQueuedPresentation();
             AssertCandidateListHidesMainBars(mainSummary, pendingBar, historyBar);
+            AssertSelectionKept();
 
             // プレイログの画面へ移る。
             SelectPlayHistoryAndAwaitView(viewModel, historyRoot);
@@ -354,6 +388,15 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             Assert.AreEqual(Visibility.Visible, candidateSearch.Visibility);
             Assert.AreEqual(Visibility.Visible, candidateExclude.Visibility);
             Assert.AreEqual(Visibility.Visible, bar.Visibility);
+            AssertSelectionKept();
+
+            void AssertSelectionKept()
+            {
+                Assert.AreNotSame(leftRows, table.ItemsSource, "前提：戻ると行集合を作り直す。");
+                leftRows = table.ItemsSource;
+                var row = (DuplicateMergeCandidateRow)table.GetSelectedRowsSnapshot().Single();
+                Assert.AreEqual(selected, (row.State.Group, row.Path));
+            }
         });
     }
 

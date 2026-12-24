@@ -826,7 +826,7 @@ public sealed class DuplicateMergeCandidateListOwner : ViewModel, ICandidateList
             }
         }
         visibleStates = ordered;
-        rows = new DuplicateMergeCandidateRowSet(builtRows, [.. firstIndexes], [.. counts]);
+        rows = new DuplicateMergeCandidateRowSet(builtRows, [.. firstIndexes], [.. counts], this);
         RaisePropertyChanged(nameof(Rows));
         RefreshCounts();
     }

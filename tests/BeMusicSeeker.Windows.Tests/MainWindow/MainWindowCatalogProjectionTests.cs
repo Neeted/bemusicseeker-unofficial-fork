@@ -21,7 +21,7 @@ namespace BeMusicSeeker.Tests;
 [DoNotParallelize] // 標準構成の共有通知購読をshutdownで解放するまで所有します。
 public sealed class MainWindowCatalogProjectionTests
 {
-    /// <summary>確定済みBMZ設定で通常一覧と履歴を表示し、同秒プレイの選択が同じ取得組の再投影でだけ保持されることを確認します。</summary>
+    /// <summary>確定済みBMZ設定で通常一覧と履歴を表示し、同秒プレイの選択の識別が、再投影と、記録のオブジェクトが替わる再取得の後も同じプレイへ解決することを確認します。</summary>
     [TestMethod]
     public void InitializeAsync_ProjectsBmzScoresAndPlayHistoryFromSavedSettings()
     {
@@ -113,9 +113,10 @@ public sealed class MainWindowCatalogProjectionTests
                 BmzPlayHistoryRecord selected = history.Rows.Single(row => row.HistoryId == 12);
                 Assert.AreEqual(first.PlayedAt, selected.PlayedAt);
                 Assert.AreEqual(first.Sha256, selected.Sha256);
-                Assert.AreSame(first, historyView.GetSelectionIdentity(Array.FindIndex(rows, row => row.HistoryId == 11)));
+                Assert.AreSame(first, rows.Single(row => row.HistoryId == 11).RawIdentity);
                 int selectedIndex = Array.FindIndex(rows, row => row.HistoryId == 12);
-                Assert.AreSame(selected, historyView.GetSelectionIdentity(selectedIndex));
+                Assert.AreSame(selected, rows[selectedIndex].RawIdentity);
+                object selectedIdentity = historyView.GetSelectionIdentity(selectedIndex);
                 owner.MainChartList.SelectedIndex = selectedIndex;
 
                 bool restorationWithinAcquisition = false;
@@ -138,10 +139,10 @@ public sealed class MainWindowCatalogProjectionTests
 
                 Assert.IsTrue(restorationWithinAcquisition);
                 Assert.AreSame(acquisition, owner.PlayHistory.SnapshotActiveRequest().SourceSnapshot);
-                int restoredIndex = reprojected.IndexOfSelectionIdentity(selected);
+                int restoredIndex = reprojected.IndexOfSelectionIdentity(selectedIdentity);
                 Assert.IsTrue(restoredIndex >= 0);
-                Assert.AreSame(selected, reprojected.GetSelectionIdentity(restoredIndex));
                 var restored = (PlayHistoryRow)reprojected[restoredIndex];
+                Assert.AreSame(selected, restored.RawIdentity);
                 Assert.AreEqual(12L, restored.HistoryId);
                 Assert.AreEqual(movedChartPath, restored.Path);
                 Assert.AreEqual(restoredIndex, owner.MainChartList.SelectedIndex);
@@ -153,11 +154,10 @@ public sealed class MainWindowCatalogProjectionTests
                 Assert.AreEqual(4, reacquired.Count);
                 int newIndex = Array.FindIndex(reacquired.Cast<PlayHistoryRow>().ToArray(), row => row.HistoryId == 12);
                 Assert.IsTrue(newIndex >= 0);
-                var newRecord = (BmzPlayHistoryRecord)reacquired.GetSelectionIdentity(newIndex);
+                var newRecord = (BmzPlayHistoryRecord)((PlayHistoryRow)reacquired[newIndex]).RawIdentity;
                 Assert.AreEqual(selected, newRecord);
                 Assert.AreNotSame(selected, newRecord);
-                Assert.AreEqual(-1, reacquired.IndexOfSelectionIdentity(selected));
-                Assert.AreEqual(-1, owner.MainChartList.SelectedIndex);
+                Assert.AreEqual(newIndex, reacquired.IndexOfSelectionIdentity(selectedIdentity), "再取得した同じプレイへ解決する");
 
                 PlayHistoryVirtualView ApplyHistoryRows(Action update, string reason)
                 {
