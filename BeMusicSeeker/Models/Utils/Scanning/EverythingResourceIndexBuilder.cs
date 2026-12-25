@@ -201,17 +201,13 @@ internal static class EverythingResourceIndexBuilder
     private static uint GetHash(ulong pair) => (uint)(pair >> 32);
 
     /// <summary>
-    /// 譜面ディレクトリからの相対接頭辞を、譜面の参照と同じ正規化（全体の先頭の空白、続く区切りの順に除く）で作ります。
+    /// 譜面ディレクトリからの相対接頭辞を、所有元との境界の区切りだけを除いて作ります。
     /// </summary>
     private static Assignment CreateAssignment(string directory, string owner, NameBlockList<byte> names, bool isNearest)
     {
         ReadOnlySpan<char> relative = directory.AsSpan(owner.Length).TrimStart('\\');
-        if (relative.IsEmpty)
-        {
-            return new Assignment(string.Empty, names, isNearest, TrimsName: true);
-        }
-        string prefix = string.Concat(relative.TrimStart(), "\\").TrimStart('\\').ToUpperInvariant();
-        return new Assignment(prefix, names, isNearest, TrimsName: false);
+        string prefix = relative.IsEmpty ? string.Empty : string.Concat(relative, "\\").ToUpperInvariant();
+        return new Assignment(prefix, names, isNearest);
     }
 
     private static (uint[] Hashes, uint[] SelfOwnedHashes) ComputeHashes(List<Assignment> assignments)
@@ -239,7 +235,7 @@ internal static class EverythingResourceIndexBuilder
             {
                 Span<char> buffer = name.Length <= initialBuffer.Length ? initialBuffer : new char[name.Length];
                 ReadOnlySpan<char> stem = buffer[..EverythingText.Decode(name, buffer)];
-                uint hash = ChartResourceKeyHash.GetLookupHash(assignment.UpperPrefix, assignment.TrimsName ? stem.TrimStart() : stem);
+                uint hash = ChartResourceKeyHash.GetLookupHash(assignment.UpperPrefix, stem);
                 if (hash == 0u)
                 {
                     continue;
@@ -274,5 +270,5 @@ internal static class EverythingResourceIndexBuilder
         return span[..count].ToArray();
     }
 
-    private readonly record struct Assignment(string UpperPrefix, NameBlockList<byte> Names, bool IsNearest, bool TrimsName);
+    private readonly record struct Assignment(string UpperPrefix, NameBlockList<byte> Names, bool IsNearest);
 }

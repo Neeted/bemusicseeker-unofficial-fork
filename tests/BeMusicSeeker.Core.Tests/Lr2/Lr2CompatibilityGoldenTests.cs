@@ -245,6 +245,20 @@ public sealed class Lr2CompatibilityGoldenTests
         Assert.IsTrue(evaluation.HasParentTraversal);
     }
 
+    /// <summary>区切り後の全角空白を含む名前を、そのままバイト長と親参照の判定に使います。</summary>
+    [TestMethod]
+    public void EvaluatorKeepsIdeographicSpaceInResourceNames()
+    {
+        const string path = @"D:\BMS\Pack\Song\chart.bms";
+        Lr2ResourceReferenceEvaluation name = Lr2CompatibilityEvaluator.EvaluateResourceReferences(
+            ParseCp932(path, "#WAV01 \u3000foo.wav\r\n#00111:01\r\n"));
+        Lr2ResourceReferenceEvaluation folder = Lr2CompatibilityEvaluator.EvaluateResourceReferences(
+            ParseCp932(path, "#WAV01 \u3000..\\foo.wav\r\n#00111:01\r\n"));
+
+        Assert.AreEqual(9, name.MaxRelativeCp932Bytes);
+        Assert.IsFalse(folder.HasParentTraversal);
+    }
+
     /// <summary>
     /// 実bytesの復号不能な音声定義を警告し、復号不能な原文へバイト長を付ける誤りを検出する。
     /// </summary>

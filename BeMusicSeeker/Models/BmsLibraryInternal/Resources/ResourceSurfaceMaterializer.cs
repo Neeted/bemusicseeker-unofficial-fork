@@ -41,7 +41,7 @@ internal static class ResourceSurfaceMaterializer
         {
             string relativePath = ChartResourcePathNormalizer.NormalizeResourceKeyForLookup(
                 ChartResourcePathNormalizer.NormalizeRelativePathForLookup(rootDirectory, absolutePath));
-            if (string.IsNullOrWhiteSpace(relativePath))
+            if (string.IsNullOrEmpty(relativePath))
             {
                 continue;
             }

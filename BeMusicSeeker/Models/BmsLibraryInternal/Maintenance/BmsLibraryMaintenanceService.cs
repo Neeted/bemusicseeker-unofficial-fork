@@ -380,7 +380,7 @@ internal sealed class BmsLibraryMaintenanceService
         ResourceHealthLookupContext lookupContext,
         ref ResourceHealthLookupCounters counters)
     {
-        if (string.IsNullOrWhiteSpace(normalizedPath))
+        if (string.IsNullOrEmpty(normalizedPath))
         {
             return false;
         }

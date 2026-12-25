@@ -25,6 +25,21 @@ public sealed class ChartResourceDiagnosticsTests
         Assert.AreEqual(ChartResourceDiagnosticReason.Empty, result.Issues[2].Reason);
     }
 
+    /// <summary>UTF-8 BOMで始まる譜面の先頭行も区切りを同じ規則で扱い、区切り後の全角空白を名前に含めて欠損を示します。</summary>
+    [TestMethod]
+    public void Read_ReportsMissingSeparatorAndIdeographicSpaceNameOnBomChart()
+    {
+        string path = Path.Combine(CaseWorkspace.RootDirectory, "bom.bms");
+        File.WriteAllBytes(path, [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes("#WAV01\u3000bad.wav\n#WAV02 \u3000tone.wav\n#00111:0102\n")]);
+
+        ChartResourceDiagnostics result = new ChartResourceDiagnosticsService().Read(path, ChartFileKind.Bms);
+
+        Assert.AreEqual(ChartResourceDiagnosticReason.MalformedSyntax, result.Issues.Single(issue => issue.Definition.Id == "01").Reason);
+        ChartResourceDiagnosticIssue missing = result.Issues.Single(issue => issue.Definition.Id == "02");
+        Assert.AreEqual("\u3000tone.wav", missing.Definition.Reference.RawPath);
+        Assert.AreEqual(ChartResourceDiagnosticReason.Missing, missing.Reason);
+    }
+
     /// <summary>ケース開始後だけ利用できる、可変ファイル領域の所有者です。</summary>
     private TestWorkspace CaseWorkspace => ownedWorkspace
         ?? throw new InvalidOperationException("ケースの可変媒体はTestInitialize後に利用します。");

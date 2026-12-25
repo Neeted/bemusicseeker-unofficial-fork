@@ -25,15 +25,14 @@ public class Resources
 
     public ImmutableHashSet<uint> FilePathsHashSet => _files.Values.ToImmutableHashSet();
 
-    /// <summary>参照の区切り表記を揃えます。親参照は基点と結合する読込み側で解決するため保持します。</summary>
+    /// <summary>参照の区切り表記を揃えます。名前の空白は変えません。親参照は基点と結合する読込み側で解決するため保持します。</summary>
     private static string NormalizeFilePath(string filePath)
     {
-        filePath = filePath?.Trim();
         if (string.IsNullOrWhiteSpace(filePath))
         {
             return null;
         }
-        if (string.IsNullOrWhiteSpace(filePath.Tail(1, 1).TrimEnd('\\', '/')))
+        if (filePath[^1] is '\\' or '/')
         {
             return null;
         }

@@ -36,6 +36,10 @@ public sealed class ChartResourceKeyHashTests
     [DataRow("\u01CB\\", "tone", 0x9292FF39u, false)]
     [DataRow("", "a.b", 0xC0821887u)]
     [DataRow("", "\U0001F600", 0x9FEC023Au)]
+    [DataRow("", " ", 0x7422D837u)]
+    [DataRow("", "\u3000", 0x4CFDF4D7u)]
+    [DataRow("SUB\\", "\u3000", 0x3E62482Fu)]
+    [DataRow("", "foo ", 0xE282EE50u)]
     public void LookupHash_AllEntrancesMatchIndependentValues(string prefix, string stem, uint expected, bool prefixIsUpper = true)
     {
         string key = prefix + stem;
@@ -68,11 +72,9 @@ public sealed class ChartResourceKeyHashTests
         Assert.AreEqual(0x9CFF652Cu, ChartResourceKeyHash.GetLookupHash(prefix.AsSpan(), "tone".AsSpan()));
     }
 
-    /// <summary>保証：空・空白だけのキーは、どの入口でも索引に入れない0になる。</summary>
+    /// <summary>保証：空のキーは、どの入口でも索引に入れない0になる。空白だけのキーは名前であり、独立した照合値を持つ。</summary>
     [TestMethod]
     [DataRow("")]
-    [DataRow(" ")]
-    [DataRow("\u3000")]
     public void LookupHash_EmptyKeysAreExcluded(string key)
     {
         Assert.AreEqual(0u, ChartResourceKeyHash.GetLookupHash(key));

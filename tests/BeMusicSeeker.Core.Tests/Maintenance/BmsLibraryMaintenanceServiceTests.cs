@@ -113,6 +113,16 @@ public sealed class BmsLibraryMaintenanceServiceTests
     [DataRow("audio.wav/tone.wav", "audio.wav/tone.ogg", 1)]
     [DataRow("sub/tone.wav", "sibling/tone.ogg", 0)]
     [DataRow("sub/tone.wav", "tone.ogg", 0)]
+    [DataRow("foo.wav", "\u3000foo.ogg", 0)]
+    [DataRow(".\\\u3000foo.wav", "\u3000foo.ogg", 1)]
+    [DataRow("\u3000foo.wav", "foo.ogg", 0)]
+    [DataRow(" .wav", " .ogg", 1)]
+    [DataRow("\u3000.wav", "\u3000.ogg", 1)]
+    [DataRow("foo .wav", "foo .ogg", 1)]
+    [DataRow("foo .wav", "foo.ogg", 0)]
+    [DataRow(" ..\\foo.wav", " ../foo.ogg", 1)]
+    [DataRow(" ..\\foo.wav", "foo.ogg", 0)]
+    [DataRow("\u3000..\\foo.wav", "\u3000../foo.ogg", 1)]
     public void BuildResourceHealthSnapshot_PhysicalIndexAndPlacementUseOneLookupKey(string request, string asset, int expected)
     {
         using var caseWorkspace3 = TestWorkspace.Create(TestRunDirectory.RootDirectory);
@@ -121,26 +131,51 @@ public sealed class BmsLibraryMaintenanceServiceTests
         try
         {
             string actual = Path.Combine(root, asset.Replace('/', Path.DirectorySeparatorChar));
-            Directory.CreateDirectory(Path.GetDirectoryName(actual) ?? root);
-            File.WriteAllBytes(actual, []);
+            // 拡張パスで作り、末尾が二連点のディレクトリ名をテスト側のパス正規化で別名にしません。
+            Directory.CreateDirectory(@"\\?\" + (Path.GetDirectoryName(actual) ?? root));
+            File.WriteAllBytes(@"\\?\" + actual, []);
             string path = Path.Combine(root, "chart.bms");
             ChartFile chart = ChartTestValues.Empty() with { Path = path, Resources = [ChartResourceReference.Parse(request, ChartResourceKind.Audio)] };
             ChartScanResult scan = ChartDirectoryScanBuilder.BuildFromAbsolutePaths([path],
                 ChartResourceExtensions.IsAudioExtension(Path.GetExtension(actual)) ? [actual] : [], [], []);
             DirectoryResourceLookupCache cache = LibraryResourceIndex.CreateFromScanResult(scan).DirectoryLookupCache;
             var placement = new ChartResourcePlacement(ChartResourcePlacementBasis.Destination, root, candidate: cache.GetEntryOrNull(root));
+            var indexContext = new ResourceHealthLookupContext(cache);
             foreach (ResourceHealthMaintenanceSnapshot result in new[]
             {
                 BmsLibraryMaintenanceService.BuildResourceHealthSnapshot(chart),
-                BmsLibraryMaintenanceService.BuildResourceHealthSnapshot(chart, new ResourceHealthLookupContext(cache)),
+                BmsLibraryMaintenanceService.BuildResourceHealthSnapshot(chart, indexContext),
                 BmsLibraryMaintenanceService.BuildResourceHealthSnapshot(chart, placement: placement)
             })
             {
                 Assert.AreEqual(1, result.WavFilesDefined);
                 Assert.AreEqual(expected, result.WavFilesExisting);
             }
+            // 索引を使う照合は、照合値が0になって物理確認へ落ちることがありません。
+            Assert.AreEqual(0, indexContext.FileExistsFallbackCount);
         }
-        finally { Directory.Delete(root, recursive: true); }
+        finally { Directory.Delete(@"\\?\" + root, recursive: true); }
+    }
+
+    /// <summary>任意画像も空白だけの本体を区別して照合し、全角空白の画像で半角空白の参照を満たしません。</summary>
+    [TestMethod]
+    public void BuildResourceHealthSnapshot_OptionalImageDistinguishesBlankStems()
+    {
+        const string root = @"C:\Songs\Blank";
+        var cache = new DirectoryResourceLookupCache();
+        cache.AddDir(root, [], [0x4CFDF4D7u], []);
+        ChartFile chart = ChartTestValues.Empty() with
+        {
+            Path = root + @"\chart.bms",
+            Resources = [
+                ChartResourceReference.Parse("\u3000.png", ChartResourceKind.Image, ChartResourceUsage.Stagefile),
+                ChartResourceReference.Parse(" .png", ChartResourceKind.Image, ChartResourceUsage.Banner)]
+        };
+
+        ResourceHealthMaintenanceSnapshot result = BmsLibraryMaintenanceService.BuildResourceHealthSnapshot(chart, new ResourceHealthLookupContext(cache));
+
+        Assert.AreEqual(true, result.StagefileExisting);
+        Assert.AreEqual(false, result.BannerExisting);
     }
 
     /// <summary>
@@ -781,6 +816,39 @@ public sealed class BmsLibraryMaintenanceServiceTests
         {
             Directory.Delete(directory, recursive: true);
         }
+    }
+
+    /// <summary>同じフォルダの二譜面が空白だけの名前の有無で異なる資源集合を持つ場合、評価順にかかわらず存在結果を共有せず、空白だけのキーを捨てた集合署名を検出します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void BuildResourceHealthSnapshot_ResourceSetCacheKeepsBlankNameKeysDistinct(bool reverse)
+    {
+        using var caseWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string root = Path.Combine(caseWorkspace.RootDirectory, "blank-signature");
+        Directory.CreateDirectory(root);
+        string[] assets = [Path.Combine(root, "\u3000.bmp"), Path.Combine(root, "bg.bmp")];
+        foreach (string asset in assets) { File.WriteAllBytes(asset, []); }
+        var blank = ChartResourceReference.Parse("\u3000.bmp", ChartResourceKind.Image);
+        var background = ChartResourceReference.Parse("bg.bmp", ChartResourceKind.Image);
+        ChartScanResult scan = ChartDirectoryScanBuilder.BuildFromAbsolutePaths(
+            [Path.Combine(root, "both.bms"), Path.Combine(root, "background.bms")], [], assets, []);
+        var context = new ResourceHealthLookupContext(LibraryResourceIndex.CreateFromScanResult(scan).DirectoryLookupCache);
+        (string Name, ImmutableList<ChartResourceReference> Resources, int Expected)[] charts =
+        [
+            ("both.bms", [blank, background], 2),
+            ("background.bms", [background], 1)
+        ];
+        if (reverse) { Array.Reverse(charts); }
+
+        foreach ((string? name, ImmutableList<ChartResourceReference>? references, int expected) in charts)
+        {
+            ChartFile chart = ChartTestValues.Empty() with { Path = Path.Combine(root, name), Resources = references };
+            ResourceHealthMaintenanceSnapshot result = BmsLibraryMaintenanceService.BuildResourceHealthSnapshot(chart, context);
+            Assert.AreEqual(expected, result.BgaFilesDefined, name);
+            Assert.AreEqual(expected, result.BgaFilesExisting, name);
+        }
+        Assert.AreEqual(2, context.ResourceHealthSetCacheEntryCount);
     }
 
     /// <summary>

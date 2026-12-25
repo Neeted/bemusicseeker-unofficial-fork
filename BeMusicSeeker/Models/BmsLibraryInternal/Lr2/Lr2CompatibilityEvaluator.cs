@@ -266,7 +266,7 @@ internal static class Lr2CompatibilityEvaluator
             return false;
         }
 
-        string normalized = rawPath.Trim().Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
+        string normalized = rawPath.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
         foreach (string segment in normalized.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
         {
             if (segment == "..")
@@ -323,9 +323,9 @@ internal static class Lr2CompatibilityEvaluator
             return false;
         }
 
-        string normalized = rawPath.Trim().Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
+        string normalized = rawPath.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
         normalized = normalized.TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        if (string.IsNullOrWhiteSpace(normalized)
+        if (normalized.Length == 0
             || normalized.IndexOfAny(InvalidPathChars) >= 0
             || Path.IsPathRooted(normalized))
         {

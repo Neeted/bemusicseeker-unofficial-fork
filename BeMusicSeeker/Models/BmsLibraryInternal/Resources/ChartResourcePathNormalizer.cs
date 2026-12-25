@@ -39,15 +39,18 @@ internal static class ChartResourcePathNormalizer
 {
     private static readonly char[] invalidPathChars = Path.GetInvalidPathChars();
 
+    /// <summary>
+    /// 確定した参照名の区切りと拡張子の別名を揃えます。参照全体が空白だけの場合を除き、各要素の名前の空白は変えません。
+    /// </summary>
     public static ChartResourcePathNormalizationResult AnalyzeReferencePathForLookup(string path)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
             return new ChartResourcePathNormalizationResult(string.Empty, ChartResourcePathNormalizationStatus.Empty);
         }
-        string normalized = path.Trim().Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
+        string normalized = path.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
         normalized = normalized.TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        if (string.IsNullOrWhiteSpace(normalized))
+        if (normalized.Length == 0)
         {
             return new ChartResourcePathNormalizationResult(string.Empty, ChartResourcePathNormalizationStatus.Empty);
         }
@@ -105,11 +108,11 @@ internal static class ChartResourcePathNormalizer
 
     public static string NormalizeFileNameForLookup(string fileName)
     {
-        if (string.IsNullOrWhiteSpace(fileName))
+        if (string.IsNullOrEmpty(fileName))
         {
             return string.Empty;
         }
-        string normalized = fileName.Trim().Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
+        string normalized = fileName.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
         try
         {
             normalized = Path.GetFileName(normalized);
@@ -118,23 +121,24 @@ internal static class ChartResourcePathNormalizer
         {
             return string.Empty;
         }
-        if (string.IsNullOrWhiteSpace(normalized) || normalized.IndexOfAny(invalidPathChars) >= 0)
+        if (string.IsNullOrEmpty(normalized) || normalized.IndexOfAny(invalidPathChars) >= 0)
         {
             return string.Empty;
         }
         return StripLookupExtension(NormalizeExtensionAlias(normalized));
     }
 
+    /// <summary>拡張子を除いた索引キーを返します。本体が空白だけの名前は保ち、本体が空の名前は接頭辞があっても空にします。</summary>
     public static string NormalizeResourceKeyForLookup(string path)
     {
-        string normalized = NormalizeReferencePathForLookup(path);
-        return StripLookupExtension(normalized);
+        string key = StripLookupExtension(NormalizeReferencePathForLookup(path));
+        return Path.EndsInDirectorySeparator(key) ? string.Empty : key;
     }
 
     public static string GetLookupFileName(string path)
     {
         string normalized = NormalizeReferencePathForLookup(path);
-        if (string.IsNullOrWhiteSpace(normalized))
+        if (string.IsNullOrEmpty(normalized))
         {
             return string.Empty;
         }
@@ -174,7 +178,7 @@ internal static class ChartResourcePathNormalizer
         {
             return ChartResourceKind.Unknown;
         }
-        string normalized = path.Trim().Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
+        string normalized = path.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
         string extension;
         try
         {
@@ -206,7 +210,7 @@ internal static class ChartResourcePathNormalizer
 
     private static string NormalizeExtensionAlias(string value)
     {
-        if (string.IsNullOrWhiteSpace(value))
+        if (string.IsNullOrEmpty(value))
         {
             return string.Empty;
         }
@@ -225,7 +229,7 @@ internal static class ChartResourcePathNormalizer
 
     private static string StripLookupExtension(string value)
     {
-        if (string.IsNullOrWhiteSpace(value))
+        if (string.IsNullOrEmpty(value))
         {
             return string.Empty;
         }

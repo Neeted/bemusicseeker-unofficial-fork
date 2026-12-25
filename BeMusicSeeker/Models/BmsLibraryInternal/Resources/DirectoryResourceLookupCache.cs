@@ -594,28 +594,28 @@ internal sealed class DirectoryResourceLookupCache
         {
             string normalizedPath = ChartResourcePathNormalizer.NormalizeResourceKeyForLookup(fileName);
             string normalizedFileName = ChartResourcePathNormalizer.NormalizeFileNameForLookup(fileName);
-            if (string.IsNullOrWhiteSpace(normalizedFileName))
+            if (string.IsNullOrEmpty(normalizedFileName))
             {
                 continue;
             }
             uint resourceKeyHash = ChartResourceKeyHash.GetLookupHash(
-                string.IsNullOrWhiteSpace(normalizedPath) ? normalizedFileName : normalizedPath);
+                string.IsNullOrEmpty(normalizedPath) ? normalizedFileName : normalizedPath);
             switch (ChartResourcePathNormalizer.ClassifyPath(fileName))
             {
                 case ChartResourceKind.Audio:
-                    if (!string.IsNullOrWhiteSpace(normalizedPath))
+                    if (!string.IsNullOrEmpty(normalizedPath))
                     {
                         audioRelativePathHashes.Add(resourceKeyHash);
                     }
                     break;
                 case ChartResourceKind.Image:
-                    if (!string.IsNullOrWhiteSpace(normalizedPath))
+                    if (!string.IsNullOrEmpty(normalizedPath))
                     {
                         imageRelativePathHashes.Add(resourceKeyHash);
                     }
                     break;
                 case ChartResourceKind.Movie:
-                    if (!string.IsNullOrWhiteSpace(normalizedPath))
+                    if (!string.IsNullOrEmpty(normalizedPath))
                     {
                         movieRelativePathHashes.Add(resourceKeyHash);
                     }

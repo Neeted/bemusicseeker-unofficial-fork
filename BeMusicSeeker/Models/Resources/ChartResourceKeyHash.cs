@@ -22,7 +22,7 @@ internal static class ChartResourceKeyHash
         return GetLookupHash(ChartResourcePathNormalizer.NormalizeFileNameForLookup(fileName));
     }
 
-    /// <summary>正規化済みのキーの照合値を返します。空または空白だけのキーは、索引に入れない0です。</summary>
+    /// <summary>正規化済みのキーの照合値を返します。空のキーは、索引に入れない0です。空白だけのキーは名前として計算します。</summary>
     internal static uint GetLookupHash(string normalizedLookupValue) => GetLookupHash(normalizedLookupValue.AsSpan());
 
     /// <inheritdoc cref="GetLookupHash(string)"/>
@@ -35,7 +35,7 @@ internal static class ChartResourceKeyHash
     /// <param name="stem">拡張子を除いた末尾名。大文字化は不要です。</param>
     internal static uint GetLookupHash(ReadOnlySpan<char> upperPrefix, ReadOnlySpan<char> stem)
     {
-        if (upperPrefix.IsWhiteSpace() && stem.IsWhiteSpace())
+        if (upperPrefix.IsEmpty && stem.IsEmpty)
         {
             return 0u;
         }

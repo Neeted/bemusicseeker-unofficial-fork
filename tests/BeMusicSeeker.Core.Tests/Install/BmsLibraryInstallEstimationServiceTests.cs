@@ -483,6 +483,52 @@ public sealed class BmsLibraryInstallEstimationServiceTests
         Assert.AreEqual(2, result.Candidates[1].AudioExactMatched);
     }
 
+    /// <summary>全角空白で始まる名前の要求は、同じ名前の音源を持つ候補だけを選び、空白のない同名を候補にしません。</summary>
+    [TestMethod]
+    public void EstimateInstallationDirectory_DistinguishesIdeographicSpaceNames()
+    {
+        BmsLibraryInstallEstimationService service = CreateService(testSettings);
+        ChartFile target = CreateFile("md5", @"C:\Source\chart.bms", "\u3000foo.wav") with { RawTitle = "Song", Artist = "Artist", RawArtist = "Artist" };
+        var index = new DirectoryResourceLookupCache();
+        index.AddDir(@"C:\CandidateA", ["foo.wav"]);
+        index.AddDir(@"C:\CandidateB", ["\u3000foo.wav"]);
+        var snapshot = new PackageInstallEstimationSnapshot
+        {
+            RepresentativeChart = target,
+            DefinedResources = ChartResourceSnapshot.Create(target),
+            TargetMetadataProfile = InstallEstimationMetadataNormalizer.BuildProfile([("Song", "Artist", "chart.bms")])
+        };
+
+        InstallEstimationResult result = service.EstimateInstallationDirectory(snapshot, index, false, ChartInstallationEstimateMode.Normal,
+            _ => snapshot.TargetMetadataProfile);
+
+        CollectionAssert.AreEqual(new[] { @"C:\CandidateB" }, result.Candidates.Select(candidate => candidate.DirectoryPath).ToArray());
+    }
+
+    /// <summary>同梱資源の索引は、全角空白で始まる名前と全角空白だけの名前を保ちます。</summary>
+    [TestMethod]
+    public void PackageInstallEstimationSnapshotBuilder_BundledResourcesKeepWhiteSpaceNames()
+    {
+        WithWorkspace((root, _) =>
+        {
+            string source = Path.Combine(root, "Source");
+            Directory.CreateDirectory(source);
+            string chartPath = Path.Combine(source, "new.bms");
+            File.WriteAllText(chartPath, "#TITLE Song\n#WAV01 tone.wav\n#00111:01\n", Encoding.ASCII);
+            File.WriteAllBytes(Path.Combine(source, "\u3000foo.wav"), [1]);
+            File.WriteAllBytes(Path.Combine(source, "\u3000.png"), [1]);
+            var entry = PackageChartEntry.FromPath(chartPath);
+            var package = ChartPackage.FromChartEntries([entry]);
+            package.path = source;
+
+            PackageInstallSurfaceSnapshot surface = PackageInstallEstimationSnapshotBuilder.BuildPackageInstallSurfaceSnapshot(source);
+            PackageInstallEstimationSnapshot snapshot = PackageInstallEstimationSnapshotBuilder.Build(package, [entry], surface, false);
+
+            CollectionAssert.AreEqual(new[] { 0xF72B319Cu }, snapshot.BundledResources.AudioRelativePathHashArray.ToArray());
+            CollectionAssert.AreEqual(new[] { 0x4CFDF4D7u }, snapshot.BundledResources.ImageRelativePathHashArray.ToArray());
+        });
+    }
+
     /// <summary>候補提示の80%境界は表示整数でなく実比率で判定し、Strongかつ曖昧自動適用ONでも欠損音源を自動確定しません。</summary>
     [TestMethod]
     [DataRow(100, 79, false)]

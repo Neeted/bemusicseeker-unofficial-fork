@@ -156,38 +156,24 @@ public sealed class EverythingFileScannerTests
         Assert.AreEqual(1, estimate.CandidateDirectoryCountAfterBroadFilter);
     }
 
-    /// <summary>
-    /// 保証：譜面からの相対キーの先頭の空白だけを除き、途中の空白は残す。拡張子を除いた名前が空のファイルと、
-    /// 譜面と同じディレクトリにある空白だけの名前は索引に入れない。譜面参照の正規化と同じ規則なので、参照から資源を引ける。
-    /// 検出する誤り：譜面と同じディレクトリでの空白の残存、下位のディレクトリにある名前の空白の除去、空の名前の登録。
-    /// </summary>
+    /// <summary>保証：相対キーは名前の先頭・末尾の空白と空白だけの名前を保ち、本体が空の名前だけを除く。親子の譜面ディレクトリの所有と逆引きも過不足がない。</summary>
     [TestMethod]
-    public void Scan_TrimsOnlyLeadingWhiteSpaceOfRelativeKey()
+    public void Scan_PreservesWhiteSpaceInResourceNames()
     {
         string root = Directory.CreateDirectory(Path.Combine(CaseWorkspace.RootDirectory, "library")).FullName;
         string sub = Path.Combine(root, "sub");
         EverythingFileScanner scanner = CreateScanner(query => GetExtensions(query) switch
         {
             string value when value.Contains("bms") => EverythingResponseBuilder.ForFiles(true, Path.Combine(root, "root.bms"), Path.Combine(sub, "sub.bms")),
-            string value when value.Contains("ogg") => EverythingResponseBuilder.ForFiles(false,
-                Path.Combine(root, " tone.wav"), Path.Combine(root, "   .wav"), Path.Combine(root, ".wav"),
-                Path.Combine(sub, " tone.wav"), Path.Combine(sub, "   .wav"), Path.Combine(sub, ".wav"),
-                Path.Combine(root, @" lead\tone.wav"), Path.Combine(root, @" lead\ tone.wav")),
+            string value when value.Contains("ogg") => EverythingResponseBuilder.ForFiles(false, WhiteSpaceResourceNameExpectations.AudioFiles(root, sub)),
             string value => EverythingResponseBuilder.ForFiles(value.Contains("txt"))
         });
 
         ChartScanExecutionResult execution = scanner.Scan([root], ChartDirectoryScanBuilder.ChartExtensions);
 
         Assert.IsTrue(execution.Success, execution.ErrorReason);
-        Assert.AreEqual(8UL, execution.AudioQueryHitCount);
-        DirectoryResourceLookupCache cache = execution.ResourceIndex.DirectoryLookupCache;
-        // 順に「TONE」「LEAD\TONE」「LEAD\ TONE」「SUB\ TONE」「SUB\   」。
-        AssertHashes(cache.GetEntryOrNull(root).AudioRelativePathHashes, 0x324026B0, 0x5AAE63D0, 0x2FD871D3, 0xC04386F8, 0x6940BE4B);
-        AssertHashes(cache.GetEntryOrNull(root).SelfOwnedAudioRelativePathHashes, 0x324026B0, 0x5AAE63D0, 0x2FD871D3);
-        AssertHashes(cache.GetEntryOrNull(sub).AudioRelativePathHashes, 0x324026B0);
-        AssertHashes(cache.GetEntryOrNull(sub).SelfOwnedAudioRelativePathHashes, 0x324026B0);
-        CollectionAssert.AreEqual(new[] { root, sub }, cache.GetDirectoriesByAudioRelativeHash(0x324026B0).ToArray());
-        CollectionAssert.AreEqual(new[] { root }, cache.GetDirectoriesByAudioRelativeHash(0xC04386F8).ToArray());
+        Assert.AreEqual(12UL, execution.AudioQueryHitCount);
+        WhiteSpaceResourceNameExpectations.AssertIndex(execution.ResourceIndex.DirectoryLookupCache, root, sub);
     }
 
     /// <summary>保証：共有フォルダのルートでも、所有者の探索が共有名の手前で終わり、相対キーに共有名を含めない。</summary>

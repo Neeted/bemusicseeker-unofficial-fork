@@ -169,6 +169,18 @@ public sealed class DirectoryResourceLookupCacheTests
         CollectionAssert.AreEquivalent(new[] { "C:\\Songs\\D" }, cache.GetDirectoriesByAudioRelativeHash(100u).ToArray());
     }
 
+    /// <summary>保証：差分更新は空白だけの本体と前後の空白を残して登録し、本体が空の名前は登録しない。</summary>
+    [TestMethod]
+    public void AddDir_KeepsWhiteSpaceInResourceNamesAndSkipsEmptyStem()
+    {
+        var cache = new DirectoryResourceLookupCache();
+
+        cache.AddDir(@"C:\Songs\A", [" .wav", "\u3000.wav", ".wav", "\u3000foo.wav", "foo .wav"]);
+
+        CollectionAssert.AreEquivalent(new[] { 0x7422D837u, 0x4CFDF4D7u, 0xF72B319Cu, 0xE282EE50u },
+            cache.GetEntryOrNull(@"C:\Songs\A").AudioRelativePathHashArray.ToArray());
+    }
+
     /// <summary>
     /// 保証：全構築済みの削除は自己固有のハッシュを消し、共有ハッシュでは残るフォルダだけを維持して再構築を要求しない。
     /// </summary>

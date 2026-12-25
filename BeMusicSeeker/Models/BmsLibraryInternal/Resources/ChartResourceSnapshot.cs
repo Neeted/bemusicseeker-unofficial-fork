@@ -196,7 +196,7 @@ internal sealed class ChartResourceSnapshot
         {
             bool optional = reference.Usage != ChartResourceUsage.Normal;
             int category = optional ? 4 : (int)reference.Kind;
-            if (unmatchable.Add((category, relativeDirectory ?? string.Empty, reference.RawPath.Trim().Replace('/', '\\'))))
+            if (unmatchable.Add((category, relativeDirectory ?? string.Empty, reference.RawPath.Replace('/', '\\'))))
             {
                 if (optional) { unmatchableOptional++; }
                 else if (reference.Kind == ChartResourceKind.Audio) { unmatchableAudio++; }

@@ -16,7 +16,7 @@ internal static class ChartResourceExistence
     /// <summary>種別別の互換拡張子を通常のファイル存在確認で照合します。原本整理では全候補で見つからなかった場合だけ欠損を追加確認し、確定できなければnullを返します。</summary>
     internal static bool? QueryWithCompatibleExtensions(string chartDirectory, string file, IEnumerable<string> extensions, bool confirmMissing)
     {
-        if (string.IsNullOrWhiteSpace(chartDirectory) || string.IsNullOrWhiteSpace(file))
+        if (string.IsNullOrWhiteSpace(chartDirectory) || string.IsNullOrEmpty(file))
         {
             return confirmMissing ? null : false;
         }

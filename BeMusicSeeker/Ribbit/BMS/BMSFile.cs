@@ -1551,6 +1551,13 @@ public partial class BMSFile
         List<(int Measure, Fraction Position, int Id)> speedReferences = [];
         randomPattern.Clear();
         Random genRan = parseOptions?.RandomSource ?? new Random();
+        // 資源命令の値は前後の半角空白・タブだけを除き、全角空白などを名前に残します。その他の命令の値は前後の空白をすべて除きます。
+        static bool isResourceCommand(string command) =>
+            (command.Length == 6 && (command.StartsWith("#WAV", StringComparison.OrdinalIgnoreCase)
+                || command.StartsWith("#BMP", StringComparison.OrdinalIgnoreCase)))
+            || command.Equals("#STAGEFILE", StringComparison.OrdinalIgnoreCase)
+            || command.Equals("#BANNER", StringComparison.OrdinalIgnoreCase)
+            || command.Equals("#BACKBMP", StringComparison.OrdinalIgnoreCase);
         object[] selector(string s, int n)
         {
             int length = s.Length;
@@ -1558,17 +1565,9 @@ public partial class BMSFile
             for (i = 0; i < length && s[i] != ' ' && s[i] != '\t' && s[i] != ':'; i++)
             {
             }
-            return (i != length) ?
-            [
-                n + 1,
-                s.Substring(0, i),
-                (i == length - 1) ? string.Empty : s.Substring(i + 1, length - i - 1).Trim()
-            ] :
-            [
-                n + 1,
-                s,
-                string.Empty
-            ];
+            string name = s.Substring(0, i);
+            string value = i < length - 1 ? s.Substring(i + 1) : string.Empty;
+            return [n + 1, name, isResourceCommand(name) ? value.Trim(' ', '\t') : value.Trim()];
         }
         IEnumerable<object[]> enumerable = source.ReadLine().Select(selector);
         int lineNum = 0;

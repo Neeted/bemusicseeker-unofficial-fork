@@ -60,7 +60,7 @@ internal sealed class ChartResourcePlacement(
     /// <summary>現在配置は物理確認し、原本変更の判定では確認不能をnullのまま扱います。導入後配置は種別別の候補と同梱の和集合で確認します。</summary>
     internal bool? Exists(string key, ChartResourceKind kind)
     {
-        if (string.IsNullOrWhiteSpace(key)) { return null; }
+        if (string.IsNullOrEmpty(key)) { return null; }
         if (Basis == ChartResourcePlacementBasis.Current)
         {
             string[] extensions = kind switch

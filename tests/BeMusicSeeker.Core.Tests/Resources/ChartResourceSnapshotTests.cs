@@ -71,12 +71,12 @@ public sealed class ChartResourceSnapshotTests
     [TestCleanup]
     public void CleanupWorkspace() => ownedWorkspace?.Dispose();
 
-    /// <summary>非照合の同一性はカテゴリ・相対配置・空白/区切り/大小文字だけの原文で決め、拡張子差を潰さず架空キーを作りません。</summary>
+    /// <summary>非照合の同一性はカテゴリ・相対配置・区切り/大小文字だけを揃えた原文で決め、拡張子差を潰さず架空キーを作りません。</summary>
     [TestMethod]
     public void CreatePlacedAggregate_CountsNamedUnmatchableIdentityWithoutFabricatedKeys()
     {
         ChartResourceReference[] first = [
-            ChartResourceReference.Parse(" ../tone.wav ", ChartResourceKind.Audio),
+            ChartResourceReference.Parse("../tone.wav", ChartResourceKind.Audio),
             ChartResourceReference.Parse(@"..\TONE.WAV", ChartResourceKind.Audio),
             ChartResourceReference.Parse("../tone.ogg", ChartResourceKind.Audio),
             ChartResourceReference.Parse("../tone.wav", ChartResourceKind.Image),
@@ -105,6 +105,13 @@ public sealed class ChartResourceSnapshotTests
     [DataRow("../unknown.wav", true, "UnknownKind", "")]
     [DataRow("bg", true, "UnknownKind", "")]
     [DataRow("movie.mp4", true, "Valid", "movie")]
+    [DataRow("\u3000.wav", false, "Valid", "\u3000")]
+    [DataRow(" .wav", false, "Valid", " ")]
+    [DataRow(@"dir\.wav", false, "MissingFileName", "")]
+    [DataRow("dir\u3000\\", false, "MissingFileName", "")]
+    [DataRow("dir\\\u3000", false, "MissingFileName", "")]
+    [DataRow(".\\\u3000", false, "MissingFileName", "")]
+    [DataRow("foo.wav\u3000", false, "Valid", "foo")]
     public void ParseReference_ClassifiesBeforeNormalizing(string raw, bool bga, string status, string key)
     {
         var reference = ChartResourceReference.Parse(raw, bga ? ChartResourceKind.Unknown : ChartResourceKind.Audio);
@@ -171,6 +178,83 @@ public sealed class ChartResourceSnapshotTests
         Assert.AreEqual("é.wav", parsed.Resources.Single().RawPath);
         Assert.AreEqual("md5", parsed.Md5);
         Assert.AreEqual("sha256", parsed.Sha256);
+    }
+
+    /// <summary>
+    /// 資源命令は直後の半角空白・タブをすべて区切りとして消費し、行末の半角空白・タブだけを除きます。
+    /// 全角空白は区切りにせず、名前の一部として残します。区切りの欠落を救済して別の名前へ読み替える誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow("#BMP15 \u3000.bmp", "\u3000.bmp", "Valid", "\u3000", 1)]
+    [DataRow("#BMP15 \tfoo.bmp \t", "foo.bmp", "Valid", "foo", 1)]
+    [DataRow("#BMP15\t \u3000foo.bmp", "\u3000foo.bmp", "Valid", "\u3000foo", 1)]
+    [DataRow("#BMP15 .\\ foo.bmp", ".\\ foo.bmp", "Valid", " foo", 1)]
+    [DataRow("#BMP15\u3000foo.bmp", null, "MalformedSyntax", "", 0)]
+    [DataRow("#BMP15\u3000 foo.bmp", null, "MalformedSyntax", "", 0)]
+    [DataRow("#BMP15 foo .bmp", "foo .bmp", "Valid", "foo ", 1)]
+    [DataRow("#BMP15 foo.bmp\u3000 \t", "foo.bmp\u3000", "UnknownKind", "", 0)]
+    [DataRow("#WAV15 \u3000tone.wav", "\u3000tone.wav", "Valid", "\u3000tone", 1)]
+    public void ParseSnapshot_ResourceDefinitionUsesAsciiSeparatorsOnly(string definition, string? rawPath, string status, string key, int required)
+    {
+        bool audio = definition.StartsWith("#WAV", StringComparison.Ordinal);
+        byte[] bytes = Encoding.GetEncoding(932).GetBytes(definition + "\n#001" + (audio ? "11" : "04") + ":15\n");
+        var input = new ChartFileSnapshot(@"C:\resource\chart.bms", bytes, DateTime.UtcNow, "md5", "sha256");
+
+        ChartResourceReference reference = BmsChartFileParser.ParseSnapshot(input, "shift_jis").Resources.Single();
+
+        // 区切りのない定義は照合する値を持たず、原文の行全体だけを残します。
+        Assert.AreEqual(rawPath ?? definition, reference.RawPath);
+        Assert.AreEqual(status, reference.Status.ToString());
+        Assert.AreEqual(key, reference.LookupKey);
+        Assert.AreEqual(audio ? ChartResourceKind.Audio : status == "Valid" ? ChartResourceKind.Image : ChartResourceKind.Unknown, reference.Kind);
+        var resources = ChartResourceSnapshot.Create([reference]);
+        Assert.AreEqual(required, resources.AudioReferenceCount + resources.VisualReferenceCount);
+    }
+
+    /// <summary>
+    /// 任意画像は区切りのない行を採用せず、区切り後の全角空白を残した同じ値を参照と保存値にします。
+    /// </summary>
+    [TestMethod]
+    [DataRow("STAGEFILE")]
+    [DataRow("BANNER")]
+    [DataRow("BACKBMP")]
+    public void ParseSnapshot_OptionalImageSeparatorAppliesToReferenceAndSavedValue(string name)
+    {
+        byte[] bytes = Encoding.GetEncoding(932).GetBytes($"#{name}\u3000bad.png\n#{name} \u3000stage.png \t\n#{name} later.png\n");
+        var input = new ChartFileSnapshot(@"C:\resource\chart.bms", bytes, DateTime.UtcNow, "md5", "sha256");
+
+        ChartFile parsed = BmsChartFileParser.ParseSnapshot(input, "shift_jis");
+
+        Assert.AreEqual("\u3000stage.png", parsed.Resources.Single().RawPath);
+        Assert.AreEqual("\u3000stage.png", name switch { "STAGEFILE" => parsed.Stagefile, "BANNER" => parsed.Banner, _ => parsed.Backbmp });
+    }
+
+    /// <summary>CP932とUTF-8のどちらの採用本文でも、区切り後の全角空白を名前に含めます。</summary>
+    [TestMethod]
+    [DataRow("shift_jis")]
+    [DataRow("utf-8")]
+    public void ParseSnapshot_KeepsIdeographicSpaceNameAcrossEncodings(string name)
+    {
+        byte[] bytes = Encoding.GetEncoding(name).GetBytes("#WAV01 \u3000tone.wav\n#00111:01\n");
+        var input = new ChartFileSnapshot(@"C:\resource\chart.bms", bytes, DateTime.UtcNow, "md5", "sha256");
+
+        ChartFile parsed = BmsChartFileParser.ParseSnapshot(input, name);
+
+        Assert.AreEqual("\u3000tone.wav", parsed.Resources.Single().RawPath);
+    }
+
+    /// <summary>資源命令以外の行は区切りと値の扱いを変えず、行頭の全角空白の資源定義も従来どおり解釈します。</summary>
+    [TestMethod]
+    public void ParseSnapshot_KeepsNonResourceHeaderAndIndentationInterpretation()
+    {
+        byte[] bytes = Encoding.GetEncoding(932).GetBytes("#TITLE\u3000title\n#PLAYLEVEL\u300012\n\u3000#WAV01 a.wav\n#00111:01\n");
+        var input = new ChartFileSnapshot(@"C:\resource\chart.bms", bytes, DateTime.UtcNow, "md5", "sha256");
+
+        ChartFile parsed = BmsChartFileParser.ParseSnapshot(input, "shift_jis");
+
+        Assert.AreEqual("title", parsed.Title);
+        Assert.AreEqual(12d, parsed.Level);
+        Assert.AreEqual("a.wav", parsed.Resources.Single().RawPath);
     }
 
     /// <summary>任意画像は先頭非空を分類後も採用し、後続は原文・位置・分類を診断だけへ渡します。不正WAV構文も未定義IDへ重複表示しません。</summary>
@@ -505,6 +589,20 @@ public sealed class ChartResourceSnapshotTests
     [DataRow("bad\0.wav", "InvalidPath", "")]
     [DataRow(@"C:\sound\foo.wav", "RootedOrAbsolute", "")]
     [DataRow(@"\sound\foo.wav", "Valid", @"sound\foo.wav")]
+    [DataRow(@"\\server\share\foo.wav", "Valid", @"server\share\foo.wav")]
+    [DataRow(@"\C:\foo.wav", "RootedOrAbsolute", "")]
+    [DataRow(@"dir\\foo.wav", "Valid", @"dir\foo.wav")]
+    [DataRow("\u3000foo.bmp", "Valid", "\u3000foo.png")]
+    [DataRow(".\\\u3000foo.bmp", "Valid", "\u3000foo.png")]
+    [DataRow("./\u3000foo.bmp", "Valid", "\u3000foo.png")]
+    [DataRow(" foo.bmp", "Valid", " foo.png")]
+    [DataRow("\u3000dir\\x.bmp", "Valid", "\u3000dir\\x.png")]
+    [DataRow("dir\\\u3000x.bmp", "Valid", "dir\\\u3000x.png")]
+    [DataRow("\u3000\\foo.wav", "Valid", "\u3000\\foo.wav")]
+    [DataRow("\u3000..\\foo.wav", "Valid", "\u3000..\\foo.wav")]
+    [DataRow(" ", "Empty", "")]
+    [DataRow("\u3000", "Empty", "")]
+    [DataRow(" \u3000\t", "Empty", "")]
     public void AnalyzeReferencePathForLookup_PreservesExistingPathClassification(string path, string status, string normalizedPath)
     {
         ChartResourcePathNormalizationResult result = ChartResourcePathNormalizer.AnalyzeReferencePathForLookup(path);

@@ -224,7 +224,7 @@ internal static class ChartDirectoryScanBuilder
                 string ownerDirectory = ownerDirectories[i];
                 string relativePath = ChartResourcePathNormalizer.NormalizeResourceKeyForLookup(
                     ChartResourcePathNormalizer.NormalizeRelativePathForLookup(ownerDirectory, absolutePath));
-                if (string.IsNullOrWhiteSpace(relativePath))
+                if (string.IsNullOrEmpty(relativePath))
                 {
                     continue;
                 }

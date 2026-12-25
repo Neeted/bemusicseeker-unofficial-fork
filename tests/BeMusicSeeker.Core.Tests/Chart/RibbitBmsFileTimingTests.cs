@@ -893,6 +893,47 @@ public sealed class RibbitBmsFileTimingTests
         return finite;
     }
 
+    /// <summary>
+    /// 内蔵再生の資源定義も直後の半角空白・タブだけを区切りにし、行末の半角空白・タブだけを除きます。
+    /// コロン区切りは維持し、全角空白の直結を別の名前として救済しないことを確認します。
+    /// </summary>
+    [TestMethod]
+    [DataRow("#WAV01 \u3000tone.wav", "\u3000tone.wav")]
+    [DataRow("#WAV01 .\\ tone.wav", " tone.wav")]
+    [DataRow("#WAV01 \ttone .wav \t", "tone .wav")]
+    [DataRow("#WAV01 tone.wav\u3000", "tone.wav\u3000")]
+    [DataRow("#WAV01: \u3000tone.wav", "\u3000tone.wav")]
+    [DataRow("#WAV01:tone.wav", "tone.wav")]
+    [DataRow("#WAV01\u3000tone.wav", null)]
+    [DataRow("#WAV01\u3000 tone.wav", null)]
+    public void ResourceDefinitionUsesAsciiSeparatorsOnly(string definition, string? expected)
+    {
+        // BOMを付け、短い入力がUTF-8以外へ判別されないようにします。
+        WithChart("\uFEFF" + definition + "\n#BPM 120\n#00111:01\n", bms =>
+        {
+            Assert.AreEqual(expected ?? string.Empty, bms.WavArray[1] ?? string.Empty);
+            CollectionAssert.AreEquivalent(expected == null ? [] : new[] { expected }, bms.Resources.FilePaths.ToArray());
+        });
+    }
+
+    /// <summary>採用しない分岐の資源名も、採用分岐と同じく全角空白を保って収集します。</summary>
+    [TestMethod]
+    public void SkippedBranchCollectsSameResourceNamesAsSelectedBranch()
+    {
+        string source = "\uFEFF#RANDOM 1\n#IF 1\n#WAV01 \u3000a.wav\n#BMP01 \u3000a.bmp\n#STAGEFILE \u3000sa.png\n#ENDIF\n"
+            + "#IF 2\n#WAV02 \u3000b.wav\n#BMP02 \u3000b.bmp\n#STAGEFILE \u3000sb.png\n#ENDIF\n#BPM 120\n#00111:01\n";
+        WithChart(source, bms =>
+        {
+            Assert.AreEqual("\u3000a.wav", bms.WavArray[1]);
+            Assert.IsNull(bms.WavArray[2]);
+            Assert.AreEqual("\u3000a.bmp", bms.BmpArray[1]);
+            Assert.IsNull(bms.BmpArray[2]);
+            CollectionAssert.AreEquivalent(
+                new[] { "\u3000a.wav", "\u3000a.bmp", "\u3000sa.bmp", "\u3000b.wav", "\u3000b.bmp", "\u3000sb.bmp" },
+                bms.Resources.FilePaths.ToArray());
+        });
+    }
+
     private static void WithChart(string source, Action<BMSFile> inspect, string culture = "en-US",
         BmsParseOptions? options = null, Queue<int>? choices = null)
     {

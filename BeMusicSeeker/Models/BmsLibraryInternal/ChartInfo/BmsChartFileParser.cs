@@ -121,7 +121,7 @@ internal static class BmsChartFileParser
         ChartFile result = ParseAdoptedSnapshot(snapshot, fixedEncoding,
             fixedEncoding == null ? BmsEncodingDetector.Detect(snapshot.Bytes) : null, null, out string raw);
         preview = string.IsNullOrWhiteSpace(raw) ? null
-            : Path.IsPathRooted(raw.Trim()) ? new ChartResourceReference(ChartResourceKind.Audio, ChartResourceUsage.Normal,
+            : Path.IsPathRooted(raw) ? new ChartResourceReference(ChartResourceKind.Audio, ChartResourceUsage.Normal,
                 raw, string.Empty, string.Empty, ChartResourcePathNormalizationStatus.RootedOrAbsolute)
             : ChartResourceReference.Parse(raw, ChartResourceKind.Audio);
         return result;
@@ -253,10 +253,9 @@ internal static class BmsChartFileParser
             if (diagnosticLines != null && lineNumber == 1 && item.StartsWith(cp932Bom, StringComparison.Ordinal))
             {
                 string diagnosticLine = item[cp932Bom.Length..];
-                if (TryParseDirectiveLine(diagnosticLine, out BmsDirective diagnosticDirective, out int diagnosticStart)
-                    && diagnosticStart >= 0 && diagnosticDirective is BmsDirective.Wav or BmsDirective.Bmp or BmsDirective.Banner or BmsDirective.StageFile or BmsDirective.BackBmp)
+                if (TryParseDirectiveLine(diagnosticLine, out BmsDirective diagnosticDirective, out string diagnosticValue)
+                    && diagnosticValue != null && diagnosticDirective is BmsDirective.Wav or BmsDirective.Bmp or BmsDirective.Banner or BmsDirective.StageFile or BmsDirective.BackBmp)
                 {
-                    string diagnosticValue = diagnosticLine[diagnosticStart..];
                     Lr2CompatibilityEvaluator.ApplyResourcePathEvaluation(lr2Context, diagnosticValue,
                         ref lr2Flags, ref lr2Max, ref lr2Parent, lineUndecodable);
                     if (lineUndecodable && details != null)
@@ -329,7 +328,7 @@ internal static class BmsChartFileParser
                 judge = 2;
                 continue;
             }
-            if (!TryParseDirectiveLine(item, out BmsDirective directive, out int valueStart))
+            if (!TryParseDirectiveLine(item, out BmsDirective directive, out string directiveValue))
             {
                 continue;
             }
@@ -387,7 +386,7 @@ internal static class BmsChartFileParser
                 }
                 continue;
             }
-            string value = valueStart >= 0 && valueStart <= item.Length ? item.Substring(valueStart) : string.Empty;
+            string value = directiveValue ?? string.Empty;
             bool resourceDirective = directive is BmsDirective.Wav or BmsDirective.Bmp or BmsDirective.Banner or BmsDirective.StageFile or BmsDirective.BackBmp;
             if (resourceDirective && diagnosticLines != null && !string.IsNullOrWhiteSpace(value))
             {
@@ -401,7 +400,7 @@ internal static class BmsChartFileParser
                     if (string.IsNullOrWhiteSpace(preview)) { preview = value; }
                     break;
                 case BmsDirective.Wav:
-                    ChartResourceReference audioReference = valueStart < 0
+                    ChartResourceReference audioReference = directiveValue == null
                         ? MalformedReference(item, ChartResourceKind.Audio) : ChartResourceReference.Parse(value, ChartResourceKind.Audio);
                     string audioId = item.TrimStart().Substring(4, 2);
                     definitions.Add((audioId, true, audioReference, details?.Definitions.Count ?? -1));
@@ -409,7 +408,7 @@ internal static class BmsChartFileParser
                         audioReference, lineNumber, item, Cp932DecodeUnsupported: lineUndecodable));
                     break;
                 case BmsDirective.Bmp:
-                    ChartResourceReference visualReference = valueStart < 0
+                    ChartResourceReference visualReference = directiveValue == null
                         ? MalformedReference(item, ChartResourceKind.Unknown) : ChartResourceReference.Parse(value, ChartResourceKind.Unknown);
                     string visualId = item.TrimStart().Substring(4, 2);
                     definitions.Add((visualId, false, visualReference, details?.Definitions.Count ?? -1));
@@ -754,10 +753,22 @@ internal static class BmsChartFileParser
         Rank
     }
 
-    private static bool TryParseDirectiveLine(string line, out BmsDirective directive, out int valueStart)
+    /// <summary>
+    /// 資源命令の値を切り出します。命令名（WAV・BMPはIDを含む）の直後の半角空白・タブだけを区切りとしてすべて消費し、
+    /// 行末の半角空白・タブだけを除きます。全角空白などは名前の一部です。直後に区切りがなければnullを返し、後ろの区切りは探しません。
+    /// </summary>
+    private static string ReadResourceValue(string line, int separatorIndex)
+        => separatorIndex < line.Length && line[separatorIndex] is ' ' or '\t'
+            ? line.AsSpan(separatorIndex).Trim([' ', '\t']).ToString()
+            : null;
+
+    /// <summary>
+    /// 行の命令と値を読みます。値のない命令と、区切りのないWAV・BMP定義の値はnullです。区切りのないその他の資源命令は命令として扱いません。
+    /// </summary>
+    private static bool TryParseDirectiveLine(string line, out BmsDirective directive, out string value)
     {
         directive = BmsDirective.Unknown;
-        valueStart = -1;
+        value = null;
         if (string.IsNullOrEmpty(line))
         {
             return false;
@@ -781,10 +792,7 @@ internal static class BmsChartFileParser
             && IsBase36(line[index + 3]) && IsBase36(line[index + 4]))
         {
             directive = StartsWithAsciiIgnoreCase(line, index, "WAV") ? BmsDirective.Wav : BmsDirective.Bmp;
-            index += 5;
-            if (index >= line.Length || !char.IsWhiteSpace(line[index])) { return true; }
-            while (index < line.Length && char.IsWhiteSpace(line[index])) { index++; }
-            valueStart = index;
+            value = ReadResourceValue(line, index + 5);
             return true;
         }
         int tokenStart = index;
@@ -801,15 +809,17 @@ internal static class BmsChartFileParser
         {
             return false;
         }
-        if (directive == BmsDirective.Wav || directive == BmsDirective.Bmp)
+        if (directive is BmsDirective.Banner or BmsDirective.StageFile or BmsDirective.BackBmp or BmsDirective.Preview)
         {
-            if (tokenLength != 5 || index >= line.Length || !char.IsWhiteSpace(line[index]))
+            value = ReadResourceValue(line, index);
+            if (value == null)
             {
                 directive = BmsDirective.Unknown;
                 return false;
             }
+            return true;
         }
-        else if (IsLr2NumericDirective(directive))
+        if (IsLr2NumericDirective(directive))
         {
             if (index >= line.Length)
             {
@@ -831,7 +841,7 @@ internal static class BmsChartFileParser
         {
             index++;
         }
-        valueStart = index;
+        value = line.Substring(index);
         return true;
     }
 
@@ -846,16 +856,6 @@ internal static class BmsChartFileParser
     private static bool TryGetDirectiveFromToken(string line, int start, int length, out BmsDirective directive)
     {
         directive = BmsDirective.Unknown;
-        if (length == 5 && StartsWithAsciiIgnoreCase(line, start, "WAV") && IsBase36(line[start + 3]) && IsBase36(line[start + 4]))
-        {
-            directive = BmsDirective.Wav;
-            return true;
-        }
-        if (length == 5 && StartsWithAsciiIgnoreCase(line, start, "BMP") && IsBase36(line[start + 3]) && IsBase36(line[start + 4]))
-        {
-            directive = BmsDirective.Bmp;
-            return true;
-        }
         switch (length)
         {
             case 4:
