@@ -105,23 +105,6 @@ public sealed class ManagedDependencyOutputPolicyTests
         Assert.IsTrue(
             File.Exists(Path.Combine(applicationOutputDirectory, "libs", "x64", "bms_vorbis.dll")),
             "The process-owned Vorbis bridge must be staged beside the other x64 native assets.");
-        Assert.IsTrue(
-            File.Exists(Path.Combine(applicationOutputDirectory, "native", "Everything3_x64.dll")),
-            "The Everything SDK x64 native asset must be staged under the application native owner path.");
-        Assert.IsTrue(
-            File.Exists(Path.Combine(applicationOutputDirectory, "native", "EverythingBridge_x64.dll")),
-            "The Everything bridge x64 native asset must be staged beside its SDK sibling.");
-        Assert.AreEqual(
-            2,
-            Directory.GetFiles(Path.Combine(applicationOutputDirectory, "native"), "Everything*_x64.dll", SearchOption.TopDirectoryOnly).Length,
-            "The application native owner must contain exactly one copy of each Everything x64 asset.");
-        XElement everythingBridgeAsset = projectRoot
-            .Elements("ItemGroup")
-            .Elements("None")
-            .Single(item => string.Equals((string?)item.Attribute("Include"), "..\\native\\EverythingBridge_x64.dll", StringComparison.Ordinal));
-        Assert.IsNull(
-            everythingBridgeAsset.Attribute("Condition"),
-            "The bridge and SDK must be a mandatory, deterministic native ship set.");
         Assert.IsFalse(
             File.Exists(Path.Combine(applicationOutputDirectory, "x64", "7z.dll")),
             "The package's root x64 native copy must not remain beside the deterministic library path.");

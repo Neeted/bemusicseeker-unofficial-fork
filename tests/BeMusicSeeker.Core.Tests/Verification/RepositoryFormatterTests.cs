@@ -162,17 +162,15 @@ public sealed class RepositoryFormatterTests
         }
     }
 
-    /// <summary>手動format/nativeの実PowerShell入口を外CWDから呼び、固定Release未準備の拒否とliteral引数・元診断・非zero・CWD復元を確認します。</summary>
+    /// <summary>手動formatの実PowerShell入口を外CWDから呼び、固定Release未準備の拒否とliteral引数・元診断・非zero・CWD復元を確認します。</summary>
     [TestMethod]
-    [DataRow(false, false)]
-    [DataRow(true, false)]
-    [DataRow(false, true)]
-    [DataRow(true, true)]
-    public async Task ManualPowerShellAdapterRequiresFixedRunnerAndPreservesArgumentsAndExit(bool prepared, bool nativeQuery)
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ManualPowerShellAdapterRequiresFixedRunnerAndPreservesArgumentsAndExit(bool prepared)
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string repository = workspace.GetPath("日本語 [repository]");
-        string scriptRelative = nativeQuery ? "native/EverythingBridge/test-x64.ps1" : "scripts/format-code.ps1";
+        const string scriptRelative = "scripts/format-code.ps1";
         string script = System.IO.Path.Combine(repository, scriptRelative);
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(script) ?? throw new InvalidOperationException());
         File.Copy(System.IO.Path.Combine(BeMusicSeeker.TestSupport.Components.ThemeTestFiles.FindRepositoryRoot(), scriptRelative), script);
@@ -187,7 +185,7 @@ public sealed class RepositoryFormatterTests
             }
             File.Move(System.IO.Path.Combine(runnerDirectory, "ProcessFixture.exe"), System.IO.Path.Combine(runnerDirectory, "BeMusicSeeker.Verify.exe"));
         }
-        string scriptArguments = nativeQuery ? "-BuildPathIdentityFixture" : prepared ? "-Scope All -NoRestore" : "-Scope Changed -NoRestore";
+        string scriptArguments = prepared ? "-Scope All -NoRestore" : "-Scope Changed -NoRestore";
         string command = "$ErrorActionPreference='Stop'; & '" + script.Replace("'", "''", StringComparison.Ordinal)
             + $"' {scriptArguments}; $result=$LASTEXITCODE; [Console]::WriteLine('after=' + (Get-Location).Path); exit $result";
         await using var process = OwnedProcess.Start(new ProcessStartRequest("pwsh", ["-NoProfile", "-Command", command], workspace.RootDirectory,
@@ -200,7 +198,7 @@ public sealed class RepositoryFormatterTests
             StringAssert.Contains(result.StandardError, "format-adapter-original-diagnostic");
             StringAssert.Contains(result.StandardOutput, "after=" + workspace.RootDirectory);
             using var observed = JsonDocument.Parse(File.ReadAllText(receipt));
-            string[] expectedArguments = nativeQuery ? ["native-query", "--build-path-identity-fixture"] : ["format", "--scope", "All", "--no-restore"];
+            string[] expectedArguments = ["format", "--scope", "All", "--no-restore"];
             CollectionAssert.AreEqual(expectedArguments,
                 observed.RootElement.GetProperty("Arguments").EnumerateArray().Select(argument => argument.GetString()).ToArray());
             Assert.AreEqual(repository, observed.RootElement.GetProperty("Directory").GetString());

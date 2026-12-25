@@ -40,7 +40,6 @@
 | `BeMusicSeeker.Models` | カタログ、プレイリスト、導入、保守、リソース健全性、スコア、LR2同期の判断と状態。 |
 | `BeMusicSeeker.Models.BmsLibraryInternal` | 保存、変更、走査、パッケージ、ファイル操作、投影、ネイティブ実行の管理主体とDB窓口。 |
 | `BeMusicSeeker.Models.Utils` | 走査、パス、ハッシュ、設定などの共通処理。 |
-| `native/EverythingBridge` | Everything SDK 3のx64連携。管理側のコードと同じ配布契約で扱う。 |
 
 `BeMusicSeeker.Models` と `BeMusicSeeker.Properties` は、`BeMusicSeeker.Views` と `BeMusicSeeker.ViewModels` に依存しません。モデルと画面が共有する永続設定の型（`PlayerPanelState`、`CustomTableColumnSettings`、`PlaylistSummaryColumnSettings` など）は `Models` に置きます。ダイアログなどが必要な場合も、モデルは窓口の型だけを持ち、構成が `Views` の実装を注入します。
 
@@ -201,7 +200,7 @@ flowchart TB
 | `IncludeAllContentForSelfExtract` | `false` |
 | `EnableCompressionInSingleFile` | `false` |
 
-BASS・7zは `libs/x64/`、Everything連携は `native/`、言語ファイルは `lang/`、`test.mp3` は実行ファイルと同じ場所に置きます。配布形式の選定基準と測定条件は[配布性能資料](../../acceptance/net10-distribution-performance.md)に示し、アプリ全体の退行許容値には使いません。
+BASS・7zは `libs/x64/`、言語ファイルは `lang/`、`test.mp3` は実行ファイルと同じ場所に置きます。配布形式の選定基準と測定条件は[配布性能資料](../../acceptance/net10-distribution-performance.md)に示し、アプリ全体の退行許容値には使いません。
 
 `System.Resources.Extensions` と `System.Configuration.ConfigurationManager` は、WindowsDesktopランタイムが供給します。アプリの直接依存や中央バージョンへ追加せず、ロックファイルに偶然現れる項目を構成の契約として固定しません。設定と実配布物の動作は、それぞれの境界で確認します。
 

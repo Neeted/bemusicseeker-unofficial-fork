@@ -10,6 +10,8 @@ Everythingの検索結果をC#で直接受信し、リソースキーの大文�
 
 直接IPCでは、対応するEverythingの版・接続先と応答形式の互換性をアプリ側で維持する必要があります。途中までの結果を削除差分に使うと登録済みの譜面を失い得るため、全問い合わせの正常な終端を確認してから結果を公開します。正常な0件と受信失敗は区別します。
 
+通信は、公開されている形式に従う独自の実装です。第三者のソースを転載していないため、第三者の著作権・ライセンスの表示は設けません。今後ソースを転載する場合は、そのライセンスに応じた表示が必要です。
+
 ## リソースキーの一致を優先する理由
 
 [管理側走査](../../BeMusicSeeker/Models/Utils/Scanning/ChartDirectoryScanBuilder.cs)、[譜面参照](../../BeMusicSeeker/Models/BmsLibraryInternal/Resources/ChartResourceSnapshot.cs)、[健康度](../../BeMusicSeeker/Models/BmsLibraryInternal/Maintenance/BmsLibraryMaintenanceService.cs)、[配置推定](../../BeMusicSeeker/Models/BmsLibraryInternal/Resources/ChartResourcePlacement.cs)は、正規化した譜面相対キーを [`ChartResourceKeyHash.GetLookupHash`](../../BeMusicSeeker/Models/Resources/ChartResourceKeyHash.cs) で大文字化してハッシュにします。索引の構築にWindowsの `LCMapStringEx`（`LCMAP_UPPERCASE`）を使う案は採用しません。[Windowsの既定の変換規則](https://learn.microsoft.com/en-us/windows/win32/api/winnls/nf-winnls-lcmapstringex)はファイルシステム向けで、同じ名前から作る索引と参照のキーが食い違うことがあります。
@@ -19,6 +21,8 @@ Everythingの検索結果をC#で直接受信し、リソースキーの大文�
 このため、相対ディレクトリとファイル名を含むリソースキー全体に、管理側と同じ変換を適用します。Windows上のファイルの同一性、実際のパス、譜面に記述された文字列、検索条件は変更しません。例示した一文字だけの特例や旧キーでの再検索は設けません。
 
 名前の空白の扱いも、管理側の参照規則に合わせます。譜面の参照は相対パスの先頭の空白を除いてからキーにするため、索引でも、譜面と同じディレクトリにある資源は名前の先頭の空白を除き、空白だけの名前は登録しません。実際のファイル名とキーが異なるのは意図した差です。空白を残すと、先頭に空白のある実在の資源を参照から見つけられず、欠落と判定します。この扱いにより、同じディレクトリで先頭の空白だけが違う名前は同じキーになります。相対パスの途中にある空白は、参照側でも残すため除きません。
+
+変換規則を揃える前に保存された健康度は、一括で無効化・再計算せず、通常の新規評価と再評価から新しい索引を使います。差が見つかった実名は、利用者の確認で文字化けによるものと分かり、保存済みの結果を直す必要がなかったためです。移行フラグ、DBの更新、評価バージョンの変更、文字化けの自動修正も加えません。保存済みの健康度と現在の索引による結果がこの変換差で異なることは、許容する差です。
 
 ## 変換規則を変えるときの照合
 

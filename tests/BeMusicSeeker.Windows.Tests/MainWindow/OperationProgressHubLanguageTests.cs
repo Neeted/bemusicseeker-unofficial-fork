@@ -209,7 +209,7 @@ public sealed class OperationProgressHubLanguageTests
             startup.Owner.MarkStartupProgressPhaseCompleted(StartupProgressPhase.StartupReadyData, token);
             startup.Owner.UpdateStartupProgressLibraryInitializationStatuses([
                 new(1, BMSLibrary.LibraryInitializationProgressStage.DatabaseLoad, "", 0, 0, "", token),
-                new(2, BMSLibrary.LibraryInitializationProgressStage.FileEnumeration, "Native", 0, 12, "", token),
+                new(2, BMSLibrary.LibraryInitializationProgressStage.FileEnumeration, "Everything", 0, 12, "", token),
                 new(3, BMSLibrary.LibraryInitializationProgressStage.FileDiff, "Fallback", 8, 3, @"C:\bms\a.bms", token)]);
             var chartInfoRequest = new OperationProgressRequest(1, token, "chart_info_hydration", 1);
             startup.Owner.TrackStartupProgressChartInfoHydrationRequested(1, chartInfoRequest);
@@ -258,7 +258,7 @@ public sealed class OperationProgressHubLanguageTests
                 Assert.AreEqual(string.Empty, Row("startup").Detail, stage);
                 Assert.AreEqual(Resources.Statusbar_progress_phase_ui_prepare, Row("task:ui_prepare").Label, stage);
                 Assert.AreEqual(Resources.Statusbar_progress_phase_library_db_load, Row("library:DatabaseLoad:").Label, stage);
-                Assert.AreEqual(Resources.Statusbar_progress_phase_file_enumeration + " (Native)", Row("library:FileEnumeration:Native").Label, stage);
+                Assert.AreEqual(Resources.Statusbar_progress_phase_file_enumeration + " (Everything)", Row("library:FileEnumeration:Everything").Label, stage);
                 Assert.AreEqual("[3/8] " + Resources.Statusbar_progress_phase_file_diff + " (Fallback)", Row("library:FileDiff:Fallback").Label, stage);
                 Assert.AreEqual(@"C:\bms\a.bms", Row("library:FileDiff:Fallback").Detail, stage);
                 Assert.AreEqual("[5/20] " + Resources.Statusbar_progress_phase_chart_info_load, Row("task:chart_info_hydration").Label, stage);

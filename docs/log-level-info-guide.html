@@ -517,8 +517,7 @@ hr {
 <h2 id="1-everything-連携ファイルスキャン関連">1. Everything 連携・ファイルスキャン関連</h2>
 <p>Everything を利用して BMS ファイルや関連リソースを高速検索・列挙する処理のログです。</p>
 <h3 id="everythingスキャンのログ例">Everythingスキャンのログ例</h3>
-<div class="highlight"><pre><span></span><code>[INFO] everything_scan start roots=1 ext=bme;bms...
-[INFO] everything_scan success bms=15000 dirs=4000 totalMs=215 ... connectMs=10 bmsQueryMs=45 ...
+<div class="highlight"><pre><span></span><code>[INFO] everything_scan success roots=1 ... charts=15000 dirs=4000 totalMs=215 ... chartQueryHits=15000 ... chartQueryMs=45 ...
 </code></pre></div>
 <h3 id="スキャンログの項目解説">スキャンログの項目解説</h3>
 <div class="table-scroll"><table>
@@ -530,51 +529,40 @@ hr {
 </thead>
 <tbody>
 <tr>
+<td style="text-align: left;"><strong><code>charts</code></strong> / <strong><code>dirs</code></strong></td>
+<td style="text-align: left;">見つかった譜面の件数と、譜面のあるフォルダの件数</td>
+</tr>
+<tr>
 <td style="text-align: left;"><strong><code>totalMs</code></strong></td>
-<td style="text-align: left;">Everything スキャン処理全体にかかった総時間（ミリ秒）</td>
+<td style="text-align: left;">Everything スキャン全体にかかった時間</td>
 </tr>
 <tr>
-<td style="text-align: left;"><strong><code>nativeBridgeUsed</code></strong></td>
-<td style="text-align: left;">IPC（プロセス間通信）の高速化に特製のネイティブC++ブリッジを利用したか (<code>true</code>/<code>false</code>)</td>
+<td style="text-align: left;"><strong><code>chartQueryMs</code></strong><br/><strong><code>audioQueryMs</code></strong><br/><strong><code>imageQueryMs</code></strong><br/><strong><code>movieQueryMs</code></strong><br/><strong><code>textQueryMs</code></strong></td>
+<td style="text-align: left;">譜面・音源・画像・動画・テキストの検索を始めてから、結果をすべて受け取るまでの時間。検索は同時に行うため、合計しても全体の時間にはなりません</td>
 </tr>
 <tr>
-<td style="text-align: left;"><strong><code>nativeBridgeMs</code></strong></td>
-<td style="text-align: left;">ブリッジ処理を通してEverythingと通信した時間</td>
+<td style="text-align: left;"><strong><code>chartFirstResponseMs</code></strong> など</td>
+<td style="text-align: left;">検索を始めてから、Everything が最初の結果を返すまでの時間</td>
 </tr>
 <tr>
-<td style="text-align: left;"><strong><code>connectMs</code></strong></td>
-<td style="text-align: left;">Everything サービスへの接続確立に要した時間</td>
-</tr>
-<tr>
-<td style="text-align: left;"><strong><code>bmsQueryMs</code></strong></td>
-<td style="text-align: left;">BMS譜面本体（<code>*.bms</code> など）の検索クエリをIPC送信するのにかかった時間</td>
-</tr>
-<tr>
-<td style="text-align: left;"><strong><code>bmsSearchMs</code></strong></td>
-<td style="text-align: left;">Everything 側でBMS譜面の検索処理そのものにかかった時間</td>
-</tr>
-<tr>
-<td style="text-align: left;"><strong><code>bmsReadMs</code></strong></td>
-<td style="text-align: left;">BMS譜面の検索結果をEverythingからアプリケーション側へ読み取るのにかかった時間</td>
-</tr>
-<tr>
-<td style="text-align: left;"><strong><code>bmsHits</code></strong></td>
-<td style="text-align: left;">見つかったBMS譜面の件数</td>
-</tr>
-<tr>
-<td style="text-align: left;"><strong><code>siblingQueryMs</code><br/><code>siblingSearchMs</code><br/><code>siblingReadMs</code><br/><code>siblingHits</code></strong></td>
-<td style="text-align: left;">BMSと同じ階層にある「関連リソース（音源、BGA映像、画像など）」の検索クエリ送信、検索処理、読み取り時間、および見つかった件数</td>
+<td style="text-align: left;"><strong><code>chartQueryHits</code></strong> など</td>
+<td style="text-align: left;">検索で見つかったファイルの件数</td>
 </tr>
 <tr>
 <td style="text-align: left;"><strong><code>buildResultMs</code></strong></td>
-<td style="text-align: left;">C#側で見つかった全パスのメモリリストを構築し、内部データ化するのにかかった時間</td>
+<td style="text-align: left;">見つかった譜面の一覧をまとめるのにかかった時間</td>
 </tr>
 <tr>
-<td style="text-align: left;"><strong><code>hashBuildMs</code></strong></td>
-<td style="text-align: left;">高速なファイル検索（スマート上書きやハッシュ探索等）のために、ディレクトリごとのハッシュテーブルを構築する時間</td>
+<td style="text-align: left;"><strong><code>assignMs</code></strong></td>
+<td style="text-align: left;">音源・画像・動画を、譜面のあるフォルダへ割り当てるのにかかった時間</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong><code>reverseIndexMs</code></strong></td>
+<td style="text-align: left;">音源・画像・動画の名前からフォルダを探すための索引を作るのにかかった時間</td>
 </tr>
 </tbody>
 </table></div>
+<p>Everything を利用できなかった場合は <code>everything_scan failed</code> と理由を記録し、アプリ自身がフォルダを調べます。</p>
 <hr/>
 <h2 id="2-楽曲データベース-sqlite-読み込み関連">2. 楽曲データベース (SQLite) 読み込み関連</h2>
 <p>LR2 の <code>song.db</code> および独自のメンテナンス情報の読み込みを行う処理のログです。

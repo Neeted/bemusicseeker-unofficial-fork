@@ -1241,7 +1241,7 @@ internal sealed class BmsLibraryInstallEstimationService(BmsLibraryOptionsSnapsh
         {
             return null;
         }
-        // root候補と子候補の親子関係を保つ。UNCはnativeの従来canonicalキーを使う。
+        // root候補と子候補の親子関係を保つ。UNCは走査索引のキーと同じく末尾の区切りを付けない。
         return parentDirectory.StartsWith(@"\\", StringComparison.Ordinal)
             ? parentDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
             : LongPathFileSystem.TrimTrailingDirectorySeparators(parentDirectory);

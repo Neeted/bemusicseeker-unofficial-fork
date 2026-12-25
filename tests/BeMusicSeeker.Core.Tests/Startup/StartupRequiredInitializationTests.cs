@@ -772,7 +772,7 @@ public sealed class StartupRequiredInitializationTests
         }
     }
 
-    /// <summary>専用FSで今回の探索面を取得します。EverythingサービスとDLLを前提にせず、出力後の物理結果も実際に読みます。</summary>
+    /// <summary>専用FSで今回の探索面を取得します。Everythingへの接続を前提にせず、出力後の物理結果も実際に読みます。</summary>
     private sealed class FixtureRootFileEnumerator : IRootFileEnumerator
     {
         public RootFileEnumerationResult EnumerateFiles(IEnumerable<string> rootDirectories,

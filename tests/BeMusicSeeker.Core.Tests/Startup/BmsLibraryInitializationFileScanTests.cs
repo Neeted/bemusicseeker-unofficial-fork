@@ -368,7 +368,7 @@ public sealed class BmsLibraryInitializationFileScanTests
 
         WithTemporaryLr2SongDb(delegate (string lr2RootPath, string songDbPath)
         {
-            string existingDirectoryPath = CreateSdkBoundaryDirectory(lr2RootPath);
+            string existingDirectoryPath = CreateLongPathDirectory(lr2RootPath);
             string existingPath = Path.Combine(existingDirectoryPath, "chart.bms");
             string addedDirectoryPath = Path.Combine(lr2RootPath, "Added");
             string addedPath = Path.Combine(addedDirectoryPath, "added.bms");
@@ -749,7 +749,7 @@ public sealed class BmsLibraryInitializationFileScanTests
 
         WithTemporaryLr2SongDb(delegate (string lr2RootPath, string songDbPath)
         {
-            string chartDirectoryPath = CreateSdkBoundaryDirectory(lr2RootPath);
+            string chartDirectoryPath = CreateLongPathDirectory(lr2RootPath);
             string bmsPath = Path.Combine(chartDirectoryPath, "song.bms");
             Directory.CreateDirectory(LongPathFileSystem.ToExtendedPath(chartDirectoryPath));
             File.WriteAllText(LongPathFileSystem.ToExtendedPath(bmsPath), CreateValidBmsText("Long Path"), Encoding.ASCII);
@@ -835,7 +835,7 @@ public sealed class BmsLibraryInitializationFileScanTests
 
         WithTemporaryLr2SongDb(delegate (string lr2RootPath, string songDbPath)
         {
-            string chartDirectoryPath = CreateSdkBoundaryDirectory(lr2RootPath);
+            string chartDirectoryPath = CreateLongPathDirectory(lr2RootPath);
             string bmsonPath = Path.Combine(chartDirectoryPath, "song.bmson");
             Directory.CreateDirectory(LongPathFileSystem.ToExtendedPath(chartDirectoryPath));
             File.WriteAllText(LongPathFileSystem.ToExtendedPath(bmsonPath), CreateBmsonJson("Long Bmson", "", "", "Artist", "Genre", 5, "beat-7k"), Encoding.UTF8);
@@ -901,8 +901,8 @@ public sealed class BmsLibraryInitializationFileScanTests
         });
     }
 
-    /// <summary>成分を短く保ち、一時所有rootの下でSDK初期bufferより長い絶対パスを作ります。</summary>
-    private static string CreateSdkBoundaryDirectory(string rootPath)
+    /// <summary>成分を短く保ち、一時所有rootの下でMAX_PATHを大きく超える絶対パスを作ります。</summary>
+    private static string CreateLongPathDirectory(string rootPath)
     {
         string path = rootPath;
         while (path.Length <= 1100)

@@ -28,25 +28,23 @@ Everything を利用して BMS ファイルや関連リソースを高速検索�
 ### Everythingスキャンのログ例
 
 ```log
-[INFO] everything_scan start roots=1 ext=bme;bms...
-[INFO] everything_scan success bms=15000 dirs=4000 totalMs=215 ... connectMs=10 bmsQueryMs=45 ...
+[INFO] everything_scan success roots=1 ... charts=15000 dirs=4000 totalMs=215 ... chartQueryHits=15000 ... chartQueryMs=45 ...
 ```
 
 ### スキャンログの項目解説
 
-| パラメータ名                                                                  | 意味 / 何の時間か                                                                                                            |
-| :---------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------- |
-| **`totalMs`**                                                                 | Everything スキャン処理全体にかかった総時間（ミリ秒）                                                                        |
-| **`nativeBridgeUsed`**                                                        | IPC（プロセス間通信）の高速化に特製のネイティブC++ブリッジを利用したか (`true`/`false`)                                      |
-| **`nativeBridgeMs`**                                                          | ブリッジ処理を通してEverythingと通信した時間                                                                                 |
-| **`connectMs`**                                                               | Everything サービスへの接続確立に要した時間                                                                                  |
-| **`bmsQueryMs`**                                                              | BMS譜面本体（`*.bms` など）の検索クエリをIPC送信するのにかかった時間                                                         |
-| **`bmsSearchMs`**                                                             | Everything 側でBMS譜面の検索処理そのものにかかった時間                                                                       |
-| **`bmsReadMs`**                                                               | BMS譜面の検索結果をEverythingからアプリケーション側へ読み取るのにかかった時間                                                |
-| **`bmsHits`**                                                                 | 見つかったBMS譜面の件数                                                                                                      |
-| **`siblingQueryMs`<br>`siblingSearchMs`<br>`siblingReadMs`<br>`siblingHits`** | BMSと同じ階層にある「関連リソース（音源、BGA映像、画像など）」の検索クエリ送信、検索処理、読み取り時間、および見つかった件数 |
-| **`buildResultMs`**                                                           | C#側で見つかった全パスのメモリリストを構築し、内部データ化するのにかかった時間                                               |
-| **`hashBuildMs`**                                                             | 高速なファイル検索（スマート上書きやハッシュ探索等）のために、ディレクトリごとのハッシュテーブルを構築する時間               |
+| パラメータ名 | 意味 / 何の時間か |
+| :--- | :--- |
+| **`charts`** / **`dirs`** | 見つかった譜面の件数と、譜面のあるフォルダの件数 |
+| **`totalMs`** | Everything スキャン全体にかかった時間 |
+| **`chartQueryMs`**<br>**`audioQueryMs`**<br>**`imageQueryMs`**<br>**`movieQueryMs`**<br>**`textQueryMs`** | 譜面・音源・画像・動画・テキストの検索を始めてから、結果をすべて受け取るまでの時間。検索は同時に行うため、合計しても全体の時間にはなりません |
+| **`chartFirstResponseMs`** など | 検索を始めてから、Everything が最初の結果を返すまでの時間 |
+| **`chartQueryHits`** など | 検索で見つかったファイルの件数 |
+| **`buildResultMs`** | 見つかった譜面の一覧をまとめるのにかかった時間 |
+| **`assignMs`** | 音源・画像・動画を、譜面のあるフォルダへ割り当てるのにかかった時間 |
+| **`reverseIndexMs`** | 音源・画像・動画の名前からフォルダを探すための索引を作るのにかかった時間 |
+
+Everything を利用できなかった場合は `everything_scan failed` と理由を記録し、アプリ自身がフォルダを調べます。
 
 ---
 

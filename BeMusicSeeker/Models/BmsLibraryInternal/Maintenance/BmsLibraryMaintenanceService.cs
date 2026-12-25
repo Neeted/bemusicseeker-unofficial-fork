@@ -410,7 +410,7 @@ internal sealed class BmsLibraryMaintenanceService
 
     private static string NormalizeLookupDirectory(string chartDirectory)
     {
-        // 正規化済みnative索引のdrive rootをC:へ落とさず、既存UNCの末尾なしキーも維持する。
+        // 走査索引のdrive rootのキーをC:へ落とさず、既存UNCの末尾なしキーも維持する。
         string directory = chartDirectory ?? string.Empty;
         return directory.StartsWith(@"\\", StringComparison.Ordinal)
             ? directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)

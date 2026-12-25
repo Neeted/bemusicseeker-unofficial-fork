@@ -1053,8 +1053,6 @@ public sealed class ReleaseScriptVersionSourceTests
             "BeMusicSeeker.dll.config",
             "test.mp3",
             "libs/x64/7z.dll",
-            "native/Everything3_x64.dll",
-            "native/EverythingBridge_x64.dll",
             "libs/x64/bass.dll",
             "libs/x64/bassasio.dll",
             "libs/x64/bassenc.dll",

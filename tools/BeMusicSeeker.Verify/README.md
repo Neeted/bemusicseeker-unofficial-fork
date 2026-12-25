@@ -85,10 +85,6 @@ pwsh -NoProfile -File scripts/format-code.ps1 -Scope All -NoRestore
 - Git・任意の復元・全formatterは、`verify` の自動整形と同じ一つの300秒を共有し、失敗時の回収は10秒です。同時にビルドが走らないため、通常は余裕を残して終わります。
 - 引数・非ゼロ終了・元の診断を保持し、リポジトリ外の作業ディレクトリから呼んでもスクリプトのあるリポジトリを使い、元の作業ディレクトリへ戻します。
 
-## ネイティブ取得の追加検証
-
-[EverythingBridgeの手順](../../native/EverythingBridge/README.md#native取得の追加検証)に従い、ReleaseのVerifyの準備後に `native/EverythingBridge/test-x64.ps1 [-BuildPathIdentityFixture]` を使います。通常のprofileへは追加しません。固定SDKの版・ハッシュ、MSVC v145のRelease/x64コンパイル、問合せの実行、指定時だけのfixture生成を一つの180秒で行い、前段が非成功なら停止します。生成物・診断は `native/EverythingBridge/obj/query-tests` に限り、既存の準備プロセスの所有と失敗時の回収10秒を共用します。製品のDLLやC++のソースは変更しません。
-
 ## 明示互換suite
 
 `compatibility --suite <名前>` は、[互換検査](../../tests/BeMusicSeeker.Compatibility.Tests/README.md)に登録されたsuiteから一つを選び、Release・1worker・メソッド単位の並列化で実行します。suiteの一覧・入力・制限時間・準備は互換検査の説明を正本とします。

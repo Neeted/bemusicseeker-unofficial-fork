@@ -54,16 +54,6 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Assets\Walkure\*.json" />
-    <None Include="..\native\Everything3_x64.dll">
-      <Link>native\Everything3_x64.dll</Link>
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <TargetPath>native\Everything3_x64.dll</TargetPath>
-    </None>
-    <None Include="..\native\EverythingBridge_x64.dll">
-      <Link>native\EverythingBridge_x64.dll</Link>
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <TargetPath>native\EverythingBridge_x64.dll</TargetPath>
-    </None>
     <None Include="..\vendor\native\x64\bass.dll;
                    ..\vendor\native\x64\bassasio.dll;
                    ..\vendor\native\x64\bassenc.dll;
@@ -107,12 +97,6 @@
     <Resource Include="Assets\Fonts\commodore-20rounded-20v1.2.ttf" />
   </ItemGroup>
 
-  <Target Name="VerifyEverythingNativeAssets" BeforeTargets="Build">
-    <Error Condition="!Exists('..\native\Everything3_x64.dll')"
-           Text="Everything SDK x64 native asset is missing: ..\native\Everything3_x64.dll" />
-    <Error Condition="!Exists('..\native\EverythingBridge_x64.dll')"
-           Text="Everything bridge x64 native asset is missing: ..\native\EverythingBridge_x64.dll" />
-  </Target>
   <ItemGroup>
     <PackageReference Include="LivetCask.Core" />
     <PackageReference Include="LivetCask.EventListeners" />
@@ -154,13 +138,7 @@
   </Target>
 
   <Target Name="CopyPublishedNativeAssets" AfterTargets="Publish">
-    <MakeDir Directories="$(PublishDir)native;$(PublishDir)libs\x64" />
-    <Copy SourceFiles="..\native\Everything3_x64.dll"
-          DestinationFiles="$(PublishDir)native\Everything3_x64.dll"
-          SkipUnchangedFiles="true" />
-    <Copy SourceFiles="..\native\EverythingBridge_x64.dll"
-          DestinationFiles="$(PublishDir)native\EverythingBridge_x64.dll"
-          SkipUnchangedFiles="true" />
+    <MakeDir Directories="$(PublishDir)libs\x64" />
     <Copy SourceFiles="$(PkgSevenZipExtractor)\build\x64\7z.dll"
           DestinationFiles="$(PublishDir)libs\x64\7z.dll"
           SkipUnchangedFiles="true" />

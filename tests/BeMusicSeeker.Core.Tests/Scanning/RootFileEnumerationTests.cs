@@ -54,7 +54,7 @@ public sealed class RootFileEnumerationTests
         }
     }
 
-    /// <summary>空のFast root Entryを実在表記の証拠にせず、完全なnative directory面だけを空成功の根拠にする。不完全面は採用しない。</summary>
+    /// <summary>空のFast root Entryを実在表記の証拠にせず、Everythingのディレクトリの問い合わせが返した完全な面だけを空成功の根拠にする。不完全面は採用しない。</summary>
     [TestMethod]
     public void ConfirmScanRoots_DistinguishesReturnedEmptyDirectoryFromSyntheticFastRoot()
     {
