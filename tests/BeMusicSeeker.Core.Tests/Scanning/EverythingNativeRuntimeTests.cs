@@ -1,51 +1,10 @@
 using System.Security.Cryptography;
-using BeMusicSeeker.Models;
-using BeMusicSeeker.Models.Utils;
-using BeMusicSeeker.TestSupport.Files;
 
 namespace BeMusicSeeker.Tests;
 
 [TestClass]
 public sealed class EverythingNativeRuntimeTests
 {
-    private TestWorkspace? ownedWorkspace;
-
-    /// <summary>ケース開始後だけ利用できる、可変ファイル領域の所有者です。</summary>
-    private TestWorkspace CaseWorkspace => ownedWorkspace
-        ?? throw new InvalidOperationException("ケースの可変媒体はTestInitialize後に利用します。");
-
-    /// <summary>constructorと既存field準備の成功後にケース専有領域を取得します。</summary>
-    [TestInitialize]
-    public void InitializeWorkspace() => ownedWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-
-    /// <summary>既存finallyと接続・Task終端の後にケース専有領域を回収します。</summary>
-    [TestCleanup]
-    public void CleanupWorkspace() => ownedWorkspace?.Dispose();
-
-    /// <summary>
-    /// 保証：指定アプリ基準のbridgeが欠落したら、その正確なパスを含む欠落診断と失敗を返す。
-    /// </summary>
-    [TestMethod]
-    public void MissingBridgeIsReportedWithoutUsingCurrentDirectory()
-    {
-        string root = Path.Combine(CaseWorkspace.RootDirectory, nameof(EverythingNativeRuntimeTests), Guid.NewGuid().ToString("N"));
-        var snapshot = ApplicationPathSnapshot.FromExecutablePath(Path.Combine(root, "BeMusicSeeker.exe"));
-        var native = new EverythingNative(snapshot);
-
-        try
-        {
-            ChartScanExecutionResult result = native.ExecuteScan("chart", "audio", "image", "movie");
-
-            Assert.IsFalse(result.Success);
-            StringAssert.StartsWith(result.NativeBridgeReason, "bridge_dll_not_found:");
-            StringAssert.Contains(result.NativeBridgeReason, Path.Combine(snapshot.BaseDirectory, "native", "EverythingBridge_x64.dll"));
-        }
-        finally
-        {
-            native.Dispose();
-        }
-    }
-
     /// <summary>
     /// 保証：配布対象Everything DLLとbridgeのx64形式と承認済みハッシュを確認し、誤アーキテクチャや別バイナリへの置換を検出する。
     /// </summary>

@@ -105,7 +105,7 @@ Windows moduleでは、次の実プロセス境界を日常検証で確認しま
 - 異なるローカルドライブのルート配下で、実ボリュームも異なることが必要です。[GetVolumePathNameW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getvolumepathnamew) で末端のマウントポイントを取得し、[GetVolumeNameForVolumeMountPointW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getvolumenameforvolumemountpointw) のボリュームGUIDが同じなら別名でも拒否します。
 - 環境の探索や試し書きはしません。指定した基点の下にケースごとの子だけを作成・回収し、基点自体は残します。
 
-外部依存は対象に応じて用意します。Everythingのネイティブ接続は `BMS_EVERYTHING_PATH_IDENTITY_FIXTURE` に固定SDKとfixture bridgeの基点を指定し、7-Zip接続は既存のProgram Files配置に7-Zip CLIを導入します。Java参照ツールは `JAVA_HOME` またはPATHでJDKを用意し、[`chartstring-dump/run.ps1`](../../../tools/chartstring-dump/run.ps1) の参照リポジトリと固定譜面を準備します。外部エンコーダーは[外部エンコーダー](#解析大規模データ外部エンコーダー)の環境変数を使います。これらの専用保証はCompatibilityの対応suiteで明示実行します。
+外部依存は対象に応じて用意します。7-Zip接続は既存のProgram Files配置に7-Zip CLIを導入します。Java参照ツールは `JAVA_HOME` またはPATHでJDKを用意し、[`chartstring-dump/run.ps1`](../../../tools/chartstring-dump/run.ps1) の参照リポジトリと固定譜面を準備します。外部エンコーダーは[外部エンコーダー](#解析大規模データ外部エンコーダー)の環境変数を使います。これらの専用保証はCompatibilityの対応suiteで明示実行します。
 
 DBの準備・観測は検証対象の処理と分けます。入力作成だけの複数行投入・スキーマ準備は一つのトランザクションへまとめ、SELECTだけの観測には既存の読取り専用接続を使います。無関係な一時DBの観測がプロセス共通の書込みロックを取り合わないようにします。スキーマ作成・確定境界自体を保証するテストでは、対象の本番処理とトランザクション境界を維持します。
 
@@ -225,18 +225,17 @@ Windows の Application は、親が標準出力と標準エラーを非同期 I
 
 期限の再読取り・不正値の拒否・実際の子プロセスへの引渡しとrunnerとの接続は、Core・Verificationの契約テストで分担します。
 
-#### ACL・固定ネイティブ・外部音声
+#### ACL・外部音声
 
-ACL、固定Everythingの実ネイティブ処理、BASSencの実WSH子プロセスの終了値、実外部エンコーダーは、それぞれ専用のsuiteで明示実行します。
+ACL、BASSencの実WSH子プロセスの終了値、実外部エンコーダーは、それぞれ専用のsuiteで明示実行します。
 
 - ACLの検査は、専有領域の実操作の終端後に両方のDACLを復旧してからworkspaceを回収し、外部のルートのACLは変更しません。
-- 固定Everythingのネイティブ検査は、必須の `BMS_EVERYTHING_PATH_IDENTITY_FIXTURE` の固定SDK・fixtureを読み、可変のDLLコピーを `TestWorkspace` に置きます。準備の生成とsuiteの実行は別の制限時間です。
 - 未指定・不足・能力の不成立をskip・成功にしません。
-- 固定ネイティブの検査は実IPC・索引の `SC-07` の、WSH子プロセスの検査は実外部エンコーダーの代替ではありません。
+- WSH子プロセスの検査は実外部エンコーダーの代替ではありません。
 - デコーダーの既存の待機は、親suiteの残り時間との早い方に制限します。ルート・両方のパイプ・プロセスの所有単位の終端を確認し、未回収の媒体と未解放のエンコーダー・セッションを保全して、主失敗と後片付けの失敗を残します。
 - 音声テストで所有者の解放が未確認の場合は、診断・媒体を保全し、専有のテストプロセス自身を専用の非ゼロ終了値で直ちに終了します。診断はテストランナーの出力捕捉を経由せず、親が回収する標準エラーにも直接書きます。Windowsのクラッシュ報告や通常の終了処理を、意図した失敗の経路には含めません。Coreの `AudioEncoderTestTerminationTests` は実際の専用終了値・両パイプとJobの終端、保全、後続初期化・通常の終了処理の不実行を検査します。期限超過時には強制回収前の終了状態と、回収後に取得できた標準エラーを記録します。
 
-入力環境は既存の子プロセス環境の継承を使い、親プロセスの環境を書き換えません。準備例と各suiteの入力は[互換検査の説明](../../../tests/BeMusicSeeker.Compatibility.Tests/README.md#acl固定native外部音声)にまとめます。
+入力環境は既存の子プロセス環境の継承を使い、親プロセスの環境を書き換えません。準備例と各suiteの入力は[互換検査の説明](../../../tests/BeMusicSeeker.Compatibility.Tests/README.md#acl外部音声)にまとめます。
 
 外部エンコーダーは、Compatibilityの `ExternalAudioEncoderSmokeTests` を正式の `compatibility --suite audio-encoders` で明示実行します。`EnvironmentIntegration` として専用環境で実行し、`BMS_TEST_AUDIO_ENCODERS=1` を必須とします。指定がなければ失敗です。
 

@@ -464,7 +464,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
                         .Select(path => Path.GetRelativePath(destination, path)).ToArray()
                 });
             SongTableFileCheckResult diff = new BmsLibraryInitializationService().ApplyFileScanDiff(
-                new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath), new EverythingNative(ApplicationPathPolicy.Current),
+                new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath), TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot { OperationModeLR2DB = true }, library.BmsCharts,
                 new ChartScanExecutionResult { Success = true, Result = scan }, 0,
                 () => throw new AssertFailedException("固定走査があるため追加走査は不要です。"));

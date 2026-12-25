@@ -24,7 +24,7 @@
 | --- | --- |
 | 画面 | WPFと、Win32の子ウィンドウのホスト。MVVMにはLivetCaskを使う。 |
 | 保存 | SQLite。 |
-| ファイル検索 | Everything SDK 3とのネイティブ連携。 |
+| ファイル検索 | Everything 1.5の名前付きパイプによる検索。 |
 | 音声 | ManagedBassと、libogg・libvorbisを静的リンクしたプロセス所有のネイティブ連携。 |
 | ログ | NLog（[ログ出力](logging.md)）。 |
 | アーカイブ | SevenZipExtractor。 |
@@ -82,7 +82,7 @@ flowchart TB
 | `CatalogChartInfoOwner`、`CatalogMaintenanceOwner` | 譜面情報の詳細・解析失敗と、保守の専門状態とその寿命。保存行を所持項目の正本にしない。 |
 | `PackageChartEntry` | 導入項目の安定した排他境界と、現在の共通譜面・導入状態。 |
 | `BmsLibraryDbGateway` | 楽曲・スコアDBの読取りとトランザクション。 |
-| `EverythingNative` | ネイティブ取得結果の復号と、リソース索引への入力。 |
+| `EverythingClient`、`EverythingFileScanner` | Everythingへの接続と問い合わせ、応答からのリソース索引の構築。 |
 
 所持譜面の現在値、`CatalogRevision`、変更不能な確定結果は、`CatalogOwnedCollectionOwner` が同時に確定します。候補索引は識別と順序、リソース健全性は検査事実だけを所有し、表示・操作に使う現在値は同じカタログの捕捉口から取得します。依存と局所更新は[データと索引](data-and-indexes.md#共通変更と派生索引)に従います。
 
@@ -139,9 +139,9 @@ flowchart TB
 
 モデルのロック、DBトランザクション、排他権を保持したまま、UI、ダイアログ、通知先、別の管理主体を同期的に待ちません。単発の必須処理は管理主体が明示的に待ち、破棄してよい高頻度の表示だけを既存の表示識別で集約します。終了まで追跡できない非同期処理を増やしません。詳細は[ワークフローと並行性](workflow-concurrency.md)を参照します。
 
-### ネイティブ連携
+### Everything連携
 
-Everythingを利用できる通常の走査は `EBridge_ScanChartAndResources` を使い、譜面相対のリソースキーと逆引き用の情報も受け取ります。Everythingを利用できない場合は、規定の管理側の走査を使います。古いネイティブABIや契約の不一致を、互換経路で救済しません。入力の完全性は[長いパスとファイル入出力](path-length-and-io.md#完全な走査だけを反映する)、識別規則は[データと索引](data-and-indexes.md#リソース索引と所有関係)を参照します。
+通常の走査は、C#からEverything 1.5へ名前付きパイプで直接問い合わせ、応答を読みながら譜面・資源・テキストを集め、譜面相対のリソースキーの索引と逆引きを作ります。追加のネイティブDLLは使いません。Everythingを利用できない場合と問い合わせが失敗した場合は、理由によらず規定の管理側の走査へ切り替えます。接続先の選択と応答の検査は[Everythingへの接続と応答の検査](path-length-and-io.md#everythingへの接続と応答の検査)、入力の完全性は[完全な走査だけを反映する](path-length-and-io.md#完全な走査だけを反映する)、識別規則は[データと索引](data-and-indexes.md#リソース索引と所有関係)を参照します。
 
 ### ソースと配布物の配置
 

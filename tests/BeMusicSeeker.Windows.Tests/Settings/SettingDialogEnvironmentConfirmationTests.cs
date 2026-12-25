@@ -708,7 +708,7 @@ public sealed class SettingDialogEnvironmentConfirmationTests
                     fileDbMutationDialogService: dialogs, reportSettingsApplyFailure: failures.Add,
                     uiScheduler: new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
                     applicationLifetime: TestApplicationContext.CreateLifetime(), cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
-                    runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(TestBmsFactory.MissingEverythingBridge), rootFileEnumerator: new FastRootFileEnumerator(),
+                    runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(TestBmsFactory.IsolatedApplicationPaths), rootFileEnumerator: new FastRootFileEnumerator(),
                     dialogService: UndeclaredDialogs.Create());
                 var factory = new StartupLibraryConstructionTestSupport.RecordingDelegatingStartupLibraryFactory(composition, []);
                 var owner = new MainWindowViewModel(composition, factory);

@@ -7,7 +7,7 @@ namespace BeMusicSeeker.Models.Utils;
 
 internal static class ChartFileScannerResultBuilder
 {
-    /// <summary>完結した列挙面を譜面探索結果へ投影します。native時間へOS列挙時間を混ぜません。</summary>
+    /// <summary>完結した列挙面を譜面探索結果へ投影します。検索を分けて測らない列挙の時間は未計測のまま渡します。</summary>
     internal static ChartScanExecutionResult Build(RootFileEnumerationResult enumerationResult)
     {
         if (!RootFileEnumerationService.IsAuthoritativeComplete(enumerationResult))
@@ -26,15 +26,13 @@ internal static class ChartFileScannerResultBuilder
         ChartScanResult scanResult = ChartDirectoryScanBuilder.BuildFromGroupedPaths(enumerationResult);
         buildStopwatch.Stop();
         long buildMs = buildStopwatch.ElapsedMilliseconds;
-        bool everythingSource = string.Equals(enumerationResult?.BackendName, "everything_bridge", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(enumerationResult?.BackendName, EverythingNative.GroupedEnumerationBackendName, StringComparison.OrdinalIgnoreCase);
         return new ChartScanExecutionResult
         {
-            ScanSource = everythingSource ? ChartScanSource.Everything : null,
+            ScanSource = string.Equals(enumerationResult.BackendName, EverythingRootFileEnumerator.EverythingBackendName, StringComparison.Ordinal)
+                ? ChartScanSource.Everything
+                : null,
+            BackendName = enumerationResult.BackendName,
             Success = true,
-            NativeBridgeUsed = everythingSource,
-            NativeBridgeMs = everythingSource ? enumerationResult.EnumerationMs : 0L,
-            NativeBridgeReason = enumerationResult?.BackendName ?? "unknown",
             BuildResultMs = buildMs,
             HashBuildMs = buildMs,
             HashDirCount = (ulong)(scanResult.ChartDirectories?.Count ?? 0),
@@ -47,12 +45,12 @@ internal static class ChartFileScannerResultBuilder
             MovieQueryHitCount = enumerationResult?.GetQueryHitCount(ChartDirectoryScanBuilder.MovieGroupName) ?? 0UL,
             TextQueryHitCount = enumerationResult?.GetQueryHitCount(ChartDirectoryScanBuilder.TextGroupName) ?? 0UL,
             DirectoryQueryHitCount = enumerationResult?.GetQueryHitCount(RootFileEnumerationService.DirectoriesGroupName) ?? 0UL,
-            ChartQueryMs = enumerationResult?.GetQueryMs(ChartDirectoryScanBuilder.ChartGroupName) ?? 0L,
-            AudioQueryMs = enumerationResult?.GetQueryMs(ChartDirectoryScanBuilder.AudioGroupName) ?? 0L,
-            ImageQueryMs = enumerationResult?.GetQueryMs(ChartDirectoryScanBuilder.ImageGroupName) ?? 0L,
-            MovieQueryMs = enumerationResult?.GetQueryMs(ChartDirectoryScanBuilder.MovieGroupName) ?? 0L,
-            TextQueryMs = enumerationResult?.GetQueryMs(ChartDirectoryScanBuilder.TextGroupName) ?? 0L,
-            DirectoryQueryMs = enumerationResult?.GetQueryMs(RootFileEnumerationService.DirectoriesGroupName) ?? 0L,
+            ChartQueryMs = enumerationResult.GetMeasuredQueryMs(ChartDirectoryScanBuilder.ChartGroupName),
+            AudioQueryMs = enumerationResult.GetMeasuredQueryMs(ChartDirectoryScanBuilder.AudioGroupName),
+            ImageQueryMs = enumerationResult.GetMeasuredQueryMs(ChartDirectoryScanBuilder.ImageGroupName),
+            MovieQueryMs = enumerationResult.GetMeasuredQueryMs(ChartDirectoryScanBuilder.MovieGroupName),
+            TextQueryMs = enumerationResult.GetMeasuredQueryMs(ChartDirectoryScanBuilder.TextGroupName),
+            DirectoryQueryMs = enumerationResult.GetMeasuredQueryMs(RootFileEnumerationService.DirectoriesGroupName),
             ChartDirectoryCount = (ulong)(scanResult.ChartDirectories?.Count ?? 0),
             AudioAssignedCount = (ulong)(enumerationResult?.GetPaths(ChartDirectoryScanBuilder.AudioGroupName)?.Count ?? 0),
             ImageAssignedCount = (ulong)(enumerationResult?.GetPaths(ChartDirectoryScanBuilder.ImageGroupName)?.Count ?? 0),

@@ -1,5 +1,6 @@
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.Utils;
+using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
 
 namespace BeMusicSeeker.Tests;
@@ -255,23 +256,23 @@ public sealed class RootFileEnumerationTests
 
     /// <summary>
     /// 保証：Everythingの問い合わせが成功した結果は0件でもそのまま採用して管理側の列挙を実行せず、
-    /// 通常の失敗だけ管理側の列挙へ一回切り替え、ブリッジの契約不一致は切り替えずに失敗を返す。
-    /// 0件を理由にした歩き直し、失敗時の切替えの欠落、配置異常の隠蔽を検出する。
+    /// 失敗は種類によらず管理側の列挙へ一回だけ切り替える。
+    /// 0件を理由にした歩き直しと、失敗時の切替えの欠落を検出する。
     /// </summary>
-    /// <remarks>条件差：成功・0件、成功・1件、契約不一致ではない問い合わせ失敗、ブリッジの契約不一致。</remarks>
+    /// <remarks>条件差：成功・0件、成功・1件、接続の失敗、応答の失敗。</remarks>
     [TestMethod]
     [DataRow(true, 0, "", false)]
     [DataRow(true, 1, "", false)]
-    [DataRow(false, 0, "bridge_grouped_query_failed:2", true)]
-    [DataRow(false, 0, @"bridge_dll_not_found:D:\app\native\EverythingBridge_x64.dll", false)]
-    public void SelectFallbackResult_AdoptsSuccessfulEverythingResultAndFallsBackOnlyOnOrdinaryFailure(
+    [DataRow(false, 0, "everything_not_running", true)]
+    [DataRow(false, 0, "everything_response_invalid_text", true)]
+    public void SelectFallbackResult_AdoptsSuccessfulEverythingResultAndFallsBackOnceOnFailure(
         bool everythingSucceeded, int everythingHitCount, string everythingFailureReason, bool expectsManagedFallback)
     {
         const string groupName = "lr2folder";
         const string managedOnlyPath = @"C:\temp\managed-only.lr2folder";
         var everythingResult = new RootFileEnumerationResult
         {
-            BackendName = EverythingNative.GroupedEnumerationBackendName,
+            BackendName = EverythingRootFileEnumerator.EverythingBackendName,
             TotalFileCount = everythingHitCount
         };
         everythingResult.InitializeGroup(groupName);
@@ -307,7 +308,24 @@ public sealed class RootFileEnumerationTests
         Assert.AreEqual(expectsManagedFallback ? 1 : 0, managedEnumerationCount);
         Assert.AreSame(expectsManagedFallback ? managedResult : everythingResult, selected);
         Assert.AreEqual(expectsManagedFallback, selected.GetPaths(groupName).Contains(managedOnlyPath));
-        Assert.AreEqual(everythingSucceeded || expectsManagedFallback, RootFileEnumerationService.IsAuthoritativeComplete(selected));
+        Assert.IsTrue(RootFileEnumerationService.IsAuthoritativeComplete(selected));
+    }
+
+    /// <summary>保証：Everythingと管理側の列挙がどちらも失敗したら、結果は不完全のまま、両方の原因を理由に残す。</summary>
+    [TestMethod]
+    public void SelectFallbackResult_KeepsBothCausesWhenBothFail()
+    {
+        var everything = new RootFileEnumerationResult();
+        everything.MarkFailed("everything_not_running");
+        var managed = new RootFileEnumerationResult();
+        managed.MarkFailed("managed_root_unavailable");
+
+        RootFileEnumerationResult selected = RootFileEnumerationService.SelectFallbackResult(everything, () => managed);
+
+        Assert.IsFalse(RootFileEnumerationService.IsAuthoritativeComplete(selected));
+        string reason = RootFileEnumerationService.GetNonAuthoritativeReason(selected);
+        StringAssert.Contains(reason, "everything_not_running");
+        StringAssert.Contains(reason, "managed_root_unavailable");
     }
 
     /// <summary>
@@ -479,34 +497,166 @@ public sealed class RootFileEnumerationTests
     }
 
     /// <summary>
-    /// Everythingのディレクトリ検索には末尾区切りを除いたルートを渡し、外部検索の範囲が変わる誤りを検出する。
+    /// 保証：検索式は、ファイルでは同じ接頭辞の兄弟を含めないよう区切りで終え、フォルダではルート自身を含めるため区切りを付けない。
+    /// ドライブルートの区切りは残し、空白と引用符を引用し、除外は部分木単位で表す。
+    /// 検出する誤り：引用漏れ、範囲の拡大・縮小、除外の対象違い。
     /// </summary>
     [TestMethod]
-    public void BuildDirectoriesQuery_UsesRootPathWithoutTrailingSeparator()
+    public void QueryBuilder_ExpressesRequestedScope()
     {
-        string root = Path.Combine(CaseWorkspace.RootDirectory, "BeMusicSeeker_RootEnumDirsQuery_" + Guid.NewGuid().ToString("N"));
+        (string Label, string Actual, string Expected)[] table =
+        [
+            ("ファイル・複数ルート・拡張子列", EverythingQueryBuilder.BuildFilesQuery([@"C:\Songs", @"D:\My Songs\"], [".wav", "ogg"]),
+                @"file: <path:""C:\Songs\""|path:""D:\My Songs\""> <ext:wav;ogg>"),
+            ("ファイル・ドライブルート", EverythingQueryBuilder.BuildFilesQuery([@"C:\"], [".bms"]), @"file: <path:""C:\""> <ext:bms>"),
+            ("ファイル・UNCと除外", EverythingQueryBuilder.BuildFilesQuery([@"\\host\share\Songs"], [".lr2folder"], [@"\\host\share\Songs\Output"]),
+                @"file: <path:""\\host\share\Songs\""> !<path:""\\host\share\Songs\Output\""> <ext:lr2folder>"),
+            ("すべてのファイル・複数の除外", EverythingQueryBuilder.BuildAllFilesQuery([@"C:\Songs"], [@"C:\Songs\A", @"C:\Songs\B\"]),
+                @"file: <path:""C:\Songs\""> !<path:""C:\Songs\A\""|path:""C:\Songs\B\"">"),
+            ("引用符", EverythingQueryBuilder.BuildAllFilesQuery([@"C:\a""b"]), @"file: <path:""C:\a""""b\"">"),
+            ("フォルダ・末尾の区切りと除外", EverythingQueryBuilder.BuildDirectoriesQuery([@"C:\Songs\"], [@"C:\Songs\Output\"]),
+                @"folder: <path:""C:\Songs""> !<path:""C:\Songs\Output"">"),
+            ("フォルダ・ドライブルートとUNC", EverythingQueryBuilder.BuildDirectoriesQuery([@"C:\", @"\\host\share\Songs\"]),
+                @"folder: <path:""C:\""|path:""\\host\share\Songs"">")
+        ];
 
-        string query = EverythingNative.BuildDirectoriesQuery([root + Path.DirectorySeparatorChar]);
-
-        StringAssert.Contains(query, "folder:");
-        StringAssert.Contains(query, "path:\"" + root.Replace("\"", "\"\"") + "\"");
-        Assert.IsFalse(query.Contains("path:\"" + (root + Path.DirectorySeparatorChar).Replace("\"", "\"\"") + "\""));
+        foreach ((string label, string actual, string expected) in table)
+        {
+            Assert.AreEqual(expected, actual, label);
+        }
     }
 
     /// <summary>
-    /// Everythingのファイル検索では除外ディレクトリを末尾区切り付きの部分木として表し、同接頭辞の兄弟まで除外する誤りを検出する。
+    /// 保証：グループごとに応答のパス・日時・ヒット数を返す。複数のグループに現れるファイルは総数で一度だけ数え、
+    /// 大文字小文字だけが違うパスは別のファイルとし、すべてのファイルのグループがあればその件数を総数とする。
+    /// グループごとに件数が異なるため、別のグループのヒット数を返す誤りも検出する。
     /// </summary>
     [TestMethod]
-    public void BuildFilesQuery_IncludesExcludedDirectoriesWithTrailingSeparator()
+    [DataRow(false, 4)]
+    [DataRow(true, 5)]
+    public void EverythingEnumerator_ReturnsGroupsWithoutMixingThem(bool includeAllFiles, int expectedTotal)
     {
-        string root = Path.Combine(CaseWorkspace.RootDirectory, "BeMusicSeeker_RootEnumFilesQuery_" + Guid.NewGuid().ToString("N"));
-        string excluded = Path.Combine(root, "Output", "Table");
+        string root = CaseWorkspace.RootDirectory;
+        string upper = Path.Combine(root, "A.txt");
+        string lower = Path.Combine(root, "a.txt");
+        string folder = Path.Combine(root, "x.lr2folder");
+        string secondFolder = Path.Combine(root, "z.lr2folder");
+        string other = Path.Combine(root, "y.dat");
+        EverythingRootFileEnumerator enumerator = CreateEverythingEnumerator(query => EverythingResponseBuilder.ForFiles(true,
+            query.EndsWith("<ext:txt>", StringComparison.Ordinal) ? [upper, lower]
+            : query.EndsWith("<ext:txt;lr2folder>", StringComparison.Ordinal) ? [folder, lower, secondFolder]
+            : [other, folder, upper, lower, secondFolder]));
+        List<RootFileEnumerationGroup> groups = [new("text", [".txt"]), new("mixed", [".txt", ".lr2folder"])];
+        if (includeAllFiles)
+        {
+            groups.Add(new RootFileEnumerationGroup(RootFileEnumerationService.AllFilesGroupName, [], includeAllFiles: true));
+        }
 
-        string query = EverythingNative.BuildFilesQuery([root], ["lr2folder"], [excluded]);
+        RootFileEnumerationResult result = enumerator.EnumerateFiles([root], groups);
 
-        StringAssert.Contains(query, "file:");
-        StringAssert.Contains(query, "!<path:\"" + (excluded + Path.DirectorySeparatorChar).Replace("\"", "\"\"") + "\">");
+        Assert.IsTrue(RootFileEnumerationService.IsAuthoritativeComplete(result), result.ErrorReason);
+        Assert.AreEqual(EverythingRootFileEnumerator.EverythingBackendName, result.BackendName);
+        CollectionAssert.AreEquivalent(new[] { upper, lower }, result.GetPaths("text").ToArray());
+        CollectionAssert.AreEquivalent(new[] { folder, lower, secondFolder }, result.GetPaths("mixed").ToArray());
+        Assert.AreEqual(2UL, result.GetQueryHitCount("text"));
+        Assert.AreEqual(3UL, result.GetQueryHitCount("mixed"));
+        Assert.AreEqual(expectedTotal, result.TotalFileCount);
+        Assert.AreEqual(ToUnixSeconds(DateTime.FromFileTimeUtc((long)EverythingResponseBuilder.DefaultFileTime)),
+            result.GetEntries("mixed").Single(entry => entry.Path == folder).LastWriteTimeUnixSeconds);
     }
+
+    /// <summary>
+    /// 保証：一つのグループでも失敗したら、先に成功したグループの結果も公開しない。
+    /// もう一方の応答が末尾まで読まれた後に失敗させ、結果がまだないために公開されなかっただけの成功を避ける。
+    /// </summary>
+    [TestMethod]
+    public void EverythingEnumerator_PublishesNothingWhenOneGroupFails()
+    {
+        string root = CaseWorkspace.RootDirectory;
+        var script = new LateFailureEverythingScript(
+            otherQueryCount: 1,
+            fails: query => query.EndsWith("<ext:dat>", StringComparison.Ordinal),
+            respond: _ => EverythingResponseBuilder.ForFiles(true, Path.Combine(root, "a.txt")));
+
+        RootFileEnumerationResult result = new EverythingRootFileEnumerator(script.CreateClient())
+            .EnumerateFiles([root], [new("text", [".txt"]), new("broken", [".dat"])]);
+
+        Assert.IsTrue(script.OthersWereRead, "先行グループの応答を読み終える前に失敗しました: " + result.ErrorReason);
+        Assert.AreEqual(LateFailureEverythingScript.FailureReason, result.ErrorReason);
+        Assert.IsFalse(RootFileEnumerationService.IsAuthoritativeComplete(result));
+        Assert.AreEqual(0, result.TotalFileCount);
+        Assert.AreEqual(0, result.GetPaths("text").Count);
+        Assert.AreEqual(0, result.GetPaths("broken").Count);
+    }
+
+    /// <summary>
+    /// 保証：全体が0件なら、全ルートのフォルダをまとめて一度だけ照会し、索引に見えれば0件の成功、見えなければ失敗とする。
+    /// 照会は、0件を返した検索と同じ接続先で行う。
+    /// 検出する誤り：索引に登録されていないルートの0件を採用して譜面を削除済みとみなす誤り、ルートごとの照会、別の索引での可視性の確認。
+    /// </summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void EverythingEnumerator_EmptyResultRequiresIndexedRoots(bool indexed)
+    {
+        string first = Directory.CreateDirectory(Path.Combine(CaseWorkspace.RootDirectory, "First")).FullName;
+        string second = Directory.CreateDirectory(Path.Combine(CaseWorkspace.RootDirectory, "Second")).FullName;
+        var folderQueries = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var transport = ScriptedEverythingTransport.CreateWithLateSessionPipe(query =>
+        {
+            if (!query.StartsWith("folder:", StringComparison.Ordinal))
+            {
+                return EverythingResponseBuilder.ForFiles(true);
+            }
+            folderQueries.Enqueue(query);
+            return EverythingResponseBuilder.ForFolders(false, indexed ? [second] : []);
+        });
+
+        RootFileEnumerationResult result = new EverythingRootFileEnumerator(transport.CreateClient())
+            .EnumerateFiles([first, second], [new("text", [".txt"]), new("lr2folder", [".lr2folder"])]);
+
+        Assert.AreEqual(indexed, RootFileEnumerationService.IsAuthoritativeComplete(result));
+        string folderQuery = folderQueries.Single();
+        StringAssert.Contains(folderQuery, first);
+        StringAssert.Contains(folderQuery, second);
+        Assert.AreEqual(4, transport.OpenedNames.Count);
+        Assert.IsTrue(transport.OpenedNames.Skip(1).All(name => name == ScriptedEverythingTransport.LegacyPipeName));
+    }
+
+    /// <summary>
+    /// 保証：ドライブ自体のフォルダは、応答の末尾に区切りがあってもなくても <c>C:\</c> として返す。
+    /// 検出する誤り：現在のディレクトリを表す <c>C:</c> を後段へ渡す誤り、区切りの二重付加。
+    /// </summary>
+    [TestMethod]
+    [DataRow("C:")]
+    [DataRow(@"C:\")]
+    public void EverythingEnumerator_NormalizesDriveRootFolder(string folder)
+    {
+        EverythingRootFileEnumerator enumerator = CreateEverythingEnumerator(_ => EverythingResponseBuilder.ForFolders(true, folder));
+
+        RootFileEnumerationResult result = enumerator.EnumerateFiles([@"C:\"], [new("directory", [], includeDirectories: true)]);
+
+        Assert.IsTrue(RootFileEnumerationService.IsAuthoritativeComplete(result));
+        CollectionAssert.AreEqual(new[] { @"C:\" }, result.GetPaths("directory").ToArray());
+    }
+
+    /// <summary>保証：ルートまたはグループがない要求は、Everythingへ接続せずに空の成功を返す。</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void EverythingEnumerator_EmptyRequestDoesNotConnect(bool hasRoot)
+    {
+        var transport = new ScriptedEverythingTransport(_ => throw new InvalidOperationException("接続は不要です。"));
+
+        RootFileEnumerationResult result = new EverythingRootFileEnumerator(transport.CreateClient()).EnumerateFiles(
+            hasRoot ? [CaseWorkspace.RootDirectory] : [], hasRoot ? [] : [new RootFileEnumerationGroup("text", [".txt"])]);
+
+        Assert.IsTrue(RootFileEnumerationService.IsAuthoritativeComplete(result));
+        Assert.AreEqual(0, transport.OpenedNames.Count);
+    }
+
+    private static EverythingRootFileEnumerator CreateEverythingEnumerator(Func<string, byte[]> respond)
+        => new(new ScriptedEverythingTransport(_ => new ScriptedEverythingStream(respond)).CreateClient());
 
     /// <summary>
     /// 設定された実部分木だけを除外し、同接頭辞の兄弟と別ルートを残すことで走査範囲の過剰除外を検出する。
@@ -574,18 +724,6 @@ public sealed class RootFileEnumerationTests
     }
 
     /// <summary>
-    /// エクスポート・DLL不足をブリッジ契約失敗として分類し、検索失敗や空結果との混同を検出する。
-    /// </summary>
-    [TestMethod]
-    public void RootFileEnumerationService_ClassifiesBridgeContractFailures()
-    {
-        Assert.IsTrue(RootFileEnumerationService.IsBridgeContractFailure("bridge_grouped_enumeration_export_missing"));
-        Assert.IsTrue(RootFileEnumerationService.IsBridgeContractFailure("bridge_dll_not_found:D:\\app\\native\\EverythingBridge_x64.dll"));
-        Assert.IsFalse(RootFileEnumerationService.IsBridgeContractFailure("bridge_grouped_query_failed:2"));
-        Assert.IsFalse(RootFileEnumerationService.IsBridgeContractFailure("empty_results_with_roots"));
-    }
-
-    /// <summary>
     /// 説明文・LR2フォルダファイル・ディレクトリの実時刻とファイルサイズを同じ結果に揃え、群ごとの情報欠落を検出する。
     /// </summary>
     [TestMethod]
@@ -638,7 +776,7 @@ public sealed class RootFileEnumerationTests
     }
 
     /// <summary>
-    /// 要求したディレクトリ情報を高速走査へ接続し、実行していないnative検索や問い合わせ時間の捏造を検出する。
+    /// 要求したディレクトリ情報を高速走査へ接続し、実行していない問い合わせの時間の捏造を検出する。
     /// </summary>
     [TestMethod]
     public void FastDirectoryFileScanner_ReturnsDirectorySurfaceWhenRequested()
@@ -664,9 +802,7 @@ public sealed class RootFileEnumerationTests
             Assert.IsTrue(result.Success);
             Assert.IsNull(result.ScanSource);
             Assert.IsTrue(result.DirectoryQueryHitCount >= 2UL);
-            Assert.IsFalse(result.NativeBridgeUsed);
-            Assert.AreEqual(0L, result.NativeBridgeMs);
-            Assert.AreEqual(0L, result.DirectoryQueryMs);
+            Assert.IsNull(result.DirectoryQueryMs);
             CollectionAssert.Contains(result.Result.ChartFilePaths.ToList(), chartPath);
             Assert.IsTrue(result.Result.DirectoryEntriesByPath.TryGetValue(tempRoot, out RootFileEnumerationEntry? rootEntry));
             Assert.IsTrue(result.Result.DirectoryEntriesByPath.TryGetValue(nestedDirectory, out RootFileEnumerationEntry? nestedEntry));
@@ -716,15 +852,14 @@ public sealed class RootFileEnumerationTests
     }
 
     /// <summary>
-    /// 高速・上限付き・Everythingの測定入力を引き継ぎ、問い合わせ未測定とゼロを区別してバックエンド情報の混同を検出する。
+    /// 問い合わせ時間の未測定と実測の0を区別したまま引き継ぎ、未測定を0とする誤りを検出する。
     /// </summary>
     [TestMethod]
-    [DataRow("fast", null, false)]
-    [DataRow("bounded_fast_source_surface", null, false)]
-    [DataRow(EverythingNative.GroupedEnumerationBackendName, null, true)]
-    [DataRow(EverythingNative.GroupedEnumerationBackendName, 0, true)]
-    [DataRow(EverythingNative.GroupedEnumerationBackendName, 7, true)]
-    public void ChartScannerResult_PreservesBackendAndMeasuredQueryIntervals(string backend, int? queryMs, bool nativeBridgeUsed)
+    [DataRow("fast", null)]
+    [DataRow(EverythingRootFileEnumerator.EverythingBackendName, null)]
+    [DataRow(EverythingRootFileEnumerator.EverythingBackendName, 0)]
+    [DataRow(EverythingRootFileEnumerator.EverythingBackendName, 7)]
+    public void ChartScannerResult_DistinguishesUnmeasuredQueryFromZero(string backend, int? queryMs)
     {
         var enumeration = new RootFileEnumerationResult
         {
@@ -742,11 +877,9 @@ public sealed class RootFileEnumerationTests
         ChartScanExecutionResult result = ChartFileScannerResultBuilder.Build(enumeration);
 
         Assert.IsTrue(result.Success);
-        Assert.AreEqual(nativeBridgeUsed, result.NativeBridgeUsed);
-        Assert.AreEqual(nativeBridgeUsed ? 13L : 0L, result.NativeBridgeMs);
         Assert.AreEqual(queryMs.HasValue ? (long?)queryMs.Value : null,
             enumeration.GetMeasuredQueryMs(RootFileEnumerationService.DirectoriesGroupName));
-        Assert.AreEqual((long)queryMs.GetValueOrDefault(), result.DirectoryQueryMs);
+        Assert.AreEqual(queryMs.HasValue ? (long?)queryMs.Value : null, result.DirectoryQueryMs);
         Assert.AreEqual(13L, enumeration.MeasuredEnumerationMs);
         Assert.IsTrue(result.Result.DirectoryEntriesByPath.ContainsKey(@"C:\BMS\Song"));
     }

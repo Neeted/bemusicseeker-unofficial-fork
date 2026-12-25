@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
+using BeMusicSeeker.Models.Utils;
 
 namespace BeMusicSeeker.Runtime;
 
@@ -13,6 +14,7 @@ internal sealed class ApplicationRuntimeOptions
     /// <summary>確定した実行条件を保持し、再起動引数を呼出元の配列から分離します。</summary>
     /// <param name="paths">実行体と可変データの配置。</param>
     /// <param name="databaseLoadOptions">DBの読取り方式。</param>
+    /// <param name="everythingClient">Everythingへの問い合わせの入口。実パイプへ接続する既定値を持たないため、構成が必ず選びます。</param>
     /// <param name="testSession">明示的な検証起動の識別情報。通常起動はnull。</param>
     /// <param name="updateManifestUrl">優先順位を解決した更新URL。通常CLIの妥当性は既存の更新確認境界で検査します。</param>
     /// <param name="restartArguments">実行ファイル名を除く、引用前の再起動引数列。</param>
@@ -20,6 +22,7 @@ internal sealed class ApplicationRuntimeOptions
     internal ApplicationRuntimeOptions(
         ApplicationPathSnapshot paths,
         BmsDatabaseLoadOptions databaseLoadOptions,
+        EverythingClient everythingClient,
         ApplicationTestSession? testSession,
         string updateManifestUrl,
         IEnumerable<string> restartArguments,
@@ -27,6 +30,7 @@ internal sealed class ApplicationRuntimeOptions
     {
         Paths = paths ?? throw new ArgumentNullException(nameof(paths));
         DatabaseLoadOptions = databaseLoadOptions ?? throw new ArgumentNullException(nameof(databaseLoadOptions));
+        EverythingClient = everythingClient ?? throw new ArgumentNullException(nameof(everythingClient));
         TestSession = testSession;
         UpdateManifestUrl = updateManifestUrl ?? throw new ArgumentNullException(nameof(updateManifestUrl));
         LogOptions = loggingOptions ?? ApplicationLoggingOptions.Default;
@@ -39,6 +43,9 @@ internal sealed class ApplicationRuntimeOptions
 
     /// <summary>起動時に捕捉したDB読取り方式を取得します。</summary>
     internal BmsDatabaseLoadOptions DatabaseLoadOptions { get; }
+
+    /// <summary>ライブラリとプレイリストが共有する、Everythingへの問い合わせの入口を取得します。</summary>
+    internal EverythingClient EverythingClient { get; }
 
     /// <summary>明示的な検証起動の識別情報を取得します。通常起動ではnullです。</summary>
     internal ApplicationTestSession? TestSession { get; }

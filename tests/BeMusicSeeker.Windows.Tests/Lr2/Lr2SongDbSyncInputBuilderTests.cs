@@ -116,7 +116,7 @@ public sealed class Lr2SongDbSyncInputBuilderTests
         var builder = new Lr2SongDbSyncInputBuilder(
             _ => { },
             _ => { },
-            new EverythingNative(TestBmsFactory.MissingEverythingBridge),
+            TestEverythingClients.Unavailable,
             enumerator);
         Lr2SongDbSyncInput input = builder.Create(
             new Lr2SongDbSyncInputRowSnapshot([], []),

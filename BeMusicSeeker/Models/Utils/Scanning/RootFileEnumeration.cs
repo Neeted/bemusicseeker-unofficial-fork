@@ -377,7 +377,7 @@ internal static class RootFileEnumerationService
     internal static RootFileEnumerationResult EnumerateFilesWithFallback(
         IEnumerable<string> rootDirectories,
         IEnumerable<RootFileEnumerationGroup> groups,
-        EverythingNative everythingNative,
+        EverythingClient everythingClient,
         bool verboseLog = false,
         IRootFileEnumerator rootFileEnumerator = null)
     {
@@ -396,7 +396,7 @@ internal static class RootFileEnumerationService
             return rootFileEnumerator.EnumerateFiles(rootDirectories, groupList, verboseLog);
         }
 
-        RootFileEnumerationResult result = new EverythingRootFileEnumerator(everythingNative).EnumerateFiles(rootDirectories, groupList, verboseLog);
+        RootFileEnumerationResult result = new EverythingRootFileEnumerator(everythingClient).EnumerateFiles(rootDirectories, groupList, verboseLog);
         return SelectFallbackResult(
             result,
             () => new FastRootFileEnumerator().EnumerateFiles(rootDirectories, groupList, verboseLog));
@@ -406,8 +406,8 @@ internal static class RootFileEnumerationService
     /// Everythingの結果を採用するか、管理側の列挙へ切り替えるかを選びます。
     /// </summary>
     /// <remarks>
-    /// 権威ある完了の結果は件数によらず採用します。ブリッジの契約・版の不一致は配置の異常のため、切り替えずにその失敗を返します。
-    /// それ以外の失敗・不完全な結果だけ <paramref name="fallbackFactory"/> を一回実行します。
+    /// 権威ある完了の結果は件数によらず採用します。それ以外の失敗・不完全な結果だけ <paramref name="fallbackFactory"/> を一回実行します。
+    /// 管理側も失敗した場合は、両方の原因を理由に残します。
     /// </remarks>
     /// <param name="result">Everythingによる列挙の結果です。</param>
     /// <param name="fallbackFactory">管理側の列挙を実行する処理です。</param>
@@ -419,33 +419,19 @@ internal static class RootFileEnumerationService
         {
             return result;
         }
-        if (IsBridgeContractFailure(result?.ErrorReason))
-        {
-            return result;
-        }
 
         RootFileEnumerationResult fallbackResult = fallbackFactory?.Invoke();
         if (fallbackResult?.Success == true && string.IsNullOrWhiteSpace(fallbackResult.ErrorReason))
         {
             fallbackResult.ErrorReason = result?.ErrorReason ?? string.Empty;
         }
-        return fallbackResult;
-    }
-
-    internal static bool IsBridgeContractFailure(string reason)
-    {
-        if (string.IsNullOrWhiteSpace(reason))
+        else if (fallbackResult != null && !IsAuthoritativeComplete(fallbackResult))
         {
-            return false;
+            string reason = GetNonAuthoritativeReason(fallbackResult) + " (everything: " + GetNonAuthoritativeReason(result) + ")";
+            fallbackResult.ErrorReason = reason;
+            fallbackResult.IncompleteReason = reason;
         }
-
-        return reason.StartsWith("bridge_contract_mismatch:", StringComparison.OrdinalIgnoreCase)
-            || reason.StartsWith("bridge_header_size_mismatch:", StringComparison.OrdinalIgnoreCase)
-            || reason.StartsWith("bridge_fixed_scan_export_missing", StringComparison.OrdinalIgnoreCase)
-            || reason.StartsWith("bridge_grouped_enumeration_export_missing", StringComparison.OrdinalIgnoreCase)
-            || reason.StartsWith(EverythingNative.WavOggCollisionExportMissingReason, StringComparison.OrdinalIgnoreCase)
-            || reason.StartsWith("bridge_dll_not_found:", StringComparison.OrdinalIgnoreCase)
-            || reason.StartsWith("bridge_dll_load_failed:", StringComparison.OrdinalIgnoreCase);
+        return fallbackResult;
     }
 
     private static bool IsSameOrDescendant(string candidate, string root)

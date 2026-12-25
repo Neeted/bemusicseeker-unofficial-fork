@@ -232,7 +232,7 @@ public sealed class LibraryFileScanPipelineOwnerTests
     /// <summary>未採用scanの先行Task失敗を警告し、走査Taskの終端後に保存済み目録を保って次の明示要求を受理します。</summary>
     /// <remarks>先行Task fault→Resolveの旧null再走査を識別するため既存進捗口を代替に使います。通知耐性は保証せず、scanner取得例外は上位の新規DB起動ケースが保証します。</remarks>
     [TestMethod]
-    [DataRow(false)] // bridge不備の不完全結果を非採用にします。
+    [DataRow(false)] // Everythingと管理側の走査がどちらも失敗した結果を非採用にします。
     [DataRow(true)] // 失敗した実先行Taskも再走査せず非採用にします。
     public async Task ApplyActiveFileScan_IncompletePrefetchWarnsWithoutApplyingBeforeNextRequest(bool prefetchThrows)
     {
@@ -245,7 +245,9 @@ public sealed class LibraryFileScanPipelineOwnerTests
         long generation = 0;
         try
         {
-            string bmsPath = Path.Combine(directoryPath, "committed.bms");
+            string rootPath = Directory.CreateDirectory(Path.Combine(directoryPath, "Songs")).FullName;
+            string parkedRootPath = Path.Combine(directoryPath, "Parked");
+            string bmsPath = Path.Combine(rootPath, "committed.bms");
             File.WriteAllText(bmsPath, "#PLAYER 1\r\n#TITLE Committed\r\n#BPM 120\r\n#00111:01\r\n");
             ChartScanExecutionResult completeScan = new()
             {
@@ -254,14 +256,14 @@ public sealed class LibraryFileScanPipelineOwnerTests
                 Result = new ChartScanResult
                 {
                     ChartFilePaths = new HashSet<string>([bmsPath], StringComparer.Ordinal),
-                    ChartDirectories = new HashSet<string>([directoryPath], StringComparer.OrdinalIgnoreCase)
+                    ChartDirectories = new HashSet<string>([rootPath], StringComparer.OrdinalIgnoreCase)
                 }
             };
             ChartScanExecutionResult incompleteScan = new()
             {
                 Success = false,
                 IsComplete = false,
-                ErrorReason = "bridge_dll_not_found:test_incomplete_after_commit"
+                ErrorReason = "everything_test_incomplete_after_commit"
             };
             var callbacks = new RecordingLibraryFileScanPipelineCallbacks();
             SequenceChartFileScanner scanner = prefetchThrows
@@ -270,11 +272,15 @@ public sealed class LibraryFileScanPipelineOwnerTests
             owner = CreateOwner(
                 callbacks,
                 lr2ModeEnabled: true,
-                chartFileScanner: scanner, directoryPath: directoryPath);
+                chartFileScanner: new RecordingRootScanner(scanner, _ =>
+                {
+                    // 管理側の走査も失敗させるため、二回目の走査が失敗を返す前にルートを退避します。
+                    if (!prefetchThrows && scanner.ScanCount == 1) { Directory.Move(rootPath, parkedRootPath); }
+                }), directoryPath: directoryPath);
             BmsLibraryOptionsSnapshot options = new() { OperationModeLR2DB = true };
             int initialCatalogRevision = callbacks.CatalogOwnedCollectionOwner.CatalogRevision;
 
-            long firstGeneration = owner.BeginFileScanRequest(options, [directoryPath], "test_initial_commit");
+            long firstGeneration = owner.BeginFileScanRequest(options, [rootPath], "test_initial_commit");
             Lr2FolderFileDiffPreparationResult first = owner.ApplyActiveFileScan(
                 firstGeneration,
                 trackLibraryFileCheckProgress: true,
@@ -288,7 +294,7 @@ public sealed class LibraryFileScanPipelineOwnerTests
             Assert.AreEqual(initialCatalogRevision + 1, committedCatalogRevision);
 
             using (LR2SongDBExtended db = databaseScope.OpenSongWrite(Path.Combine(directoryPath, "song.db"))) { db.CreateTable<LR2SongDB.folder>(); }
-            generation = owner.BeginFileScanRequest(options, [directoryPath], "test_incomplete",
+            generation = owner.BeginFileScanRequest(options, [rootPath], "test_incomplete",
                 reportScanner: _ => { if (prefetchThrows) { throw new IOException("test_prefetch_failed"); } });
             Lr2FolderTableSnapshot snapshot = new BmsLibraryInitializationService().LoadFolderTableSnapshot(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), Path.Combine(directoryPath, "song.db")), options);
@@ -303,12 +309,17 @@ public sealed class LibraryFileScanPipelineOwnerTests
             Assert.AreEqual(prefetchThrows ? 1 : 2, scanner.ScanCount, "失敗した同じ要求を再走査しません。");
             Assert.AreEqual(1, callbacks.IncompleteWarningCount);
             StringAssert.Contains(callbacks.LastIncompleteWarningReason, prefetchThrows ? "test_prefetch_failed" : incompleteScan.ErrorReason);
+            if (!prefetchThrows)
+            {
+                StringAssert.Contains(callbacks.LastIncompleteWarningReason, rootPath, "管理側の走査の原因も残します。");
+                Directory.Move(parkedRootPath, rootPath);
+            }
 
             Assert.IsTrue(callbacks.LastCatalogReplacement.Receipt.Applied);
             Assert.AreEqual(committedCatalogRevision, callbacks.CatalogOwnedCollectionOwner.CatalogRevision);
             using (LR2SongDBExtended db = databaseScope.OpenSongWrite(Path.Combine(directoryPath, "song.db")))
             { Assert.AreEqual(bmsPath, db.Table<LR2SongDB.song>().Single().path); }
-            long nextGeneration = owner.BeginFileScanRequest(options, [directoryPath], "test_next_explicit_request");
+            long nextGeneration = owner.BeginFileScanRequest(options, [rootPath], "test_next_explicit_request");
             owner.ApplyActiveFileScan(nextGeneration, true, InstallDestinationCleanupSnapshot.Empty, folderTableSnapshot: CaptureNormalOperationSnapshot(directoryPath));
             Assert.AreEqual(prefetchThrows ? 2 : 3, scanner.ScanCount);
 
@@ -328,7 +339,7 @@ public sealed class LibraryFileScanPipelineOwnerTests
     }
 
     /// <summary>Everythingを利用できなくても実managed走査が完全なら、小さい実譜面を採用してDBと所持集合へ反映します。</summary>
-    /// <remarks>不完全なnative入力と実filesystemの代替取得を、通常の走査要求・解析・保存へ接続します。</remarks>
+    /// <remarks>Everythingの失敗と実filesystemの代替取得を、通常の走査要求・解析・保存へ接続します。</remarks>
     [TestMethod]
     public void ApplyActiveFileScan_EverythingUnavailableAppliesCompleteManagedFallback()
     {
@@ -894,7 +905,7 @@ public sealed class LibraryFileScanPipelineOwnerTests
             int publications = 0; registrations.Published += (_, _) => publications++;
             IChartFileScanner inner = scenario is "fast" or "empty" ? new FastDirectoryFileScanner()
                 : scenario is "empty-protected" or "partial-removal" or "partial-save-failure" ? CapturedChartFileScanner.FromFixture([], new Dictionary<string, IEnumerable<string>>(), [actual])
-                : scenario == "incomplete" ? new SequenceChartFileScanner(new ChartScanExecutionResult { Success = false, IsComplete = false, ErrorReason = "bridge_dll_not_found:test" })
+                : scenario == "incomplete" ? new SequenceChartFileScanner(new ChartScanExecutionResult { Success = false, IsComplete = false, ErrorReason = "everything_test_incomplete" })
                 : CapturedChartFileScanner.FromFixture([chart], new Dictionary<string, IEnumerable<string>> { [actual] = [] }, [actual]);
             string returnedRoot = char.ToLowerInvariant(actual[0]) + actual[1..];
             ChartScanExecutionResult? raw = null;
@@ -909,7 +920,12 @@ public sealed class LibraryFileScanPipelineOwnerTests
                 rawIndex = raw.ResourceIndex = LibraryResourceIndex.CreateFromScanResult(raw.Result);
             }
             var observed = new List<string>();
-            var scanner = new RecordingRootScanner(inner, roots => observed.AddRange(roots));
+            var scanner = new RecordingRootScanner(inner, roots =>
+            {
+                observed.AddRange(roots);
+                // 管理側の走査も失敗させるため、走査が失敗を返す前にルートを退避します。
+                if (scenario == "incomplete") { Directory.Move(actual, actual + "-parked"); }
+            });
             var callbacks = new RecordingLibraryFileScanPipelineCallbacks();
             if (scenario == "empty-protected")
             { callbacks.BmsFiles = [ChartTestValues.Empty() with { Path = Path.Combine(actual, "retained.bms"), Md5 = "retained" }]; }
@@ -932,7 +948,8 @@ public sealed class LibraryFileScanPipelineOwnerTests
             LibraryDirectoryPreflightRequest request = preflight.CreateRequest([requested], [requested], options);
             preflight.EnsureAvailable(request);
             long generation = owner.BeginFileScanRequest(options, [requested], "root_spelling", scenario == "cancel" ? _ => throw new OperationCanceledException() : null,
-                directoryPreflightRequest: request);
+                // 退避したルートは後段の再確認でも失敗するため、不完全の条件では再確認を外し、走査の失敗だけを原因にします。
+                directoryPreflightRequest: scenario == "incomplete" ? null : request);
             if (scenario == "root-recheck") { Directory.Delete(actual, true); }
             if (scenario == "db-failure")
             {
@@ -965,6 +982,14 @@ public sealed class LibraryFileScanPipelineOwnerTests
             else if (scenario is "save-failure" or "partial-save-failure") { Assert.IsInstanceOfType<PortableSettingsException>(failure); }
             else if (scenario == "db-failure") { Assert.IsNotNull(failure); }
             else { Assert.IsNull(failure); }
+            if (scenario == "incomplete")
+            {
+                // 保存・公開がないのは、走査を試みて両方の経路が失敗したためです。
+                CollectionAssert.AreEqual(new[] { actual }, observed);
+                Assert.AreEqual(1, callbacks.IncompleteWarningCount);
+                StringAssert.Contains(callbacks.LastIncompleteWarningReason, "everything_test_incomplete");
+                StringAssert.Contains(callbacks.LastIncompleteWarningReason, actual);
+            }
             if (partial)
             {
                 using LR2SongDBExtended partialDb = databaseScope.OpenSongWrite(Path.Combine(directory, "song.db"));
@@ -1087,7 +1112,7 @@ public sealed class LibraryFileScanPipelineOwnerTests
             callbacks.PublishCatalogReplacement,
             callbacks.PublishCatalogResidual,
             new BmsLibraryInitializationService(),
-            new EverythingNative(ApplicationPathPolicy.Current),
+            TestEverythingClients.Unavailable,
             chartFileScanner,
             rootFileEnumerator,
             bmsRootRegistrations: rootRegistrations);

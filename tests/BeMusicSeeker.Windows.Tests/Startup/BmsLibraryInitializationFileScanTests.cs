@@ -92,7 +92,7 @@ public sealed class BmsLibraryInitializationFileScanTests
             _lr2ScoreDB: null,
             startupRequiredFileScanReason: null,
             optionsSnapshotProvider: () => options,
-            applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+            applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
             chartFileScanner: chartFileScanner);
         library.StartupBackgroundTaskScheduler = (_, _, _, _) => false;
 
@@ -217,7 +217,7 @@ public sealed class BmsLibraryInitializationFileScanTests
             _lr2ScoreDB: null,
             startupRequiredFileScanReason: null,
             optionsSnapshotProvider: () => options,
-            applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+            applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
             chartFileScanner: chartFileScanner,
             dialogService: dialogService, settings: TestBmsFactory.CreateRootSettings([chartDirectoryPath]))
         {
@@ -268,7 +268,7 @@ public sealed class BmsLibraryInitializationFileScanTests
             _lr2ScoreDB: null,
             startupRequiredFileScanReason: null,
             optionsSnapshotProvider: () => options,
-            applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+            applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
             dialogService: dialogService)
         {
             StartupBackgroundTaskScheduler = (_, _, _, _) => false

@@ -57,7 +57,7 @@ public sealed class BmsLibraryDialogRoutingTests
 
         WithTemporarySongDb(CaseWorkspace, delegate (string songDbPath)
         {
-            const string fallbackReason = "empty_results_with_roots";
+            const string fallbackReason = "everything_not_running";
             var dialogService = new RecordingDialogService();
             var library = new TestBmsLibrary(databaseScope, songDbPath, null!, null, null!, dialogService, new TestUiScheduler(() => null!));
 
@@ -137,7 +137,7 @@ public sealed class BmsLibraryDialogRoutingTests
 
         WithTemporarySongDb(CaseWorkspace, delegate (string songDbPath)
         {
-            const string fallbackReason = "bridge_scan_failed:4";
+            const string fallbackReason = "everything_pipe_open_failed:5";
             var dialogService = new RecordingDialogService();
             var library = new TestBmsLibrary(databaseScope, songDbPath, null!, null, null!, dialogService, new TestUiScheduler(() => null!));
 

@@ -33,15 +33,19 @@ public sealed class ChartResourceKeyHashTests
     [DataRow("", "\u01CB", 0x745CF05Cu)]
     [DataRow("", "\u01CA", 0x745CF05Cu)]
     [DataRow("\u01CA\\", "tone", 0x9292FF39u)]
+    [DataRow("\u01CB\\", "tone", 0x9292FF39u, false)]
     [DataRow("", "a.b", 0xC0821887u)]
     [DataRow("", "\U0001F600", 0x9FEC023Au)]
-    public void LookupHash_AllEntrancesMatchIndependentValues(string upperPrefix, string stem, uint expected)
+    public void LookupHash_AllEntrancesMatchIndependentValues(string prefix, string stem, uint expected, bool prefixIsUpper = true)
     {
-        string key = upperPrefix + stem;
+        string key = prefix + stem;
 
         Assert.AreEqual(expected, ChartResourceKeyHash.GetLookupHash(key));
         Assert.AreEqual(expected, ChartResourceKeyHash.GetLookupHash(key.ToLowerInvariant().AsSpan()));
-        Assert.AreEqual(expected, ChartResourceKeyHash.GetLookupHash(upperPrefix.AsSpan(), stem.AsSpan()));
+        if (prefixIsUpper)
+        {
+            Assert.AreEqual(expected, ChartResourceKeyHash.GetLookupHash(prefix.AsSpan(), stem.AsSpan()));
+        }
     }
 
     /// <summary>

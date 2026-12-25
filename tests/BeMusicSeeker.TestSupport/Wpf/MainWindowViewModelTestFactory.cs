@@ -16,7 +16,7 @@ internal static class MainWindowViewModelTestFactory
     /// <param name="updateManifestUrl">更新確認が使うURL。省略時は既定のURLです。通信せずに更新確認を失敗させるには、相対URLを渡します。</param>
     internal static ApplicationRuntimeOptions CreateRuntimeOptions(ApplicationPathSnapshot? paths = null, string? updateManifestUrl = null)
         => new(paths ?? ApplicationPathPolicy.Current,
-            new BmsDatabaseLoadOptions(true, true, true), null,
+            new BmsDatabaseLoadOptions(true, true, true), TestEverythingClients.Unavailable, null,
             updateManifestUrl ?? BeMusicSeeker.Models.Update.UpdateCheckService.DefaultManifestUrl, []);
 
     /// <summary>

@@ -1833,7 +1833,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             string songDbPath = Path.Combine(root, "song.db");
             File.WriteAllBytes(songDbPath, []);
             Settings headlessLibrarySettings = TestSettingsFactory.CreateIsolatedSettings(values => values.OperationModeLR2DB = false);
-            var library = new TestBmsLibrary(databaseScope, songDbPath, null, null, string.Empty, () => BmsLibraryOptionsSnapshot.CreateCurrent(headlessLibrarySettings), TestBmsFactory.MissingEverythingBridge, uiScheduler: new TestUiScheduler(() => null), settings: headlessLibrarySettings);
+            var library = new TestBmsLibrary(databaseScope, songDbPath, null, null, string.Empty, () => BmsLibraryOptionsSnapshot.CreateCurrent(headlessLibrarySettings), TestBmsFactory.IsolatedApplicationPaths, uiScheduler: new TestUiScheduler(() => null), settings: headlessLibrarySettings);
             int installCount = 0;
             installOwner = new PackageInstallWorkflowOwner(
                 new FileDbReportRecordingDialogs(), gate, new ChartMutationActivityOwner(),
@@ -2013,7 +2013,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             string db = Path.Combine(root, "song.db");
             File.WriteAllBytes(db, []);
             Settings headlessLibrarySettings = TestSettingsFactory.CreateIsolatedSettings(values => values.OperationModeLR2DB = false);
-            var library = new TestBmsLibrary(databaseScope, db, null, null, string.Empty, () => BmsLibraryOptionsSnapshot.CreateCurrent(headlessLibrarySettings), TestBmsFactory.MissingEverythingBridge, uiScheduler: new TestUiScheduler(() => null), settings: headlessLibrarySettings);
+            var library = new TestBmsLibrary(databaseScope, db, null, null, string.Empty, () => BmsLibraryOptionsSnapshot.CreateCurrent(headlessLibrarySettings), TestBmsFactory.IsolatedApplicationPaths, uiScheduler: new TestUiScheduler(() => null), settings: headlessLibrarySettings);
             installer = new PackageInstallWorkflowOwner(new FileDbReportRecordingDialogs(),
                 library.OperationAdmission, new ChartMutationActivityOwner(),
                 new DelegatePackageInstallMutationPort((_, paths, _, _) =>
@@ -2188,7 +2188,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             string db = Path.Combine(root, "song.db");
             File.WriteAllBytes(db, []);
             Settings headlessLibrarySettings = TestSettingsFactory.CreateIsolatedSettings(values => values.OperationModeLR2DB = false);
-            var library = new TestBmsLibrary(databaseScope, db, null, null, string.Empty, () => BmsLibraryOptionsSnapshot.CreateCurrent(headlessLibrarySettings), TestBmsFactory.MissingEverythingBridge, uiScheduler: new TestUiScheduler(() => null), settings: headlessLibrarySettings);
+            var library = new TestBmsLibrary(databaseScope, db, null, null, string.Empty, () => BmsLibraryOptionsSnapshot.CreateCurrent(headlessLibrarySettings), TestBmsFactory.IsolatedApplicationPaths, uiScheduler: new TestUiScheduler(() => null), settings: headlessLibrarySettings);
             int installs = 0;
             owner = new PackageInstallWorkflowOwner(new FileDbReportRecordingDialogs(), library.OperationAdmission,
                 new ChartMutationActivityOwner(), new DelegatePackageInstallMutationPort((_, _, _, _) =>
@@ -2221,7 +2221,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             if (retireGeneration)
             {
                 Settings replacementLibrarySettings = TestSettingsFactory.CreateIsolatedSettings(values => values.OperationModeLR2DB = false);
-                owner.AttachLibrary(new TestBmsLibrary(databaseScope, db, null, null, string.Empty, () => BmsLibraryOptionsSnapshot.CreateCurrent(replacementLibrarySettings), TestBmsFactory.MissingEverythingBridge, uiScheduler: new TestUiScheduler(() => null), settings: replacementLibrarySettings));
+                owner.AttachLibrary(new TestBmsLibrary(databaseScope, db, null, null, string.Empty, () => BmsLibraryOptionsSnapshot.CreateCurrent(replacementLibrarySettings), TestBmsFactory.IsolatedApplicationPaths, uiScheduler: new TestUiScheduler(() => null), settings: replacementLibrarySettings));
             }
             else { owner.CancelAll(); }
             await TestUiDispatcherHost.AwaitNotificationAsync(cleanupEntered.Task, acquisition, "URL unconsumed cleanup");

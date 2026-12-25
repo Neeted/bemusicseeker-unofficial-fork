@@ -240,6 +240,7 @@ public sealed class BmsLibraryDialogServiceTests
                 () => BmsLibraryOptionsSnapshot.CreateCurrent(settings),
                 TestUiScheduler.CreateDefault(),
                 ApplicationPathSnapshot.FromExecutablePath(Path.Combine(workspace.RootDirectory, "BeMusicSeeker.exe")),
+                TestEverythingClients.Unavailable,
                 new BmsRootRegistrationStore(settings, () => null)));
         Assert.AreEqual("dialogService", exception.ParamName);
     }

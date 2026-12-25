@@ -15,13 +15,13 @@ internal static class Lr2SongDbSyncInputSurfaceHelper
     internal static Lr2TextMetadataCandidateSnapshot CreateLr2SongDbSyncTextMetadataCandidates(
         IEnumerable<string> rootDirectories,
         IEnumerable<string> targetDirectories,
-        EverythingNative everythingNative,
+        EverythingClient everythingClient,
         IRootFileEnumerator rootFileEnumerator = null)
     {
         return Lr2FolderInfoCandidateEnumerationService.CreateTextMetadataSnapshot(
             rootDirectories,
             targetDirectories,
-            everythingNative,
+            everythingClient,
             rootFileEnumerator);
     }
 
@@ -65,7 +65,7 @@ internal static class Lr2SongDbSyncInputSurfaceHelper
         IReadOnlyDictionary<string, RootFileEnumerationEntry> sourceEntries,
         IEnumerable<string> groupedSourceDirectories,
         IEnumerable<string> targetDirectories,
-        EverythingNative everythingNative,
+        EverythingClient everythingClient,
         IRootFileEnumerator rootFileEnumerator = null)
     {
         IReadOnlyCollection<string> targets = NormalizeLr2DirectoryMetadataTargets(targetDirectories);
@@ -91,7 +91,7 @@ internal static class Lr2SongDbSyncInputSurfaceHelper
             CreateLr2SongDbSyncDirectoryEntriesFromGroupedScan(
                 groupedEntriesSourceDirectories,
                 missingTargets,
-                everythingNative,
+                everythingClient,
                 rootFileEnumerator);
         return MergeLr2DirectoryEntrySurfaces(entries, missingEntries);
     }
@@ -126,13 +126,13 @@ internal static class Lr2SongDbSyncInputSurfaceHelper
     internal static IReadOnlyDictionary<string, RootFileEnumerationEntry> CreateLr2SongDbSyncDirectoryEntriesFromGroupedScan(
         IEnumerable<string> rootDirectories,
         IEnumerable<string> targetDirectories,
-        EverythingNative everythingNative,
+        EverythingClient everythingClient,
         IRootFileEnumerator rootFileEnumerator = null)
     {
         return Lr2FolderDirectoryEnumerationService.CreateEntriesFromGroupedEnumeration(
             rootDirectories,
             targetDirectories,
-            everythingNative,
+            everythingClient,
             rootFileEnumerator);
     }
 

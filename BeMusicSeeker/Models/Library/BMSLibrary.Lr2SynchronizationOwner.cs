@@ -413,7 +413,7 @@ public partial class BMSLibrary
                 lr2RootPath,
                 builtinCustomFolderSettings,
                 BMSLibrary.LogEverythingScan,
-                data.EverythingNative,
+                data.EverythingClient,
                 excludedDirectories,
                 rootFileEnumerator);
         }
@@ -463,7 +463,7 @@ public partial class BMSLibrary
                 request.DirectoryEntries,
                 request.Lr2FolderDiscoveryDirectories,
                 parentDirectoryTargets,
-                data.EverythingNative,
+                data.EverythingClient,
                 rootFileEnumerator);
             long entryMs = RestartElapsed(stopwatchStage);
             request.DirectoryEntries = MergeMissingLr2DirectoryEntrySurface(
@@ -491,7 +491,7 @@ public partial class BMSLibrary
                     []);
             }
 
-            return CreateLr2SongDbSyncTextMetadataCandidates(rootDirectories, targetDirectories, data.EverythingNative, rootFileEnumerator);
+            return CreateLr2SongDbSyncTextMetadataCandidates(rootDirectories, targetDirectories, data.EverythingClient, rootFileEnumerator);
         }
 
         private static void ApplyLr2TextMetadataCandidatesToRequest(
@@ -935,7 +935,7 @@ public partial class BMSLibrary
                                 }
                             }
                             Lr2FolderInfoCandidateSnapshot movedFolderInfo = Lr2FolderInfoCandidateEnumerationService.CreateTextMetadataSnapshot(
-                                movedSubtrees, [], data.EverythingNative, rootFileEnumerator: new FastRootFileEnumerator(), includeAllFolderInfo: true,
+                                movedSubtrees, [], data.EverythingClient, rootFileEnumerator: new FastRootFileEnumerator(), includeAllFolderInfo: true,
                                 excludedDirectories: managedScope.Directories).FolderInfoCandidates;
                             Lr2FolderInfoCandidateSnapshot remainingFolderInfo =
                                 Lr2FolderInfoCandidateEnumerationService.CreateSnapshotFromOwnedDirectories(
@@ -1403,7 +1403,7 @@ public partial class BMSLibrary
             var inputBuilder = new Lr2SongDbSyncInputBuilder(
                 BMSLibrary.LogEverythingScan,
                 BMSLibrary.LogInstallPerformance,
-                data.EverythingNative,
+                data.EverythingClient,
                 rootFileEnumerator);
 
             var lr2FolderCandidatesStopwatch = Stopwatch.StartNew();

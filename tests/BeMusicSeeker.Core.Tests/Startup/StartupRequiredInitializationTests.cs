@@ -877,7 +877,7 @@ public sealed class StartupRequiredInitializationTests
                 ScanBmsFilesOnStartup = true
             };
             Scanner = new FreshChartFileScanner(ChartPath, scanRoots);
-            Library = new TestBmsLibrary(DatabaseScope, SongDbPath, configOwner, scorePath, null, () => options, TestBmsFactory.MissingEverythingBridge,
+            Library = new TestBmsLibrary(DatabaseScope, SongDbPath, configOwner, scorePath, null, () => options, TestBmsFactory.IsolatedApplicationPaths,
                 chartFileScanner: Scanner, rootFileEnumerator: new FixtureRootFileEnumerator(), settings: TestBmsFactory.CreateRootSettings([.. scanRoots], settings), uiScheduler: new TestUiScheduler(() => null))
             { };
             // 後続保守はこのfixtureで開始しない。必須処理がschedulerを待つとテストが完了しない。

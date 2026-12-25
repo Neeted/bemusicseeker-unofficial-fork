@@ -182,7 +182,7 @@ public sealed class SettingDialogLr2OwnerTests
         }, playlistFactory: (composition, profile, library) => new BMSPlaylist(
             new BmsPlaylistLibraryBindings(library), profile.SongDbPath, profile.Lr2ConfigOwner, profile.Lr2ScoreDbPath,
             composition.PlaylistUrlCompletionOptionsProvider, composition.BeatorajaBmtOptionsProvider,
-            composition.CustomFolderOutputSettingsProvider, composition.ApplicationPathSnapshot, composition.UiScheduler,
+            composition.CustomFolderOutputSettingsProvider, TestEverythingClients.Unavailable, composition.UiScheduler,
             lr2PlaylistFolderSynchronization: new FixturePlaylistFolderSynchronizationPort(library.Lr2PlaylistFolderSynchronization,
                 () => composition.CustomFolderOutputSettingsProvider().LR2CustomFolderOutputBaseDir)),
         beforeRestart: (root, values, shell) =>

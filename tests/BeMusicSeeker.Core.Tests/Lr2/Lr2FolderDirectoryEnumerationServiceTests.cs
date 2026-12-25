@@ -133,32 +133,10 @@ public sealed class Lr2FolderDirectoryEnumerationServiceTests
     }
 
     /// <summary>
-    /// bridge契約の失敗は元識別を持つ例外へ伝え、別のファイル読取りで隠す処理を検出します。
+    /// 列挙が失敗しても追加のFS読取りへ進まず空結果を返し、失敗した一括列挙を別探索へ読み替える誤りを検出します。
     /// </summary>
     [TestMethod]
-    public void CreateEntriesFromGroupedResult_PropagatesBridgeContractFailure()
-    {
-        var result = new RootFileEnumerationResult
-        {
-            Success = false,
-            ErrorReason = "bridge_contract_mismatch:test"
-        };
-
-        InvalidOperationException exception = Assert.ThrowsExactly<InvalidOperationException>(() =>
-            Lr2FolderDirectoryEnumerationService.CreateEntriesFromGroupedResult(
-                result,
-                [],
-                [],
-                _ => throw new AssertFailedException("filesystem reader must not run after bridge failure")));
-
-        StringAssert.Contains(exception.Message, "bridge_contract_mismatch:test");
-    }
-
-    /// <summary>
-    /// 通常の列挙失敗でも追加のFS読取りへ進まず空結果を返し、失敗した一括列挙を別探索へ読み替える誤りを検出します。
-    /// </summary>
-    [TestMethod]
-    public void CreateEntriesFromGroupedResult_DoesNotReadFilesystemAfterNonBridgeFailure()
+    public void CreateEntriesFromGroupedResult_DoesNotReadFilesystemAfterFailure()
     {
         var result = new RootFileEnumerationResult
         {

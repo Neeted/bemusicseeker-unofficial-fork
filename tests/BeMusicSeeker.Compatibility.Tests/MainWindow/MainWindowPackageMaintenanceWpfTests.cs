@@ -183,7 +183,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             {
                 ApplicationComposition composition = MainWindowViewModelTestFactory.GetComposition(viewModel);
                 library = new TestBmsLibrary(composition.DatabaseScope, songDbPath, getLR2Config: null, _lr2ScoreDB: null, startupRequiredFileScanReason: null,
-                    optionsSnapshotProvider: () => options, applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+                    optionsSnapshotProvider: () => options, applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
                     chartFileScanner: scanner, operationAdmission: composition.OperationAdmission, playlistOperationAdmission: composition.PlaylistOperationAdmission,
                     settings: TestBmsFactory.CreateRootSettings([absoluteRoot, destinationRoot]))
                 { StartupBackgroundTaskScheduler = (_, _, _, _) => false };

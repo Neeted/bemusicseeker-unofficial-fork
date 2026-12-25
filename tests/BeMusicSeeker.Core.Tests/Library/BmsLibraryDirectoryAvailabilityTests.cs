@@ -64,7 +64,7 @@ public sealed class BmsLibraryDirectoryAvailabilityTests
             _lr2ScoreDB: null,
             startupRequiredFileScanReason: null,
             optionsSnapshotProvider: () => options,
-            applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+            applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
             chartFileScanner: scanner,
             uiScheduler: new TestUiScheduler(() => null),
             dialogService: dialogs, settings: TestBmsFactory.CreateRootSettings([rootDirectoryA, rootDirectoryB]))

@@ -35,7 +35,7 @@ public sealed class BmsLibraryInitializationInlineChartInfoTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot(),
                 [],
                 new ChartScanExecutionResult
@@ -100,7 +100,7 @@ public sealed class BmsLibraryInitializationInlineChartInfoTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot(),
                 [],
                 new ChartScanExecutionResult
@@ -165,7 +165,7 @@ public sealed class BmsLibraryInitializationInlineChartInfoTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot(),
                 [],
                 new ChartScanExecutionResult
@@ -234,7 +234,7 @@ public sealed class BmsLibraryInitializationInlineChartInfoTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot(),
                 [],
                 new ChartScanExecutionResult
@@ -311,7 +311,7 @@ public sealed class BmsLibraryInitializationInlineChartInfoTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 2);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot(),
                 [],
                 new ChartScanExecutionResult
@@ -376,7 +376,7 @@ public sealed class BmsLibraryInitializationInlineChartInfoTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot(),
                 [existing],
                 new ChartScanExecutionResult
@@ -431,7 +431,7 @@ public sealed class BmsLibraryInitializationInlineChartInfoTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot(),
                 [existing],
                 new ChartScanExecutionResult
@@ -501,7 +501,7 @@ public sealed class BmsLibraryInitializationInlineChartInfoTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1, fileDiffCommitChunkSizeOverride: 2);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot(),
                 bmsFiles,
                 new ChartScanExecutionResult
@@ -576,7 +576,7 @@ public sealed class BmsLibraryInitializationInlineChartInfoTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot(),
                 [],
                 new ChartScanExecutionResult
@@ -632,7 +632,7 @@ public sealed class BmsLibraryInitializationInlineChartInfoTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot(),
                 [],
                 new ChartScanExecutionResult
@@ -694,7 +694,7 @@ public sealed class BmsLibraryInitializationInlineChartInfoTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot(),
                 [],
                 new ChartScanExecutionResult
@@ -753,7 +753,7 @@ public sealed class BmsLibraryInitializationInlineChartInfoTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 gateway,
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot(),
                 [],
                 new ChartScanExecutionResult
@@ -821,7 +821,7 @@ public sealed class BmsLibraryInitializationInlineChartInfoTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 gateway,
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot(),
                 [],
                 new ChartScanExecutionResult

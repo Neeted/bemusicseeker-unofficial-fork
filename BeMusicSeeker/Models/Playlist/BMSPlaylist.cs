@@ -139,7 +139,7 @@ public partial class BMSPlaylist : ObservableObject
 
     private readonly Func<CustomFolderOutputSettingsSnapshot> customFolderOutputSettingsProvider;
 
-    private readonly EverythingNative everythingNative;
+    private readonly EverythingClient everythingClient;
 
     private readonly Func<Uri, CancellationToken, Task<string>> playlistUrlCompletionTsvContentFetcher;
 
@@ -652,7 +652,7 @@ public partial class BMSPlaylist : ObservableObject
     /// <param name="playlistUrlCompletionOptionsProvider">プレイリストURL補完設定の取得能力。</param>
     /// <param name="beatorajaBmtOptionsProvider">beatoraja BMT設定の取得能力。</param>
     /// <param name="customFolderOutputSettingsProvider">カスタムフォルダ出力設定の取得能力。</param>
-    /// <param name="applicationPathSnapshot">アプリケーションのパス設定。</param>
+    /// <param name="everythingClient">カスタムフォルダの列挙に使う、Everythingへの問い合わせの入口。必須で、既定の接続先を持ちません。</param>
     /// <param name="uiScheduler">UIスケジューラー。</param>
     /// <param name="playlistUrlCompletionTsvContentFetcher">任意のTSV補完取得能力。</param>
     /// <param name="playlistUrlCompletionStellaContentFetcher">任意のStella補完取得能力。</param>
@@ -668,7 +668,7 @@ public partial class BMSPlaylist : ObservableObject
         Func<PlaylistUrlCompletionOptionsSnapshot> playlistUrlCompletionOptionsProvider,
         Func<BeatorajaBmtOptionsSnapshot> beatorajaBmtOptionsProvider,
         Func<CustomFolderOutputSettingsSnapshot> customFolderOutputSettingsProvider,
-        ApplicationPathSnapshot applicationPathSnapshot,
+        EverythingClient everythingClient,
         IUiScheduler uiScheduler,
         Func<Uri, CancellationToken, Task<string>> playlistUrlCompletionTsvContentFetcher = null,
         Func<Uri, CancellationToken, Task<string>> playlistUrlCompletionStellaContentFetcher = null,
@@ -685,7 +685,7 @@ public partial class BMSPlaylist : ObservableObject
             playlistUrlCompletionOptionsProvider,
             beatorajaBmtOptionsProvider,
             customFolderOutputSettingsProvider,
-            applicationPathSnapshot,
+            everythingClient,
             uiScheduler,
             lr2PlaylistFolderSynchronization ?? RequireLibraryBindings(libraryBindings).Lr2PlaylistFolderSynchronization,
             RequireLibraryBindings(libraryBindings).SourceLibrary.Lr2Synchronization.PlaylistOperationAdmission,
@@ -711,7 +711,7 @@ public partial class BMSPlaylist : ObservableObject
     /// <param name="playlistUrlCompletionOptionsProvider">プレイリストURL補完設定の取得能力。</param>
     /// <param name="beatorajaBmtOptionsProvider">beatoraja BMT設定の取得能力。</param>
     /// <param name="customFolderOutputSettingsProvider">カスタムフォルダ出力設定の取得能力。</param>
-    /// <param name="applicationPathSnapshot">アプリケーションのパス設定。</param>
+    /// <param name="everythingClient">カスタムフォルダの列挙に使う、Everythingへの問い合わせの入口。必須で、既定の接続先を持ちません。</param>
     /// <param name="uiScheduler">UIスケジューラー。</param>
     /// <param name="lr2PlaylistFolderSynchronization">LR2プレイリストフォルダの同期能力。</param>
     /// <param name="playlistOperationAdmission">プレイリスト正本保存から管理出力・通知終端まで所有する局所受付。</param>
@@ -730,7 +730,7 @@ public partial class BMSPlaylist : ObservableObject
         Func<PlaylistUrlCompletionOptionsSnapshot> playlistUrlCompletionOptionsProvider,
         Func<BeatorajaBmtOptionsSnapshot> beatorajaBmtOptionsProvider,
         Func<CustomFolderOutputSettingsSnapshot> customFolderOutputSettingsProvider,
-        ApplicationPathSnapshot applicationPathSnapshot,
+        EverythingClient everythingClient,
         IUiScheduler uiScheduler,
         ILr2PlaylistFolderSynchronizationPort lr2PlaylistFolderSynchronization,
         ChartFileOperationSynchronizer playlistOperationAdmission,
@@ -767,7 +767,7 @@ public partial class BMSPlaylist : ObservableObject
             ?? throw new ArgumentNullException(nameof(beatorajaBmtOptionsProvider));
         this.customFolderOutputSettingsProvider = customFolderOutputSettingsProvider
             ?? throw new ArgumentNullException(nameof(customFolderOutputSettingsProvider));
-        everythingNative = new EverythingNative(applicationPathSnapshot);
+        this.everythingClient = everythingClient ?? throw new ArgumentNullException(nameof(everythingClient));
         this.playlistUrlCompletionTsvContentFetcher = playlistUrlCompletionTsvContentFetcher;
         this.playlistUrlCompletionStellaContentFetcher = playlistUrlCompletionStellaContentFetcher;
         this.lr2PlaylistFolderSynchronization = lr2PlaylistFolderSynchronization
@@ -3325,7 +3325,7 @@ public partial class BMSPlaylist : ObservableObject
         RootFileEnumerationResult result = RootFileEnumerationService.EnumerateFilesWithFallback(
             roots,
             [new RootFileEnumerationGroup(CustomFolderOutputLr2FolderEnumerationGroupName, [".lr2folder"])],
-            everythingNative);
+            everythingClient);
         stopwatch.Stop();
         LogPlaylistPerformance("playlist_custom_folder_output_repair physical_surface_grouped_enumeration"
             + " reason=" + (reason ?? "unknown")
@@ -3958,7 +3958,7 @@ public partial class BMSPlaylist : ObservableObject
                 .Where(directory => !string.IsNullOrWhiteSpace(directory))
                 .Distinct(StringComparer.OrdinalIgnoreCase)];
             IReadOnlyDictionary<string, RootFileEnumerationEntry> groupedDirectoryEntries =
-                Lr2FolderDirectoryEnumerationService.CreateEntriesFromGroupedEnumeration(groupedSourceDirectories, missingTargets, everythingNative);
+                Lr2FolderDirectoryEnumerationService.CreateEntriesFromGroupedEnumeration(groupedSourceDirectories, missingTargets, everythingClient);
             AddDirectoryEntries(directoryEntries, groupedDirectoryEntries, targetSet);
         }
 

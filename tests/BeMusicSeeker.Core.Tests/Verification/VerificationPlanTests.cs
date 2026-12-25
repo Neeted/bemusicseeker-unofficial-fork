@@ -144,7 +144,6 @@ public sealed class VerificationPlanTests
     [DataRow("CrossVolume", 60)]
     [DataRow("Junction", 60)]
     [DataRow("install-acl", 60)]
-    [DataRow("everything-native-path-identity", 60)]
     [DataRow("audio-encoders", 60)]
     [DataRow("audio-encoder-child", 60)]
     [DataRow("table-gpu", 60)]

@@ -191,7 +191,7 @@ internal static class SharedPlaylistWorkspaceFixture
             () => new PlaylistUrlCompletionOptionsSnapshot(),
             () => new BeatorajaBmtOptionsSnapshot(),
             () => CustomFolderOutputSettingsSnapshot.CreateCurrent(settings),
-            TestBmsFactory.MissingEverythingBridge,
+            TestEverythingClients.Unavailable,
             new RestoreUiScheduler(restoreUiApplyScheduler, restoreUiThreadCheck, modelUiScheduler))
         {
             BMSTables = new ObservableCollection<BMSTable>(tables)

@@ -1,11 +1,12 @@
 using BeMusicSeeker.Models.Utils;
+using BeMusicSeeker.TestSupport.Components;
+using BeMusicSeeker.TestSupport.Files;
 
 namespace BeMusicSeeker.Tests;
 
 /// <summary>
-/// 同名の WAV と OGG の組の集計規則（管理側）と、Everything の結果の採用・切替え・失敗の選択を、固定の入力で確認します。
-/// ネイティブ側の集計は <c>native/EverythingBridge/tests/EverythingBridgeQueryTests.cpp</c> が同じ条件表で確認し、
-/// 二つの経路が同じ結果を返すことをこの二つの表で分担します。
+/// 同名の WAV と OGG の組の集計規則と、Everything の結果の採用・切替え・失敗の選択を、固定の入力で確認します。
+/// 集計規則は Everything の応答と管理側の列挙が共用するため、条件表は集計の入口だけで持ちます。
 /// </summary>
 [TestClass]
 public sealed class WavOggCollisionFinderTests
@@ -52,27 +53,23 @@ public sealed class WavOggCollisionFinderTests
     }
 
     /// <summary>
-    /// 保証：Everything の問い合わせが成功した結果は0組でもそのまま採用して管理側の列挙を実行せず、問い合わせの失敗（利用できない場合を含む）だけ
-    /// 管理側の列挙へ一回切り替え、入口がない場合・契約不一致・版の不一致は切り替えずにその失敗を返す。
-    /// 検出する誤り：0組を理由にした歩き直し、失敗時の切替えの欠落、配置異常の隠蔽。
+    /// 保証：Everything の問い合わせが成功した結果は0組でもそのまま採用して管理側の列挙を実行せず、失敗は種類によらず
+    /// 管理側の列挙へ一回だけ切り替える。
+    /// 検出する誤り：0組を理由にした歩き直し、失敗時の切替えの欠落。
     /// </summary>
     [TestMethod]
     [DataRow(true, 0, "", false)]
     [DataRow(true, 2, "", false)]
-    [DataRow(false, 0, "bridge_wav_ogg_query_failed:3", true)]
-    [DataRow(false, 0, "bridge_wav_ogg_query_failed:2", true)]
-    [DataRow(false, 0, "bridge_wav_ogg_exception:error", true)]
-    [DataRow(false, 0, "bridge_wav_ogg_collision_export_missing", false)]
-    [DataRow(false, 0, "bridge_contract_mismatch:expected=2:actual=1", false)]
-    [DataRow(false, 0, "bridge_header_size_mismatch:expected=80:actual=72", false)]
-    public void SelectResult_AdoptsSuccessAndFallsBackOnlyOnOrdinaryFailure(
+    [DataRow(false, 0, "everything_not_running", true)]
+    [DataRow(false, 0, "everything_response_invalid_text", true)]
+    public void SelectResult_AdoptsSuccessAndFallsBackOnceOnFailure(
         bool everythingSucceeded, int everythingCollisionCount, string everythingFailureReason, bool expectsManagedFallback)
     {
         WavOggCollisionSearchResult everything = everythingSucceeded
             ? WavOggCollisionSearchResult.Succeeded(
-                EverythingNative.GroupedEnumerationBackendName,
+                EverythingRootFileEnumerator.EverythingBackendName,
                 [.. Enumerable.Range(0, everythingCollisionCount).Select(index => new WavOggCollision(@"C:\a", "n" + index))], 1L, 1L, hitCount: null)
-            : WavOggCollisionSearchResult.Failed(EverythingNative.GroupedEnumerationBackendName, everythingFailureReason);
+            : WavOggCollisionSearchResult.Failed(EverythingRootFileEnumerator.EverythingBackendName, everythingFailureReason);
         var managed = WavOggCollisionSearchResult.Succeeded("fast", [new WavOggCollision(@"C:\managed", "only")], 1L, 1L, hitCount: null);
         int managedCount = 0;
 
@@ -84,9 +81,50 @@ public sealed class WavOggCollisionFinderTests
 
         Assert.AreEqual(expectsManagedFallback ? 1 : 0, managedCount);
         Assert.AreSame(expectsManagedFallback ? managed : everything, selected);
-        if (!everythingSucceeded && !expectsManagedFallback)
+    }
+
+    /// <summary>
+    /// 保証：順不同に届くEverythingの応答を同じ規則で集計し、管理側の列挙へ切り替えずに返す。
+    /// 応答が途中で切れたら部分結果を採用せず、管理側の列挙で実ファイルから集める。
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Find_AggregatesResponseOrFallsBackWithoutPartialResult(bool truncated)
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string root = workspace.RootDirectory;
+        File.WriteAllText(Path.Combine(root, "real.wav"), string.Empty);
+        File.WriteAllText(Path.Combine(root, "real.ogg"), string.Empty);
+        byte[] response = EverythingResponseBuilder.ForFiles(false,
+            Path.Combine(root, "x", "a.v2.OGG"), @"C:\r.ogg", Path.Combine(root, "X", "A.v2.wav"), @"C:\R.wav", Path.Combine(root, "single.wav"));
+        var transport = new ScriptedEverythingTransport(_ => new ScriptedEverythingStream(_ => truncated ? response[..^1] : response));
+
+        WavOggCollisionSearchResult result = WavOggCollisionFinder.Find([root], transport.CreateClient());
+
+        Assert.IsTrue(result.Success, result.FailureReason);
+        Assert.AreEqual(truncated ? "fast" : EverythingRootFileEnumerator.EverythingBackendName, result.BackendName);
+        CollectionAssert.AreEquivalent(
+            truncated ? new[] { new WavOggCollision(root, "real") } : [new WavOggCollision(@"C:\", "R"), new WavOggCollision(Path.Combine(root, "X"), "A.v2")],
+            result.Collisions.ToArray());
+    }
+
+    /// <summary>保証：Everythingと管理側の列挙がどちらも失敗したら、両方の理由を残して失敗を返す。</summary>
+    [TestMethod]
+    public void Find_KeepsBothReasonsWhenBothFail()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string root = Directory.CreateDirectory(Path.Combine(workspace.RootDirectory, "Gone")).FullName;
+        var transport = new ScriptedEverythingTransport(_ =>
         {
-            Assert.IsFalse(selected.Success, "配置の異常は失敗として返す");
-        }
+            Directory.Delete(root);
+            throw new EverythingQueryException("everything_test_failure");
+        });
+
+        WavOggCollisionSearchResult result = WavOggCollisionFinder.Find([root], transport.CreateClient());
+
+        Assert.IsFalse(result.Success);
+        StringAssert.Contains(result.FailureReason, "everything_test_failure");
+        StringAssert.Contains(result.FailureReason, root);
     }
 }

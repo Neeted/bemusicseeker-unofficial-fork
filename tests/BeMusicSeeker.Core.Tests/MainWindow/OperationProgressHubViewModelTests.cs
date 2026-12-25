@@ -1836,7 +1836,7 @@ public sealed class OperationProgressHubViewModelTests
                 {
                 }
                 Settings headlessLibrarySettings = TestSettingsFactory.CreateIsolatedSettings(values => values.OperationModeLR2DB = false);
-                BMSLibrary library = new TestBmsLibrary(databaseScope, databasePath, null, null, string.Empty, () => BmsLibraryOptionsSnapshot.CreateCurrent(headlessLibrarySettings), TestBmsFactory.MissingEverythingBridge, uiScheduler: new TestUiScheduler(() => null), settings: headlessLibrarySettings);
+                BMSLibrary library = new TestBmsLibrary(databaseScope, databasePath, null, null, string.Empty, () => BmsLibraryOptionsSnapshot.CreateCurrent(headlessLibrarySettings), TestBmsFactory.IsolatedApplicationPaths, uiScheduler: new TestUiScheduler(() => null), settings: headlessLibrarySettings);
                 var packageProgressStarted = new ManualResetEventSlim(false);
                 var maintenanceProgressStarted = new ManualResetEventSlim(false);
                 var folderProgressStarted = new ManualResetEventSlim(false);

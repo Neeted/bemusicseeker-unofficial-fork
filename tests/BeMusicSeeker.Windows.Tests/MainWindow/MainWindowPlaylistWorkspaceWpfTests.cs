@@ -3078,7 +3078,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
             Exception? primaryFailure = null;
             try
             {
-                AssertStartupLr2SyncFailureNotified(commonDialogs);
+                Assert.AreEqual(0, commonDialogs.Messages.Count, "起動とLR2同期は通知なしで完了します。");
                 fixture.Playlist.CommitBMSTableWithEntriesToDB(fixture.Table);
                 var summary = (CustomTableView)fixture.Window.FindName("customTablePlaylistSummary");
                 ModalObservation<PlaylistPropertyDialog> observation = OpenDialog<PlaylistPropertyDialog>(fixture.Window, summary,
@@ -3441,7 +3441,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
             Exception? primaryFailure = null;
             try
             {
-                AssertStartupLr2SyncFailureNotified(commonDialogs);
+                Assert.AreEqual(0, commonDialogs.Messages.Count, "起動とLR2同期は通知なしで完了します。");
                 BMSTable table = fixture.Table;
                 table.Output_dir = "Alpha";
                 table.is_external_sync = false;
@@ -3535,7 +3535,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
             Exception? primaryFailure = null;
             try
             {
-                AssertStartupLr2SyncFailureNotified(commonDialogs);
+                Assert.AreEqual(0, commonDialogs.Messages.Count, "起動とLR2同期は通知なしで完了します。");
                 string dbPath = Path.Combine(fixture.Root, "data", "song.db");
                 BMSTable table = fixture.Table;
                 table.name = "Order A";
@@ -6345,7 +6345,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
             Exception? primaryFailure = null;
             try
             {
-                AssertStartupLr2SyncFailureNotified(commonDialogs);
+                Assert.AreEqual(0, commonDialogs.Messages.Count, "起動とLR2同期は通知なしで完了します。");
                 outputBlocker = new FileStream(Path.Combine(outputDirectory, "0000.lr2folder"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                 PlaylistImportStartResult start = workspace.TryStartPlaylistImport([server.PageUri]);
                 Assert.AreEqual(PlaylistImportStartStatus.Started, start.Status);
@@ -8201,20 +8201,6 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                 operations.Add("focus");
                 return true;
             });
-    }
-
-    /// <summary>LR2モードの起動で、テストの環境に存在しない列挙の部品による同期失敗が、構成の共通の窓口へ一件だけ通知されることを確認します。</summary>
-    /// <remarks>
-    /// 起動の完了通知は、LR2同期の失敗を共通の窓口へエラーとして一件届けます。テストの実行環境にはネイティブの列挙部品がなく、この失敗は必ず起こるため、
-    /// 宣言した記録用の窓口で受け、見出し・段落・原因（部品の欠落）を表明します。fixture の作成時点（起動後の保守の終端まで）に出た通知が、ちょうど 1 件であることを判定します。それ以降の通知は、この補助では判定しません。
-    /// </remarks>
-    private static void AssertStartupLr2SyncFailureNotified(FileDbReportRecordingDialogs commonDialogs)
-    {
-        UiMessageRequest request = commonDialogs.Messages.Single();
-        Assert.AreEqual(Resources.Error, request.Caption);
-        Assert.AreEqual(MessageBoxImage.Hand, request.Icon);
-        StringAssert.StartsWith(request.MessageBoxText, Resources.Statusbar_progress_phase_lr2_song_db_sync + Environment.NewLine);
-        StringAssert.Contains(request.MessageBoxText, "bridge_dll_not_found");
     }
 
     private ActualMainWindowFixture CreateActualMainWindowFixture(

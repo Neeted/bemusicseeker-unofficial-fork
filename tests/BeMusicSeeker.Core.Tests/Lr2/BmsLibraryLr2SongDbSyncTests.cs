@@ -672,7 +672,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 _lr2ScoreDB: null,
                 startupRequiredFileScanReason: null,
                 optionsSnapshotProvider: () => options,
-                applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+                applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
                 chartFileScanner: chartFileScanner,
                 uiScheduler: new InlineUiScheduler(),
                 rootFileEnumerator: new CapturedRootFileEnumerator(
@@ -811,7 +811,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 _lr2ScoreDB: null,
                 startupRequiredFileScanReason: null,
                 optionsSnapshotProvider: () => options,
-                applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+                applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
                 chartFileScanner: chartFileScanner,
                 uiScheduler: scheduler,
                 rootFileEnumerator: new CapturedRootFileEnumerator(
@@ -1013,7 +1013,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 _lr2ScoreDB: null,
                 startupRequiredFileScanReason: null,
                 optionsSnapshotProvider: () => options,
-                applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+                applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
                 chartFileScanner: chartFileScanner,
                 uiScheduler: new InlineUiScheduler(),
                 rootFileEnumerator: new CapturedRootFileEnumerator(
@@ -1128,7 +1128,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 _lr2ScoreDB: null,
                 startupRequiredFileScanReason: null,
                 optionsSnapshotProvider: () => options,
-                applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+                applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
                 chartFileScanner: chartFileScanner, settings: TestBmsFactory.CreateRootSettings([rootDirectory], testSettings),
                 uiScheduler: new TestUiScheduler(() => null),
                 rootFileEnumerator: new FastRootFileEnumerator())
@@ -2211,7 +2211,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 null,
                 null,
                 () => BmsLibraryOptionsSnapshot.CreateCurrent(testSettings),
-                TestBmsFactory.MissingEverythingBridge,
+                TestBmsFactory.IsolatedApplicationPaths,
                 chartFileScanner: new FastDirectoryFileScanner(),
                 rootFileEnumerator: new FastRootFileEnumerator(),
                 settings: TestBmsFactory.CreateRootSettings([bmsRoot, nestedCustomOutputLikeDirectory, normalOutputBase, normalOutputChild, additionalOutputBase, additionalOutputChild, rootOutputBase, rootOutputChild], testSettings),
@@ -2352,7 +2352,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 _lr2ScoreDB: null,
                 startupRequiredFileScanReason: null,
                 optionsSnapshotProvider: () => options,
-                applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+                applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
                 chartFileScanner: chartFileScanner,
                 dialogService: new BmsLibraryInitializationTestSupport.RecordingDialogService(),
                 settings: TestBmsFactory.CreateRootSettings([rootDirectory], testSettings),
@@ -2436,7 +2436,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 _lr2ScoreDB: null,
                 startupRequiredFileScanReason: null,
                 optionsSnapshotProvider: () => options,
-                applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+                applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
                 chartFileScanner: chartFileScanner,
                 dialogService: new BmsLibraryInitializationTestSupport.RecordingDialogService(),
                 settings: TestBmsFactory.CreateRootSettings([rootDirectory], testSettings),
@@ -2536,7 +2536,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 _lr2ScoreDB: null,
                 startupRequiredFileScanReason: null,
                 optionsSnapshotProvider: () => options,
-                applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+                applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
                 chartFileScanner: chartFileScanner,
                 dialogService: new BmsLibraryInitializationTestSupport.RecordingDialogService(),
                 settings: TestBmsFactory.CreateRootSettings(registeredRoots, testSettings),
@@ -2724,7 +2724,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 _lr2ScoreDB: null,
                 startupRequiredFileScanReason: null,
                 optionsSnapshotProvider: () => options,
-                applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+                applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
                 chartFileScanner: chartFileScanner,
                 dialogService: new BmsLibraryInitializationTestSupport.RecordingDialogService(),
                 settings: TestBmsFactory.CreateRootSettings(registeredRoots, testSettings),
@@ -3339,7 +3339,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
             null,
             null,
             () => options,
-            TestBmsFactory.MissingEverythingBridge,
+            TestBmsFactory.IsolatedApplicationPaths,
             settings: testSettings,
             uiScheduler: new TestUiScheduler(() => null));
         byte[] before = File.ReadAllBytes(scope.SongDbPath);
@@ -3909,7 +3909,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 null,
                 null,
                 () => options,
-                applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+                applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
                 uiScheduler: new InlineUiScheduler(), rootFileEnumerator: new CapturedRootFileEnumerator(new Dictionary<string, RootFileEnumerationEntry>())
                 {
                     BeforeEnumeration = () =>
@@ -4181,7 +4181,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
             null,
             null,
             () => new BmsLibraryOptionsSnapshot { OperationModeLR2DB = true },
-            TestBmsFactory.MissingEverythingBridge,
+            TestBmsFactory.IsolatedApplicationPaths,
             settings: testSettings,
             uiScheduler: new TestUiScheduler(() => null));
         ChartFileOperationSynchronizer gate = playlistBusy ? library.Lr2Synchronization.PlaylistOperationAdmission : library.OperationAdmission;
@@ -4236,7 +4236,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
             null,
             null,
             () => new BmsLibraryOptionsSnapshot { OperationModeLR2DB = true },
-            TestBmsFactory.MissingEverythingBridge,
+            TestBmsFactory.IsolatedApplicationPaths,
             settings: testSettings,
             uiScheduler: new TestUiScheduler(() => null));
         int prepared = 0;
@@ -4307,7 +4307,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
             _lr2ScoreDB: null,
             startupRequiredFileScanReason: null,
             optionsSnapshotProvider: () => options,
-            applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+            applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
             chartFileScanner: chartFileScanner,
             settings: TestBmsFactory.CreateRootSettings([catalogChartRoot, rootDirectory], testSettings),
             uiScheduler: new TestUiScheduler(() => null))
@@ -4550,7 +4550,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 null,
                 null,
                 () => BmsLibraryOptionsSnapshot.CreateCurrent(testSettings),
-                TestBmsFactory.AvailableEverythingBridge,
+                TestBmsFactory.IsolatedApplicationPaths,
                 // LR2の探索を実行中のEverythingの索引状態に依存させず、ケースが所有する実ファイルから読む。
                 rootFileEnumerator: new FastRootFileEnumerator(),
                 settings: TestBmsFactory.CreateRootSettings([rootDirectory], testSettings),
@@ -4610,7 +4610,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 null,
                 null,
                 () => BmsLibraryOptionsSnapshot.CreateCurrent(testSettings),
-                TestBmsFactory.AvailableEverythingBridge,
+                TestBmsFactory.IsolatedApplicationPaths,
                 // LR2の探索を実行中のEverythingの索引状態に依存させず、ケースが所有する実ファイルから読む。
                 rootFileEnumerator: new FastRootFileEnumerator(),
                 settings: TestBmsFactory.CreateRootSettings([searchRootDirectory], testSettings),
@@ -4712,7 +4712,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 null,
                 null,
                 () => BmsLibraryOptionsSnapshot.CreateCurrent(testSettings),
-                TestBmsFactory.AvailableEverythingBridge,
+                TestBmsFactory.IsolatedApplicationPaths,
                 // LR2の探索を実行中のEverythingの索引状態に依存させず、ケースが所有する実ファイルから読む。
                 rootFileEnumerator: new FastRootFileEnumerator(),
                 settings: TestBmsFactory.CreateRootSettings([rootDirectory], testSettings),
@@ -4794,7 +4794,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 null,
                 null,
                 () => BmsLibraryOptionsSnapshot.CreateCurrent(testSettings),
-                TestBmsFactory.AvailableEverythingBridge,
+                TestBmsFactory.IsolatedApplicationPaths,
                 // LR2の探索を実行中のEverythingの索引状態に依存させず、ケースが所有する実ファイルから読む。
                 rootFileEnumerator: new FastRootFileEnumerator(),
                 settings: TestBmsFactory.CreateRootSettings([rootDirectory], testSettings),
@@ -4858,7 +4858,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 null,
                 null,
                 () => BmsLibraryOptionsSnapshot.CreateCurrent(testSettings),
-                TestBmsFactory.AvailableEverythingBridge,
+                TestBmsFactory.IsolatedApplicationPaths,
                 // LR2の探索を実行中のEverythingの索引状態に依存させず、ケースが所有する実ファイルから読む。
                 rootFileEnumerator: new FastRootFileEnumerator(),
                 settings: TestBmsFactory.CreateRootSettings([rootDirectory], testSettings),
@@ -4908,7 +4908,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 null,
                 null,
                 () => BmsLibraryOptionsSnapshot.CreateCurrent(testSettings),
-                TestBmsFactory.AvailableEverythingBridge,
+                TestBmsFactory.IsolatedApplicationPaths,
                 // LR2の探索を実行中のEverythingの索引状態に依存させず、ケースが所有する実ファイルから読む。
                 rootFileEnumerator: new FastRootFileEnumerator(),
                 settings: TestBmsFactory.CreateRootSettings([rootDirectory], testSettings),
@@ -5285,7 +5285,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 "test",
                 () => options,
                 settings: TestBmsFactory.CreateRootSettings([], testSettings),
-                applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+                applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
                 uiScheduler: new TestUiScheduler(() => null))
             {
 
@@ -5347,7 +5347,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 "test",
                 () => options,
                 settings: TestBmsFactory.CreateRootSettings([], testSettings),
-                applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+                applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
                 uiScheduler: new TestUiScheduler(() => null))
             {
 
@@ -5408,7 +5408,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 "test",
                 () => options,
                 settings: TestBmsFactory.CreateRootSettings([], testSettings),
-                applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+                applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
                 uiScheduler: new TestUiScheduler(() => null))
             {
 
@@ -6066,7 +6066,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
             "test",
             () => options,
             settings: TestBmsFactory.CreateRootSettings([rootDirectory], testSettings),
-            applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+            applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
             uiScheduler: new TestUiScheduler(() => null))
         {
 
@@ -7571,7 +7571,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 null,
                 null,
                 () => options,
-                TestBmsFactory.AvailableEverythingBridge,
+                TestBmsFactory.IsolatedApplicationPaths,
                 // LR2の探索を実行中のEverythingの索引状態に依存させず、ケースが所有する実ファイルから読む。
                 rootFileEnumerator: new FastRootFileEnumerator(),
                 settings: TestBmsFactory.CreateRootSettings([bmsRoot], testSettings),
@@ -7673,7 +7673,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 startupRequiredFileScanReason: null,
                 optionsSnapshotProvider: () => options,
                 settings: TestBmsFactory.CreateRootSettings([rootDirectory], testSettings),
-                applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+                applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
                 uiScheduler: new TestUiScheduler(() => null))
             {
 
@@ -8054,7 +8054,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
                 null,
                 () => options,
                 settings: TestBmsFactory.CreateRootSettings([bmsRoot], testSettings),
-                applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+                applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
                 uiScheduler: new TestUiScheduler(() => null))
             {
 
@@ -8425,7 +8425,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
             _lr2ScoreDB: null,
             startupRequiredFileScanReason: null,
             optionsSnapshotProvider: () => new BmsLibraryOptionsSnapshot { OperationModeLR2DB = true },
-            applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+            applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
             settings: TestBmsFactory.CreateRootSettings([rootDirectory], testSettings),
             uiScheduler: new TestUiScheduler(() => null))
         {

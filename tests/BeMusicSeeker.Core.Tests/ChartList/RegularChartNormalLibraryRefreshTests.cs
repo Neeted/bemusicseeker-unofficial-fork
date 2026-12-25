@@ -1269,7 +1269,7 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
             }
             var options = new BmsLibraryOptionsSnapshot { OperationModeLR2DB = true, LR2RootPath = root, UpdateLr2IrRankingCacheOnStartup = true };
             var library = new TestBmsLibrary(databaseScope, songDbPath, null, scorePath, null, () => options,
-                TestBmsFactory.MissingEverythingBridge);
+                TestBmsFactory.IsolatedApplicationPaths);
             library.StartupBackgroundTaskScheduler = (_, _, _, _) => false;
             library.InitializeScoresOnly(null);
             var baseline = new DateTime(2026, 2, 3);

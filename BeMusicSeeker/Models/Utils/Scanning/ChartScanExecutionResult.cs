@@ -8,6 +8,7 @@ public enum ChartScanSource
 
 public class ChartScanExecutionResult
 {
+    /// <summary>結果を得た経路。業務上の判断はこの値と <see cref="Success"/>・<see cref="IsComplete"/> だけを使います。</summary>
     public ChartScanSource? ScanSource { get; set; }
 
     public bool Success { get; set; }
@@ -26,25 +27,25 @@ public class ChartScanExecutionResult
 
     internal LibraryResourceIndex ResourceIndex { get; set; }
 
+    /// <summary>診断に出す経路名。</summary>
+    public string BackendName { get; set; }
+
+    /// <summary>検索から索引の構築までの走査全体の時間。測っていない経路では <see langword="null"/> です。</summary>
+    public long? ScanMs { get; set; }
+
     public long BuildResultMs { get; set; }
 
     public long HashBuildMs { get; set; }
 
+    /// <summary>資源を譜面ディレクトリへ割り当て、照合値を計算した時間。区別して測らない経路では <see langword="null"/> です。</summary>
+    public long? AssignMs { get; set; }
+
+    /// <summary>逆引きを構築した時間。区別して測らない経路では <see langword="null"/> です。</summary>
+    public long? ReverseIndexMs { get; set; }
+
     public ulong HashDirCount { get; set; }
 
     public ulong CategoryResourceKeyHashEntryCount { get; set; }
-
-    public bool NativeBridgeUsed { get; set; }
-
-    public long NativeBridgeMs { get; set; }
-
-    public string NativeBridgeReason { get; set; }
-
-    public long ManagedDecodeMs { get; set; }
-
-    public long ManagedMaterializeMs { get; set; }
-
-    public ulong BridgeRawBufferBytes { get; set; }
 
     public ulong ChartQueryHitCount { get; set; }
 
@@ -58,99 +59,38 @@ public class ChartScanExecutionResult
 
     public ulong DirectoryQueryHitCount { get; set; }
 
-    public long ChartQueryMs { get; set; }
+    /// <summary>検索ごとの、接続から応答の終わりまでの時間。検索を分けて測らない経路と、要求しなかった検索では <see langword="null"/> です。</summary>
+    public long? ChartQueryMs { get; set; }
 
-    public long AudioQueryMs { get; set; }
+    /// <inheritdoc cref="ChartQueryMs"/>
+    public long? AudioQueryMs { get; set; }
 
-    public long ImageQueryMs { get; set; }
+    /// <inheritdoc cref="ChartQueryMs"/>
+    public long? ImageQueryMs { get; set; }
 
-    public long MovieQueryMs { get; set; }
+    /// <inheritdoc cref="ChartQueryMs"/>
+    public long? MovieQueryMs { get; set; }
 
-    public long TextQueryMs { get; set; }
+    /// <inheritdoc cref="ChartQueryMs"/>
+    public long? TextQueryMs { get; set; }
 
-    public long DirectoryQueryMs { get; set; }
+    /// <inheritdoc cref="ChartQueryMs"/>
+    public long? DirectoryQueryMs { get; set; }
 
-    public long AssignMs { get; set; }
+    /// <summary>検索ごとの、接続から応答の先頭までの時間。測っていない場合は <see langword="null"/> です。</summary>
+    public long? ChartFirstResponseMs { get; set; }
 
-    public long DedupeMs { get; set; }
+    /// <inheritdoc cref="ChartFirstResponseMs"/>
+    public long? AudioFirstResponseMs { get; set; }
 
-    public long PackMs { get; set; }
+    /// <inheritdoc cref="ChartFirstResponseMs"/>
+    public long? ImageFirstResponseMs { get; set; }
 
-    public long PackReverseBuildMs { get; set; }
+    /// <inheritdoc cref="ChartFirstResponseMs"/>
+    public long? MovieFirstResponseMs { get; set; }
 
-    public long AudioReverseBuildMs { get; set; }
-
-    public long ImageReverseBuildMs { get; set; }
-
-    public long MovieReverseBuildMs { get; set; }
-
-    public long PackLayoutMs { get; set; }
-
-    public long PackAllocMs { get; set; }
-
-    public long PackWriteMs { get; set; }
-
-    public uint ReverseIndexBytes { get; set; }
-
-    public long ChartSearchMs { get; set; }
-
-    public long ChartReadMs { get; set; }
-
-    public long AudioSearchMs { get; set; }
-
-    public long AudioReadMs { get; set; }
-
-    public long ImageSearchMs { get; set; }
-
-    public long ImageReadMs { get; set; }
-
-    public long MovieSearchMs { get; set; }
-
-    public long MovieReadMs { get; set; }
-
-    public long TextSearchMs { get; set; }
-
-    public long TextReadMs { get; set; }
-
-    public long ChartSdkReadMs { get; set; }
-
-    public long ChartCallbackMs { get; set; }
-
-    public long AudioSdkReadMs { get; set; }
-
-    public long AudioCallbackMs { get; set; }
-
-    public long ImageSdkReadMs { get; set; }
-
-    public long ImageCallbackMs { get; set; }
-
-    public long MovieSdkReadMs { get; set; }
-
-    public long MovieCallbackMs { get; set; }
-
-    public long TextSdkReadMs { get; set; }
-
-    public long TextCallbackMs { get; set; }
-
-    public ulong ChartPathResizeCount { get; set; }
-
-    public ulong ChartNameResizeCount { get; set; }
-
-    public ulong AudioPathResizeCount { get; set; }
-
-    public ulong AudioNameResizeCount { get; set; }
-
-    public ulong ImagePathResizeCount { get; set; }
-
-    public ulong ImageNameResizeCount { get; set; }
-
-    public ulong MoviePathResizeCount { get; set; }
-
-    public ulong MovieNameResizeCount { get; set; }
-
-    public ulong TextPathResizeCount { get; set; }
-
-    public ulong TextNameResizeCount { get; set; }
+    /// <inheritdoc cref="ChartFirstResponseMs"/>
+    public long? TextFirstResponseMs { get; set; }
 
     public ulong ChartDirectoryCount { get; set; }
 
@@ -171,30 +111,4 @@ public class ChartScanExecutionResult
     public ulong ImageResourceDirCount { get; set; }
 
     public ulong MovieResourceDirCount { get; set; }
-
-    public ulong OwnerCacheHitCount { get; set; }
-
-    public ulong OwnerCacheMissCount { get; set; }
-
-    public ulong RelativePrefixCacheHitCount { get; set; }
-
-    public ulong RelativePrefixCacheMissCount { get; set; }
-
-    public long AudioGroupMs { get; set; }
-
-    public long AudioAssignMs { get; set; }
-
-    public long AudioMergeMs { get; set; }
-
-    public long ImageGroupMs { get; set; }
-
-    public long ImageAssignMs { get; set; }
-
-    public long ImageMergeMs { get; set; }
-
-    public long MovieGroupMs { get; set; }
-
-    public long MovieAssignMs { get; set; }
-
-    public long MovieMergeMs { get; set; }
 }

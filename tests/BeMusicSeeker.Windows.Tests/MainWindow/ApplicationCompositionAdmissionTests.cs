@@ -153,7 +153,7 @@ public sealed partial class ApplicationCompositionTests
         using var release = new System.Threading.ManualResetEventSlim();
         bool holdPreparation = false;
         var composition = new ApplicationComposition(bmsLibraryOptionsProvider: () => options, settingsEditSession: session,
-            runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(TestBmsFactory.MissingEverythingBridge),
+            runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(TestBmsFactory.IsolatedApplicationPaths),
             rootFileEnumerator: new EmptyAdmissionRootFileEnumerator(),
             customFolderOutputSettingsProvider: () =>
             {

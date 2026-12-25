@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.InteropServices;
 
 namespace BeMusicSeeker.Models.Utils;
 
@@ -34,7 +35,7 @@ internal sealed class WavOggCollisionSearchResult
     /// <summary>列挙（問い合わせまたは走査）の所要時間。</summary>
     internal long EnumerationMs { get; private init; }
 
-    /// <summary>集計の所要時間。ネイティブ側で集計した場合は、ネイティブ側の集計・整列・結果の構築の実時間です。</summary>
+    /// <summary>列挙の後に組を照合・整列した時間。</summary>
     internal long AggregateMs { get; private init; }
 
     /// <summary>集計したファイルのヒット数（診断用）。ヒット数を取得できなかった失敗の結果と、未計測の結果は <see langword="null"/> で、実測の0と区別します。</summary>
@@ -63,78 +64,115 @@ internal sealed class WavOggCollisionSearchResult
 
 /// <summary>
 /// 音源のパスから、同じディレクトリで拡張子なしの名前が一致する <c>.wav</c> と <c>.ogg</c> の組を集めます。
-/// ネイティブ側の集計（<c>EBridge_FindWavOggCollisions</c>）と同じ条件表を持ち、管理側の列挙の経路で使います。
+/// Everythingの応答と管理側の列挙が、同じ規則で使います。
 /// </summary>
-internal static class WavOggCollisionAggregator
+/// <remarks>
+/// 名前・拡張子・ディレクトリの比較は大文字小文字を区別しません。拡張子は最後のピリオドより後ろで、拡張子なしの名前が空のファイル（<c>.wav</c>）、
+/// および <c>.wav</c>・<c>.ogg</c> 以外のファイルは数えません。表記は <c>.wav</c> のファイルのものを返します。
+/// 大半のディレクトリは一方の拡張子しか持たないため、受信中は名前をそのまま保持し、両方があるディレクトリだけを照合します。
+/// </remarks>
+internal sealed class WavOggCollisionAggregator
 {
-    /// <summary>
-    /// ファイルのパスを集計し、<c>.wav</c> と <c>.ogg</c> が両方ある名前を、ディレクトリ、名前の序数順で返します。
-    /// </summary>
-    /// <remarks>
-    /// 名前・拡張子・ディレクトリの比較は大文字小文字を区別しません。拡張子は最後のピリオドより後ろで、拡張子なしの名前が空のファイル（<c>.wav</c>）、
-    /// および <c>.wav</c>・<c>.ogg</c> 以外のファイルは数えません。表記は <c>.wav</c> のファイルのものを返します。
-    /// </remarks>
+    private readonly Dictionary<string, DirectoryNames> namesByDirectory = new(StringComparer.Ordinal);
+
+    private readonly Dictionary<string, DirectoryNames>.AlternateLookup<ReadOnlySpan<char>> namesByDirectorySpan;
+
+    private char[] currentDirectory = [];
+
+    private int currentDirectoryLength;
+
+    private DirectoryNames currentNames;
+
+    internal WavOggCollisionAggregator()
+    {
+        namesByDirectorySpan = namesByDirectory.GetAlternateLookup<ReadOnlySpan<char>>();
+    }
+
+    /// <summary>ファイルのパスを集計し、組をディレクトリ、名前の序数順で返します。</summary>
     /// <param name="filePaths">ファイル（ディレクトリを含まない）のパス。</param>
     internal static List<WavOggCollision> Collect(IEnumerable<string> filePaths)
     {
-        var slots = new Dictionary<string, Slot>(StringComparer.OrdinalIgnoreCase);
+        var aggregator = new WavOggCollisionAggregator();
         foreach (string path in filePaths ?? [])
         {
-            if (string.IsNullOrEmpty(path))
-            {
-                continue;
-            }
-            int separator = path.LastIndexOfAny(['\\', '/']);
-            if (separator <= 0)
-            {
-                continue;
-            }
-            int nameStart = separator + 1;
-            int dot = path.LastIndexOf('.');
-            if (dot <= nameStart)
-            {
-                // ピリオドがない、または拡張子なしの名前が空。
-                continue;
-            }
-            ReadOnlySpan<char> extension = path.AsSpan(dot + 1);
-            bool isWav = extension.Equals("wav", StringComparison.OrdinalIgnoreCase);
-            bool isOgg = !isWav && extension.Equals("ogg", StringComparison.OrdinalIgnoreCase);
-            if (!isWav && !isOgg)
-            {
-                continue;
-            }
+            aggregator.Add(path);
+        }
+        return aggregator.BuildCollisions();
+    }
 
-            // ドライブのルート直下（C:\x.wav）のディレクトリは C:\ とする。
-            string directory = separator == 2 && path[1] == ':' ? path[..3] : path[..separator];
-            if (directory.Contains('/'))
-            {
-                directory = directory.Replace('/', '\\');
-            }
-            string stem = path[nameStart..dot];
-            string key = directory + "\0" + stem;
-            if (!slots.TryGetValue(key, out Slot slot))
-            {
-                slot = new Slot();
-                slots.Add(key, slot);
-            }
-            if (isWav)
-            {
-                if (!slot.HasWav)
-                {
-                    slot.HasWav = true;
-                    slot.Directory = directory;
-                    slot.Name = stem;
-                }
-            }
-            else
-            {
-                slot.HasOgg = true;
-            }
+    /// <summary>一つのファイルのパスを加えます。順序は問いません。</summary>
+    internal void Add(ReadOnlySpan<char> path)
+    {
+        int separator = path.LastIndexOfAny('\\', '/');
+        if (separator <= 0)
+        {
+            return;
+        }
+        ReadOnlySpan<char> name = path[(separator + 1)..];
+        int dot = name.LastIndexOf('.');
+        if (dot <= 0)
+        {
+            // ピリオドがない、または拡張子なしの名前が空。
+            return;
+        }
+        ReadOnlySpan<char> extension = name[(dot + 1)..];
+        bool isWav = extension.Equals("wav", StringComparison.OrdinalIgnoreCase);
+        if (!isWav && !extension.Equals("ogg", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
         }
 
-        List<WavOggCollision> collisions = [.. slots.Values
-            .Where(slot => slot.HasWav && slot.HasOgg)
-            .Select(slot => new WavOggCollision(slot.Directory, slot.Name))];
+        // ドライブのルート直下（C:\x.wav）のディレクトリは C:\ とする。
+        ReadOnlySpan<char> directory = separator == 2 && path[1] == ':' ? path[..3] : path[..separator];
+        if (currentNames == null || !directory.SequenceEqual(currentDirectory.AsSpan(0, currentDirectoryLength)))
+        {
+            // パスは親の順とは限らず、同じ親へ何度も戻るため、文字列は初めての親にだけ作る。
+            if (currentDirectory.Length < directory.Length)
+            {
+                currentDirectory = new char[Math.Max(512, directory.Length)];
+            }
+            Span<char> key = currentDirectory.AsSpan(0, directory.Length);
+            directory.Replace(key, '/', '\\');
+            currentDirectoryLength = directory.Length;
+            ref DirectoryNames names = ref CollectionsMarshal.GetValueRefOrAddDefault(namesByDirectorySpan, key, out _);
+            currentNames = names ??= new DirectoryNames();
+        }
+        ref NameBlockList<char> target = ref isWav ? ref currentNames.Wav : ref currentNames.Ogg;
+        (target ??= new NameBlockList<char>()).Add(name[..dot]);
+    }
+
+    /// <summary>加えたファイルから組を確定し、ディレクトリ、名前の序数順で返します。</summary>
+    internal List<WavOggCollision> BuildCollisions()
+    {
+        List<WavOggCollision> collisions = [];
+        // 表記の大文字小文字だけが異なるディレクトリも、同じディレクトリとして照合する。
+        foreach (IGrouping<string, KeyValuePair<string, DirectoryNames>> directory in namesByDirectory.GroupBy(entry => entry.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            if (!directory.Any(entry => entry.Value.Wav != null) || !directory.Any(entry => entry.Value.Ogg != null))
+            {
+                continue;
+            }
+            var wavFiles = new Dictionary<string, WavOggCollision>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, WavOggCollision>.AlternateLookup<ReadOnlySpan<char>> wavFilesByName = wavFiles.GetAlternateLookup<ReadOnlySpan<char>>();
+            foreach ((string path, DirectoryNames names) in directory.Where(entry => entry.Value.Wav != null))
+            {
+                foreach (ReadOnlySpan<char> name in names.Wav)
+                {
+                    string text = name.ToString();
+                    wavFiles.TryAdd(text, new WavOggCollision(path, text));
+                }
+            }
+            foreach ((_, DirectoryNames names) in directory.Where(entry => entry.Value.Ogg != null))
+            {
+                foreach (ReadOnlySpan<char> name in names.Ogg)
+                {
+                    if (wavFilesByName.Remove(name, out _, out WavOggCollision collision))
+                    {
+                        collisions.Add(collision);
+                    }
+                }
+            }
+        }
         collisions.Sort(static (x, y) =>
         {
             int byDirectory = string.CompareOrdinal(x.Directory, y.Directory);
@@ -143,21 +181,17 @@ internal static class WavOggCollisionAggregator
         return collisions;
     }
 
-    private sealed class Slot
+    private sealed class DirectoryNames
     {
-        internal bool HasWav;
+        internal NameBlockList<char> Wav;
 
-        internal bool HasOgg;
-
-        internal string Directory;
-
-        internal string Name;
+        internal NameBlockList<char> Ogg;
     }
 }
 
 /// <summary>
 /// 登録BMSルートの配下にある、同名の <c>.wav</c> と <c>.ogg</c> の組を列挙します。
-/// Everythingを利用できる場合はネイティブブリッジで列挙と集計を行い、利用できない場合は管理側の列挙で同じ範囲を同じ規則で集めます。
+/// Everythingを利用できる場合は索引から、利用できない場合は管理側の列挙で、同じ範囲を同じ規則で集めます。
 /// </summary>
 internal static class WavOggCollisionFinder
 {
@@ -165,7 +199,7 @@ internal static class WavOggCollisionFinder
 
     private const string ManagedBackendName = "fast";
 
-    private static readonly string[] BridgeExtensions = ["wav", "ogg"];
+    private static readonly string[] AudioExtensions = [".wav", ".ogg"];
 
     /// <summary>
     /// 組を列挙します。範囲と除外はライブラリの走査と同じ（登録ルートの配下全体）です。
@@ -176,11 +210,11 @@ internal static class WavOggCollisionFinder
     /// Everythingから管理側の列挙へ切り替えたときは、その理由を診断ログへ残し、管理側も失敗した場合は失敗の理由にEverything側の理由を含めます。
     /// </remarks>
     /// <param name="rootDirectories">登録BMSルート。</param>
-    /// <param name="everythingNative">ネイティブブリッジの窓口。</param>
+    /// <param name="everythingClient">Everythingへの問い合わせの入口。</param>
     /// <param name="rootFileEnumerator">呼出し元が所有する列挙役。本番では <see langword="null"/> です。</param>
     internal static WavOggCollisionSearchResult Find(
         IEnumerable<string> rootDirectories,
-        EverythingNative everythingNative,
+        EverythingClient everythingClient,
         IRootFileEnumerator rootFileEnumerator = null)
     {
         List<string> requested = [.. rootDirectories ?? []];
@@ -201,7 +235,7 @@ internal static class WavOggCollisionFinder
             return WavOggCollisionSearchResult.Succeeded(ManagedBackendName, [], 0L, 0L, hitCount: 0UL);
         }
 
-        WavOggCollisionSearchResult everything = TryFindWithEverything(roots, everythingNative);
+        WavOggCollisionSearchResult everything = FindWithEverything(roots, everythingClient);
         WavOggCollisionSearchResult selected = SelectResult(everything, () => EnumerateManaged(new FastRootFileEnumerator(), roots));
         if (!ReferenceEquals(selected, everything))
         {
@@ -234,8 +268,7 @@ internal static class WavOggCollisionFinder
     /// Everythingの結果を採用するか、管理側の列挙へ切り替えるか、探索の失敗とするかを選びます。
     /// </summary>
     /// <remarks>
-    /// 成功は組が0件でも完全な結果として採用し、管理側で確かめ直しません。ブリッジに入口がない場合と契約・版の不一致は配置の異常のため、
-    /// 切り替えずにその失敗を返します（<see cref="RootFileEnumerationService.IsBridgeContractFailure"/>）。
+    /// 成功は組が0件でも完全な結果として採用し、管理側で確かめ直しません。
     /// Everythingを利用できない場合と問い合わせの失敗だけ、<paramref name="fallbackFactory"/> を一回実行します。
     /// </remarks>
     /// <param name="everything">Everythingによる列挙の結果。</param>
@@ -248,28 +281,39 @@ internal static class WavOggCollisionFinder
         {
             return everything;
         }
-        if (RootFileEnumerationService.IsBridgeContractFailure(everything?.FailureReason))
-        {
-            return everything;
-        }
         return fallbackFactory?.Invoke()
             ?? WavOggCollisionSearchResult.Failed(ManagedBackendName, "enumeration_result_missing");
     }
 
-    private static WavOggCollisionSearchResult TryFindWithEverything(IReadOnlyList<string> roots, EverythingNative everythingNative)
+    private static WavOggCollisionSearchResult FindWithEverything(IReadOnlyList<string> roots, EverythingClient everythingClient)
     {
-        string query = EverythingNative.BuildFilesQuery([.. roots], BridgeExtensions);
-        if (!everythingNative.TryFindWavOggCollisions(query, out EverythingNative.BridgeWavOggCollisionResult result, out string reason))
+        var aggregator = new WavOggCollisionAggregator();
+        char[] buffer = new char[512];
+        var query = new EverythingQuery(EverythingQueryBuilder.BuildFilesQuery([.. roots], AudioExtensions), folders: false, includeLastWriteTime: false, row =>
         {
-            return WavOggCollisionSearchResult.Failed(EverythingNative.GroupedEnumerationBackendName, reason);
+            if (buffer.Length < row.Path.Length)
+            {
+                buffer = new char[row.Path.Length];
+            }
+            aggregator.Add(buffer.AsSpan(0, EverythingText.Decode(row.Path, buffer)));
+        });
+        try
+        {
+            everythingClient.CreateSession().Execute(query);
         }
+        catch (EverythingQueryException ex)
+        {
+            return WavOggCollisionSearchResult.Failed(EverythingRootFileEnumerator.EverythingBackendName, ex.Reason);
+        }
+        var aggregateStopwatch = Stopwatch.StartNew();
+        List<WavOggCollision> collisions = aggregator.BuildCollisions();
         return WavOggCollisionSearchResult.Succeeded(
-            EverythingNative.GroupedEnumerationBackendName, result.Collisions, result.QueryMs, result.AggregateMs, result.HitCount);
+            EverythingRootFileEnumerator.EverythingBackendName, collisions, query.ElapsedMs, aggregateStopwatch.ElapsedMilliseconds, query.HitCount);
     }
 
     private static WavOggCollisionSearchResult EnumerateManaged(IRootFileEnumerator enumerator, IEnumerable<string> roots)
     {
-        RootFileEnumerationGroup[] groups = [new RootFileEnumerationGroup(AudioGroupName, [".wav", ".ogg"])];
+        RootFileEnumerationGroup[] groups = [new RootFileEnumerationGroup(AudioGroupName, AudioExtensions)];
         RootFileEnumerationResult enumeration = enumerator.EnumerateFiles(roots, groups, verboseLog: false);
         string backend = string.IsNullOrWhiteSpace(enumeration?.BackendName) ? ManagedBackendName : enumeration.BackendName;
         if (!RootFileEnumerationService.IsAuthoritativeComplete(enumeration))

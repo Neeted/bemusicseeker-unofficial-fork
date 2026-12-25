@@ -53,7 +53,7 @@ public sealed class InstallableMaintenanceAdmissionTests
         var tasks = new ConcurrentBag<Task>();
         var publicationOrder = new ConcurrentQueue<string>();
         var library = new TestBmsLibrary(databaseScope, scope.SongDbPath, null, null, null, () => options,
-            TestBmsFactory.MissingEverythingBridge,
+            TestBmsFactory.IsolatedApplicationPaths,
             CapturedChartFileScanner.FromFixture([chart], new Dictionary<string, IEnumerable<string>>
             {
                 [root] = ["sound.wav"]

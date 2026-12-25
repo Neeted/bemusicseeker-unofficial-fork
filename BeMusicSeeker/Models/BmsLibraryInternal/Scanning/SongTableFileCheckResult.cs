@@ -122,16 +122,6 @@ internal sealed class SongTableFileCheckResult
 
     public long ScanElapsedMs { get; set; }
 
-    public long NativeBridgeMs { get; set; }
-
-    public string NativeBridgeReason { get; set; }
-
-    public long ManagedDecodeMs { get; set; }
-
-    public long ManagedMaterializeMs { get; set; }
-
-    public ulong BridgeRawBufferBytes { get; set; }
-
     public long DirhashBuildMs { get; set; }
 
     public long ResourceLookupCacheMs { get; set; }

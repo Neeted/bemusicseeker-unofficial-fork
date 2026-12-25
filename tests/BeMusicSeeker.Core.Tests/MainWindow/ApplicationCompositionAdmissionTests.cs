@@ -33,7 +33,7 @@ public sealed partial class ApplicationCompositionTests
         var composition = new ApplicationComposition(bmsLibraryOptionsProvider: () => options,
             settingsEditSession: new FakeSettingsEditSession { Values = values },
             customFolderOutputSettingsProvider: () => outputSettings,
-            runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(TestBmsFactory.MissingEverythingBridge),
+            runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(TestBmsFactory.IsolatedApplicationPaths),
             rootFileEnumerator: new EmptyAdmissionRootFileEnumerator(),
             uiScheduler: new TestUiScheduler(() => null),
             applicationLifetime: TestApplicationContext.CreateLifetime(),
@@ -117,7 +117,7 @@ public sealed partial class ApplicationCompositionTests
             });
         TestBmsFactory.CreateRootSettings([music], values);
         var composition = new ApplicationComposition(settingsEditSession: new FakeSettingsEditSession { Values = values },
-            runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(TestBmsFactory.AvailableEverythingBridge), rootFileEnumerator: new FastRootFileEnumerator(),
+            runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(TestBmsFactory.IsolatedApplicationPaths), rootFileEnumerator: new FastRootFileEnumerator(),
             uiScheduler: new TestUiScheduler(() => null),
             applicationLifetime: TestApplicationContext.CreateLifetime(), cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
             dialogService: UndeclaredDialogs.Create());
@@ -136,7 +136,7 @@ public sealed partial class ApplicationCompositionTests
         scanner.ScanObserved = () => { scanned.TrySetResult(); releaseScan.Wait(); };
         Lr2ConfigOwner? configOwner = lr2Mode ? composition.ResolveLr2Config(values.LR2ConfigXmlPath) : null;
         var library = new TestBmsLibrary(composition.DatabaseScope, scope.SongDbPath, configOwner, null, null, composition.BmsLibraryOptionsProvider,
-            TestBmsFactory.AvailableEverythingBridge, scanner, new TestUiScheduler(() => null), new FastRootFileEnumerator(),
+            TestBmsFactory.IsolatedApplicationPaths, scanner, new TestUiScheduler(() => null), new FastRootFileEnumerator(),
             operationAdmission: composition.OperationAdmission, settings: values)
         { BmsCharts = [], BmsonCharts = [] };
         var profile = new LibraryProfile(lr2Mode, scope.SongDbPath, [music], configOwner, null, "parallel-daily-test");

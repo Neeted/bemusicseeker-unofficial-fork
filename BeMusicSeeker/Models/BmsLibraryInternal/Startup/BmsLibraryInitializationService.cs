@@ -1029,7 +1029,7 @@ internal sealed class BmsLibraryInitializationService
     /// <param name="captureLr2SongDbSyncInput">起動時の全体同期へ、ファイルの再読取りを省略できるDB確定済みBMSパスを集めます。</param>
     public SongTableFileCheckResult ApplyFileScanDiff(
         BmsLibraryDbGateway dbGateway,
-        EverythingNative everythingNative,
+        EverythingClient everythingClient,
         BmsLibraryOptionsSnapshot options,
         IEnumerable<ChartFile> currentFiles,
         ChartScanExecutionResult prefetchedScanResult,
@@ -1080,6 +1080,7 @@ internal sealed class BmsLibraryInitializationService
         bool bmsFileScanSucceeded = scanResult.Success;
         result.ScanFallbackUsed = scanResult.FallbackUsed;
         result.ScanFallbackReason = scanResult.FallbackReason ?? string.Empty;
+        string scanBackend = string.IsNullOrWhiteSpace(scanResult.BackendName) ? "unknown" : scanResult.BackendName;
         // 解除は今回の最終範囲と保存行から再導出します。同値再保存・再起動でも履歴は不要です。LR2のfolder探索より前に判定します。
         if (ShouldSkipEmptyScanWithExistingDb(scanResult, currentFiles, currentBmsonSongs, out int existingBmsCount, out int existingBmsonCount))
         {
@@ -1101,7 +1102,7 @@ internal sealed class BmsLibraryInitializationService
                     + " existing_bmson=" + existingBmsonCount
                     + " fallback_used=" + result.ScanFallbackUsed.ToString().ToLowerInvariant()
                     + " fallback_reason=" + (string.IsNullOrWhiteSpace(result.ScanFallbackReason) ? string.Empty : result.ScanFallbackReason)
-                    + " native_bridge_reason=" + (string.IsNullOrWhiteSpace(scanResult.NativeBridgeReason) ? string.Empty : scanResult.NativeBridgeReason));
+                    + " scan_backend=" + scanBackend);
                 return result;
             }
             if (existingRows.Any(IsProtected))
@@ -1122,7 +1123,7 @@ internal sealed class BmsLibraryInitializationService
                 lr2BuiltinCustomFolderSettings,
                 lr2FolderExcludedDirectories,
                 logEverythingScan,
-                everythingNative,
+                everythingClient,
                 rootFileEnumerator);
         }
         stopwatchScan.Stop();
@@ -1150,11 +1151,6 @@ internal sealed class BmsLibraryInitializationService
         }
         fileDiffStarted?.Invoke();
         result.ScanElapsedMs = stopwatchScan.ElapsedMilliseconds + bmsonScanElapsedMs + (result.PrefetchedScanUsed ? prefetchedScanElapsedMs : 0L);
-        result.NativeBridgeMs = scanResult.NativeBridgeMs;
-        result.NativeBridgeReason = scanResult.NativeBridgeReason ?? string.Empty;
-        result.ManagedDecodeMs = scanResult.ManagedDecodeMs;
-        result.ManagedMaterializeMs = scanResult.ManagedMaterializeMs;
-        result.BridgeRawBufferBytes = scanResult.BridgeRawBufferBytes;
         bool canUseScanResourceIndex = executeBmsonScan == null && scanResult.ResourceIndex != null && ReferenceEquals(mergedScanResult, scanResult.Result);
         result.NextResourceIndex = canUseScanResourceIndex
             ? scanResult.ResourceIndex
@@ -1174,9 +1170,8 @@ internal sealed class BmsLibraryInitializationService
             + " reverseLookupSource=" + (string.Equals(result.NextResourceIndex.Source, "canonical", StringComparison.OrdinalIgnoreCase) ? "canonical" : "managed")
             + " buildMs=" + result.ResourceIndexBuildMs
             + " lookupMs=" + result.ResourceLookupCacheMs
-            + " nativePackMs=" + scanResult.PackMs
-            + " managedMaterializeMs=" + result.ManagedMaterializeMs
-            + " payloadBytes=" + result.BridgeRawBufferBytes);
+            + " assignMs=" + FormatMeasuredMs(scanResult.AssignMs)
+            + " reverseIndexMs=" + FormatMeasuredMs(scanResult.ReverseIndexMs));
         result.AudioResourceKeyHashEntryCount = audioResourceKeyEntryCount;
         result.ImageResourceKeyHashEntryCount = imageResourceKeyEntryCount;
         result.MovieResourceKeyHashEntryCount = movieResourceKeyEntryCount;
@@ -1260,17 +1255,14 @@ internal sealed class BmsLibraryInitializationService
             + " fileFailures=" + result.FileScanFailures.Count
             + " dbCommitChunks=" + result.DbCommitChunks
             + " dbCommitMs=" + (result.DbCommitChunks > 0 ? result.DbCommitMs.ToString() : "not_applied"));
-        string nativeBridgeTime = scanResult.NativeBridgeUsed ? result.NativeBridgeMs.ToString() : "not_used";
         logInstallPerformance?.Invoke(
             "song_tbl_file_check_breakdown scan_ms=" + result.ScanElapsedMs
-            + " native_bridge_used=" + scanResult.NativeBridgeUsed.ToString().ToLowerInvariant()
-            + " native_bridge_ms=" + nativeBridgeTime
-            + " native_bridge_reason=" + (string.IsNullOrWhiteSpace(result.NativeBridgeReason) ? string.Empty : result.NativeBridgeReason)
+            + " scan_backend=" + scanBackend
+            + " backend_scan_ms=" + FormatMeasuredMs(scanResult.ScanMs)
             + " fallback_used=" + result.ScanFallbackUsed.ToString().ToLowerInvariant()
             + " fallback_reason=" + (string.IsNullOrWhiteSpace(result.ScanFallbackReason) ? string.Empty : result.ScanFallbackReason)
-            + " managed_decode_ms=" + result.ManagedDecodeMs
-            + " managed_materialize_ms=" + result.ManagedMaterializeMs
-            + " bridge_raw_buffer_bytes=" + result.BridgeRawBufferBytes
+            + " assign_ms=" + FormatMeasuredMs(scanResult.AssignMs)
+            + " reverse_index_ms=" + FormatMeasuredMs(scanResult.ReverseIndexMs)
             + " resource_index_build_ms=" + result.ResourceIndexBuildMs
             + " resource_index_lookup_ms=" + result.ResourceLookupCacheMs
             + " lazy_hash_cache_entries=" + (result.NextDirectoryResourceLookupCache?.LazyHashCacheEntryCount ?? 0)
@@ -1404,13 +1396,12 @@ internal sealed class BmsLibraryInitializationService
             + " imageResourceKeyEntries=" + result.ImageResourceKeyHashEntryCount
             + " movieResourceKeyEntries=" + result.MovieResourceKeyHashEntryCount);
         logEverythingScan?.Invoke("bms_scan totalMs=" + result.ScanElapsedMs
-            + " nativeBridgeUsed=" + scanResult.NativeBridgeUsed.ToString().ToLowerInvariant()
-            + " nativeBridgeMs=" + nativeBridgeTime
-            + " managedDecodeMs=" + result.ManagedDecodeMs
-            + " managedMaterializeMs=" + result.ManagedMaterializeMs
+            + " backend=" + scanBackend
+            + " backendScanMs=" + FormatMeasuredMs(scanResult.ScanMs)
+            + " assignMs=" + FormatMeasuredMs(scanResult.AssignMs)
+            + " reverseIndexMs=" + FormatMeasuredMs(scanResult.ReverseIndexMs)
             + " resourceIndexBuildMs=" + result.ResourceIndexBuildMs
             + " resourceIndexLookupMs=" + result.ResourceLookupCacheMs
-            + " bridgeReason=" + (string.IsNullOrWhiteSpace(result.NativeBridgeReason) ? string.Empty : result.NativeBridgeReason)
             + " fallback=" + result.ScanFallbackUsed.ToString().ToLowerInvariant()
             + " fallbackReason=" + (string.IsNullOrWhiteSpace(result.ScanFallbackReason) ? string.Empty : result.ScanFallbackReason)
             + " bmsPaths=" + result.BmsPathCount
@@ -1426,7 +1417,7 @@ internal sealed class BmsLibraryInitializationService
         Lr2BuiltinCustomFolderSettings builtinCustomFolderSettings,
         IEnumerable<string> excludedDirectories,
         Action<string> logEverythingScan,
-        EverythingNative everythingNative,
+        EverythingClient everythingClient,
         IRootFileEnumerator rootFileEnumerator)
     {
         if (result == null
@@ -1445,7 +1436,7 @@ internal sealed class BmsLibraryInitializationService
             options.LR2RootPath,
             builtinCustomFolderSettings ?? new Lr2BuiltinCustomFolderSettings(0, 24, false),
             logEverythingScan,
-            everythingNative,
+            everythingClient,
             excludedDirectories,
             rootFileEnumerator);
 
@@ -1654,6 +1645,9 @@ internal sealed class BmsLibraryInitializationService
         return count;
     }
 
+    /// <summary>測っていない時間を0と区別して診断へ出します。</summary>
+    private static string FormatMeasuredMs(long? milliseconds) => milliseconds?.ToString() ?? "not_measured";
+
     private static bool IsEverythingOrFallbackScanSource(ChartScanSource? scanSource)
     {
         return scanSource == ChartScanSource.Everything
@@ -1666,17 +1660,13 @@ internal sealed class BmsLibraryInitializationService
         int existingBmsonCount)
     {
         string scanSource = scanResult?.ScanSource?.ToString().ToLowerInvariant() ?? "unknown";
-        string nativeBridgeReason = string.IsNullOrWhiteSpace(scanResult?.NativeBridgeReason)
-            ? string.Empty
-            : scanResult.NativeBridgeReason;
         string reason = "empty_scan_with_existing_db"
             + ":existingBms=" + existingBmsCount
             + ":existingBmson=" + existingBmsonCount
             + ":scanSource=" + scanSource
             + (scanResult?.ScanSource == ChartScanSource.Fallback
                 ? ":fallbackReason=" + (string.IsNullOrWhiteSpace(scanResult.FallbackReason) ? "unknown" : scanResult.FallbackReason)
-                : string.Empty)
-            + (string.IsNullOrWhiteSpace(nativeBridgeReason) ? string.Empty : ":nativeBridgeReason=" + nativeBridgeReason);
+                : string.Empty);
         return reason;
     }
 

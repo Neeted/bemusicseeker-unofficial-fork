@@ -2137,7 +2137,7 @@ public sealed class SettingDialogEditCompletionTests
                     startupRequiredFileScanReason: null,
                     optionsSnapshotProvider: () => BmsLibraryOptionsSnapshot.CreateCurrent(settings),
                     settings: settings,
-                    applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+                    applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
                     chartFileScanner: scanner,
                     operationAdmission: composition.OperationAdmission,
                     playlistOperationAdmission: composition.PlaylistOperationAdmission);
@@ -2281,7 +2281,7 @@ public sealed class SettingDialogEditCompletionTests
                     fileDbMutationDialogService: dialogs,
                     dialogService: UndeclaredDialogs.Create());
                 library = new TestBmsLibrary(composition.DatabaseScope, database.SongDbPath, null, null, null,
-                    () => BmsLibraryOptionsSnapshot.CreateCurrent(settings), TestBmsFactory.MissingEverythingBridge,
+                    () => BmsLibraryOptionsSnapshot.CreateCurrent(settings), TestBmsFactory.IsolatedApplicationPaths,
                     operationAdmission: composition.OperationAdmission, playlistOperationAdmission: composition.PlaylistOperationAdmission,
                     uiScheduler: scheduler, settings: settings);
                 playlist = MainWindowViewModelTestFactory.CreatePlaylist(composition.DatabaseScope, database.SongDbPath, settings, library: library);
@@ -2387,7 +2387,7 @@ public sealed class SettingDialogEditCompletionTests
                     runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(applicationPath), fileDbMutationDialogService: dialogs, defaultBmsPlayerFactory: () => new RecordingPlaybackPlayer(),
                     dialogService: UndeclaredDialogs.Create());
                 library = new TestBmsLibrary(composition.DatabaseScope, database.SongDbPath, null, null, null,
-                    () => BmsLibraryOptionsSnapshot.CreateCurrent(settings), TestBmsFactory.MissingEverythingBridge,
+                    () => BmsLibraryOptionsSnapshot.CreateCurrent(settings), TestBmsFactory.IsolatedApplicationPaths,
                     operationAdmission: composition.OperationAdmission, playlistOperationAdmission: composition.PlaylistOperationAdmission,
                     uiScheduler: scheduler, settings: settings);
                 playlist = MainWindowViewModelTestFactory.CreatePlaylist(composition.DatabaseScope, database.SongDbPath, settings, library: library);
@@ -2545,7 +2545,7 @@ public sealed class SettingDialogEditCompletionTests
                     startupRequiredFileScanReason: null,
                     optionsSnapshotProvider: () => BmsLibraryOptionsSnapshot.CreateCurrent(settings),
                     settings: settings,
-                    applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+                    applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
                     chartFileScanner: scanner,
                     operationAdmission: composition.OperationAdmission,
                     playlistOperationAdmission: composition.PlaylistOperationAdmission);
@@ -2887,7 +2887,8 @@ public sealed class SettingDialogEditCompletionTests
                     uiScheduler: completionUi,
                     applicationLifetime: TestApplicationContext.CreateLifetime(firstStartup: false),
                     cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
-                    runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(TestBmsFactory.AvailableEverythingBridge),
+                    runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(TestBmsFactory.IsolatedApplicationPaths),
+                    chartFileScanner: new FastDirectoryFileScanner(),
                     rootFileEnumerator: new FastRootFileEnumerator(),
                     dialogService: UndeclaredDialogs.Create());
                 var factory = new StartupLibraryConstructionTestSupport.RecordingDelegatingStartupLibraryFactory(composition, [])
@@ -3046,7 +3047,7 @@ public sealed class SettingDialogEditCompletionTests
                 var completionUi = new StartupCompletionTestFixture.CompletionUiScheduler(new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher));
                 var composition = new ApplicationComposition(settingsEditSession: new SettingsEditSession(values), reportSettingsApplyFailure: failures.Add,
                     uiScheduler: completionUi, applicationLifetime: TestApplicationContext.CreateLifetime(firstStartup: false),
-                    cultureCatalog: TestApplicationContext.CreateCultureCatalog(), runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(TestBmsFactory.AvailableEverythingBridge),
+                    cultureCatalog: TestApplicationContext.CreateCultureCatalog(), runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(TestBmsFactory.IsolatedApplicationPaths),
                     rootFileEnumerator: new FastRootFileEnumerator(), fileDbMutationDialogService: dialogs, settingsDialogService: dialogs,
                     dialogService: dialogs);
                 var scoreDialogs = new BmsLibraryInitializationTestSupport.RecordingDialogService();
@@ -3054,7 +3055,7 @@ public sealed class SettingDialogEditCompletionTests
                 {
                     LibraryCreator = profile => new BMSLibrary(composition.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), profile.SongDbPath, profile.Lr2ConfigOwner, profile.Lr2ScoreDbPath,
                         null, scoreDialogs, profile.StartupRequiredFileScanReason, composition.BmsLibraryOptionsProvider, composition.UiScheduler,
-                        composition.ApplicationPathSnapshot, composition.BmsRootRegistrations, rootFileEnumerator: new FastRootFileEnumerator(),
+                        composition.ApplicationPathSnapshot, TestEverythingClients.Unavailable, composition.BmsRootRegistrations, rootFileEnumerator: new FastRootFileEnumerator(),
                         operationAdmission: composition.OperationAdmission, playlistOperationAdmission: composition.PlaylistOperationAdmission)
                 };
                 var owner = new MainWindowViewModel(composition, factory);
@@ -3175,7 +3176,7 @@ public sealed class SettingDialogEditCompletionTests
                 var composition = new ApplicationComposition(settingsEditSession: new CountingSettingsEditSession(values) { PersistOwnedValues = true },
                     reportSettingsApplyFailure: failures.Add, uiScheduler: new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
                     applicationLifetime: TestApplicationContext.CreateLifetime(firstStartup: false), cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
-                    runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(TestBmsFactory.AvailableEverythingBridge), rootFileEnumerator: new FastRootFileEnumerator(),
+                    runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(TestBmsFactory.IsolatedApplicationPaths), rootFileEnumerator: new FastRootFileEnumerator(),
                     fileDbMutationDialogService: dialogs, settingsDialogService: settingsDialogs,
                     dialogService: UndeclaredDialogs.Create());
                 var scoreDialogs = new BmsLibraryInitializationTestSupport.RecordingDialogService();
@@ -3184,7 +3185,7 @@ public sealed class SettingDialogEditCompletionTests
                     // score読取り・投影は実モデルで行い、Windowの不要な警告終端だけを既存記録窓口へ接続します。
                     LibraryCreator = profile => new BMSLibrary(composition.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), profile.SongDbPath, profile.Lr2ConfigOwner, profile.Lr2ScoreDbPath,
                         null, scoreDialogs, profile.StartupRequiredFileScanReason, composition.BmsLibraryOptionsProvider,
-                        composition.UiScheduler, composition.ApplicationPathSnapshot, composition.BmsRootRegistrations, rootFileEnumerator: new FastRootFileEnumerator(),
+                        composition.UiScheduler, composition.ApplicationPathSnapshot, TestEverythingClients.Unavailable, composition.BmsRootRegistrations, rootFileEnumerator: new FastRootFileEnumerator(),
                         operationAdmission: composition.OperationAdmission, playlistOperationAdmission: composition.PlaylistOperationAdmission)
                 };
                 var owner = new MainWindowViewModel(composition, factory);
@@ -3737,7 +3738,7 @@ public sealed class SettingDialogEditCompletionTests
                     cultureCatalog: TestApplicationContext.CreateCultureCatalog(), runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(applicationPath),
                     fileDbMutationDialogService: dialogs, settingsDialogService: dialogs, dialogService: UndeclaredDialogs.Create());
                 library = new TestBmsLibrary(composition.DatabaseScope, database.SongDbPath, null, null, null,
-                    () => BmsLibraryOptionsSnapshot.CreateCurrent(settings), TestBmsFactory.MissingEverythingBridge, chartFileScanner: scanner,
+                    () => BmsLibraryOptionsSnapshot.CreateCurrent(settings), TestBmsFactory.IsolatedApplicationPaths, chartFileScanner: scanner,
                     operationAdmission: composition.OperationAdmission, playlistOperationAdmission: composition.PlaylistOperationAdmission,
                     uiScheduler: scheduler, settings: settings);
                 playlist = MainWindowViewModelTestFactory.CreatePlaylist(composition.DatabaseScope, database.SongDbPath, settings, library: library);

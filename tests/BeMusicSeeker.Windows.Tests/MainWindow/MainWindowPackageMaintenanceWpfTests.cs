@@ -109,7 +109,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                 library = new TestBmsLibrary(composition.DatabaseScope, database, getLR2Config: null, _lr2ScoreDB: null,
                     startupRequiredFileScanReason: null, optionsSnapshotProvider: () => new BmsLibraryOptionsSnapshot
                     { OperationModeLR2DB = false, BMSInstallDir = settings.BMSInstallDir, PendingInstallEstimateMaxParallelPackages = 1 },
-                    applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge, chartFileScanner: scanner,
+                    applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths, chartFileScanner: scanner,
                     operationAdmission: composition.OperationAdmission, playlistOperationAdmission: composition.PlaylistOperationAdmission, settings: settings)
                 { BmsCharts = new[] { aBase, bBase }.Select(path => BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(path))).ToList(), BmsonCharts = [] };
                 BmsLibraryInitializationTestSupport.ExecuteSongDbFixtureTransaction(composition.DatabaseScope, database, db =>
@@ -313,7 +313,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                     prepared = vm;
                     ApplicationComposition composition = MainWindowViewModelTestFactory.GetComposition(vm);
                     library = new TestBmsLibrary(composition.DatabaseScope, songDb, getLR2Config: null, _lr2ScoreDB: null, startupRequiredFileScanReason: null,
-                        optionsSnapshotProvider: () => options, applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge, chartFileScanner: scanner,
+                        optionsSnapshotProvider: () => options, applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths, chartFileScanner: scanner,
                         operationAdmission: composition.OperationAdmission, playlistOperationAdmission: composition.PlaylistOperationAdmission, settings: TestBmsFactory.CreateRootSettings([root]))
                     { StartupBackgroundTaskScheduler = (_, _, _, _) => false };
                     library.Initialize(null, null, BMSLibrary.LibraryInitializeMode.Startup);
@@ -415,7 +415,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                     prepared = vm;
                     ApplicationComposition composition = MainWindowViewModelTestFactory.GetComposition(vm);
                     library = new TestBmsLibrary(composition.DatabaseScope, songDb, getLR2Config: null, _lr2ScoreDB: null, startupRequiredFileScanReason: null,
-                        optionsSnapshotProvider: () => options, applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge, chartFileScanner: scanner,
+                        optionsSnapshotProvider: () => options, applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths, chartFileScanner: scanner,
                         operationAdmission: composition.OperationAdmission, playlistOperationAdmission: composition.PlaylistOperationAdmission, settings: TestBmsFactory.CreateRootSettings([root]))
                     { StartupBackgroundTaskScheduler = (_, _, _, _) => false };
                     library.Initialize(null, null, BMSLibrary.LibraryInitializeMode.Startup);
@@ -1499,7 +1499,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                         _lr2ScoreDB: null,
                         startupRequiredFileScanReason: null,
                         optionsSnapshotProvider: () => options,
-                        applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+                        applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
                         chartFileScanner: scanner,
                         operationAdmission: composition.OperationAdmission,
                         playlistOperationAdmission: composition.PlaylistOperationAdmission, settings: TestBmsFactory.CreateRootSettings([root]))
@@ -1890,7 +1890,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             {
                 ApplicationComposition composition = MainWindowViewModelTestFactory.GetComposition(viewModel);
                 library = new TestBmsLibrary(composition.DatabaseScope, songDbPath, getLR2Config: null, _lr2ScoreDB: null, startupRequiredFileScanReason: null,
-                    optionsSnapshotProvider: () => options, applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+                    optionsSnapshotProvider: () => options, applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
                     chartFileScanner: scanner, operationAdmission: composition.OperationAdmission, playlistOperationAdmission: composition.PlaylistOperationAdmission, settings: TestBmsFactory.CreateRootSettings([absoluteRoot, destinationRoot]))
                 {
 

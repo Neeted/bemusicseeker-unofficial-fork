@@ -1,168 +1,138 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 
 namespace BeMusicSeeker.Models.Utils;
 
+/// <summary>要求されたグループごとに、登録ルート配下のファイルまたはフォルダをEverythingの索引から列挙します。</summary>
 internal sealed class EverythingRootFileEnumerator : IRootFileEnumerator
 {
-    private const uint RootVisibilityProbeGroupId = 0xFFFFFFFEu;
+    /// <summary>Everythingの索引を使った結果の経路名。</summary>
+    internal const string EverythingBackendName = "everything";
 
-    private static readonly Dictionary<string, uint> StableGroupIds = new(StringComparer.OrdinalIgnoreCase)
+    private readonly EverythingClient everythingClient;
+
+    internal EverythingRootFileEnumerator(EverythingClient everythingClient)
     {
-        { ChartDirectoryScanBuilder.ChartGroupName, 1u },
-        { ChartDirectoryScanBuilder.AudioGroupName, 2u },
-        { ChartDirectoryScanBuilder.ImageGroupName, 3u },
-        { ChartDirectoryScanBuilder.MovieGroupName, 4u },
-        { ChartDirectoryScanBuilder.TextGroupName, 5u },
-        { RootFileEnumerationService.AllFilesGroupName, 6u },
-        { RootFileEnumerationService.DirectoriesGroupName, 7u }
-    };
-
-    private readonly EverythingNative everythingNative;
-
-    internal EverythingRootFileEnumerator(EverythingNative everythingNative)
-    {
-        this.everythingNative = everythingNative
-            ?? throw new ArgumentNullException(nameof(everythingNative));
+        this.everythingClient = everythingClient ?? throw new ArgumentNullException(nameof(everythingClient));
     }
 
     public RootFileEnumerationResult EnumerateFiles(IEnumerable<string> rootDirectories, IEnumerable<RootFileEnumerationGroup> groups, bool verboseLog = false)
+        => EnumerateFiles(everythingClient.CreateSession(), rootDirectories, groups);
+
+    /// <summary>走査の途中の追加照会のため、呼出元と同じ接続先で列挙します。</summary>
+    /// <remarks>一つのグループでも失敗したら、どのグループの結果も公開しません。</remarks>
+    internal static RootFileEnumerationResult EnumerateFiles(
+        EverythingSession session,
+        IEnumerable<string> rootDirectories,
+        IEnumerable<RootFileEnumerationGroup> groups)
     {
         var result = new RootFileEnumerationResult
         {
-            BackendName = EverythingNative.GroupedEnumerationBackendName
+            BackendName = EverythingBackendName
         };
-
-        List<string> roots = NormalizeRoots(rootDirectories, result);
+        string[] roots = [.. RootFileEnumerationService.NormalizeExecutionRoots(rootDirectories, result)];
         List<RootFileEnumerationGroup> groupList = [.. (groups ?? []).Where(group => group != null && !string.IsNullOrWhiteSpace(group.Name))];
         RootFileEnumerationService.LogSearchConditions(result.BackendName, roots, groupList);
         foreach (RootFileEnumerationGroup group in groupList)
         {
             result.InitializeGroup(group.Name);
         }
-
-        if (roots.Count == 0 || groupList.Count == 0)
+        if (roots.Length == 0 || groupList.Count == 0)
         {
             result.Success = result.IsComplete;
             return result;
         }
 
-        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var stopwatch = Stopwatch.StartNew();
         try
         {
-            var groupedQueries = new List<EverythingNative.BridgeGroupedQuery>(groupList.Count);
-            Dictionary<uint, string> groupNamesById = [];
-            foreach (RootFileEnumerationGroup group in groupList)
+            var entriesByGroup = new Dictionary<string, RootFileEnumerationEntry>[groupList.Count];
+            var queries = new EverythingQuery[groupList.Count];
+            for (int i = 0; i < queries.Length; i++)
             {
-                uint groupId = GetStableGroupId(group.Name);
-                groupNamesById[groupId] = group.Name;
-                string query = group.IncludeDirectories
-                    ? EverythingNative.BuildDirectoriesQuery([.. roots], group.ExcludedDirectories)
-                    : group.IncludeAllFiles
-                    ? EverythingNative.BuildAllFilesQuery([.. roots], group.ExcludedDirectories)
-                    : EverythingNative.BuildFilesQuery([.. roots], Array.ConvertAll(group.Extensions, extension => extension.TrimStart('.')), group.ExcludedDirectories);
-                groupedQueries.Add(new EverythingNative.BridgeGroupedQuery(groupId, query));
+                var entries = new Dictionary<string, RootFileEnumerationEntry>(StringComparer.Ordinal);
+                entriesByGroup[i] = entries;
+                queries[i] = CreateQuery(roots, groupList[i], entries);
             }
+            session.Execute(queries);
 
-            if (!everythingNative.TryEnumerateGroupedFiles(groupedQueries, out EverythingNative.BridgeGroupedEnumerationResult groupedResult, out string reason))
+            int totalFileCount = CountDistinctPaths(groupList, entriesByGroup);
+            if (totalFileCount == 0 && !AreRootsVisible(session, roots))
             {
-                result.MarkFailed(reason ?? "bridge_grouped_query_failed");
+                // 索引に登録されていないルートの0件を採用すると、配下の譜面を削除済みと判断してしまう。
+                result.MarkFailed("everything_roots_not_indexed");
                 return result;
             }
-
-            foreach (KeyValuePair<uint, EverythingNative.BridgeGroupedEnumerationGroupResult> entry in groupedResult.Groups)
+            for (int i = 0; i < queries.Length; i++)
             {
-                if (!groupNamesById.TryGetValue(entry.Key, out string groupName))
-                {
-                    continue;
-                }
-
-                EverythingNative.BridgeGroupedEnumerationGroupResult groupResult = entry.Value;
-                result.PathsByGroup[groupName] = groupResult.Paths ?? new HashSet<string>(StringComparer.Ordinal);
-                result.EntriesByGroup[groupName] = groupResult.Entries ?? new Dictionary<string, RootFileEnumerationEntry>(StringComparer.Ordinal);
-                result.QueryMsByGroup[groupName] = groupResult.QueryMs;
-                result.QueryHitCountByGroup[groupName] = groupResult.HitCount;
+                string groupName = groupList[i].Name;
+                result.PathsByGroup[groupName] = new HashSet<string>(entriesByGroup[i].Keys, StringComparer.Ordinal);
+                result.EntriesByGroup[groupName] = entriesByGroup[i];
+                result.QueryMsByGroup[groupName] = queries[i].ElapsedMs;
+                result.QueryHitCountByGroup[groupName] = queries[i].HitCount;
             }
-
-            if (result.PathsByGroup.TryGetValue(RootFileEnumerationService.AllFilesGroupName, out HashSet<string> allFiles))
-            {
-                result.TotalFileCount = allFiles.Count;
-            }
-            else
-            {
-                result.TotalFileCount = groupedResult?.TotalFileCount ?? 0;
-                if (result.TotalFileCount == 0)
-                {
-                    result.TotalFileCount = result.PathsByGroup.Values.SelectMany(paths => paths).Distinct(StringComparer.Ordinal).Count();
-                }
-            }
-
-            if (result.TotalFileCount == 0)
-            {
-                if (TryProbeRootVisibility(roots, out string probeReason))
-                {
-                    result.Success = result.IsComplete;
-                    result.ErrorReason = string.Empty;
-                    return result;
-                }
-                result.MarkFailed(string.IsNullOrWhiteSpace(probeReason)
-                    ? "empty_results_with_roots"
-                    : "empty_results_with_roots:" + probeReason);
-                return result;
-            }
-
+            result.TotalFileCount = totalFileCount;
             result.Success = result.IsComplete;
+            return result;
+        }
+        catch (EverythingQueryException ex)
+        {
+            result.MarkFailed(ex.Reason);
             return result;
         }
         finally
         {
-            stopwatch.Stop();
             result.EnumerationMs = stopwatch.ElapsedMilliseconds;
         }
     }
 
-    private bool TryProbeRootVisibility(IReadOnlyCollection<string> roots, out string reason)
+    private static EverythingQuery CreateQuery(string[] roots, RootFileEnumerationGroup group, Dictionary<string, RootFileEnumerationEntry> entries)
     {
-        reason = null;
-        if (roots == null || roots.Count == 0)
+        string searchText = group.IncludeDirectories
+            ? EverythingQueryBuilder.BuildDirectoriesQuery(roots, group.ExcludedDirectories)
+            : group.IncludeAllFiles
+                ? EverythingQueryBuilder.BuildAllFilesQuery(roots, group.ExcludedDirectories)
+                : EverythingQueryBuilder.BuildFilesQuery(roots, group.Extensions, group.ExcludedDirectories);
+        bool folders = group.IncludeDirectories;
+        return new EverythingQuery(searchText, folders, includeLastWriteTime: true, row =>
         {
-            return true;
-        }
-
-        if (!everythingNative.TryEnumerateGroupedFiles(
-            [new EverythingNative.BridgeGroupedQuery(RootVisibilityProbeGroupId, EverythingNative.BuildDirectoriesQuery([.. roots]))],
-            out EverythingNative.BridgeGroupedEnumerationResult result,
-            out reason))
-        {
-            return false;
-        }
-
-        return result.Groups.TryGetValue(RootVisibilityProbeGroupId, out EverythingNative.BridgeGroupedEnumerationGroupResult group)
-            && group.HitCount > 0;
-    }
-
-    private static List<string> NormalizeRoots(IEnumerable<string> rootDirectories, RootFileEnumerationResult result)
-    {
-        return RootFileEnumerationService.NormalizeExecutionRoots(rootDirectories, result);
-    }
-
-    private static uint GetStableGroupId(string groupName)
-    {
-        if (!string.IsNullOrWhiteSpace(groupName) && StableGroupIds.TryGetValue(groupName, out uint knownId))
-        {
-            return knownId;
-        }
-
-        unchecked
-        {
-            uint hash = 2166136261u;
-            foreach (char ch in (groupName ?? string.Empty).ToUpperInvariant())
+            string path = EverythingText.DecodeToString(row.Path);
+            if (folders && path.Length == 2 && path[1] == ':')
             {
-                hash ^= ch;
-                hash *= 16777619u;
+                // ドライブ自体の項目は区切りなしで返ることがある。C: は現在のディレクトリを表すため C:\ に揃える。
+                path += "\\";
             }
-            return hash == 0u ? 0xFFFFFFFFu : hash;
+            entries[path] = new RootFileEnumerationEntry(path, row.LastWriteTimeUtc);
+        });
+    }
+
+    /// <summary>全ファイルのグループがあればその件数、なければグループ間の重複を除いた件数を返します。</summary>
+    private static int CountDistinctPaths(List<RootFileEnumerationGroup> groups, Dictionary<string, RootFileEnumerationEntry>[] entriesByGroup)
+    {
+        int allFiles = groups.FindIndex(group => string.Equals(group.Name, RootFileEnumerationService.AllFilesGroupName, StringComparison.OrdinalIgnoreCase));
+        if (allFiles >= 0)
+        {
+            return entriesByGroup[allFiles].Count;
         }
+        if (entriesByGroup.Length == 1)
+        {
+            return entriesByGroup[0].Count;
+        }
+        var distinct = new HashSet<string>(StringComparer.Ordinal);
+        foreach (Dictionary<string, RootFileEnumerationEntry> entries in entriesByGroup)
+        {
+            distinct.UnionWith(entries.Keys);
+        }
+        return distinct.Count;
+    }
+
+    /// <summary>全ルートをまとめて一度だけ照会し、どれかのルート自身か配下のフォルダが索引にあるかを返します。</summary>
+    private static bool AreRootsVisible(EverythingSession session, string[] roots)
+    {
+        var probe = new EverythingQuery(EverythingQueryBuilder.BuildDirectoriesQuery(roots), folders: true, includeLastWriteTime: false, static _ => { });
+        session.Execute(probe);
+        return probe.HitCount > 0uL;
     }
 }

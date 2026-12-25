@@ -660,7 +660,7 @@ public partial class BMSLibrary : ObservableObject
 
     private readonly ApplicationPathSnapshot applicationPathSnapshot;
 
-    private readonly EverythingNative everythingNative;
+    private readonly EverythingClient everythingClient;
 
     private readonly string lr2ScoreDBPath;
 
@@ -2586,6 +2586,7 @@ public partial class BMSLibrary : ObservableObject
     /// <param name="installEstimationExecutionObserver">任意の診断観測。本番ではnullです。</param>
     /// <param name="chartFileScanner">固定入力を使う任意の譜面走査境界。本番ではnullです。</param>
     /// <param name="rootFileEnumerator">固定入力を使う任意のグループ列挙境界。本番ではnullです。</param>
+    /// <param name="everythingClient">起動構成が所有するEverythingへの問い合わせの入口。必須で、既定の接続先を持ちません。</param>
     /// <param name="bmsRootRegistrations">構成の確定登録readerと保存主体。standaloneの別可変一覧を持ちません。</param>
     /// <param name="operationAdmission">構成で共有するL受付。独立した内部利用では専用受付を作ります。</param>
     /// <param name="playlistOperationAdmission">再構築前後で構成が共有するP受付。独立構成は専用受付を作り、DB・処理・終了状態はこのライブラリへ個別に所有します。</param>
@@ -2603,6 +2604,7 @@ public partial class BMSLibrary : ObservableObject
         Func<BmsLibraryOptionsSnapshot> optionsSnapshotProvider,
         IUiScheduler uiScheduler,
         ApplicationPathSnapshot applicationPathSnapshot,
+        EverythingClient everythingClient,
         BmsRootRegistrationStore bmsRootRegistrations,
         IInstallEstimationExecutionObserver installEstimationExecutionObserver = null,
         IChartFileScanner chartFileScanner = null,
@@ -2640,7 +2642,7 @@ public partial class BMSLibrary : ObservableObject
             ?? throw new ArgumentNullException(nameof(applicationPathSnapshot));
         this.installEstimationExecutionObserver = installEstimationExecutionObserver;
         OperationAdmission = operationAdmission ?? new ChartFileOperationSynchronizer();
-        everythingNative = new EverythingNative(this.applicationPathSnapshot);
+        this.everythingClient = everythingClient ?? throw new ArgumentNullException(nameof(everythingClient));
         audioDuplicateRootFileEnumerator = rootFileEnumerator;
         this.fileMutationService = fileMutationService ?? new ResilientFileMutationService();
         this.dialogService = dialogService;
@@ -2662,7 +2664,7 @@ public partial class BMSLibrary : ObservableObject
         Lr2SynchronizationDataPort lr2SynchronizationDataPort = new(
             catalogMutationOwner,
             lr2ChartInfoCapability,
-            everythingNative,
+            everythingClient,
             () => CurrentOptionsSnapshot,
             lr2SearchRootSnapshotOwner,
             lr2config);
@@ -2795,7 +2797,7 @@ public partial class BMSLibrary : ObservableObject
             libraryMutationOwner.ApplyFileScanCatalogReplacement,
             libraryMutationOwner.ApplyFileScanCatalogResidualForScan,
             initializationService,
-            everythingNative,
+            everythingClient,
             chartFileScanner,
             rootFileEnumerator,
             directoryPreflightService, this.bmsRootRegistrations);
@@ -3999,9 +4001,7 @@ public partial class BMSLibrary : ObservableObject
                 + " packages=" + packageList.Count
                 + " roots=" + candidateSnapshot.RootCount
                 + " chunks=" + candidateSnapshot.ChunkCount
-                + " nativeBridgeMs=" + candidateSnapshot.NativeBridgeMs
-                + " managedDecodeMs=" + candidateSnapshot.ManagedDecodeMs
-                + " managedMaterializeMs=" + candidateSnapshot.ManagedMaterializeMs
+                + " materializeMs=" + candidateSnapshot.MaterializeMs
                 + " trackedFiles=" + candidateSnapshot.TrackedFileCount
                 + " resourceFiles=" + candidateSnapshot.ResourceFileCount
                 + " scanLimitExceeded=" + candidateSnapshot.ScanLimitExceeded.ToString().ToLowerInvariant()
@@ -4040,9 +4040,7 @@ public partial class BMSLibrary : ObservableObject
         {
             RootCount = candidateSnapshot.RootCount,
             ChunkCount = candidateSnapshot.ChunkCount,
-            NativeBridgeMs = candidateSnapshot.NativeBridgeMs,
-            ManagedDecodeMs = candidateSnapshot.ManagedDecodeMs,
-            ManagedMaterializeMs = candidateSnapshot.ManagedMaterializeMs,
+            MaterializeMs = candidateSnapshot.MaterializeMs,
             TrackedFileCount = candidateSnapshot.TrackedFileCount,
             ResourceFileCount = candidateSnapshot.ResourceFileCount,
             ScanLimitExceeded = candidateSnapshot.ScanLimitExceeded,
@@ -4229,7 +4227,7 @@ public partial class BMSLibrary : ObservableObject
             sourceSurfaceByRoot[root] = view;
             snapshot.TrackedFileCount += view.TrackedFileCount;
             snapshot.ResourceFileCount += view.ResourceFileCount;
-            snapshot.ManagedMaterializeMs += view.HashMaterializeMs;
+            snapshot.MaterializeMs += view.HashMaterializeMs;
             snapshot.VisitedFileSystemEntryCount += view.VisitedFileSystemEntryCount;
             snapshot.MaxVisitedFileSystemEntryCount = Math.Max(snapshot.MaxVisitedFileSystemEntryCount, view.MaxVisitedFileSystemEntryCount);
             snapshot.ScanLimitExceeded = snapshot.ScanLimitExceeded || view.ScanLimitExceeded;

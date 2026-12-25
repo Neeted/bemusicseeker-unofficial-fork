@@ -19,7 +19,7 @@ internal interface ILr2SynchronizationDataPort
 {
     BmsLibraryOptionsSnapshot CurrentOptionsSnapshot { get; }
 
-    EverythingNative EverythingNative { get; }
+    EverythingClient EverythingClient { get; }
 
     IReadOnlyList<ChartFile> CaptureBmsFilesSnapshot();
 
@@ -428,7 +428,7 @@ internal sealed class Lr2SynchronizationDataPort : ILr2SynchronizationDataPort
 {
     private readonly CatalogMutationOwner catalogMutationOwner;
     private readonly ILr2ChartInfoCapability chartInfoCapability;
-    private readonly EverythingNative everythingNative;
+    private readonly EverythingClient everythingClient;
     private readonly Func<BmsLibraryOptionsSnapshot> currentOptionsSnapshot;
     private readonly Lr2SearchRootSnapshotOwner searchRootSnapshotOwner;
     private readonly Lr2ConfigOwner configOwner;
@@ -436,14 +436,14 @@ internal sealed class Lr2SynchronizationDataPort : ILr2SynchronizationDataPort
     internal Lr2SynchronizationDataPort(
         CatalogMutationOwner catalogMutationOwner,
         ILr2ChartInfoCapability chartInfoCapability,
-        EverythingNative everythingNative,
+        EverythingClient everythingClient,
         Func<BmsLibraryOptionsSnapshot> currentOptionsSnapshot,
         Lr2SearchRootSnapshotOwner searchRootSnapshotOwner,
         Lr2ConfigOwner configOwner)
     {
         this.catalogMutationOwner = catalogMutationOwner ?? throw new ArgumentNullException(nameof(catalogMutationOwner));
         this.chartInfoCapability = chartInfoCapability ?? throw new ArgumentNullException(nameof(chartInfoCapability));
-        this.everythingNative = everythingNative ?? throw new ArgumentNullException(nameof(everythingNative));
+        this.everythingClient = everythingClient ?? throw new ArgumentNullException(nameof(everythingClient));
         this.currentOptionsSnapshot = currentOptionsSnapshot ?? throw new ArgumentNullException(nameof(currentOptionsSnapshot));
         this.searchRootSnapshotOwner = searchRootSnapshotOwner ?? throw new ArgumentNullException(nameof(searchRootSnapshotOwner));
         this.configOwner = configOwner;
@@ -452,7 +452,7 @@ internal sealed class Lr2SynchronizationDataPort : ILr2SynchronizationDataPort
     public BmsLibraryOptionsSnapshot CurrentOptionsSnapshot => currentOptionsSnapshot()
         ?? throw new InvalidOperationException("BMS library options snapshot provider returned null.");
 
-    public EverythingNative EverythingNative => everythingNative;
+    public EverythingClient EverythingClient => everythingClient;
 
     public IReadOnlyList<ChartFile> CaptureBmsFilesSnapshot() =>
         catalogMutationOwner.CaptureLr2SynchronizationBmsFilesSnapshot();

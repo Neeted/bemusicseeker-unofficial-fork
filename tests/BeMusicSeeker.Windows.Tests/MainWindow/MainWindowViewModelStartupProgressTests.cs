@@ -817,6 +817,46 @@ public sealed class MainWindowViewModelStartupProgressTests
         });
     }
 
+    /// <summary>LR2モードの起動でフォルダの列挙が失敗したら、起動は完了し、LR2同期の失敗をエラーとして一件だけ通知します。</summary>
+    [TestMethod]
+    [DoNotParallelize]
+    public void StartupLr2SyncFailure_IsNotifiedOnceAfterCompletion()
+    {
+        TestUiDispatcherHost.Invoke(() =>
+        {
+            using var fixture = new CompletionFixture(lr2Mode: true, lifetime: new TestApplicationLifetime(firstStartup: false),
+                rootFileEnumerator: new FailingRootFileEnumerator());
+            UseOwnedEmptyCatalog(fixture);
+            var requests = new List<UiMessageRequest>();
+            fixture.Dialogs.MessageObservedAsync = request => { requests.Add(request); return Task.CompletedTask; };
+            fixture.OptionalRelease.TrySetResult();
+
+            Task<bool> startup = fixture.Start();
+            TestUiDispatcherHost.AwaitTaskOnDispatcher(startup, "startup-lr2-sync-failure");
+
+            Assert.IsTrue(startup.GetAwaiter().GetResult());
+            // 遅れて届く重複も数えるため、起動後の背景処理が終わってから件数を確かめます。
+            TestUiDispatcherHost.AwaitTaskOnDispatcher(fixture.WaitForBackgroundTerminalAsync(), "startup-lr2-sync-failure-background");
+            UiMessageRequest request = requests.Single();
+            Assert.AreEqual(Resources.Error, request.Caption);
+            Assert.AreEqual(MessageBoxImage.Hand, request.Icon);
+            StringAssert.StartsWith(request.MessageBoxText, Resources.Statusbar_progress_phase_lr2_song_db_sync + Environment.NewLine);
+            StringAssert.Contains(request.MessageBoxText, FailingRootFileEnumerator.Reason);
+        });
+    }
+
+    private sealed class FailingRootFileEnumerator : IRootFileEnumerator
+    {
+        internal const string Reason = "test_root_enumeration_failed";
+
+        public RootFileEnumerationResult EnumerateFiles(IEnumerable<string> rootDirectories, IEnumerable<RootFileEnumerationGroup> groups, bool verboseLog = false)
+        {
+            var result = new RootFileEnumerationResult();
+            result.MarkFailed(Reason);
+            return result;
+        }
+    }
+
     /// <summary>受付外の実修復警告から次の明示起動が開始しても、旧結果は新tokenの必須UIや解禁を完了しません。</summary>
     [TestMethod]
     [DoNotParallelize]

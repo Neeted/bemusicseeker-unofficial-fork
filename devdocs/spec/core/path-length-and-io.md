@@ -57,8 +57,6 @@ IRキャッシュ、設定、取込み・出力の補助、外部連携の一部
 
 `LibraryFileScanPipelineOwner.ApplyFileScanDiff()` と `BmsLibraryInitializationService.ApplyFileScanDiff()` は不完全な入力を拒否します。正常な空とは扱わず、追加・更新・削除・LR2同期・リソース索引の置換を行いません。既存のDB、スコア、保留パッケージの読込みは継続できます。
 
-ネイティブ連携の契約や版の不一致は、配置の異常として失敗させます。単なる不完全な走査の警告にはしません。
-
 #### リンク切れの再解析ポイント
 
 管理側の全件列挙（`FastRootFileEnumerator`）は、登録ルート配下の壊れたリンクだけで全走査が止まらないよう、次の規則を使います。`FastDirectoryFileScanner` など同じ列挙を使う経路に適用し、[推定用探索の上限](#推定用探索の上限)を設けた列挙には適用しません。
@@ -72,11 +70,13 @@ IRキャッシュ、設定、取込み・出力の補助、外部連携の一部
 
 属性はリンク先がなくてもリンク自身から取得できます。正常な項目には追加の確認をしません。飛ばしたリンク自身と配下はファイル・ディレクトリの結果に含めず、既存の登録は通常の削除差分として反映します。パスと理由を同じ列挙の中で項目ごとに一行だけ `application.log` へ警告として記録します。
 
-#### Everythingの結果の完全な取得
+#### Everythingへの接続と応答の検査
 
-Everything SDKから取得するパス・ディレクトリ・名前は、完全に取得できたことを確認してから分割・集約します。サロゲートペアの直前での切詰めも区別し、取得し直しても必要な容量と一致しなければ、その問い合わせを失敗にします。失敗した項目を飛ばして部分集合を成功にせず、既存の管理側の代替走査と完全性の判定へ伝えます。
+接続先は、無名のインスタンス、1.5aのインスタンスの順に選び、それぞれ現在のセッションの番号が付いたパイプを、番号のない従来の名前より先に試します。次の候補へ進むのはパイプが存在しない場合だけです。アクセスの拒否などで開けない場合に別の索引へ進むと、異なる範囲の結果を採用し得るため、失敗とします。すべて存在しなければ100ミリ秒の間隔で最大20周試し、使用中のパイプは通算30秒まで待ちます。一回の走査の問い合わせは、追加の照会も含めて、最初に選んだ接続先へ送ります。
 
-性能のため、通常の短いパスは各項目を一回の取得で済ませ、拡張したバッファーは問い合わせの中で再利用します。新しいパス長の上限や保存キーは設けません。
+応答は最後の区切りまで受信し、件数・属性・項目の種類・文字列の符号化と、余剰がないことを確かめてから成功とします。途中の切断、件数の不一致、不正な文字列は問い合わせ全体の失敗です。失敗した項目を飛ばして部分集合を成功にせず、既存の管理側の代替走査と完全性の判定へ伝えます。両方が失敗した場合は、両方の原因を理由に残します。対になっていないサロゲートを含む名前は、置換文字にせず元の16ビット値のまま復元します。
+
+新しいパス長の上限や保存キーは設けません。
 
 #### Everythingの索引の範囲
 
@@ -88,7 +88,6 @@ Everythingによる走査の事前確認は登録ルートの存在確認だけ�
 | ライブラリの走査全体が0件 | [空の走査の保護](../runtime/startup.md#差分0件と空の走査)を適用する。 |
 | LR2の `folder` 行用の探索（`Lr2FolderDirectoryEnumerationService`、`Lr2FolderFileDiscoveryService`）が0件 | 初回起動時など `.lr2folder` がない場合も、成功なら完全な結果として採用し、管理側で再確認しない。ただし登録ルート自体も索引に現れない場合は問い合わせ失敗とする。 |
 | Everythingの利用不能・問い合わせ失敗 | ライブラリの走査もLR2の探索も、この場合だけ管理側の列挙に切り替える。管理側はリンク先も辿るため、結果の集合が変わり得る。 |
-| ネイティブ連携の契約・版の不一致 | 管理側に切り替えず失敗とする。 |
 
 利用者には、索引に含まれない場所をBMSディレクトリへ登録する場合に、その場所を索引へ加えるか、Everythingを終了して管理側の走査を使うよう[マニュアル](../../../docs/manual.ja.md#everything-15-x64-の準備)で案内します。
 
@@ -144,9 +143,10 @@ Explorerを開く処理は `ExplorerOpenService` に集約します。
 
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
-| Everythingの結果の完全な取得、短いパスの一回の取得、問い合わせ内での再利用と失敗の伝播 | [`EverythingBridge.cpp`](../../../native/EverythingBridge/EverythingBridge.cpp) の `GetCompleteResultString`、`ExecuteQuery` | [`EverythingBridgeQueryTests.cpp`](../../../native/EverythingBridge/tests/EverythingBridgeQueryTests.cpp) が、固定したSDKの実際の取得関数と製品の処理で、境界・サロゲート・再利用・失敗を確認し、公開APIの結果までパス・mtime・資源の所有を確認する。[ネイティブ専用の入口](../../../native/EverythingBridge/test-x64.ps1)で実行し、実際のEverythingとのプロセス間通信や製品の完了時間の測定とは区別する。 |
+| 接続先の選択、不在と使用中の待機、同じ接続先の使用、並列の問い合わせの失敗と終端 | [`EverythingClient`](../../../BeMusicSeeker/Models/Utils/Scanning/EverythingClient.cs)、[`EverythingNamedPipeTransport`](../../../BeMusicSeeker/Models/Utils/Scanning/EverythingNamedPipeTransport.cs)、[`EverythingPipeStream`](../../../BeMusicSeeker/Models/Utils/Scanning/EverythingPipeStream.cs) | [`EverythingSessionTests`](../../../tests/BeMusicSeeker.Core.Tests/Scanning/EverythingSessionTests.cs) が、実時間で待たない接続で候補の順・待機の上限・失敗時の終端を確認する。[`EverythingPipeConnectionTests`](../../../tests/BeMusicSeeker.Windows.Tests/Scanning/EverythingPipeConnectionTests.cs) が、固有名の実パイプで不在・使用中・往復・取消・応答途中の切断を確認する。実際のEverythingとの通信は自動テストの対象外。 |
+| 応答の完全な受信、属性と件数の検査、文字列の復元 | [`EverythingProtocol`](../../../BeMusicSeeker/Models/Utils/Scanning/EverythingProtocol.cs) | [`EverythingProtocolTests`](../../../tests/BeMusicSeeker.Core.Tests/Scanning/EverythingProtocolTests.cs) が、公開されている形式から書いた既知のバイト列で、分割・幅・不正な応答・サロゲート・日時の境界を確認する。 |
 | Everythingの索引範囲の採用と、利用不能・問い合わせ失敗時だけの切替え | [`EverythingFileScanner`](../../../BeMusicSeeker/Models/Utils/Scanning/EverythingFileScanner.cs) のルートの事前確認、[`LibraryFileScanPipelineOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Scanning/LibraryFileScanPipelineOwner.cs) の `ExecuteChartScanWithManagedFallback` | 切り替えの条件は[`LibraryFileScanPipelineOwnerTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Scanning/LibraryFileScanPipelineOwnerTests.cs) の `ApplyActiveFileScan_EverythingUnavailableAppliesCompleteManagedFallback` が確認する。索引の範囲は外部製品の設定に依存し、保証しない範囲のため自動テストで固定しない。 |
-| グループ列挙での正常な0件の採用、通常の失敗とブリッジの契約不一致による切替えの違い | [`RootFileEnumerationService`](../../../BeMusicSeeker/Models/Utils/Scanning/RootFileEnumeration.cs) の `EnumerateFilesWithFallback`、`SelectFallbackResult`、[`EverythingRootFileEnumerator`](../../../BeMusicSeeker/Models/Utils/Scanning/EverythingRootFileEnumerator.cs) | [`RootFileEnumerationTests`](../../../tests/BeMusicSeeker.Core.Tests/Scanning/RootFileEnumerationTests.cs) の `SelectFallbackResult_AdoptsSuccessfulEverythingResultAndFallsBackOnlyOnOrdinaryFailure` が、採用する結果と管理側の列挙の実行回数を確認する。実際のEverythingからこの選択までの接続と、LR2の探索が0件で分岐しないことは静的に確認する。LR2の同期のテストは列挙役を注入し、実行中のEverythingの索引の状態を合否条件にしない。 |
+| グループ列挙での正常な0件の採用、索引に見えないルートの0件の拒否、失敗時の一回だけの切替え | [`RootFileEnumerationService`](../../../BeMusicSeeker/Models/Utils/Scanning/RootFileEnumeration.cs) の `EnumerateFilesWithFallback`、`SelectFallbackResult`、[`EverythingRootFileEnumerator`](../../../BeMusicSeeker/Models/Utils/Scanning/EverythingRootFileEnumerator.cs) | [`RootFileEnumerationTests`](../../../tests/BeMusicSeeker.Core.Tests/Scanning/RootFileEnumerationTests.cs) の `SelectFallbackResult_AdoptsSuccessfulEverythingResultAndFallsBackOnceOnFailure` と `SelectFallbackResult_KeepsBothCausesWhenBothFail` が、採用する結果・管理側の列挙の実行回数・両方の原因を、`EverythingEnumerator_` で始まるケースが、グループ別の結果、部分結果の非公開、0件のときのルートの照会を確認する。LR2の探索が0件で分岐しないことは静的に確認する。LR2の同期のテストは列挙役を注入し、実行中のEverythingの索引の状態を合否条件にしない。 |
 | 管理側の全件列挙で、登録ルートより下のリンク切れだけを警告して飛ばし、他の失敗は不完全とすること | [`FastRootFileEnumerator`](../../../BeMusicSeeker/Models/Utils/Scanning/FastRootFileEnumerator.cs) の `TrySkipBrokenLink` | 実リンクが必要なため、[`FastRootFileEnumeratorBrokenLinkTests`](../../../tests/BeMusicSeeker.Compatibility.Tests/Scanning/FastRootFileEnumeratorBrokenLinkTests.cs) を `EnvironmentIntegration` のJunctionのsuiteで明示実行する。配下のリンク切れのジャンクションで走査が完全なまま、リンク自身と配下が結果になく、通常のディレクトリと正常なジャンクションの先が残り、警告が記録されることと、登録ルート自身がリンク切れなら、入れ子に登録されたルートの場合も含めて不完全であることを確認する。通常の検証では、`RootFileEnumerationTests.FastEnumerator_DisappearingNonLinkRootRemainsIncomplete` が、リンクではないルートの消失が不完全のままであることを確認する。シンボリックリンク、権限不足などの不存在以外の失敗、リンクではない子ディレクトリの消失の扱いは静的に確認する。 |
 | 1024文字を超えるBMS・BMSONの登録と、同じ完全なパスの再走査での保持 | [`BmsLibraryInitializationService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Startup/BmsLibraryInitializationService.cs) | [`BmsLibraryInitializationFileScanTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Startup/BmsLibraryInitializationFileScanTests.cs) / [`BmsLibraryInitializationFileScanTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Startup/BmsLibraryInitializationFileScanTests.cs) の長いパスの2系列が、実際の解析・保存・再適用の後の保存行と保守行を確認する。BMSの利用者列、LR2の警告、文字コードの再読込みも確認する。不完全な走査の系列は、既存の長いパスが欠けた空でない部分結果から、追加・削除しないことを確認する。 |
 | 完全な走査と不完全な入力の保護、個別の失敗での継続 | [`LibraryFileScanPipelineOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Scanning/LibraryFileScanPipelineOwner.cs)、[`BmsLibraryInitializationService`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Startup/BmsLibraryInitializationService.cs) | [`RootFileEnumerationTests`](../../../tests/BeMusicSeeker.Core.Tests/Scanning/RootFileEnumerationTests.cs)、[`LibraryFileScanPipelineOwnerTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Scanning/LibraryFileScanPipelineOwnerTests.cs) / [`LibraryFileScanPipelineOwnerTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Scanning/LibraryFileScanPipelineOwnerTests.cs)、[`BmsLibraryInitializationFileScanTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Startup/BmsLibraryInitializationFileScanTests.cs) / [`BmsLibraryInitializationFileScanTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Startup/BmsLibraryInitializationFileScanTests.cs) |

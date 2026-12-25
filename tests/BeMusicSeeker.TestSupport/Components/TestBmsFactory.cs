@@ -33,22 +33,10 @@ internal static class TestBmsFactory
         return settings;
     }
 
-    /// <summary>
-    /// Gets an application snapshot whose native bridge path is intentionally absent,
-    /// so tests cannot depend on the local Everything service or index.
-    /// </summary>
-    internal static ApplicationPathSnapshot MissingEverythingBridge { get; } =
+    /// <summary>実行ファイルも可変データも置かれていない専用の配置です。開発PCのアプリ配置とデータを読みません。</summary>
+    internal static ApplicationPathSnapshot IsolatedApplicationPaths { get; } =
         ApplicationPathSnapshot.FromExecutablePath(
-            Path.Combine(Path.GetTempPath(), "BeMusicSeeker.Tests", "MissingEverythingBridge", "BeMusicSeeker.exe"));
-
-    /// <summary>
-    /// Uses the repository's shipped bridge for production-shaped scan-route tests.
-    /// The scan still falls back to the managed enumerator when the Everything
-    /// service is unavailable.
-    /// </summary>
-    internal static ApplicationPathSnapshot AvailableEverythingBridge { get; } =
-        ApplicationPathSnapshot.FromExecutablePath(
-            Path.Combine(AppContext.BaseDirectory, "BeMusicSeeker.Tests.exe"));
+            Path.Combine(Path.GetTempPath(), "BeMusicSeeker.Tests", "IsolatedApplicationPaths", "BeMusicSeeker.exe"));
 }
 
 /// <summary>呼出し側が所有するDB寿命と、固定した全機能有効の読込み条件を共有するテスト用ライブラリです。</summary>
@@ -93,7 +81,7 @@ internal sealed class TestBmsLibrary : BMSLibrary, IDuplicateMergeCandidateListS
         string _lr2ScoreDB = null,
         string startupRequiredFileScanReason = null,
         Settings settings = null)
-        : base(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath, getLR2Config ??= ResolveOwner(settings), _lr2ScoreDB, null, new UnexpectedBmsLibraryDialogService(), startupRequiredFileScanReason, CreateOptions(settings ??= CreateSettings(getLR2Config)), TestUiScheduler.CreateDefault(), TestBmsFactory.MissingEverythingBridge, new BmsRootRegistrationStore(settings, () => getLR2Config))
+        : base(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath, getLR2Config ??= ResolveOwner(settings), _lr2ScoreDB, null, new UnexpectedBmsLibraryDialogService(), startupRequiredFileScanReason, CreateOptions(settings ??= CreateSettings(getLR2Config)), TestUiScheduler.CreateDefault(), TestBmsFactory.IsolatedApplicationPaths, TestEverythingClients.Unavailable, new BmsRootRegistrationStore(settings, () => getLR2Config), chartFileScanner: new FastDirectoryFileScanner())
     {
         FixtureSettings = settings;
         FixtureLr2Owner = getLR2Config;
@@ -107,7 +95,7 @@ internal sealed class TestBmsLibrary : BMSLibrary, IDuplicateMergeCandidateListS
         string _lr2ScoreDB,
         IFileMutationService fileMutationService,
         Settings settings = null)
-        : base(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath, getLR2Config ??= ResolveOwner(settings), _lr2ScoreDB, fileMutationService, new UnexpectedBmsLibraryDialogService(), null, CreateOptions(settings ??= CreateSettings(getLR2Config)), TestUiScheduler.CreateDefault(), TestBmsFactory.MissingEverythingBridge, new BmsRootRegistrationStore(settings, () => getLR2Config))
+        : base(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath, getLR2Config ??= ResolveOwner(settings), _lr2ScoreDB, fileMutationService, new UnexpectedBmsLibraryDialogService(), null, CreateOptions(settings ??= CreateSettings(getLR2Config)), TestUiScheduler.CreateDefault(), TestBmsFactory.IsolatedApplicationPaths, TestEverythingClients.Unavailable, new BmsRootRegistrationStore(settings, () => getLR2Config), chartFileScanner: new FastDirectoryFileScanner())
     {
         FixtureSettings = settings;
         FixtureLr2Owner = getLR2Config;
@@ -122,7 +110,7 @@ internal sealed class TestBmsLibrary : BMSLibrary, IDuplicateMergeCandidateListS
         IFileMutationService fileMutationService,
         IBmsLibraryDialogService dialogService,
         Settings settings = null)
-        : base(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath, getLR2Config ??= ResolveOwner(settings), _lr2ScoreDB, fileMutationService, dialogService, null, CreateOptions(settings ??= CreateSettings(getLR2Config)), TestUiScheduler.CreateDefault(), TestBmsFactory.MissingEverythingBridge, new BmsRootRegistrationStore(settings, () => getLR2Config))
+        : base(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath, getLR2Config ??= ResolveOwner(settings), _lr2ScoreDB, fileMutationService, dialogService, null, CreateOptions(settings ??= CreateSettings(getLR2Config)), TestUiScheduler.CreateDefault(), TestBmsFactory.IsolatedApplicationPaths, TestEverythingClients.Unavailable, new BmsRootRegistrationStore(settings, () => getLR2Config), chartFileScanner: new FastDirectoryFileScanner())
     {
         FixtureSettings = settings;
         FixtureLr2Owner = getLR2Config;
@@ -152,7 +140,7 @@ internal sealed class TestBmsLibrary : BMSLibrary, IDuplicateMergeCandidateListS
             null,
             CreateOptions(settings ??= CreateSettings(getLR2Config)),
             TestUiScheduler.CreateDefault(),
-            TestBmsFactory.MissingEverythingBridge,
+            TestBmsFactory.IsolatedApplicationPaths, TestEverythingClients.Unavailable,
             new BmsRootRegistrationStore(settings, () => getLR2Config),
             installEstimationExecutionObserver)
     {
@@ -170,7 +158,7 @@ internal sealed class TestBmsLibrary : BMSLibrary, IDuplicateMergeCandidateListS
         IBmsLibraryDialogService dialogService,
         IUiScheduler uiScheduler,
         Settings settings = null)
-        : base(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath, getLR2Config ??= ResolveOwner(settings), _lr2ScoreDB, fileMutationService, dialogService, null, CreateOptions(settings ??= CreateSettings(getLR2Config)), uiScheduler, TestBmsFactory.MissingEverythingBridge, new BmsRootRegistrationStore(settings, () => getLR2Config))
+        : base(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath, getLR2Config ??= ResolveOwner(settings), _lr2ScoreDB, fileMutationService, dialogService, null, CreateOptions(settings ??= CreateSettings(getLR2Config)), uiScheduler, TestBmsFactory.IsolatedApplicationPaths, TestEverythingClients.Unavailable, new BmsRootRegistrationStore(settings, () => getLR2Config), chartFileScanner: new FastDirectoryFileScanner())
     {
         FixtureSettings = settings;
         FixtureLr2Owner = getLR2Config;
@@ -211,10 +199,10 @@ internal sealed class TestBmsLibrary : BMSLibrary, IDuplicateMergeCandidateListS
             null,
             optionsSnapshotProvider ?? CreateOptions(settings ??= CreateSettings(getLR2Config)),
             uiScheduler,
-            TestBmsFactory.MissingEverythingBridge,
+            TestBmsFactory.IsolatedApplicationPaths, TestEverythingClients.Unavailable,
             new BmsRootRegistrationStore(settings ??= CreateSettings(getLR2Config), () => getLR2Config),
             installEstimationExecutionObserver: installEstimationExecutionObserver,
-            chartFileScanner: chartFileScanner,
+            chartFileScanner: chartFileScanner ?? new FastDirectoryFileScanner(),
             rootFileEnumerator: rootFileEnumerator,
             operationAdmission: operationAdmission,
             playlistOperationAdmission: playlistOperationAdmission)
@@ -238,9 +226,9 @@ internal sealed class TestBmsLibrary : BMSLibrary, IDuplicateMergeCandidateListS
         ChartFileOperationSynchronizer playlistOperationAdmission = null,
         Settings settings = null, BmsRootRegistrationStore bmsRootRegistrations = null, IRootFileEnumerator rootFileEnumerator = null)
         : base(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath, getLR2Config ??= ResolveOwner(settings), _lr2ScoreDB, null, new UnexpectedBmsLibraryDialogService(), startupRequiredFileScanReason, optionsSnapshotProvider,
-            TestUiScheduler.CreateDefault(), TestBmsFactory.MissingEverythingBridge,
+            TestUiScheduler.CreateDefault(), TestBmsFactory.IsolatedApplicationPaths, TestEverythingClients.Unavailable,
             bmsRootRegistrations ?? new BmsRootRegistrationStore(settings ??= CreateSettings(getLR2Config), () => getLR2Config),
-            rootFileEnumerator: rootFileEnumerator, operationAdmission: operationAdmission, playlistOperationAdmission: playlistOperationAdmission)
+            chartFileScanner: new FastDirectoryFileScanner(), rootFileEnumerator: rootFileEnumerator, operationAdmission: operationAdmission, playlistOperationAdmission: playlistOperationAdmission)
     {
         FixtureSettings = settings;
         FixtureLr2Owner = getLR2Config;
@@ -248,10 +236,10 @@ internal sealed class TestBmsLibrary : BMSLibrary, IDuplicateMergeCandidateListS
     }
 
     /// <summary>
-    /// 実走査経路に使うライブラリを、明示したnative bridge・固定scanner・UI境界で構成します。
+    /// 実走査経路に使うライブラリを、明示したアプリの配置・固定scanner・UI境界で構成します。
     /// 実起動へ接続するfixtureは同compositionのL/Pを転送し、独立fixtureは専用受付を持ちます。
     /// </summary>
-    /// <param name="chartFileScanner">固定走査入力。nullでは選択したbridge経由の実走査を使います。</param>
+    /// <param name="chartFileScanner">固定走査入力。nullでは管理側の実走査を直接使い、Everythingからの切替えの通知は起こしません。</param>
     /// <param name="uiScheduler">実進捗公開へ接続するUI境界。</param>
     /// <param name="rootFileEnumerator">LR2候補を捕捉する既存の一括列挙境界。</param>
     /// <param name="dialogService">本番入口の元警告を観測する通知境界。省略時は予期しない通知を例外にする窓口です。</param>
@@ -284,9 +272,10 @@ internal sealed class TestBmsLibrary : BMSLibrary, IDuplicateMergeCandidateListS
             optionsSnapshotProvider: optionsSnapshotProvider,
             uiScheduler: uiScheduler ?? TestUiScheduler.CreateDefault(),
             applicationPathSnapshot: applicationPathSnapshot,
+            everythingClient: TestEverythingClients.Unavailable,
             bmsRootRegistrations: new BmsRootRegistrationStore(settings ??= CreateSettings(getLR2Config), () => getLR2Config),
             installEstimationExecutionObserver: null,
-            chartFileScanner: chartFileScanner,
+            chartFileScanner: chartFileScanner ?? new FastDirectoryFileScanner(),
             rootFileEnumerator: rootFileEnumerator,
             operationAdmission: operationAdmission,
             playlistOperationAdmission: playlistOperationAdmission)
@@ -296,20 +285,6 @@ internal sealed class TestBmsLibrary : BMSLibrary, IDuplicateMergeCandidateListS
         MarkCatalogPathConvergenceCompleted();
     }
 
-    /// <summary>
-    /// Creates a production-shaped library with the shipped Everything bridge.
-    /// </summary>
-    internal TestBmsLibrary(
-        ApplicationDatabaseScope databaseScope,
-        string songDbPath,
-        ApplicationPathSnapshot applicationPathSnapshot,
-        Settings settings = null, Lr2ConfigOwner getLR2Config = null)
-        : base(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath, getLR2Config ??= ResolveOwner(settings), null, null, new UnexpectedBmsLibraryDialogService(), null, CreateOptions(settings ??= CreateSettings()), TestUiScheduler.CreateDefault(), applicationPathSnapshot, new BmsRootRegistrationStore(settings, () => getLR2Config))
-    {
-        FixtureSettings = settings;
-        FixtureLr2Owner = getLR2Config;
-        MarkCatalogPathConvergenceCompleted();
-    }
 }
 
 /// <summary>同じライブラリ、または明示したDB所有者の寿命でプレイリストを構成します。</summary>
@@ -367,7 +342,7 @@ internal sealed class TestBmsPlaylist : BMSPlaylist
             playlistUrlCompletionOptionsProvider ?? CreatePlaylistUrlOptions(settings),
             beatorajaBmtOptionsProvider ?? CreateBeatorajaOptions(settings),
             customFolderOutputSettingsProvider,
-            TestBmsFactory.MissingEverythingBridge,
+            TestEverythingClients.Unavailable,
             uiScheduler ?? new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
             recommendationScoreReader: recommendationScoreReader,
             initializeEntryWriteConnection: initializeEntryWriteConnection,
@@ -399,7 +374,7 @@ internal sealed class TestBmsPlaylist : BMSPlaylist
             CreatePlaylistUrlOptions(settings),
             CreateBeatorajaOptions(settings),
             CreateCustomFolderOptions(settings),
-            TestBmsFactory.MissingEverythingBridge,
+            TestEverythingClients.Unavailable,
             new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
             new TestLr2PlaylistFolderSynchronizationPort(databaseScope, songDbPath),
             new ChartFileOperationSynchronizer(),
@@ -422,7 +397,7 @@ internal sealed class TestBmsPlaylist : BMSPlaylist
             CreatePlaylistUrlOptions(settings),
             CreateBeatorajaOptions(settings),
             CreateCustomFolderOptions(settings),
-            TestBmsFactory.MissingEverythingBridge,
+            TestEverythingClients.Unavailable,
             new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
             lr2PlaylistFolderSynchronization,
             new ChartFileOperationSynchronizer(),
@@ -451,7 +426,7 @@ internal sealed class TestBmsPlaylist : BMSPlaylist
             CreatePlaylistUrlOptions(settings),
             CreateBeatorajaOptions(settings),
             CreateCustomFolderOptions(settings),
-            TestBmsFactory.MissingEverythingBridge,
+            TestEverythingClients.Unavailable,
             uiScheduler,
             lr2PlaylistFolderSynchronization,
             new ChartFileOperationSynchronizer(),
@@ -474,7 +449,7 @@ internal sealed class TestBmsPlaylist : BMSPlaylist
             CreatePlaylistUrlOptions(settings),
             CreateBeatorajaOptions(settings),
             CreateCustomFolderOptions(settings),
-            TestBmsFactory.MissingEverythingBridge,
+            TestEverythingClients.Unavailable,
             new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
             lr2PlaylistFolderSynchronization,
             new ChartFileOperationSynchronizer(),
@@ -497,7 +472,7 @@ internal sealed class TestBmsPlaylist : BMSPlaylist
             CreatePlaylistUrlOptions(settings),
             CreateBeatorajaOptions(settings),
             CreateCustomFolderOptions(settings),
-            TestBmsFactory.MissingEverythingBridge,
+            TestEverythingClients.Unavailable,
             new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
             lr2PlaylistFolderSynchronization,
             new ChartFileOperationSynchronizer(),
@@ -531,7 +506,7 @@ internal sealed class TestBmsPlaylist : BMSPlaylist
             playlistUrlCompletionOptionsProvider,
             beatorajaBmtOptionsProvider,
             customFolderOutputSettingsProvider,
-            TestBmsFactory.MissingEverythingBridge,
+            TestEverythingClients.Unavailable,
             uiScheduler ?? new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
             lr2PlaylistFolderSynchronization ?? new TestLr2PlaylistFolderSynchronizationPort(databaseScope, songDbPath),
             mutationAdmission ?? new ChartFileOperationSynchronizer(),

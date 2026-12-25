@@ -871,7 +871,7 @@ public sealed class LR2ConfigTests
                 options = options.WithLr2Input(owner.Capture());
                 ChartScanExecutionResult scan = new FastDirectoryFileScanner().Scan([songs], ChartDirectoryScanBuilder.ChartExtensions,
                     includeTextSurface: true, includeDirectorySurface: true);
-                SongTableFileCheckResult diff = service.ApplyFileScanDiff(gateway, new EverythingNative(ApplicationPathPolicy.Current), options,
+                SongTableFileCheckResult diff = service.ApplyFileScanDiff(gateway, TestEverythingClients.Unavailable, options,
                     current, scan, 0, null, currentBmsonSongs: [], lr2NormalFolderSyncRootDirectories: [songs],
                     folderTableSnapshot: CaptureNormalFolderSnapshot(databaseScope, songDbPath));
                 current = diff.NextFiles;

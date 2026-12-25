@@ -155,7 +155,7 @@ public sealed class DirectoryResourceLookupCacheTests
         Assert.IsTrue(cachedMissMutation.Changed);
         CollectionAssert.AreEquivalent(new[] { "C:\\Songs\\C" }, cache.GetDirectoriesByAudioRelativeHash(99u).ToArray());
 
-        cache = CreateNativeCanonicalCache();
+        cache = CreateCanonicalCache();
 
         DirectoryResourceLookupCache.ReverseLookupMutationResult fullMutation = cache.AddDir(
             "C:\\Songs\\D",
@@ -175,7 +175,7 @@ public sealed class DirectoryResourceLookupCacheTests
     [TestMethod]
     public void RemoveDir_AfterFullCategoryReverseLookup_RemovesSharedAndOwnedHashesIncrementally()
     {
-        DirectoryResourceLookupCache cache = CreateNativeCanonicalCache();
+        DirectoryResourceLookupCache cache = CreateCanonicalCache();
 
         DirectoryResourceLookupCache.ReverseLookupMutationResult mutation = cache.RemoveDirWithResult("C:\\Songs\\A");
 
@@ -192,7 +192,7 @@ public sealed class DirectoryResourceLookupCacheTests
     [TestMethod]
     public void ReplaceDir_AfterFullCategoryReverseLookup_ReplacesCachedDirectoryPath()
     {
-        DirectoryResourceLookupCache cache = CreateNativeCanonicalCache();
+        DirectoryResourceLookupCache cache = CreateCanonicalCache();
 
         DirectoryResourceLookupCache.ReverseLookupMutationResult mutation = cache.ReplaceDirsWithResult([new KeyValuePair<string, string>("C:\\Songs\\A", "C:\\Songs\\RenamedA")]);
 
@@ -209,7 +209,7 @@ public sealed class DirectoryResourceLookupCacheTests
     [TestMethod]
     public void ReplaceDirsWithResult_AfterFullCategoryReverseLookup_RewritesDirectoryPathsInBulk()
     {
-        DirectoryResourceLookupCache cache = CreateNativeCanonicalCache();
+        DirectoryResourceLookupCache cache = CreateCanonicalCache();
 
         DirectoryResourceLookupCache.ReverseLookupMutationResult mutation = cache.ReplaceDirsWithResult(
         [
@@ -316,7 +316,7 @@ public sealed class DirectoryResourceLookupCacheTests
     [TestMethod]
     public void ReplaceDirsWithResult_ExternalOverwriteInvalidatesCachedReverseLookup()
     {
-        DirectoryResourceLookupCache cache = CreateNativeCanonicalCache();
+        DirectoryResourceLookupCache cache = CreateCanonicalCache();
 
         DirectoryResourceLookupCache.ReverseLookupMutationResult mutation = cache.ReplaceDirsWithResult(
         [
@@ -428,7 +428,7 @@ public sealed class DirectoryResourceLookupCacheTests
     [TestMethod]
     public void CloneForMutation_CopiesEntriesAndFullReverseLookupIndependently()
     {
-        DirectoryResourceLookupCache original = CreateNativeCanonicalCache();
+        DirectoryResourceLookupCache original = CreateCanonicalCache();
         DirectoryResourceLookupCache clone = original.CloneForMutation();
 
         clone.ReplaceDirsWithResult([new KeyValuePair<string, string>(@"C:\Songs\A", @"C:\Songs\RenamedA")]);
@@ -495,7 +495,7 @@ public sealed class DirectoryResourceLookupCacheTests
     [TestMethod]
     public void PublishedEntryAndReverseLookupSurfaces_DoNotExposeSharedMutablePayloads()
     {
-        DirectoryResourceLookupCache cache = CreateNativeCanonicalCache();
+        DirectoryResourceLookupCache cache = CreateCanonicalCache();
         DirectoryResourceLookupCache.Entry entry = cache.GetEntryOrNull(@"C:\Songs\A");
         uint[] exposedHashes = entry.AudioRelativePathHashArray;
 
@@ -512,7 +512,7 @@ public sealed class DirectoryResourceLookupCacheTests
     [TestMethod]
     public void CloneForMutation_EmptyResourceEntryChangesOnlyTheEntryStore()
     {
-        DirectoryResourceLookupCache original = CreateNativeCanonicalCache();
+        DirectoryResourceLookupCache original = CreateCanonicalCache();
         var writes = new List<(ChartResourceKind Kind, uint Hash)>();
         var entryMutations = new List<string>();
         var entryVisits = new List<string>();
@@ -549,7 +549,7 @@ public sealed class DirectoryResourceLookupCacheTests
     [DataRow(2)]
     public void CloneForMutation_ActualResourceChangeWritesOnlyItsCategory(int category)
     {
-        DirectoryResourceLookupCache original = CreateNativeCanonicalCache();
+        DirectoryResourceLookupCache original = CreateCanonicalCache();
         var writes = new List<(ChartResourceKind Kind, uint Hash)>();
         original.ReverseBucketWrittenObserver = (kind, hash) => writes.Add((kind, hash));
         DirectoryResourceLookupCache next = original.CloneForMutation();
@@ -659,7 +659,7 @@ public sealed class DirectoryResourceLookupCacheTests
     [TestMethod]
     public void DirectoryReplacement_PreservesRemoveThenAppendCandidateOrder()
     {
-        DirectoryResourceLookupCache original = CreateNativeCanonicalCache();
+        DirectoryResourceLookupCache original = CreateCanonicalCache();
         DirectoryResourceLookupCache next = original.CloneForMutation();
         next.AddDir(@"C:\Songs\A", [1u, 2u, 4u], [], []);
 
@@ -698,12 +698,12 @@ public sealed class DirectoryResourceLookupCacheTests
     }
 
     /// <summary>
-    /// 保証：管理走査・native入力の両方で変更列の各世代が独立した所属事実へ一致し、共有・固有・零ハッシュの誤反映を検出する。
+    /// 保証：管理走査と、完成した配列からの構築の両方で変更列の各世代が独立した所属事実へ一致し、共有・固有・零ハッシュの誤反映を検出する。
     /// </summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public void ResourceMutationSequence_MatchesIndependentMembershipFactsInEveryRetainedGeneration(bool native)
+    public void ResourceMutationSequence_MatchesIndependentMembershipFactsInEveryRetainedGeneration(bool fromCanonicalArrays)
     {
         const string a = @"C:\Songs\A";
         const string b = @"C:\Songs\B";
@@ -714,7 +714,7 @@ public sealed class DirectoryResourceLookupCacheTests
             [b] = [[2u], [11u], []]
         };
         DirectoryResourceLookupCache cache;
-        if (native)
+        if (fromCanonicalArrays)
         {
             cache = DirectoryResourceLookupCache.CreateFromCanonicalArrays(
                 [a, b], [[1u, 2u], [2u]], [[10u], [11u]], [[20u], []],
@@ -812,7 +812,7 @@ public sealed class DirectoryResourceLookupCacheTests
         field.SetValue(cache, observer);
     }
 
-    private static DirectoryResourceLookupCache CreateNativeCanonicalCache()
+    private static DirectoryResourceLookupCache CreateCanonicalCache()
     {
         string dirA = "C:\\Songs\\A";
         string dirB = "C:\\Songs\\B";

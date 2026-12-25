@@ -154,7 +154,7 @@ public sealed partial class ApplicationCompositionTests
         };
         try
         {
-            var library = new TestBmsLibrary(databaseScope, songDbPath, null, null, startupRequiredFileScanReason: null, optionsSnapshotProvider: () => current, applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge, uiScheduler: new TestUiScheduler(() => null));
+            var library = new TestBmsLibrary(databaseScope, songDbPath, null, null, startupRequiredFileScanReason: null, optionsSnapshotProvider: () => current, applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths, uiScheduler: new TestUiScheduler(() => null));
             Assert.AreEqual(3, library.ResolvePendingInstallEstimateParallelPackageDegree());
             current = new BmsLibraryOptionsSnapshot
             {
