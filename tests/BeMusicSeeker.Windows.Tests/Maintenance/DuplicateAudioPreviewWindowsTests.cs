@@ -175,26 +175,29 @@ public sealed class DuplicateAudioPreviewWindowsTests
         finally { BassAudioRuntime.Shutdown(); }
     }
 
-    /// <summary>検査後にOGGだけ消えた使用名は、両版とも第1候補のWAVで鳴る。案内は片版だけで、実窓から一部を選んでコピーできる。</summary>
+    /// <summary>検査後に片形式だけ消えた使用名は、両版とも残る形式で鳴る。保持予定の形式を失った版だけを、試したかどうかによらずA・B対称に案内し、実窓から一部を選んでコピーできる。保持予定の形式を試さずFLACで鳴る名前は案内しない。</summary>
     [TestMethod]
-    public void BothEditionsCanPlayWhileOnlyTheLostKeptFormatIsReported()
+    public void BothEditionsCanPlayWhileOnlyLostKeptFormatsAreReported()
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         string folder = workspace.GetPath("inspected");
-        foreach (string name in new[] { "sub/hit", "sub/gone", "unused" })
+        foreach (string name in new[] { "sub/hit", "sub/kick", "sub/snare", "sub/flute", "sub/gone", "unused" })
         {
             WriteWave(Path.Combine(folder, name + ".wav"), 48000, 1, Noise(3703, 3));
             File.Copy(OggFixture, Path.Combine(folder, name + ".ogg"));
         }
-        string[] remaining = ["sub/hit.wav", "gone.wav", "solo.ogg", "unused.wav"];
+        // コンテナーはsignatureで判定するため、flacの名前にもWAVEを使います。
+        WriteWave(Path.Combine(folder, "sub/flute.flac"), 48000, 1, Noise(2903, 9));
+        string[] remaining = ["sub/hit.wav", "sub/kick.ogg", "sub/snare.wav", "sub/flute.flac", "gone.wav", "solo.ogg", "unused.wav"];
         WriteWave(Path.Combine(folder, "gone.wav"), 48000, 1, Noise(4131, 21));
         File.Copy(OggFixture, Path.Combine(folder, "solo.ogg"));
         string chart = Path.Combine(folder, "used.bms");
-        File.WriteAllText(chart, "#PLAYER 1\n#TITLE test\n#BPM 120\n#WAV01 sub/hit.ogg\n#WAV02 sub/gone.wav\n#WAV03 solo.wav\n#00101:010203\n");
+        File.WriteAllText(chart, "#PLAYER 1\n#TITLE test\n#BPM 120\n#WAV01 sub/hit.wav\n#WAV02 sub/gone.wav\n#WAV03 solo.wav\n"
+            + "#WAV04 sub/kick.ogg\n#WAV05 sub/snare.ogg\n#WAV06 sub/flute.flac\n#00101:010203040506\n");
         AudioDuplicateFolderInspection inspected = new AudioDuplicateFolderInspector().Inspect(new AudioDuplicateInspectionRequest(folder, null));
         var target = new DuplicateAudioInspectionTarget("test", folder, [], [BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(chart))],
             inspected.CollisionNames, inspected.PairDiagnostics, true);
-        foreach (string lost in new[] { "sub/hit.ogg", "sub/gone.wav", "sub/gone.ogg", "unused.ogg" }) { File.Delete(Path.Combine(folder, lost)); }
+        foreach (string lost in new[] { "sub/hit.ogg", "sub/kick.wav", "sub/snare.ogg", "sub/flute.ogg", "sub/gone.wav", "sub/gone.ogg", "unused.ogg" }) { File.Delete(Path.Combine(folder, lost)); }
         try
         {
             float[] expectedA = RenderOrdinaryCopy(workspace.GetPath("wav"), chart, remaining);
@@ -214,13 +217,17 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     Assert.IsNotNull(deck.Pair?.Waves.Difference);
                     CollectionAssert.AreEqual(expectedA, Samples(deck.Pair.A));
                     CollectionAssert.AreEqual(expectedB, Samples(deck.Pair.B));
-                    Assert.AreEqual((false, true, @"sub\hit", DuplicateAudioInputIssueKind.MissingKeptFormat),
-                        deck.Pair.ReportedInputs().Select(item => (item.A, item.B, item.Issue.Name, item.Issue.Kind)).Single());
+                    CollectionAssert.AreEquivalent(new[]
+                    {
+                        (false, true, @"sub\hit", DuplicateAudioInputIssueKind.MissingKeptFormat),
+                        (true, false, @"sub\kick", DuplicateAudioInputIssueKind.MissingKeptFormat),
+                        (false, true, @"sub\snare", DuplicateAudioInputIssueKind.MissingKeptFormat)
+                    }, deck.Pair.ReportedInputs().Select(item => (item.A, item.B, item.Issue.Name, item.Issue.Kind)).ToArray());
                     var summary = (TextBox)window.FindName("songSummary");
                     string name = @"sub\hit.ogg";
                     Assert.IsTrue(summary.IsReadOnly && summary.IsVisible);
-                    StringAssert.StartsWith(summary.Text, "B");
                     StringAssert.Contains(summary.Text, name);
+                    StringAssert.Contains(summary.Text, @"sub\kick.wav");
                     summary.Select(summary.Text.IndexOf(name, StringComparison.Ordinal), name.Length);
                     Assert.AreEqual(name, summary.SelectedText);
                     Assert.IsTrue(System.Windows.Input.ApplicationCommands.Copy.CanExecute(null, summary));

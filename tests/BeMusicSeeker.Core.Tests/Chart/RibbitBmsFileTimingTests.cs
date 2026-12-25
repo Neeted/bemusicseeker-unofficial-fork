@@ -916,6 +916,21 @@ public sealed class RibbitBmsFileTimingTests
         });
     }
 
+    /// <summary>
+    /// 音源の定義は、小文字化・区切り・親参照の扱いを変えずに、書かれた拡張子を保ちます。画像の定義は従来の共通の拡張子へ揃えます。
+    /// 書かれた名前の実体を最初に試せなくなる誤りと、画像側まで変わる誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    public void AudioDefinitionKeepsWrittenExtensionWhileImageIsGeneralized()
+    {
+        WithChart("#STAGEFILE Art.PNG\n#WAV01 ..\\Snd\\Foo.OGG\n#WAV02 bar.v2\n#BPM 120\n#00111:0102\n", bms =>
+        {
+            Assert.AreEqual("../snd/foo.ogg", bms.WavArray[1]);
+            Assert.AreEqual("bar.v2", bms.WavArray[2]);
+            Assert.AreEqual("art.bmp", bms.Stagefile);
+        });
+    }
+
     /// <summary>採用しない分岐の資源名も、採用分岐と同じく全角空白を保って収集します。</summary>
     [TestMethod]
     public void SkippedBranchCollectsSameResourceNamesAsSelectedBranch()

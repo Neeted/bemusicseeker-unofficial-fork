@@ -147,11 +147,11 @@ internal static class BmsAudioResourceLoader
 
     private static string[] GetCandidates(string basePath, string name)
     {
-        IEnumerable<string> names = Resources.NormalizeExtension(name);
+        IEnumerable<string> names = AudioCandidateOrder.Default.EnumerateNames(name);
         string basename = Path.GetFileName(name);
         if (!string.Equals(name, basename, StringComparison.Ordinal))
         {
-            names = names.Concat(Resources.NormalizeExtension(basename));
+            names = names.Concat(AudioCandidateOrder.Default.EnumerateNames(basename));
         }
 
         return names.Select(item => Path.Combine(basePath, item)).ToArray();

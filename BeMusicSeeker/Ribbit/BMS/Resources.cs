@@ -40,41 +40,6 @@ public class Resources
         return filePath;
     }
 
-    /// <summary>既知拡張子はwav・ogg・mp3の順、省略名は元の実体を先に試してから同じ音声候補を返します。</summary>
-    public static IEnumerable<string> NormalizeExtension(string filePath)
-    {
-        if (string.IsNullOrWhiteSpace(filePath))
-        {
-            yield return filePath;
-            yield break;
-        }
-        string extension = Path.GetExtension(filePath);
-        if (extension.Length == 0)
-        {
-            yield return filePath;
-            foreach (string audioFileExtension in AudioFileExtensions)
-            {
-                yield return filePath + audioFileExtension;
-            }
-            yield break;
-        }
-        string filePathWoExt = filePath.Substring(0, filePath.Length - extension.Length);
-        var array = new ReadOnlyCollection<string>[3] { AudioFileExtensions, ImageFileExtensions, VideoFileExtensions };
-        for (int i = 0; i < array.Length; i++)
-        {
-            if (!array[i].Contains(extension, StringComparer.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-            foreach (string audioFileExtension in AudioFileExtensions)
-            {
-                yield return filePathWoExt + audioFileExtension;
-            }
-            yield break;
-        }
-        yield return filePath;
-    }
-
     private static string GeneralizeExtension(string filePath)
     {
         if (string.IsNullOrWhiteSpace(filePath) || filePath.Length < 4)
@@ -96,25 +61,18 @@ public class Resources
     }
 
     /// <summary>資源参照の表記と拡張子を共通化して登録し、基点未解決の親参照を保った参照名を返します。</summary>
-    public string AddFilePath(string filePath)
+    public string AddFilePath(string filePath) => Add(GeneralizeExtension(NormalizeFilePath(filePath.ToLowerInvariant())));
+
+    /// <summary>音源参照の表記だけを揃えて登録します。譜面に書かれた名前を最初に試せるよう、拡張子は共通化しません。</summary>
+    public string AddAudioFilePath(string filePath) => Add(NormalizeFilePath(filePath.ToLowerInvariant()));
+
+    private string Add(string filePath)
     {
-        filePath = GeneralizeExtension(NormalizeFilePath(filePath.ToLowerInvariant()));
         if (!string.IsNullOrWhiteSpace(filePath))
         {
             _files[filePath] = xxHash32.CalculateHash(filePath);
             return filePath;
         }
         return null;
-    }
-
-    /// <summary>登録時と同じ表記・拡張子の変換を使い、対応する資源参照を削除します。</summary>
-    public bool RemoveFilePath(string filePath)
-    {
-        filePath = GeneralizeExtension(NormalizeFilePath(filePath.ToLowerInvariant()));
-        if (!string.IsNullOrWhiteSpace(filePath))
-        {
-            return _files.Remove(filePath);
-        }
-        return false;
     }
 }

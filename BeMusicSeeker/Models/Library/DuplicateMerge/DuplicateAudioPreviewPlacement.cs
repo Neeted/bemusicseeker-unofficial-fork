@@ -369,9 +369,9 @@ internal sealed class DuplicateAudioPreviewPlacement
         if (inspectedByName.Count == 0) { return null; }
         bool missingKeep = attempt.Failure != null && attempt.Path.EndsWith(keepWav ? ".wav" : ".ogg", StringComparison.OrdinalIgnoreCase)
             && BmsAudioResourceLoader.IsMissing(attempt.Failure);
-        // 第1候補のWAVで鳴る場合だけ、Bは保持予定のOGGを試さない。その実在は廃棄選定の観測を使います。
-        bool usedWavFirst = !keepWav && attempt.Failure == null && attempt.Path.EndsWith(".wav", StringComparison.OrdinalIgnoreCase);
-        if (!missingKeep && !usedWavFirst) { return null; }
+        // 廃棄予定の形式で鳴ると、保持予定の形式は後の候補なら試されません。その実在は廃棄選定の観測を使います。
+        bool usedDiscardedFormat = attempt.Failure == null && attempt.Path.EndsWith(keepWav ? ".ogg" : ".wav", StringComparison.OrdinalIgnoreCase);
+        if (!missingKeep && !usedDiscardedFormat) { return null; }
         string stem = attempt.Path[..^4];
         if (!inspectedByName.TryGetValue(Path.GetFileName(stem), out Dictionary<string, InspectedCollision>? named)) { return null; }
         if (named.TryGetValue(stem, out InspectedCollision? exact) && LongPathFileSystem.HasMatchingPathCasing(stem, exact.Stem))
@@ -394,7 +394,7 @@ internal sealed class DuplicateAudioPreviewPlacement
         return null;
 
         bool IsLost(InspectedCollision item) => (keepWav ? item.WavPresent : item.OggPresent) is bool present
-            && (usedWavFirst ? !present : item is not { WavPresent: false, OggPresent: false });
+            && (usedDiscardedFormat ? !present : item is not { WavPresent: false, OggPresent: false });
 
         string? KnownDirectory(string? directory)
         {

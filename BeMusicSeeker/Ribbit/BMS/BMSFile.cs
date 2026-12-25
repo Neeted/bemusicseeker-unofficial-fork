@@ -1669,7 +1669,7 @@ public partial class BMSFile
                                     }
                                     else if (command.ReplaceFromStart("#WAV", string.Empty, isIgnoreCase: true).IsBMSBase64())
                                     {
-                                        Resources.AddFilePath(parameter);
+                                        Resources.AddAudioFilePath(parameter);
                                     }
                                 }
                                 break;
@@ -1948,7 +1948,7 @@ public partial class BMSFile
                                                         int num4 = BMSBase64.ToInt(s);
                                                         if (num4 != 0)
                                                         {
-                                                            WavArray[num4] = Resources.AddFilePath(parameter) ?? WavArray[num4];
+                                                            WavArray[num4] = Resources.AddAudioFilePath(parameter) ?? WavArray[num4];
                                                         }
                                                     }
                                                     break;

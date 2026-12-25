@@ -22,25 +22,6 @@ namespace BeMusicSeeker.Tests;
 [DoNotParallelize]
 public sealed class BMSAutoPlayerInputTests
 {
-    /// <summary>省略名の読める実体を拡張子候補より優先し、破損していれば次のwavを復号する。短名も同じ契約を使う。</summary>
-    [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public void ExtensionlessAudioKeepsReadableOriginalAndFallsThroughDecodeFailure(bool corruptOriginal)
-    {
-        using var directory = new TemporaryDirectory();
-        File.WriteAllBytes(directory.File("a"), corruptOriginal ? [1, 2, 3] : BuildPcmWave(2));
-        File.WriteAllBytes(directory.File("a.wav"), BuildPcmWave(3));
-        using var player = new BMSAutoPlayer(CreateFallbackChart(directory, true, "a"));
-        player.LoadResources();
-        BmsAudioResource resource = player.AudioResourcesByIndex.Single(item => item != null)
-            ?? throw new AssertFailedException("省略名の音源が必要です。");
-        Assert.AreEqual(directory.File(corruptOriginal ? "a.wav" : "a"), resource.Path);
-        Assert.AreEqual(corruptOriginal ? 3L : 2L, resource.Audio.FrameCount);
-        Assert.AreEqual(0.5f, resource.Audio.GetSample(0), 0f);
-        Assert.AreEqual(0, player.OmittedAudioSources.Count);
-    }
-
     /// <summary>実在する各階層と譜面側に同名・別PCMを置き、BMS/PMSの親参照とdir経由の親参照が意図した階層の音源だけを採用する。</summary>
     /// <remarks>実PlaybackChart.LoadからNULL_DEVICEの音源読込み・decoderまで接続し、採用絶対path・元PCM・frame・rate・省略なしを確認するため共有native状態を直列所有する。</remarks>
     [TestMethod]
@@ -85,29 +66,27 @@ public sealed class BMSAutoPlayerInputTests
         Assert.AreEqual(0, player.OmittedAudioSources.Count);
     }
 
-    /// <summary>BMS／bmsonでwav→ogg→mp3の最初の復号成功を採用し、選んだ候補の元rate・frame・PCMを保って途中失敗を省略に出さない。</summary>
-    /// <remarks>実NULL_DEVICEの共通読込み・decoder所有または音声graphを通し、共有native状態を直列所有する。WARNを観測するケースは共有NLog設定も復元する。</remarks>
+    /// <summary>BMS／bmsonで書かれた名前→ogg→wav→flac→mp3の最初の復号成功を採用し、選んだ候補の元rate・frame・PCMを保って途中失敗を省略に出さない。</summary>
+    /// <remarks>
+    /// 成功位置より前を破損、以後を正常にし、書かれた名前と省略名の実体の優先、拡張子の置換位置を区別する。最後のピリオドより後を残す誤った名前には、正常な囮を置く。
+    /// 実NULL_DEVICEの共通読込み・decoder所有または音声graphを通し、共有native状態を直列所有する。
+    /// </remarks>
     [TestMethod]
-    [DataRow(false, 0, "tone.mp3")]
-    [DataRow(false, 1, "tone.mp3")]
-    [DataRow(false, 2, "tone.mp3")]
-    [DataRow(true, 0, "tone.mp3")]
-    [DataRow(true, 1, "tone.mp3")]
-    [DataRow(true, 2, "tone.mp3")]
-    [DataRow(true, 0, "tone")]
-    [DataRow(true, 1, "a")]
-    [DataRow(true, 2, "sub/a")]
-    public void AudioFallbackUsesFirstDecodedCandidateAndKeepsItsPcm(bool bmson, int successfulCandidate, string reference = "tone.mp3")
+    [DataRow(false, "tone.mp3", 0, new[] { "tone.mp3", "tone.ogg", "tone.wav", "tone.flac" })]
+    [DataRow(false, "tone.mp3", 3, new[] { "tone.mp3", "tone.ogg", "tone.wav", "tone.flac" })]
+    [DataRow(true, "a", 0, new[] { "a", "a.ogg", "a.wav", "a.flac", "a.mp3" })]
+    [DataRow(true, "a", 1, new[] { "a", "a.ogg", "a.wav", "a.flac", "a.mp3" })]
+    [DataRow(true, "sub/a.v2", 2, new[] { "sub/a.v2", "sub/a.ogg", "sub/a.wav", "sub/a.flac", "sub/a.mp3" })]
+    public void AudioFallbackUsesFirstDecodedCandidateAndKeepsItsPcm(bool bmson, string reference, int successfulCandidate, string[] names)
     {
         using var directory = new TemporaryDirectory();
-        string stem = Path.ChangeExtension(reference, null);
-        Directory.CreateDirectory(Path.GetDirectoryName(directory.File(stem)) ?? throw new AssertFailedException("音源の親pathが必要です。"));
-        string[] names = [stem + ".wav", stem + ".ogg", stem + ".mp3"];
+        Directory.CreateDirectory(directory.File("sub"));
+        File.WriteAllBytes(directory.File("sub/a.v2.ogg"), BuildPcmWave(9));
         for (int index = 0; index < names.Length; index++)
         {
             // コンテナー判定はsignatureの契約なので、拡張子候補ごとに異なる小さいWAVEを使います。
             byte[] wave = BuildPcmWave(frameCount: index + 1);
-            BinaryPrimitives.WriteInt16LittleEndian(wave.AsSpan(44), (short)(8192 * (index + 1)));
+            BinaryPrimitives.WriteInt16LittleEndian(wave.AsSpan(44), (short)(4096 * (index + 1)));
             File.WriteAllBytes(directory.File(names[index]), index < successfulCandidate ? [1, 2, 3] : wave);
         }
         using var player = new BMSAutoPlayer(CreateFallbackChart(directory, bmson, reference));
@@ -117,17 +96,17 @@ public sealed class BMSAutoPlayerInputTests
         Assert.AreEqual(Path.GetFullPath(directory.File(names[successfulCandidate])), resource.Path);
         Assert.AreEqual(successfulCandidate + 1L, resource.Audio.FrameCount);
         Assert.AreEqual(44100, resource.Audio.SampleRate);
-        Assert.AreEqual(0.25f * (successfulCandidate + 1), resource.Audio.GetSample(0), 0f);
+        Assert.AreEqual(0.125f * (successfulCandidate + 1), resource.Audio.GetSample(0), 0f);
         Assert.AreEqual(0, player.OmittedAudioSources.Count);
     }
 
     /// <summary>サブフォルダの全拡張子候補をbasenameより先に試し、失敗を尽くしてからbasenameの正常候補を採用する。</summary>
     /// <remarks>実NULL_DEVICEの共通読込み・decoder所有または音声graphを通し、共有native状態を直列所有する。WARNを観測するケースは共有NLog設定も復元する。</remarks>
     [TestMethod]
-    [DataRow(false, "sub/tone.wav")]
-    [DataRow(true, "sub/tone.wav")]
-    [DataRow(true, "sub/tone")]
-    public void AudioFallbackExhaustsSubdirectoryBeforeBasenameCandidates(bool bmson, string reference = "sub/tone.wav")
+    [DataRow(false, "sub/tone.wav", "tone.wav", "tone.ogg")]
+    [DataRow(true, "sub/tone.wav", "tone.wav", "tone.ogg")]
+    [DataRow(true, "sub/tone", "tone.ogg", "tone.wav")]
+    public void AudioFallbackExhaustsSubdirectoryBeforeBasenameCandidates(bool bmson, string reference, string firstBasename, string nextBasename)
     {
         using var directory = new TemporaryDirectory();
         Directory.CreateDirectory(directory.File("sub"));
@@ -141,10 +120,10 @@ public sealed class BMSAutoPlayerInputTests
         Assert.AreEqual(Path.GetFullPath(directory.File("sub/tone.mp3")), first.ResourcesByIndex.Single(item => item != null)?.Path);
         File.WriteAllBytes(directory.File("sub/tone.mp3"), [7, 8, 9]);
         BmsAudioResourceLoadResult rescued = BmsAudioResourceLoader.Load(chart, directory.File(""), 1f);
-        Assert.AreEqual(directory.File("tone.wav"), rescued.ResourcesByIndex.Single(item => item != null)?.Path);
-        File.WriteAllBytes(directory.File("tone.wav"), [1, 2, 3]);
+        Assert.AreEqual(directory.File(firstBasename), rescued.ResourcesByIndex.Single(item => item != null)?.Path);
+        File.WriteAllBytes(directory.File(firstBasename), [1, 2, 3]);
         BmsAudioResourceLoadResult next = BmsAudioResourceLoader.Load(chart, directory.File(""), 1f);
-        Assert.AreEqual(directory.File("tone.ogg"), next.ResourcesByIndex.Single(item => item != null)?.Path);
+        Assert.AreEqual(directory.File(nextBasename), next.ResourcesByIndex.Single(item => item != null)?.Path);
         Assert.AreEqual(0, next.Failures.Count);
     }
 

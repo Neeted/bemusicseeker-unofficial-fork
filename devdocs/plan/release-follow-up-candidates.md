@@ -189,14 +189,6 @@ BMT cache復元では、全folderが同じtagで始まらない場合に空prefi
 
 根拠は [LR2の履歴読取り](../../BeMusicSeeker/Models/BmsLibraryInternal/PlayHistory/Lr2PlayHistoryReader.cs)、[beatorajaの履歴読取り](../../BeMusicSeeker/Models/BmsLibraryInternal/PlayHistory/BeatorajaPlayHistoryReader.cs)、[履歴行の投影](../../BeMusicSeeker/ViewModels/PlayHistory/PlayHistoryRow.cs)。単曲の履歴修正をこの対応の完了待ちにしない。
 
-## 資源照合と内蔵音声のFLAC代替範囲の統一
-
-資源照合はFLAC代替で充足とする一方、内蔵試聴・音声変換の代替候補とは範囲が異なる。今回の修正では既存の代替動作を維持し、照合結果と実際に音声を利用できる範囲を揃えることは任意改善とする。
-
-採用時は両経路の代替範囲と優先順を整理し、同名の複数形式がある場合も含めて期待結果を決める。FLACの直接指定と別拡張子からの代替を区別し、現行の候補一覧だけから対応範囲を決定しない。
-
-根拠は [資源照合の拡張子](../../BeMusicSeeker/Models/Resources/ChartResourceExtensions.cs) と [再生・変換側の代替候補](../../BeMusicSeeker/Ribbit/BMS/Resources.cs)。
-
 ## 難易度表レベルによるsong.level上書き機能の撤廃検討
 
 難易度表のレベルで `song.level` を上書きする機能は維持する。通常の `chart_info` 補完と全体同期では、`level` を譜面由来の値へ戻す。上書き機能そのものの必要性を見直し、撤廃の要否を検討する課題であり、撤廃を決定したものではない。
