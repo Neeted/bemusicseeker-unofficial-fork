@@ -11,6 +11,7 @@
 | [WAVとOGGの同等性判定](wav-ogg-equivalence.md) | 128kbps相当のVorbis変換で保存される情報だけを根拠にする理由、低域の波形・合算の相関・帯域別の音量・区間の条件、似た音を同等にする割り切り、長さとレートの扱い、採らなかった案と限界。 |
 | [LR2楽曲DBの一括再生成](lr2-song-db-one-shot-reconciliation.md) | 完全な入力、保存済み途中位置を再開に使わない理由。 |
 | [Everythingの問い合わせと索引の範囲](everything-query-boundary.md) | 外部検索の候補生成を暗黙の前提にしない理由と、索引の範囲を完全な走査とみなして索引外を保証しない割り切り。 |
+| [Everythingの直接IPCとリソースキーの大文字変換](everything-direct-ipc.md) | C#で検索結果を逐次処理する理由、索引と譜面参照の大文字変換を揃える理由、移行時に許容する差。 |
 | [ManagedBassの採用](managedbass-adoption.md) | ラッパーとネイティブDLLの責務、配布条件。 |
 | [音声処理の設計判断](audio-library-boundaries.md) | ライブラリとの責務分担、音源ロードの並列化、音質・発音時刻・終了判定の採用理由と制約。 |
 | [詳細解析の座標索引と出力](chart-info-position-index.md) | 要求順の遅延時刻生成、現存ノートと完成LN被覆の分離、Java数値互換、UTF-8一括hash。 |
