@@ -72,8 +72,7 @@ internal sealed class SettingsDialogHarness : IDisposable
             : new SettingsDialogViewModel(databaseScope, state, workspace, output, history, roots, selectedFactory, playback, sync,
                 settingsEditSession ?? new SettingsEditSession(values), new ApplicationDataUninstallWorkflowOwner(settingsDialogs, new Lr2ApplicationDataUninstallStore(databaseScope)), applicationLifetime: applicationLifetime ?? TestApplicationContext.CreateLifetime(),
                 cultureCatalog: TestApplicationContext.CreateCultureCatalog(), schemaDialogs: settingsDialogs,
-                reportApplyFailure: reportApplyFailure, externalShellGateway: ExternalShellGatewayPolicy.Current,
-                applicationPathSnapshot: ApplicationPathPolicy.Current, audioDeviceCatalog: audioDeviceCatalog ?? new TestAudioDeviceCatalog(),
+                reportApplyFailure: reportApplyFailure, externalShellGateway: ExternalShellGatewayPolicy.Current, audioDeviceCatalog: audioDeviceCatalog ?? new TestAudioDeviceCatalog(),
                 audioSettingsGateway: audioSettingsGateway ?? new TestAudioSettingsGateway(), requestOperationModeRestart: restart ?? UnexpectedRestart,
                 audioDeviceTestWorkflow: audioDeviceTestWorkflow ?? AudioDeviceTestWorkflowTestFactory.Create(), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault(), readLongPath: readLongPath);
         return new SettingsDialogHarness(dialog, state, workspace, output, history);

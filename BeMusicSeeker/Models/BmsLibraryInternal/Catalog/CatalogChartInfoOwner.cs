@@ -116,8 +116,6 @@ internal sealed class CatalogChartInfoOwner
 
     private int chartInfoBackfillRequestedVersion;
 
-    private int chartInfoBackfillCompletedVersion;
-
     private TaskCompletionSource<bool> hydrationCompletion;
 
     private ChartInfoHydrationAllCurrentSnapshot hydrationAllCurrentSnapshot;
@@ -181,9 +179,7 @@ internal sealed class CatalogChartInfoOwner
         this.logPerformance = logPerformance;
         this.operationAdmission = operationAdmission ?? new ChartFileOperationSynchronizer();
         this.buildService = buildService ?? new ChartInfoBuildService();
-        inlineBuildService = new(
-            this.buildService,
-            FileScanParseCommitOwner.ResolveDefaultFileDiffParserDegree());
+        inlineBuildService = new(this.buildService);
     }
 
     /// <summary>
@@ -233,60 +229,6 @@ internal sealed class CatalogChartInfoOwner
     }
 
     internal object IndexGate => indexGate;
-
-    internal bool HydrationRunningState
-    {
-        get
-        {
-            lock (hydrationGate)
-            {
-                return hydrationRunning;
-            }
-        }
-        set
-        {
-            lock (hydrationGate)
-            {
-                hydrationRunning = value;
-            }
-        }
-    }
-
-    internal int ChartInfoBackfillRequestedVersionState
-    {
-        get
-        {
-            lock (backfillGate)
-            {
-                return chartInfoBackfillRequestedVersion;
-            }
-        }
-        set
-        {
-            lock (backfillGate)
-            {
-                chartInfoBackfillRequestedVersion = value;
-            }
-        }
-    }
-
-    internal int ChartInfoBackfillCompletedVersionState
-    {
-        get
-        {
-            lock (backfillGate)
-            {
-                return chartInfoBackfillCompletedVersion;
-            }
-        }
-        set
-        {
-            lock (backfillGate)
-            {
-                chartInfoBackfillCompletedVersion = value;
-            }
-        }
-    }
 
     internal bool ChartInfoHydrationRunning
     {
@@ -695,7 +637,6 @@ internal sealed class CatalogChartInfoOwner
                 {
                     shutdownRequestVersion = chartInfoBackfillRequestedVersion;
                     backfillRequests.Clear();
-                    chartInfoBackfillCompletedVersion = shutdownRequestVersion;
                     chartInfoBackfillCompletedVersionValue = shutdownRequestVersion;
                     chartInfoBackfillRunningValue = false;
                     chartInfoBackfillCurrentPathValue = string.Empty;
@@ -840,7 +781,6 @@ internal sealed class CatalogChartInfoOwner
                 // observerに渡す前に、普通故障を含む要求の終端事実を全て確定します。
                 lock (backfillGate)
                 {
-                    chartInfoBackfillCompletedVersion = requestVersion;
                     chartInfoBackfillCompletedVersionValue = requestVersion;
                     chartInfoBackfillCurrentPathValue = string.Empty;
                     chartInfoBackfillDigestBackfilledCountValue = committedDigestCount;
@@ -1150,7 +1090,6 @@ internal sealed class CatalogChartInfoOwner
             }
             chartInfoBackfillRequestedVersion++;
             requestVersion = chartInfoBackfillRequestedVersion;
-            chartInfoBackfillCompletedVersion = requestVersion;
             backfillProgressRequest = progressRequest = originatingRequest == null ? ProgressRequestFactory?.Invoke("chart_info_backfill", requestVersion)
                 : originatingRequest with { Source = "chart_info_backfill", Version = requestVersion };
         }

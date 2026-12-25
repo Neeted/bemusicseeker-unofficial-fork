@@ -823,20 +823,6 @@ internal sealed class FolderAutoRenameWorkflowOwner
         }
     }
 
-    private void PublishProgress(RunContext run, FolderAutoRenameProgressSnapshot progress)
-    {
-        if (progress == null)
-        {
-            return;
-        }
-        PublishProgress(
-            run,
-            new FolderAutoRenameProgressUpdate(
-                progress.TotalCount,
-                progress.ProcessedCount,
-                progress.CurrentPath));
-    }
-
     private void PublishProgress(RunContext run, FolderAutoRenameProgressUpdate progress)
     {
         FolderAutoRenameProgressSnapshot snapshot = new()

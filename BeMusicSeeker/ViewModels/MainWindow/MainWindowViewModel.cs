@@ -670,8 +670,6 @@ public partial class MainWindowViewModel : ViewModel,
 
     private PropertyChangedEventListener listenerForBMSLibrary;
 
-    private readonly object lockThis = new();
-
     private static readonly SemaphoreSlim _semaphore = new(1, 1);
 
     private readonly ChartFileOperationSynchronizer chartFileOperations;
@@ -900,17 +898,6 @@ public partial class MainWindowViewModel : ViewModel,
     }
 
     /// <summary>
-    /// 現在の更新要求がプレイリスト詳細ビューの再描画経路を使うべきかを判定します。
-    /// </summary>
-    /// <param name="mode">今回の更新モード。</param>
-    /// <param name="currentTreeMode">現在選択中の tree モード。</param>
-    /// <returns>プレイリスト詳細ビューの再描画経路を使う場合は <see langword="true"/>。</returns>
-    private static bool IsPlaylistTreeActive(MainViewUpdateMode mode, MainViewUpdateMode currentTreeMode)
-    {
-        return ChartListRefreshCoordinator.IsPlaylistTreeActive(mode, currentTreeMode);
-    }
-
-    /// <summary>
     /// playlist 詳細表示の activation state を更新します。
     /// </summary>
     /// <param name="playlistDetailActive">playlist 詳細表示中かどうか。</param>
@@ -988,26 +975,6 @@ public partial class MainWindowViewModel : ViewModel,
 
     private bool IsPlaylistDetailWorkflowActive =>
         PlaylistWorkspace.IsPlaylistDetailViewActive && !PlaylistWorkspace.IsPlaylistSummaryMode;
-
-    private static bool IsSameReferenceSequence<T>(List<T> left, List<T> right) where T : class
-    {
-        if (ReferenceEquals(left, right))
-        {
-            return true;
-        }
-        if (left == null || right == null || left.Count != right.Count)
-        {
-            return false;
-        }
-        for (int i = 0; i < left.Count; i++)
-        {
-            if (!ReferenceEquals(left[i], right[i]))
-            {
-                return false;
-            }
-        }
-        return true;
-    }
 
     private void BeginUiUpdateSuppression(UiRefreshChannel mask)
     {
@@ -1320,11 +1287,6 @@ public partial class MainWindowViewModel : ViewModel,
         startupReadyDataLogged = true;
     }
 
-    private void TryLogStartupReadyUi(UiRefreshChannel mask)
-    {
-        TryLogStartupReadyUi(mask, startupProgressWorkflowOwner.GetActiveStartupProgressOperationToken());
-    }
-
     private void TryLogStartupReadyUi(UiRefreshChannel mask, long operationToken)
     {
         if (!IsStartupReadyUiMaskSatisfied(mask))
@@ -1355,11 +1317,6 @@ public partial class MainWindowViewModel : ViewModel,
     private static bool IsStartupReadyUiMaskSatisfied(UiRefreshChannel mask)
     {
         return (mask & UiRefreshChannel.InstallTree) != 0;
-    }
-
-    private void TryLogStartupReadyInstall(UiRefreshChannel mask)
-    {
-        TryLogStartupReadyInstall(mask, startupProgressWorkflowOwner.GetActiveStartupProgressOperationToken());
     }
 
     private void TryLogStartupReadyInstall(UiRefreshChannel mask, long operationToken)
@@ -1585,11 +1542,6 @@ public partial class MainWindowViewModel : ViewModel,
         {
             RefreshLibraryMainViewForCurrentFilter().ObserveFault("audioDuplicatePresentation");
         }
-    }
-
-    private void FlushPendingUiRefresh(UiRefreshChannel mask)
-    {
-        FlushPendingUiRefresh(mask, startupProgressWorkflowOwner.GetActiveStartupProgressOperationToken());
     }
 
     private void FlushPendingUiRefresh(UiRefreshChannel mask, long operationToken)
@@ -3007,11 +2959,6 @@ public partial class MainWindowViewModel : ViewModel,
         return (value ?? string.Empty).Replace(Environment.NewLine, " | ");
     }
 
-    private static string FormatBool(bool value)
-    {
-        return value.ToString().ToLowerInvariant();
-    }
-
     /// <summary>
     /// 対象解決前にPを非待機取得し、DB一覧・必須項目読込み・外部同期・出力と参照公開の実終端を同じ権限で待ちます。
     /// 対象ごとの保存済みサマリーは全件の終端を待たずに公開し、操作全体の受付・進捗・必須処理の寿命とは分離します。
@@ -4418,35 +4365,6 @@ public partial class MainWindowViewModel : ViewModel,
     /// <summary>ランプの現在成績と同時に捕捉した履歴取得組を渡します。未準備では読取りを開始しません。</summary>
     internal PlaylistLampHistoricalScoreSourceContext ResolvePlaylistLampHistoricalScoreSourceContext(BMSLibrary.ScoreSnapshot snapshot)
         => PlaylistLampHistoricalScoreSourceContext.FromSnapshot(snapshot);
-
-    private static PlayHistoryDiagnostic CreatePlayHistoryDiagnostic(
-        PlayHistoryDiagnosticSeverity severity,
-        string stage,
-        string code,
-        string message,
-        string sourcePath)
-    {
-        return CreatePlayHistoryDiagnostic(PlayHistoryProvider.Lr2, severity, stage, code, message, sourcePath);
-    }
-
-    private static PlayHistoryDiagnostic CreatePlayHistoryDiagnostic(
-        PlayHistoryProvider provider,
-        PlayHistoryDiagnosticSeverity severity,
-        string stage,
-        string code,
-        string message,
-        string sourcePath)
-    {
-        return new PlayHistoryDiagnostic
-        {
-            Provider = provider,
-            Stage = stage ?? string.Empty,
-            Severity = severity,
-            Code = code ?? string.Empty,
-            Message = message ?? string.Empty,
-            SourcePath = sourcePath ?? string.Empty
-        };
-    }
 
     private static bool ShouldIncludeBmsonLibraryRowsInMainView(MainViewUpdateMode mode, MainViewUpdateMode currentTreeMode)
     {

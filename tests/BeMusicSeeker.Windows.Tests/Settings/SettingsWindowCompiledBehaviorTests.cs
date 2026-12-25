@@ -90,7 +90,6 @@ public sealed class SettingsWindowCompiledBehaviorTests
                         AudioDeviceCapabilityStatus.Unsupported, [])),
                         requestAdmission: new TestAudioDeviceTestRequestAdmission()),
                 externalShellGateway: ExternalShellGatewayPolicy.Current,
-                applicationPathSnapshot: ApplicationPathPolicy.Current,
                 audioDeviceCatalog: new TestAudioDeviceCatalog(),
                 audioSettingsGateway: new SettingsAudioGateway(() => settingsValues), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
             var persistedRequests = new CountingSettingsProvider(settingsValues.Properties[nameof(Settings.PlayerDriver)].Provider);
@@ -787,7 +786,6 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 cultureCatalog: TestApplicationContext.CreateCultureCatalog(), schemaDialogs: dialogs,
                 audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(),
                 externalShellGateway: ExternalShellGatewayPolicy.Current,
-                applicationPathSnapshot: ApplicationPathPolicy.Current,
                 audioDeviceCatalog: new SettingsDialogHarness.WaveOnlyAudioDeviceCatalog(),
                 audioSettingsGateway: gateway, uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
             SettingsWindow? window = null;
@@ -949,7 +947,6 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
                 audioDeviceTestWorkflow: workflow,
                 externalShellGateway: ExternalShellGatewayPolicy.Current,
-                applicationPathSnapshot: ApplicationPathPolicy.Current,
                 audioDeviceCatalog: new TestAudioDeviceCatalog(),
                 audioSettingsGateway: audioSettingsGateway, uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
             dialog.PropertyChanged += (_, args) =>
@@ -1064,7 +1061,6 @@ public sealed class SettingsWindowCompiledBehaviorTests
                 cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
                 audioDeviceTestWorkflow: workflow,
                 externalShellGateway: ExternalShellGatewayPolicy.Current,
-                applicationPathSnapshot: ApplicationPathPolicy.Current,
                 audioDeviceCatalog: new TestAudioDeviceCatalog(),
                 audioSettingsGateway: new TestAudioSettingsGateway(), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
             dialog.PropertyChanged += (_, args) =>

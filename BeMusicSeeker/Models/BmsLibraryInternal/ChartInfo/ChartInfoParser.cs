@@ -317,12 +317,6 @@ internal static partial class ChartInfoParser
         candidates.Add(candidate);
     }
 
-    private static ChartModel ParseBmson(string filePath)
-    {
-        string json = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false).GetString(LongPathFileSystem.ReadAllBytes(filePath));
-        return ParseBmson(json, filePath, [], ParseTimeoutGuard.None);
-    }
-
     private static ChartModel ParseBmson(string json, string chartName, IList<ChartInfoParseDiagnostic> diagnostics, ParseTimeoutGuard timeoutGuard)
     {
         timeoutGuard.ThrowIfTimedOut("bmson_parse_start");
@@ -794,11 +788,6 @@ internal static partial class ChartInfoParser
         return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false).GetString(bytes ?? []);
     }
 
-    private static bool TryParseJavaIntStrict(string value, out int result)
-    {
-        return TryParseJavaIntStrict(value.AsSpan(), out result);
-    }
-
     private static bool TryParseJavaIntStrict(ReadOnlySpan<char> value, out int result)
     {
         ReadOnlySpan<char> text = value.Trim();
@@ -840,31 +829,11 @@ internal static partial class ChartInfoParser
         return true;
     }
 
-    private static int ParseBase36(string value)
-    {
-        int result = 0;
-        foreach (char c in value ?? string.Empty)
-        {
-            int digit = ParseBase36Digit(c);
-            if (digit < 0)
-            {
-                return -1;
-            }
-            result = result * 36 + digit;
-        }
-        return result;
-    }
-
     private static int ParseBase36(char high, char low)
     {
         int highDigit = ParseBase36Digit(high);
         int lowDigit = ParseBase36Digit(low);
         return highDigit < 0 || lowDigit < 0 ? -1 : highDigit * 36 + lowDigit;
-    }
-
-    private static int ParseBase(string value, int numberBase)
-    {
-        return ParseBase(value.AsSpan(), numberBase);
     }
 
     private static int ParseBase(ReadOnlySpan<char> value, int numberBase)

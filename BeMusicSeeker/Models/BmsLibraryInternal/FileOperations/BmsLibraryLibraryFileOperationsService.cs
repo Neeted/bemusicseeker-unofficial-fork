@@ -1533,25 +1533,6 @@ internal sealed class BmsLibraryLibraryFileOperationsService
         catch (Exception failure) when (LongPathFileSystem.IsNotFoundFailure(failure)) { return null; }
     }
 
-    public string GetNonConflictingPathWithSuffix(string requestedPath)
-    {
-        if (string.IsNullOrWhiteSpace(requestedPath))
-        {
-            return requestedPath;
-        }
-        string directoryName = Path.GetDirectoryName(requestedPath);
-        string fileNameWithoutExtension = Path.GetFileNameWithoutExtension(requestedPath);
-        string extension = Path.GetExtension(requestedPath);
-        int suffix = 1;
-        string candidate = requestedPath;
-        while (LongPathFileSystem.EntryExists(candidate))
-        {
-            candidate = BuildPathWithSuffix(requestedPath, suffix);
-            suffix++;
-        }
-        return candidate;
-    }
-
     public string TryComputeFileMd5ForPath(string filePath, string logCategory = null, Action<string> logInfo = null)
     {
         if (string.IsNullOrWhiteSpace(filePath) || !LongPathFileSystem.FileExists(filePath))

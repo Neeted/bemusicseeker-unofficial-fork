@@ -1465,11 +1465,6 @@ internal sealed class CatalogInstalledTargetUpsertRequest
 
     internal IReadOnlyList<CatalogChartMutationFact> AddedCharts { get; }
 
-    private static IReadOnlyList<T> Snapshot<T>(IEnumerable<T> values)
-    {
-        return Array.AsReadOnly([.. values ?? []]);
-    }
-
     private static IReadOnlyList<string> SnapshotInstallPaths(IEnumerable<string> values)
     {
         return Array.AsReadOnly((values ?? [])

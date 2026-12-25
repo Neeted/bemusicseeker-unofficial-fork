@@ -169,7 +169,7 @@ public partial class App : System.Windows.Application
                     // 検証起動では、隔離したプロファイルの設定へ起動の回数を書かず、依頼も表示しません。
                     enableGitHubStarPrompt: applicationRuntimeOptions.TestSession == null,
                     applicationLifetime: new AppApplicationLifetime(this),
-                    cultureCatalog: new AppCultureCatalog(this),
+                    cultureCatalog: new AppCultureCatalog(),
                     reportTerminalSettingsSaveFailure: exception => EmergencyDialog.Show(
                         string.Format(BeMusicSeeker.Properties.Resources.SettingsSaveFailedDuringShutdown, SettingsFailureMessage.Format(exception)),
                         BeMusicSeeker.Properties.Resources.Warning, MessageBoxButton.OK, MessageBoxImage.Warning));

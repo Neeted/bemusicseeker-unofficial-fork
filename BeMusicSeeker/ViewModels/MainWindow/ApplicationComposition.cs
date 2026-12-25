@@ -428,7 +428,6 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
             applicationLifetime: applicationLifetime,
             cultureCatalog: cultureCatalog,
             externalShellGateway: externalShellGateway,
-            applicationPathSnapshot: applicationPathSnapshot,
             schemaWindowDialogs: schemaWindowDialogs,
             audioDeviceTestWorkflow: new AudioDeviceTestWorkflowOwner(
                 playbackRuntimePort,

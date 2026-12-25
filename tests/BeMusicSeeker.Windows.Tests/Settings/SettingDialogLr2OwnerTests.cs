@@ -546,7 +546,7 @@ public sealed class SettingDialogLr2OwnerTests
         WithInitializedLr2Owner(CaseWorkspace, null, (root, values, composition, shell, factory, failures, dialogs) =>
         {
             BMSPlaylist playlist = factory.CreatedPlaylist ?? throw new AssertFailedException();
-            BMSLibrary library = factory.CreatedLibrary ?? throw new AssertFailedException();
+            Assert.IsNotNull(factory.CreatedLibrary);
             Lr2ConfigOwner owner = composition.ResolveLr2Config(values.LR2ConfigXmlPath);
             string original = values.BMSInstallDir;
             string added = Directory.CreateDirectory(Path.Combine(root, "B")).FullName;
@@ -567,7 +567,7 @@ public sealed class SettingDialogLr2OwnerTests
             CollectionAssert.Contains(owner.CaptureSaved().RegisteredRoots.ToArray(), added);
             CollectionAssert.Contains(owner.Capture().RegisteredRoots.ToArray(), original);
             CollectionAssert.DoesNotContain(owner.Capture().RegisteredRoots.ToArray(), added);
-            var removal = new PlaylistRemovalWorkflowOwner(dialogs, () => playlist, () => library, () => owner, composition.CustomFolderOutputSettingsProvider);
+            var removal = new PlaylistRemovalWorkflowOwner(dialogs, () => playlist, () => owner, composition.CustomFolderOutputSettingsProvider);
             TestUiDispatcherHost.AwaitTaskOnDispatcher(removal.RemoveTreeTableAsync(table, () => { }), "lr2-managed-remove");
             CollectionAssert.DoesNotContain(owner.CaptureSaved().RegisteredRoots.ToArray(), managed);
             CollectionAssert.DoesNotContain(owner.Capture().RegisteredRoots.ToArray(), managed);

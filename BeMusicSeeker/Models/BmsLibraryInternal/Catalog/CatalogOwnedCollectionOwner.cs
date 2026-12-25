@@ -11,12 +11,10 @@ internal sealed partial class CatalogOwnedCollectionOwner
 {
     private readonly object gate = new();
     private OwnedChartCollectionState collection;
-    private readonly ICatalogStorageSequenceWorkObserver sequenceWorkObserver;
 
     /// <summary>構築時に有効な空の共通集合を作り、既存の排他と処理量の診断を引き継ぎます。</summary>
     internal CatalogOwnedCollectionOwner(ICatalogStorageSequenceWorkObserver sequenceWorkObserver = null)
     {
-        this.sequenceWorkObserver = sequenceWorkObserver;
         collection = OwnedChartCollectionState.FromCharts([], CancellationToken.None, sequenceWorkObserver);
     }
     private int collectionVersion;

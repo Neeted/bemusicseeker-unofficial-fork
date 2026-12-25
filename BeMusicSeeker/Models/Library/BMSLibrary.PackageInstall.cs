@@ -897,11 +897,6 @@ public partial class BMSLibrary
         }
     }
 
-    private static bool IsSamePath(string path1, string path2)
-    {
-        return new BmsLibraryPackageInstallService().IsSamePath(path1, path2);
-    }
-
     private static ComponentMovePlanBuildResult BuildComponentMovePlan(IEnumerable<string> installComponentFiles, string destinationDirectory, ISet<string> excludedComponentPaths)
     {
         return new BmsLibraryPackageInstallService().BuildComponentMovePlan(installComponentFiles, destinationDirectory, excludedComponentPaths);
@@ -2897,11 +2892,6 @@ public partial class BMSLibrary
     private PendingPackageMutationDelta BuildPendingPackageMutationDelta(IEnumerable<ChartPackage> packagesToRemove = null, IEnumerable<string> chartPathsToRemove = null, bool clearAll = false)
     {
         return packageInstallService.BuildPendingPackageMutationDelta(ChartPackagesPending, packagesToRemove, chartPathsToRemove, clearAll);
-    }
-
-    private void ApplyPendingPackageMutationDelta(PendingPackageMutationDelta delta)
-    {
-        packageLifecycleOwner.ApplyPendingPackageMutationDelta(delta);
     }
 
     /// <summary>指定した保留を解除し、管理入力の回収があれば再生停止と開始済み読込みの終端後に回収します。</summary>

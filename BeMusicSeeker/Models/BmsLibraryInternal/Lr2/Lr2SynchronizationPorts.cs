@@ -426,29 +426,23 @@ internal sealed class Lr2SynchronizationRuntimeState
 
 internal sealed class Lr2SynchronizationDataPort : ILr2SynchronizationDataPort
 {
-    private readonly BmsLibraryDbGateway dbGateway;
     private readonly CatalogMutationOwner catalogMutationOwner;
     private readonly ILr2ChartInfoCapability chartInfoCapability;
-    private readonly CatalogOwnedCollectionOwner catalogOwnedCollectionOwner;
     private readonly EverythingNative everythingNative;
     private readonly Func<BmsLibraryOptionsSnapshot> currentOptionsSnapshot;
     private readonly Lr2SearchRootSnapshotOwner searchRootSnapshotOwner;
     private readonly Lr2ConfigOwner configOwner;
 
     internal Lr2SynchronizationDataPort(
-        BmsLibraryDbGateway dbGateway,
         CatalogMutationOwner catalogMutationOwner,
         ILr2ChartInfoCapability chartInfoCapability,
-        CatalogOwnedCollectionOwner catalogOwnedCollectionOwner,
         EverythingNative everythingNative,
         Func<BmsLibraryOptionsSnapshot> currentOptionsSnapshot,
         Lr2SearchRootSnapshotOwner searchRootSnapshotOwner,
         Lr2ConfigOwner configOwner)
     {
-        this.dbGateway = dbGateway ?? throw new ArgumentNullException(nameof(dbGateway));
         this.catalogMutationOwner = catalogMutationOwner ?? throw new ArgumentNullException(nameof(catalogMutationOwner));
         this.chartInfoCapability = chartInfoCapability ?? throw new ArgumentNullException(nameof(chartInfoCapability));
-        this.catalogOwnedCollectionOwner = catalogOwnedCollectionOwner ?? throw new ArgumentNullException(nameof(catalogOwnedCollectionOwner));
         this.everythingNative = everythingNative ?? throw new ArgumentNullException(nameof(everythingNative));
         this.currentOptionsSnapshot = currentOptionsSnapshot ?? throw new ArgumentNullException(nameof(currentOptionsSnapshot));
         this.searchRootSnapshotOwner = searchRootSnapshotOwner ?? throw new ArgumentNullException(nameof(searchRootSnapshotOwner));

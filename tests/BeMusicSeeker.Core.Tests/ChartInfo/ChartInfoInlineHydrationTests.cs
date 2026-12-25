@@ -869,7 +869,7 @@ public sealed class ChartInfoInlineHydrationTests
             ChartFile secondFile = (ChartTestValues.Empty() with { Path = secondPath });
             firstFile = firstFile with { Md5 = firstSnapshot.Md5 };
             secondFile = secondFile with { Md5 = secondSnapshot.Md5 };
-            var service = new ChartInfoInlineBuildService(new ChartInfoBuildService(), parserDegree: 1);
+            var service = new ChartInfoInlineBuildService(new ChartInfoBuildService());
 
             ChartInfoInlineBuildResult result = service.BuildForSnapshots(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
@@ -914,7 +914,6 @@ public sealed class ChartInfoInlineHydrationTests
             secondFile = secondFile with { Md5 = firstSnapshot.Md5 };
             var service = new ChartInfoInlineBuildService(
                 new ChartInfoBuildService(),
-                parserDegree: 1,
                 batchSizeOverride: 1);
 
             ChartInfoInlineBuildResult result = service.BuildForExistingCharts(
@@ -960,7 +959,7 @@ public sealed class ChartInfoInlineHydrationTests
             BeMusicSeeker.Models.ChartDetails expected = CreateChartInfoRow(file.Sha256, file.Md5, parserVersion: BmsLibraryDbGateway.CurrentChartInfoParserVersion);
             expected = expected with { mode = bmson ? 25 : 7 };
             gateway.UpsertChartInfos([expected]);
-            var service = new ChartInfoInlineBuildService(new ChartInfoBuildService(), parserDegree: 1);
+            var service = new ChartInfoInlineBuildService(new ChartInfoBuildService());
             var currentFailures = new Dictionary<string, BeMusicSeeker.Models.ChartParseFailure>(StringComparer.OrdinalIgnoreCase)
             {
                 [file.Md5] = CreateChartInfoParseFailureRow(
@@ -1069,7 +1068,7 @@ public sealed class ChartInfoInlineHydrationTests
             File.WriteAllText(chartPath, "#PLAYER 1\r\n#TITLE bad\r\n#00111:01\r\n", Encoding.ASCII);
             ChartFile captured = BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(chartPath)) with { Sha256 = string.Empty };
             var gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath);
-            var service = new ChartInfoInlineBuildService(new ChartInfoBuildService(), parserDegree: 1);
+            var service = new ChartInfoInlineBuildService(new ChartInfoBuildService());
             using (LR2SongDBExtended songDb = databaseScope.OpenSongWrite(songDbPath))
             {
                 songDb.CreateTable<LR2SongDB.song>();
@@ -1683,7 +1682,7 @@ public sealed class ChartInfoInlineHydrationTests
             var gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath);
             gateway.UpsertSongs(charts);
             gateway.EnsureChartInfoBackfillSchema();
-            var service = new ChartInfoInlineBuildService(new ChartInfoBuildService(), parserDegree: 1);
+            var service = new ChartInfoInlineBuildService(new ChartInfoBuildService());
             ChartInfoInlineBuildResult result = service.BuildForExistingCharts(gateway,
                 [charts[0] with { Path = charts[0].Path + "\0" }, charts[1]],
                 logInstallPerformanceWarn: _ => throw new InvalidOperationException("warning sink failed"));

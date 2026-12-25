@@ -1190,8 +1190,6 @@ public partial class BMSFile
 
     private IndexEncoding _indexEncoding = IndexEncoding.Base64;
 
-    private static readonly Regex asciiPattern = new("[\\p{IsBasicLatin}]+", RegexOptions.Compiled);
-
     private static readonly Regex spaceAndReturnPattern = new("[\\s\\r\\n]", RegexOptions.Compiled);
 
     private static readonly Regex hangul5charasPattern = new("[\\p{IsHangulSyllables}]{5,}", RegexOptions.Compiled);

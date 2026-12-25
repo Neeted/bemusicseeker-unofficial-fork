@@ -58,7 +58,7 @@ internal static partial class SettingsScenes
                 shell.PlayHistory, shell.LibraryFolderTree, composition, shell.PlaybackPanel, shell.Lr2SongDbSyncWorkflow,
                 settings, new ApplicationDataUninstallWorkflowOwner(dialogs, new Lr2ApplicationDataUninstallStore(composition.DatabaseScope)), dialogs,
                 audioDeviceTestWorkflow: audio, applicationLifetime: applicationLifetime, cultureCatalog: cultures,
-                externalShellGateway: ExternalShellGatewayPolicy.Current, applicationPathSnapshot: paths,
+                externalShellGateway: ExternalShellGatewayPolicy.Current,
                 audioDeviceCatalog: audioCatalog, audioSettingsGateway: new SettingsAudioGateway(() => values),
                 requestOperationModeRestart: _ => throw UnexpectedLibraryOperation(),
                 reportApplyFailure: failures.Add, lr2ConfigSession: composition.Lr2ConfigSession, bmsRootRegistrations: composition.BmsRootRegistrations,

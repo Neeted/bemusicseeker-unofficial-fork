@@ -23,8 +23,6 @@ internal sealed class PlaylistRemovalWorkflowOwner
 
     private readonly Func<BMSPlaylist> playlistStoreProvider;
 
-    private readonly Func<BMSLibrary> playlistLibraryProvider;
-
     private readonly Func<Lr2ConfigOwner> lr2ConfigProvider;
 
     private readonly Func<CustomFolderOutputSettingsSnapshot> customFolderOutputSettingsProvider;
@@ -44,7 +42,6 @@ internal sealed class PlaylistRemovalWorkflowOwner
     internal PlaylistRemovalWorkflowOwner(
         IUiDialogService dialogs,
         Func<BMSPlaylist> playlistStoreProvider,
-        Func<BMSLibrary> playlistLibraryProvider,
         Func<Lr2ConfigOwner> lr2ConfigProvider,
         Func<CustomFolderOutputSettingsSnapshot> customFolderOutputSettingsProvider,
         Func<BMSPlaylist, PlaylistWorkspaceMutationKind, IDisposable> tryBeginPlaylistMutation = null,
@@ -52,7 +49,6 @@ internal sealed class PlaylistRemovalWorkflowOwner
     {
         this.dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
         this.playlistStoreProvider = playlistStoreProvider ?? throw new ArgumentNullException(nameof(playlistStoreProvider));
-        this.playlistLibraryProvider = playlistLibraryProvider ?? throw new ArgumentNullException(nameof(playlistLibraryProvider));
         this.lr2ConfigProvider = lr2ConfigProvider ?? throw new ArgumentNullException(nameof(lr2ConfigProvider));
         this.customFolderOutputSettingsProvider = customFolderOutputSettingsProvider
             ?? throw new ArgumentNullException(nameof(customFolderOutputSettingsProvider));
@@ -385,12 +381,6 @@ internal sealed class PlaylistRemovalWorkflowOwner
     {
         return playlistStoreProvider()
             ?? throw new InvalidOperationException("Playlist persistence is not available.");
-    }
-
-    private BMSLibrary GetPlaylistLibrary()
-    {
-        return playlistLibraryProvider()
-            ?? throw new InvalidOperationException("Playlist library is not available.");
     }
 }
 

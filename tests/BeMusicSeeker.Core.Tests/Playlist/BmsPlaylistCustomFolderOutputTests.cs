@@ -4311,7 +4311,7 @@ public sealed class BmsPlaylistCustomFolderOutputTests
         {
             var dialogs = new BlockingConfirmationDialogService();
             dialogs.ReleaseConfirmation();
-            var removal = new PlaylistRemovalWorkflowOwner(dialogs, () => fixture.Playlist, () => fixture.Library, () => fixture.Config, () => fixture.OutputSettings);
+            var removal = new PlaylistRemovalWorkflowOwner(dialogs, () => fixture.Playlist, () => fixture.Config, () => fixture.OutputSettings);
             await removal.RemoveSummaryRowsAsync([.. tables.Select(table => new PlaylistSummaryRow { TableRef = table })]);
         }
 

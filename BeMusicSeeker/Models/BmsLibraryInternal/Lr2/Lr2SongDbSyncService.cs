@@ -2062,32 +2062,6 @@ internal static class Lr2SongDbSyncService
         return null;
     }
 
-    private static Func<ChartFile, BeMusicSeeker.Models.ChartDetails> CreateChartInfoResolver(
-        IReadOnlyDictionary<string, BeMusicSeeker.Models.ChartDetails> bySha256,
-        IReadOnlyDictionary<string, BeMusicSeeker.Models.ChartDetails> byMd5)
-    {
-        return row =>
-        {
-            if (row == null)
-            {
-                return null;
-            }
-            if (!string.IsNullOrWhiteSpace(row.Sha256)
-                && bySha256 != null
-                && bySha256.TryGetValue(row.Sha256, out BeMusicSeeker.Models.ChartDetails bySha256Row))
-            {
-                return bySha256Row;
-            }
-            if (!string.IsNullOrWhiteSpace(row.Md5)
-                && byMd5 != null
-                && byMd5.TryGetValue(row.Md5, out BeMusicSeeker.Models.ChartDetails byMd5Row))
-            {
-                return byMd5Row;
-            }
-            return null;
-        };
-    }
-
     private sealed class Lr2CompatibilityFactsWriteResult(int updatedCount, int insertedCount)
     {
         internal static Lr2CompatibilityFactsWriteResult Empty { get; } = new(0, 0);

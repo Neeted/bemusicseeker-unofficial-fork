@@ -91,8 +91,6 @@ public partial class SettingsDialogViewModel : ViewModel
 
     private readonly IExternalShellGateway externalShellGateway;
 
-    private readonly ApplicationPathSnapshot applicationPathSnapshot;
-
     /// <summary>
     /// Gets the command used by views to request the settings dialog.
     /// </summary>
@@ -2068,16 +2066,6 @@ public partial class SettingsDialogViewModel : ViewModel
             savedSearchRoots.Concat(config.RegisteredRoots));
     }
 
-    private IReadOnlyList<CustomFolderOutputBaseJukeboxAdoptionConflict> CollectCustomFolderOutputBaseJukeboxAdoptionConflicts(
-        IEnumerable<string> jukeboxRoots)
-    {
-        return CollectCustomFolderOutputBaseJukeboxAdoptionConflicts(
-            CreateCurrentCustomFolderOutputBaseCandidates(),
-            jukeboxRoots,
-            GetPreviousNonNormalManagedCustomFolderSearchRootDirectories(),
-            ApplicationSettings.LR2CustomFolderOutputBaseDir);
-    }
-
     internal static IReadOnlyList<NestedBmsSearchRootConflict> CollectNestedBmsSearchRootConflicts(IEnumerable<string> roots)
     {
         IReadOnlyList<string> normalizedRoots = CustomFolderOutputBaseRegistry.NormalizeBaseDirectories(roots);
@@ -3610,7 +3598,6 @@ public partial class SettingsDialogViewModel : ViewModel
         IApplicationLifetimePort applicationLifetime = null,
         ICultureCatalog cultureCatalog = null,
         IExternalShellGateway externalShellGateway = null,
-        ApplicationPathSnapshot applicationPathSnapshot = null,
         IAudioDeviceCatalog audioDeviceCatalog = null,
         IAudioSettingsGateway audioSettingsGateway = null,
         Func<OperationModeRestartRequest, Task<bool>> requestOperationModeRestart = null,
@@ -3648,8 +3635,6 @@ public partial class SettingsDialogViewModel : ViewModel
             ?? throw new ArgumentNullException(nameof(cultureCatalog));
         this.externalShellGateway = externalShellGateway
             ?? throw new ArgumentNullException(nameof(externalShellGateway));
-        this.applicationPathSnapshot = applicationPathSnapshot
-            ?? throw new ArgumentNullException(nameof(applicationPathSnapshot));
         this.audioDeviceCatalog = audioDeviceCatalog
             ?? throw new ArgumentNullException(nameof(audioDeviceCatalog));
         this.audioSettingsGateway = audioSettingsGateway
@@ -4297,16 +4282,6 @@ public partial class SettingsDialogViewModel : ViewModel
             return false;
         }
         return NormalizeStandaloneBmsRootPaths(GetConfirmedBmsRoots()).Contains(value, StringComparer.OrdinalIgnoreCase);
-    }
-
-    private bool IsLR2CustomFolderAsRootOutputDirValid()
-    {
-        return IsLR2CustomFolderAsRootOutputDirValid(outputLR2CustomFolderOutputBaseDirRootType);
-    }
-
-    private bool IsLR2CustomFolderAsRootOutputDirValid(string value)
-    {
-        return ValidateCustomFolderAsRootOutputBaseDir(value, out _);
     }
 
     private bool IsTableListURLValid(Uri value)

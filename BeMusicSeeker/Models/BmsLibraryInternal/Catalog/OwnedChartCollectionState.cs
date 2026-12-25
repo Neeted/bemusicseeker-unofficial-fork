@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
-using BeMusicSeeker.Models.Utils;
 
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
 
@@ -1079,11 +1078,6 @@ internal sealed class OwnedChartCollectionState
         return new OwnedChartCanonicalOrderKey(chart.Kind, entry.SortKey, entry.Ordinal, sequenceUsesCanonicalComparer);
     }
 
-    private void RebuildCurrentIndexes()
-    {
-        RebuildCurrentIndexes(CancellationToken.None);
-    }
-
     private void RebuildCurrentIndexes(CancellationToken cancellationToken)
     {
         chartsByPath = chartsByPath.SetItem(ChartFileKind.Bms, chartsByPath[ChartFileKind.Bms].Clear())
@@ -1327,9 +1321,6 @@ internal sealed class OwnedChartCollectionState
     }
 
     private static DuplicateChartRow CreateDuplicateChartRow(ChartFile chart) => DuplicateChartRow.CreateFromChart(chart);
-
-    private static string NormalizeMd5(string md5)
-        => string.IsNullOrWhiteSpace(md5) ? null : md5.Trim();
 
     private static HashSet<string> CreatePathSet(IEnumerable<string> paths)
     {
@@ -1757,12 +1748,6 @@ internal sealed class OwnedChartCollectionState
         }
         RefreshCanonicalSequenceView();
         return true;
-    }
-
-    private static string GetCurrentDirectory(ChartFile chart)
-    {
-        string path = GetCurrentPath(chart);
-        return string.IsNullOrWhiteSpace(path) ? null : DirectoryExt.GetDirectoryNameSimple(path);
     }
 
     private static string GetCurrentPath(ChartFile chart) => chart?.Path;

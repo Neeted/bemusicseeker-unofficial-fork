@@ -1680,11 +1680,6 @@ internal sealed class BmsLibraryInitializationService
         return reason;
     }
 
-    private static long TicksToMilliseconds(long ticks)
-    {
-        return (long)(ticks * 1000.0 / Stopwatch.Frequency);
-    }
-
     private static string QuoteLogValue(string value)
     {
         if (value == null)
@@ -1692,15 +1687,6 @@ internal sealed class BmsLibraryInitializationService
             return "\"\"";
         }
         return "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", " ").Replace("\n", " ") + "\"";
-    }
-
-    private static long SaturatingAdd(long left, long right)
-    {
-        if (left >= long.MaxValue || right >= long.MaxValue || long.MaxValue - left < right)
-        {
-            return long.MaxValue;
-        }
-        return left + right;
     }
 
     private static ChartScanResult MergeScanResults(params ChartScanResult[] scanResults)
@@ -2459,18 +2445,6 @@ internal sealed class BmsLibraryInitializationService
             return false;
         }
         return songDb.ExecuteScalar<long>("SELECT COUNT(1) FROM sqlite_master WHERE type = 'table' AND name = " + BmsLibraryDbGateway.SqlQuote(tableName) + ";") > 0;
-    }
-
-    private static DateTime SafeGetLastWriteTimeUtc(string path)
-    {
-        try
-        {
-            return LongPathFileSystem.GetLastWriteTimeUtc(path);
-        }
-        catch
-        {
-            return DateTime.MinValue;
-        }
     }
 
 }

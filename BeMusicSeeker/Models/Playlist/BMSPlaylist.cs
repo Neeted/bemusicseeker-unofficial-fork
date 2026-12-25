@@ -51,11 +51,6 @@ public partial class BMSPlaylist : ObservableObject
     private const int PlaylistWebTimeoutMs = 300000;
 
     /// <summary>
-    /// 差分ログへ出す fingerprint サンプル件数です。
-    /// </summary>
-    private const int PlaylistDiffSampleLogCount = 3;
-
-    /// <summary>
     /// プレイリスト更新処理の性能ログを、INFO ログが有効な場合のみ出力します。
     /// </summary>
     /// <param name="message">出力する性能ログ本文。</param>
@@ -65,16 +60,6 @@ public partial class BMSPlaylist : ObservableObject
         {
             installPerformanceLogger.Info(message);
         }
-    }
-
-    /// <summary>
-    /// ログ出力向けに URI を安全な文字列へ整形します。
-    /// </summary>
-    /// <param name="uri">整形対象の URI。</param>
-    /// <returns><paramref name="uri"/> の文字列表現。null の場合は "(null)"。</returns>
-    private static string FormatUriForLog(Uri uri)
-    {
-        return uri?.ToString() ?? "(null)";
     }
 
     /// <summary>
@@ -242,16 +227,6 @@ public partial class BMSPlaylist : ObservableObject
         return "playlistUpdating=" + IsPlaylistUpdating.ToString().ToLowerInvariant()
             + " playlistEntriesHydrationRunning=" + playlistEntriesHydrationOwner.PlaylistEntriesHydrationRunning.ToString().ToLowerInvariant()
             + " playlistAdmission=" + playlistMutationAdmission.IsActive.ToString().ToLowerInvariant();
-    }
-
-    private bool TrySkipForShutdown(string operation, string reason)
-    {
-        if (!IsShutdownRequested)
-        {
-            return false;
-        }
-        LogPlaylistPerformance((operation ?? "background_work") + " skipped reason=shutdown_requested requestReason=" + FormatTextForLog(reason));
-        return true;
     }
 
     /// <summary>
@@ -3134,30 +3109,6 @@ public partial class BMSPlaylist : ObservableObject
         return projection?.OutputRowScopePaths ?? [];
     }
 
-    private static IReadOnlyCollection<string> CreateCustomFolderOutputRowScopePaths(
-        BMSTable table,
-        string outputDirectory,
-        CustomFolderOutputSettingsSnapshot settings = null)
-    {
-        if (string.IsNullOrWhiteSpace(outputDirectory))
-        {
-            return [];
-        }
-
-        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        string physicalPath = Lr2FolderPath.ToFolderPath(outputDirectory);
-        if (!string.IsNullOrWhiteSpace(physicalPath))
-        {
-            result.Add(physicalPath);
-        }
-        string databasePath = ResolveCustomFolderDatabasePath(table, physicalPath ?? outputDirectory, settings);
-        if (!string.IsNullOrWhiteSpace(databasePath))
-        {
-            result.Add(databasePath);
-        }
-        return [.. result];
-    }
-
     private static void MarkCustomFolderOutputStaleRowRepairTargets(
         IReadOnlyList<CustomFolderOutputProjection> projections,
         IEnumerable<LR2SongDB.folder> rows,
@@ -3318,17 +3269,6 @@ public partial class BMSPlaylist : ObservableObject
     }
 
     private CustomFolderOutputPhysicalSurface ResolveCustomFolderOutputPhysicalSurface(
-        IReadOnlyCollection<CustomFolderOutputProjection> projections,
-        string reason)
-    {
-        return ResolveCustomFolderOutputPhysicalSurface(
-            (projections ?? [])
-                .Select(projection => projection?.OutputDirectory)
-                .Where(directory => !string.IsNullOrWhiteSpace(directory)),
-            reason);
-    }
-
-    private CustomFolderOutputPhysicalSurface ResolveCustomFolderOutputPhysicalSurface(
         IEnumerable<string> outputDirectories,
         string reason)
     {
@@ -3367,15 +3307,6 @@ public partial class BMSPlaylist : ObservableObject
             + " discoveryComplete=" + (enumeratedSurface?.DiscoveryComplete == true).ToString().ToLowerInvariant()
             + " elapsedMs=" + stopwatch.ElapsedMilliseconds);
         return enumeratedSurface ?? CustomFolderOutputPhysicalSurface.Empty;
-    }
-
-    private CustomFolderOutputPhysicalSurface CreateCustomFolderOutputPhysicalSurfaceFromGroupedEnumeration(
-        IEnumerable<CustomFolderOutputProjection> projections,
-        string reason)
-    {
-        return CreateCustomFolderOutputPhysicalSurfaceFromGroupedEnumeration(
-            (projections ?? []).Select(projection => projection?.OutputDirectory),
-            reason);
     }
 
     private CustomFolderOutputPhysicalSurface CreateCustomFolderOutputPhysicalSurfaceFromGroupedEnumeration(
@@ -4044,37 +3975,6 @@ public partial class BMSPlaylist : ObservableObject
         return metadata;
     }
 
-    private static void AddOwnedCustomFolderDirectoryEntries(
-        IDictionary<string, RootFileEnumerationEntry> result,
-        IReadOnlyCollection<Lr2FolderFileSyncItem> items,
-        IReadOnlyCollection<string> directoryRowGenerationScopeDirectories)
-    {
-        IReadOnlyCollection<string> metadataTargets = Lr2FolderFileDbSyncService.CreateParentDirectoryMetadataTargets(
-            items,
-            directoryRowGenerationScopeDirectories);
-        AddOwnedCustomFolderDirectoryEntries(result, metadataTargets);
-    }
-
-    private static void AddOwnedCustomFolderDirectoryEntries(
-        IDictionary<string, RootFileEnumerationEntry> result,
-        IEnumerable<string> metadataTargets)
-    {
-        if (result == null)
-        {
-            return;
-        }
-
-        foreach (string target in metadataTargets ?? [])
-        {
-            var entry = RootFileEnumerationEntry.FromDirectoryInfo(target);
-            string key = Lr2FolderPath.NormalizeDirectoryPath(entry?.Path);
-            if (!string.IsNullOrWhiteSpace(key))
-            {
-                result[key] = new RootFileEnumerationEntry(key, entry.LastWriteTimeUtc, entry.FileSize);
-            }
-        }
-    }
-
     private static HashSet<string> CreateDirectoryTargetSet(IEnumerable<string> metadataTargets)
     {
         return new HashSet<string>((metadataTargets ?? [])
@@ -4115,11 +4015,6 @@ public partial class BMSPlaylist : ObservableObject
                     ? entry.LastWriteTimeUtc
                     : null;
         };
-    }
-
-    private IReadOnlyCollection<string> CreateCustomFolderDirectoryRowGenerationScopes(string outputDir, BMSTable bmsTable = null)
-    {
-        return CreateCustomFolderDirectoryRowGenerationScopes(outputDir, bmsTable, GetCustomFolderOutputSettings());
     }
 
     private static IReadOnlyCollection<string> CreateCustomFolderDirectoryRowGenerationScopes(
@@ -5138,12 +5033,6 @@ public partial class BMSPlaylist : ObservableObject
     {
         return customFolderOutputSettingsProvider()
             ?? throw new InvalidOperationException("Custom-folder output settings provider returned null.");
-    }
-
-    private string ResolveCustomFolderOutputDirectory(BMSTable bmsTable)
-    {
-        CustomFolderOutputSettingsSnapshot settings = GetCustomFolderOutputSettings();
-        return ResolveCustomFolderOutputDirectory(bmsTable, settings);
     }
 
     private static string ResolveCustomFolderOutputDirectory(

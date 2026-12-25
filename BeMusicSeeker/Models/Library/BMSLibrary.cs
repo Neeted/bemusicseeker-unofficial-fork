@@ -787,12 +787,6 @@ public partial class BMSLibrary : ObservableObject
 
     private readonly ReaderWriterLockSlimWrapper rwlockSongDBInstall = new();
 
-    private bool chartInfoHydrationRunning
-    {
-        get => catalogChartInfoOwner.HydrationRunningState;
-        set => catalogChartInfoOwner.HydrationRunningState = value;
-    }
-
     private object lockChartInfoIndex => catalogChartInfoOwner.IndexGate;
 
     private readonly object lockScoreSnapshot = new();
@@ -800,18 +794,6 @@ public partial class BMSLibrary : ObservableObject
     private ScoreSnapshot scoreSnapshot;
 
     private int scoreSnapshotVersion;
-
-    private int chartInfoBackfillRequestedVersion
-    {
-        get => catalogChartInfoOwner.ChartInfoBackfillRequestedVersionState;
-        set => catalogChartInfoOwner.ChartInfoBackfillRequestedVersionState = value;
-    }
-
-    private int chartInfoBackfillCompletedVersion
-    {
-        get => catalogChartInfoOwner.ChartInfoBackfillCompletedVersionState;
-        set => catalogChartInfoOwner.ChartInfoBackfillCompletedVersionState = value;
-    }
 
     private readonly Lr2SynchronizationOwner lr2SynchronizationOwner;
 
@@ -2678,10 +2660,8 @@ public partial class BMSLibrary : ObservableObject
             lr2config,
             () => CurrentOptionsSnapshot);
         Lr2SynchronizationDataPort lr2SynchronizationDataPort = new(
-            dbGateway,
             catalogMutationOwner,
             lr2ChartInfoCapability,
-            catalogOwnedCollectionOwner,
             everythingNative,
             () => CurrentOptionsSnapshot,
             lr2SearchRootSnapshotOwner,
@@ -5819,14 +5799,6 @@ public partial class BMSLibrary : ObservableObject
         catalogFileMutationReadinessOwner.MarkConverged();
     }
 
-    private static bool ArePathSetsEqual(IEnumerable<string> first, IEnumerable<string> second)
-    {
-        return new HashSet<string>(
-            (first ?? []).Where(path => !string.IsNullOrWhiteSpace(path)).Select(SafeFullPathOrOriginal),
-            StringComparer.OrdinalIgnoreCase)
-            .SetEquals((second ?? []).Where(path => !string.IsNullOrWhiteSpace(path)).Select(SafeFullPathOrOriginal));
-    }
-
     private static string SafeFullPathOrOriginal(string path)
     {
         if (string.IsNullOrWhiteSpace(path))
@@ -6032,13 +6004,6 @@ public partial class BMSLibrary : ObservableObject
             CreateLr2SongDbSyncBuiltinFolderSourceDirectories(options));
     }
 
-    private static Lr2FolderFileCandidateSnapshot MergeLr2FolderFileCandidateSurface(
-        Lr2FolderFileCandidateSnapshot baseCandidates,
-        Lr2SongDbSyncPreparedDataSurface preparedSurface)
-    {
-        return Lr2FolderFileDiscoveryService.MergeCandidateSurface(baseCandidates, preparedSurface);
-    }
-
     private static Lr2FolderFileCandidateSnapshot CreateIncompleteLr2FolderCandidateSnapshot()
     {
         return new Lr2FolderFileCandidateSnapshot(
@@ -6054,11 +6019,6 @@ public partial class BMSLibrary : ObservableObject
             .Concat(options.LR2CustomFolderAdditionalOutputBaseDirs)
             .Where(path => !string.IsNullOrWhiteSpace(path))
             .Distinct(StringComparer.OrdinalIgnoreCase)];
-    }
-
-    private static List<string> CreateLr2BuiltinCustomFolderPruneDirectories()
-    {
-        return Lr2FolderFileDiscoveryService.CreateBuiltinCustomFolderPruneDirectories();
     }
 
     private List<string> CreateLr2SongDbSyncBuiltinFolderSourceDirectories(BmsLibraryOptionsSnapshot options = null)
@@ -6084,11 +6044,6 @@ public partial class BMSLibrary : ObservableObject
     internal BeMusicSeeker.Models.ChartDetails ResolveChartInfo(string sha256, string md5)
     {
         return catalogChartInfoOwner.ResolveChartInfo(sha256, md5);
-    }
-
-    private static bool IsCurrentChartInfoRow(BeMusicSeeker.Models.ChartDetails row)
-    {
-        return row != null && row.parser_version >= BmsLibraryDbGateway.CurrentChartInfoParserVersion;
     }
 
     /// <summary>
@@ -7108,15 +7063,6 @@ public partial class BMSLibrary : ObservableObject
         return installDestinationStateOwner.OverlayRuntimeStates(CreateOwnedChartInfoFullBackfillTargetSnapshot());
     }
 
-    private ILibraryChartCanonicalLookup CreateOwnedCanonicalChartLookupUnsafe()
-    {
-
-        lock (lockOwnedChartCollection)
-        {
-            return catalogOwnedCollectionOwner.Collection.CreateCanonicalChartLookupSnapshot();
-        }
-    }
-
     private List<LibraryChartRef> CreateOwnedRealPathChartRefsUnsafe(string directoryPath)
     {
 
@@ -7268,48 +7214,6 @@ public partial class BMSLibrary : ObservableObject
         }
     }
 
-    private List<string> CreateOwnedRealPathChartDirectoriesUnsafe(string directoryPath)
-    {
-
-        lock (lockOwnedChartCollection)
-        {
-            return catalogOwnedCollectionOwner.Collection.CreateChartDirectoriesUnderRealPath(directoryPath);
-        }
-    }
-
-    /// <summary>
-    /// optional ref indexを構築せず、owned collectionのexact path索引からcanonical順の既存refを取得します。
-    /// </summary>
-    /// <param name="paths">照合するexact path。</param>
-    /// <param name="chartRefs">一致した現在owner ref。</param>
-    /// <returns>owned collectionが初期化済みで取得できた場合はtrue。</returns>
-    private bool TryCreateOwnedCanonicalChartRefsForPathsUnsafe(
-        IEnumerable<string> paths,
-        out List<LibraryChartRef> chartRefs)
-    {
-        lock (lockOwnedChartCollection)
-        {
-            chartRefs = catalogOwnedCollectionOwner.Collection.CreateLibraryChartRefsForCanonicalPaths(paths);
-            return true;
-        }
-    }
-
-    private List<ChartFile> CreateOwnedDirectChildChartFilesUnsafe(
-        IEnumerable<string> directoryPaths,
-        bool includeWarningSnapshot,
-        bool includeResourceReferences)
-    {
-
-        lock (lockOwnedChartCollection)
-        {
-            return catalogOwnedCollectionOwner.Collection.CreateSnapshotForDirectChildDirectories(
-                directoryPaths,
-                includeWarningSnapshot: includeWarningSnapshot,
-                includeResourceReferences: includeResourceReferences,
-                includeScoreSnapshot: false);
-        }
-    }
-
     private List<ChartFile> CreateOwnedChartFilesForMd5HashesUnsafe(
         ISet<string> md5Hashes,
         bool includeWarningSnapshot)
@@ -7384,11 +7288,6 @@ public partial class BMSLibrary : ObservableObject
                 return catalogOwnedCollectionOwner.Collection.CreateChartRuntimeStatePrimaryKeySnapshot();
             }
         }
-    }
-
-    private void DispatchWarningPresentationChanged(string reason)
-    {
-        libraryMutationOwner.DispatchWarningPresentationChanged(reason);
     }
 
     private void HandleCatalogChartInfoOwnerEvent(CatalogChartInfoOwnerEvent ownerEvent)
@@ -9396,14 +9295,6 @@ public partial class BMSLibrary : ObservableObject
     internal string NormalizeAutoRenameFolderName(string folderName)
         => libraryMutationOwner.NormalizeAutoRenameFolderName(folderName);
 
-    private List<ChartFile> CreateDirectLibraryChartSnapshotsInFolders(IReadOnlyCollection<string> folderPaths)
-    {
-        return CreateOwnedDirectChildChartFilesUnsafe(
-            folderPaths,
-            includeWarningSnapshot: true,
-            includeResourceReferences: false);
-    }
-
     /// <summary>実変更範囲が保存済みLR2管理出力へ交差する場合だけPを非待機取得します。呼出元は停止・物理変更前に呼び、公開・通知・cleanup終端まで保持します。</summary>
     /// <param name="paths">固定した実sourceとdestination。全件譜面の走査は行いません。</param>
     /// <param name="recursive">祖先フォルダ全体の移動・削除も交差に含めるか。</param>
@@ -9532,16 +9423,6 @@ public partial class BMSLibrary : ObservableObject
             targetOnlyFileMutationOptions,
             info => NLogWrapper.FileLogger?.Info(info),
             (ex, message) => NLogWrapper.FileLogger?.Warn(ex, message));
-    }
-
-    private string GetNonConflictingPathWithSuffix(string requestedPath)
-    {
-        return libraryFileOperationsService.GetNonConflictingPathWithSuffix(requestedPath);
-    }
-
-    private string TryComputeFileMd5ForPath(string filePath, string logCategory = null)
-    {
-        return libraryFileOperationsService.TryComputeFileMd5ForPath(filePath, logCategory, info => NLogWrapper.FileLogger?.Info(info));
     }
 
     internal void RenameBMSFilesExtensions(IEnumerable<ChartFile> charts, string newExt, LibraryOperationNotices notices, bool? unregister = false)

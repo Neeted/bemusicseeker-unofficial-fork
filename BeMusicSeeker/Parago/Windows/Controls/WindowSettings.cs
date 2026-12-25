@@ -23,8 +23,6 @@ public class WindowSettings
 
     public static readonly DependencyProperty IsCloseButtonHiddenProperty = IsHiddenCloseButtonKey.DependencyProperty;
 
-    private const int WS_SYSMENU = 524288;
-
     public static bool GetHideCloseButton(FrameworkElement element)
     {
         return (bool)element.GetValue(HideCloseButtonProperty);

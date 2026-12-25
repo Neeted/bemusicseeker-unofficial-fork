@@ -234,16 +234,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
     /// <summary>このメイン画面から開く独立プロパティ窓と実読取りの所有者です。</summary>
     internal ChartPropertiesWindowManager ChartPropertiesWindows => chartPropertiesWindowManager;
 
-    private static void ThrowIfPickerFailed(UiDialogStatus status, Exception exception, string routeName)
-    {
-        if (status is UiDialogStatus.Accepted or UiDialogStatus.CancelledByUser)
-        {
-            return;
-        }
-
-        throw new InvalidOperationException(routeName + " failed: " + status, exception);
-    }
-
     private static void ThrowIfWindowDialogFailed(UiDialogStatus status, Exception exception, string routeName)
     {
         if (status is UiDialogStatus.Accepted or UiDialogStatus.CancelledByUser or UiDialogStatus.ClosedByUser)

@@ -411,7 +411,6 @@ internal sealed class FileScanParseCommitOwner
                             workItem.ParsedCandidate,
                             dbGateway,
                             currentChartInfoParseFailures,
-                            parserDegree,
                             chartInfoBatchSize,
                             Math.Max(1, result.InlineMaintenanceDegree),
                             logInstallPerformance,
@@ -970,7 +969,6 @@ internal sealed class FileScanParseCommitOwner
         FileDiffParsedCandidate parsedCandidate,
         BmsLibraryDbGateway dbGateway,
         IDictionary<string, BeMusicSeeker.Models.ChartParseFailure> currentChartInfoParseFailures,
-        int chartInfoParserDegree,
         int inlineChartInfoBatchSize,
         int inlineMaintenanceDegree,
         Action<string> logInstallPerformance,
@@ -1008,7 +1006,6 @@ internal sealed class FileScanParseCommitOwner
                 fullBmsBatch,
                 dbGateway,
                 currentChartInfoParseFailures,
-                chartInfoParserDegree,
                 inlineChartInfoBatchSize,
                 currentChartInfoRowsBySha256,
                 logInstallPerformance,
@@ -1017,7 +1014,6 @@ internal sealed class FileScanParseCommitOwner
                 bmsonItems,
                 dbGateway,
                 currentChartInfoParseFailures,
-                chartInfoParserDegree,
                 inlineChartInfoBatchSize,
                 currentChartInfoRowsBySha256,
                 logInstallPerformance,
@@ -2632,7 +2628,6 @@ internal sealed class FileScanParseCommitOwner
         IReadOnlyList<InlineBmsParseCandidate> candidates,
         BmsLibraryDbGateway dbGateway,
         IDictionary<string, BeMusicSeeker.Models.ChartParseFailure> currentFailures,
-        int chartInfoParserDegree,
         int inlineChartInfoBatchSize,
         IReadOnlyDictionary<string, BeMusicSeeker.Models.ChartDetails> currentChartInfoRowsBySha256,
         Action<string> logInstallPerformance,
@@ -2647,7 +2642,7 @@ internal sealed class FileScanParseCommitOwner
         {
             return new ChartInfoInlineBuildResult();
         }
-        var inlineBuildService = new ChartInfoInlineBuildService(chartInfoBuildService, chartInfoParserDegree, inlineChartInfoBatchSize, currentChartInfoRowsBySha256);
+        var inlineBuildService = new ChartInfoInlineBuildService(chartInfoBuildService, inlineChartInfoBatchSize, currentChartInfoRowsBySha256);
         return inlineBuildService.BuildForSnapshots(
             dbGateway,
             parsedCandidates.Select(candidate => InlineChartSnapshotTarget.FromChart(candidate.File, candidate.Snapshot)),
@@ -2660,7 +2655,6 @@ internal sealed class FileScanParseCommitOwner
         IReadOnlyList<InlineBmsonParseCandidate> candidates,
         BmsLibraryDbGateway dbGateway,
         IDictionary<string, BeMusicSeeker.Models.ChartParseFailure> currentFailures,
-        int chartInfoParserDegree,
         int inlineChartInfoBatchSize,
         IReadOnlyDictionary<string, BeMusicSeeker.Models.ChartDetails> currentChartInfoRowsBySha256,
         Action<string> logInstallPerformance,
@@ -2675,7 +2669,7 @@ internal sealed class FileScanParseCommitOwner
         {
             return new ChartInfoInlineBuildResult();
         }
-        var inlineBuildService = new ChartInfoInlineBuildService(chartInfoBuildService, chartInfoParserDegree, inlineChartInfoBatchSize, currentChartInfoRowsBySha256);
+        var inlineBuildService = new ChartInfoInlineBuildService(chartInfoBuildService, inlineChartInfoBatchSize, currentChartInfoRowsBySha256);
         return inlineBuildService.BuildForSnapshots(
             dbGateway,
             parsedCandidates.Select(candidate => InlineChartSnapshotTarget.FromChart(candidate.Song, candidate.Snapshot)),
@@ -2741,25 +2735,6 @@ internal sealed class FileScanParseCommitOwner
         result.InlineChartInfoFailurePersistedCount += inlineResult.FailurePersistedCount;
         result.InlineChartInfoFailureClearedCount += inlineResult.FailureClearedCount;
         result.InlineChartInfoParseMs += inlineResult.ParseMs;
-    }
-
-
-    private static IEnumerable<List<string>> CreateBatches(IEnumerable<string> paths, int batchSize)
-    {
-        var batch = new List<string>(Math.Max(1, batchSize));
-        foreach (string path in paths ?? [])
-        {
-            batch.Add(path);
-            if (batch.Count >= batchSize)
-            {
-                yield return batch;
-                batch = new List<string>(Math.Max(1, batchSize));
-            }
-        }
-        if (batch.Count > 0)
-        {
-            yield return batch;
-        }
     }
 
     internal enum FileDiffChartKind

@@ -417,11 +417,6 @@ internal sealed class PlaylistBmtOutputOwner
         return optionsProvider() ?? throw new InvalidOperationException("beatoraja BMT options provider returned null.");
     }
 
-    private string GetTablePath()
-    {
-        return GetTablePath(GetOptions());
-    }
-
     private static string GetTablePath(BeatorajaBmtOptionsSnapshot options)
     {
         if (TryGetConfiguredTablePath(options, out string tablePath))
@@ -676,11 +671,6 @@ internal sealed class PlaylistBmtOutputOwner
     private static string FormatTextForLog(string value)
     {
         return string.IsNullOrWhiteSpace(value) ? "(empty)" : value;
-    }
-
-    private static string FormatBool(bool value)
-    {
-        return value.ToString().ToLowerInvariant();
     }
 
     private void Log(string message)

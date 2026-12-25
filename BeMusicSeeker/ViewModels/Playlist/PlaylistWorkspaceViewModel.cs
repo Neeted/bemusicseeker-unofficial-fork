@@ -268,7 +268,6 @@ public sealed partial class PlaylistWorkspaceViewModel : ViewModel, ISettingsDia
         PlaylistRemovalWorkflow = new PlaylistRemovalWorkflowOwner(
             this.playlistWorkspaceDialogService,
             getPlaylistStore,
-            getPlaylistLibrary,
             getLr2Config,
             customFolderOutputSettingsProvider,
             (store, kind) => TryBeginPlaylistMutationForOwner(
