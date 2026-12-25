@@ -116,13 +116,13 @@ public sealed class BMSAutoPlayerInputTests
         File.WriteAllBytes(directory.File("tone.wav"), BuildPcmWave(4));
         File.WriteAllBytes(directory.File("tone.ogg"), BuildPcmWave(5));
         PlaybackChart chart = CreateFallbackChart(directory, bmson, reference);
-        BmsAudioResourceLoadResult first = BmsAudioResourceLoader.Load(chart, directory.File(""), 1f);
+        BmsAudioResourceLoadResult first = BmsAudioResourceLoader.Load(chart, directory.File(""), 1f, AudioCandidateOrder.Default);
         Assert.AreEqual(Path.GetFullPath(directory.File("sub/tone.mp3")), first.ResourcesByIndex.Single(item => item != null)?.Path);
         File.WriteAllBytes(directory.File("sub/tone.mp3"), [7, 8, 9]);
-        BmsAudioResourceLoadResult rescued = BmsAudioResourceLoader.Load(chart, directory.File(""), 1f);
+        BmsAudioResourceLoadResult rescued = BmsAudioResourceLoader.Load(chart, directory.File(""), 1f, AudioCandidateOrder.Default);
         Assert.AreEqual(directory.File(firstBasename), rescued.ResourcesByIndex.Single(item => item != null)?.Path);
         File.WriteAllBytes(directory.File(firstBasename), [1, 2, 3]);
-        BmsAudioResourceLoadResult next = BmsAudioResourceLoader.Load(chart, directory.File(""), 1f);
+        BmsAudioResourceLoadResult next = BmsAudioResourceLoader.Load(chart, directory.File(""), 1f, AudioCandidateOrder.Default);
         Assert.AreEqual(directory.File(nextBasename), next.ResourcesByIndex.Single(item => item != null)?.Path);
         Assert.AreEqual(0, next.Failures.Count);
     }
@@ -138,7 +138,7 @@ public sealed class BMSAutoPlayerInputTests
         PlaybackChart chart = CreateFallbackChart(directory, false, "tone.wav");
         using (var locked = new FileStream(directory.File("tone.wav"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            BmsAudioResourceLoadResult result = BmsAudioResourceLoader.Load(chart, directory.File(""), 1f);
+            BmsAudioResourceLoadResult result = BmsAudioResourceLoader.Load(chart, directory.File(""), 1f, AudioCandidateOrder.Default);
             Assert.AreEqual(directory.File("tone.ogg"), result.ResourcesByIndex[1]?.Path);
             Assert.AreEqual(0, result.Failures.Count);
         }
@@ -156,7 +156,7 @@ public sealed class BMSAutoPlayerInputTests
         WriteChart(directory.File("chart.bms"), "#WAV01 sub/tone.wav\n#WAV02 ./TONE.WAV\n#00011:0102\n");
         var reads = new ConcurrentDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var decodes = new ConcurrentDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        BmsAudioResourceLoadResult result = BmsAudioResourceLoader.Load(PlaybackChart.Load(directory.File("chart.bms")), directory.File(""), 1f,
+        BmsAudioResourceLoadResult result = BmsAudioResourceLoader.Load(PlaybackChart.Load(directory.File("chart.bms")), directory.File(""), 1f, AudioCandidateOrder.Default,
             readInput: path => { reads.AddOrUpdate(path, 1, (_, count) => count + 1); return AudioInputFile.Read(path); },
             decode: (input, session) => { decodes.AddOrUpdate(input.Path, 1, (_, count) => count + 1); return AudioSourceLoader.Decode(input, session); });
         Assert.IsTrue(reads.Values.All(count => count == 1));
@@ -187,7 +187,7 @@ public sealed class BMSAutoPlayerInputTests
         {
             AudioInputFile? held = null;
             int alternatives = 0;
-            AudioSourceFatalException fatal = Assert.ThrowsExactly<AudioSourceFatalException>(() => BmsAudioResourceLoader.Load(chart, directory.File(""), 1f,
+            AudioSourceFatalException fatal = Assert.ThrowsExactly<AudioSourceFatalException>(() => BmsAudioResourceLoader.Load(chart, directory.File(""), 1f, AudioCandidateOrder.Default,
                 readInput: path =>
                 {
                     if (path.EndsWith(".ogg", StringComparison.OrdinalIgnoreCase))
@@ -230,7 +230,7 @@ public sealed class BMSAutoPlayerInputTests
         using var cancellation = new CancellationTokenSource();
         using var release = new ManualResetEventSlim();
         var entered = new TaskCompletionSource<AudioInputFile>(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<BmsAudioResourceLoadResult> loading = Task.Run(() => BmsAudioResourceLoader.Load(chart, directory.File(""), 1f, cancellation.Token, session,
+        Task<BmsAudioResourceLoadResult> loading = Task.Run(() => BmsAudioResourceLoader.Load(chart, directory.File(""), 1f, AudioCandidateOrder.Default, cancellation.Token, session,
             decode: (input, activeSession) =>
             {
                 DecodedAudio audio = AudioSourceLoader.Decode(input, activeSession);
@@ -297,7 +297,7 @@ public sealed class BMSAutoPlayerInputTests
             chart = PlaybackChart.Load(path);
         }
         var input = NextSongPreloadInput.Capture(chart.Path);
-        var owner = new NextSongPreloadOwner((request, token) => PreparedBmsSong.Prepare(PlaybackChart.Load(request.Path), 1f, token));
+        var owner = new NextSongPreloadOwner((request, token) => PreparedBmsSong.Prepare(PlaybackChart.Load(request.Path), 1f, AudioCandidateOrder.Default, token));
         try
         {
             PreparedBmsSong expected = await owner.Request(input);
@@ -367,7 +367,7 @@ public sealed class BMSAutoPlayerInputTests
         var chart = PlaybackChart.Load(path);
         BassAudioSession session = BmsAudioResourceLoader.CaptureActiveSession();
         int streams = session.OwnedStreamCount;
-        var prepared = PreparedBmsSong.Prepare(chart, 0.1f, expectedSession: session);
+        var prepared = PreparedBmsSong.Prepare(chart, 0.1f, AudioCandidateOrder.Default, expectedSession: session);
         File.Delete(wave);
         File.Delete(path);
         using var player = new BMSAutoPlayer(prepared.Chart);
@@ -400,7 +400,7 @@ public sealed class BMSAutoPlayerInputTests
             BassAudioSession session = BassAudioPlayer.ActiveSession
                 ?? throw new AssertFailedException("The audio session is missing.");
             int ownedStreams = session.OwnedStreamCount;
-            var prepared = PreparedBmsSong.Prepare(chart, 0.1f, expectedSession: session);
+            var prepared = PreparedBmsSong.Prepare(chart, 0.1f, AudioCandidateOrder.Default, expectedSession: session);
             Assert.AreEqual(ownedStreams, session.OwnedStreamCount, "Preparation must leave no native decoder or voice.");
             File.Delete(wave);
             File.Delete(path);
@@ -441,7 +441,7 @@ public sealed class BMSAutoPlayerInputTests
         int streams = session.OwnedStreamCount;
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
-        Assert.ThrowsExactly<OperationCanceledException>(() => PreparedBmsSong.Prepare(new BMSFile(directory.File("chart.bms")), 0.4f, cancellation.Token, session));
+        Assert.ThrowsExactly<OperationCanceledException>(() => PreparedBmsSong.Prepare(new BMSFile(directory.File("chart.bms")), 0.4f, AudioCandidateOrder.Default, cancellation.Token, session));
         Assert.AreEqual(streams, session.OwnedStreamCount);
         Assert.AreSame(session, BassAudioPlayer.ActiveSession);
     }
@@ -465,7 +465,7 @@ public sealed class BMSAutoPlayerInputTests
         try
         {
             var chart = new BMSFile(directory.File("chart.bms"));
-            var prepared = PreparedBmsSong.Prepare(chart, 0.4f);
+            var prepared = PreparedBmsSong.Prepare(chart, 0.4f, AudioCandidateOrder.Default);
             Assert.AreEqual(0, warnings.Logs.Count);
             using var player = new BMSAutoPlayer(chart);
             player.AdoptPreparedSong(prepared);
@@ -589,7 +589,7 @@ public sealed class BMSAutoPlayerInputTests
         Directory.CreateDirectory(directory.File("sub"));
         File.WriteAllBytes(directory.File("sub/tone.ogg"), [1, 2, 3]);
         PlaybackChart chart = CreateFallbackChart(directory, true, "sub/tone.wav");
-        BmsAudioResourceLoadResult result = BmsAudioResourceLoader.Load(chart, directory.File(""), 1f);
+        BmsAudioResourceLoadResult result = BmsAudioResourceLoader.Load(chart, directory.File(""), 1f, AudioCandidateOrder.Default);
         Assert.AreEqual(1, result.Failures.Count);
         var cause = (AudioSourceLoadException)result.Failures[0].Exception;
         Assert.AreEqual(AudioSourceLoadStage.DecodeWithBass, cause.Stage);

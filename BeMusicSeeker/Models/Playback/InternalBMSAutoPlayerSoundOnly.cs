@@ -118,7 +118,7 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
             Ribbit.Media.Audio.BassAudioSession session = BmsAudioResourceLoader.CaptureActiveSession();
             token.ThrowIfCancellationRequested();
             var chart = PlaybackChart.Load(input.Path, input.TimingMode);
-            return PreparedBmsSong.Prepare(chart, Ribbit.Media.BassAudioPlayer.DefaultVolume, token, session);
+            return PreparedBmsSong.Prepare(chart, Ribbit.Media.BassAudioPlayer.DefaultVolume, input.CandidateOrder, token, session);
         }));
         _playbackThreadAction = CreatePlaybackThreadAction();
     }
@@ -576,8 +576,9 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
         try
         {
             lock (_sharedObjectLock) { if (_player == null) { return; } }
-            BmsPlaybackTimingMode timingMode = playerSettingsGateway.CaptureSnapshot().InternalBmsPlaybackTimingMode;
-            Task<PreparedBmsSong> preparation = preload.Request(input.WithTimingMode(timingMode));
+            PlayerSettingsSnapshot settings = playerSettingsGateway.CaptureSnapshot();
+            Task<PreparedBmsSong> preparation = preload.Request(
+                input.WithPlaybackSettings(settings.InternalBmsPlaybackTimingMode, settings.AudioCandidateOrder));
             ObservePreloadFailureAsync(preparation, onFailure).ObserveFault("InternalPlayer.NextSong");
         }
         finally { startStopGate.Release(); }
@@ -766,7 +767,7 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
             PlayerSettingsSnapshot settings = playerSettingsGateway.CaptureSnapshot();
             BmsPlaybackTimingMode timingMode = settings.InternalBmsPlaybackTimingMode;
             PreparedBmsSong prepared = await preload.TakeAsync(
-                allowPreload ? NextSongPreloadInput.Capture(bmsFilePath, timingMode) : null).ConfigureAwait(false);
+                allowPreload ? NextSongPreloadInput.Capture(bmsFilePath, timingMode, settings.AudioCandidateOrder) : null).ConfigureAwait(false);
             await Task.Run(() =>
             {
                 MusicDuration = TimeSpan.MinValue;
@@ -785,7 +786,7 @@ public class InternalBMSAutoPlayerSoundOnly : ObservableObject, IBMSPlayer, INot
                     bMSAutoPlayer = autoPlayerFactory != null
                         ? autoPlayerFactory(bmsFilePath)
                         : new BMSAutoPlayer(PlaybackChart.Load(bmsFilePath, timingMode));
-                    bMSAutoPlayer.LoadResources();
+                    bMSAutoPlayer.LoadResources(settings.AudioCandidateOrder);
                 }
                 else
                 {

@@ -69,8 +69,8 @@ public sealed class SelectedChartAudioConversionWorkflowOwnerTests
         }
     }
 
-    /// <summary>実BMSとBMSONを一要求でWAVEへ変換し、独立したframe数・ステレオPCM・設定、解放と次の明示変換を確認します。Busyでは停止・writerを始めず、encoderとsessionの解放中も受付を保持します。</summary>
-    /// <remarks>実BASSのBMS/BMSON解析・encoder出力と同じ受付の解放を接続し、共有native状態・設定を使うため並列実行しません。</remarks>
+    /// <summary>実BMSとBMSONを一要求でWAVEへ変換し、独立したframe数・ステレオPCM・設定、解放と次の明示変換を確認します。Busyでは停止・writerを始めず、encoderとsessionの解放中も受付を保持します。音源の照合順は開始時の値を全曲に使い、途中の変更は次の変換から使います。</summary>
+    /// <remarks>照合順の違いは、名前だけがmp3のWAVEの振幅で区別します。実BASSのBMS/BMSON解析・encoder出力と同じ受付の解放を接続し、共有native状態・設定を使うため並列実行しません。</remarks>
     [DoNotParallelize]
     [TestMethod]
     public async Task RunAsync_RealNativeExecutorRetainsLibraryAdmissionThroughEncoderAndSessionCleanup()
@@ -91,6 +91,8 @@ public sealed class SelectedChartAudioConversionWorkflowOwnerTests
             string path = Path.Combine(root, "chart.bmson");
             File.WriteAllBytes(Path.Combine(root, "bms-tone.wav"), CreateStereoFloatWave(0.25f, -0.125f));
             File.WriteAllBytes(Path.Combine(root, "bmson-tone.wav"), CreateStereoFloatWave(-0.125f, 0.375f));
+            File.WriteAllBytes(Path.Combine(root, "bms-tone.mp3"), CreateStereoFloatWave(0.5f, -0.25f));
+            File.WriteAllBytes(Path.Combine(root, "bmson-tone.mp3"), CreateStereoFloatWave(-0.25f, 0.5f));
             File.WriteAllText(bmsPath, "#PLAYER 1\r\n#TITLE BMS native export\r\n#BPM 120\r\n#WAV01\tbms-tone.wav\r\n#00111:01\r\n");
             File.WriteAllText(path, "{\"version\":\"1.0.0\",\"info\":{\"init_bpm\":120,\"title\":\"BMSON native export\"},\"sound_channels\":[{\"name\":\"bmson-tone.wav\",\"notes\":[{\"y\":0,\"x\":1}]}]}");
             var events = new EventLog();
@@ -103,13 +105,20 @@ public sealed class SelectedChartAudioConversionWorkflowOwnerTests
             };
             int encoderCleanup = 0;
             int sessionCleanup = 0;
+            BeMusicSeeker.Properties.Settings values = TestSettingsFactory.CreateIsolatedSettings();
+            values.Encoder = EncoderType.WAVE;
+            values.EncoderSampleRate = SampleRate.SAMPLE_RATE_48000Hz;
+            values.EncoderFormat = SampleFormat.SAMPLE_FLOAT_32BIT;
+            values.EncoderNormalization = Ribbit.BMS.BMSAutoPlayWriter.Normalization.NONE;
+            values.EncoderAmplifier = 2f;
+            values.EncodeFileNameFormat = "%TITLE%";
+            values.AudioCandidateOrder = "Mp3,Written,Ogg,Wav,Flac";
+            var audioSettings = new SettingsAudioGateway(() => values);
             var executor = new BassSelectedChartAudioConversionExecutor(
-                () => { Assert.IsTrue(gate.IsActive); encoderCleanup++; return BassAudioWriter.TryReleaseEncoder(); },
+                () => { Assert.IsTrue(gate.IsActive); encoderCleanup++; values.AudioCandidateOrder = "Written,Ogg,Wav,Flac,Mp3"; return BassAudioWriter.TryReleaseEncoder(); },
                 session => { Assert.IsTrue(gate.IsActive); sessionCleanup++; return BassAudioPlayer.Free(session); }, nativeLease);
-            string prefix = string.Empty;
             var owner = new SelectedChartAudioConversionWorkflowOwner(
-                () => new SelectedChartAudioConversionSettingsSnapshot(EncoderType.WAVE, SampleRate.SAMPLE_RATE_48000Hz,
-                    SampleFormat.SAMPLE_FLOAT_32BIT, AudioNormalization.None, 0f, string.Empty, 2f, prefix + "%TITLE%", "WAVE", "48000Hz", "float"),
+                () => SelectedChartAudioConversionSettingsSnapshot.CreateCurrent(audioSettings.CaptureEncodingSettings()),
                 (_, _) => { System.Threading.Interlocked.Increment(ref availabilityCheckCount); return true; },
                 playback, dialogs, executor, gate);
             var request = new SelectedChartAudioConversionRequest([
@@ -131,15 +140,15 @@ public sealed class SelectedChartAudioConversionWorkflowOwnerTests
             Assert.AreEqual(0, result.FailedCount);
             Assert.AreEqual(0, result.UnprocessedCount);
             CollectionAssert.AreEqual(new[] { bmsPath, path }, result.FileResults.Select(file => file.FileName).ToArray());
-            AssertNativeStereoWave(Path.Combine(root, "BMS native export.wav"), 96000, 100800, 0.08f, -0.04f);
-            AssertNativeStereoWave(Path.Combine(root, "BMSON native export.wav"), 0, 4800, -0.04f, 0.12f);
+            AssertNativeStereoWave(Path.Combine(root, "BMS native export.wav"), 96000, 100800, 0.16f, -0.08f);
+            AssertNativeStereoWave(Path.Combine(root, "BMSON native export.wav"), 0, 4800, -0.08f, 0.16f);
             Assert.IsTrue(encoderCleanup > 0);
             Assert.IsTrue(sessionCleanup > 0);
             Assert.IsNull(nativeLease.Session);
             Assert.IsFalse(gate.IsActive);
             int previousEncoderCleanup = encoderCleanup;
             int previousSessionCleanup = sessionCleanup;
-            prefix = "next-";
+            values.EncodeFileNameFormat = "next-%TITLE%";
             SelectedChartAudioConversionResult next = await owner.RunAsync(request);
             Assert.AreEqual(SelectedChartAudioConversionStatus.Completed, next.Status);
             Assert.AreEqual(2, next.SucceededCount);

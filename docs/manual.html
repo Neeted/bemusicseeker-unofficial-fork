@@ -511,6 +511,7 @@ hr {
 <li class="toc-level-4"><a href="#startup-sort-cache-preparation">Startup Sort Cache Preparation</a></li>
 <li class="toc-level-4"><a href="#temporary-folder-location">Temporary Folder Location</a></li>
 <li class="toc-level-4"><a href="#temporary-file-cleanup">Temporary File Cleanup</a></li>
+<li class="toc-level-4"><a href="#audio-file-search-order">Audio File Search Order</a></li>
 </ul></details></li>
 <li class="toc-level-3"><details open><summary><a href="#right-click-settings">Right-click settings</a></summary><ul>
 <li class="toc-level-4"><a href="#registering-web-pages">Registering Web Pages</a></li>
@@ -733,6 +734,7 @@ hr {
 <li><a href="#startup-sort-cache-preparation">Startup Sort Cache Preparation</a></li>
 <li><a href="#temporary-folder-location">Temporary Folder Location</a></li>
 <li><a href="#temporary-file-cleanup">Temporary File Cleanup</a></li>
+<li><a href="#audio-file-search-order">Audio File Search Order</a></li>
 </ul>
 </li>
 <li><a href="#right-click-settings">Right-click settings</a></li>
@@ -1242,7 +1244,7 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <p>Back up or restore playlists and configure automatic backups of LR2 files. See <a href="#backup--uninstall">Backup / Uninstall</a> for operations, destinations, and restoration.</p>
 <h3 id="advanced">Advanced</h3>
 <p><img alt="Settings Advanced" src="img/manual/en/settings-advanced.png"/></p>
-<p>Configure message display, initialization, LR2 integration, network, the temporary folder, and dangerous operations. Installation settings and installation confirmation messages are grouped under <a href="#install">Install</a>.</p>
+<p>Configure message display, initialization, LR2 integration, network, the temporary folder, the audio file search order, and dangerous operations. Installation settings and installation confirmation messages are grouped under <a href="#install">Install</a>.</p>
 <p>If startup scanning is OFF, <a href="#library-reload">reload the library</a> before estimating install destinations.</p>
 <h4 id="advanced-settings-reference">Advanced Settings Reference</h4>
 <div class="table-scroll"><table>
@@ -1387,6 +1389,12 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <td>ON</td>
 <td>Deletes temporary files when you exit the app or remove packages from the Pending list. Turn it off to keep them. See <a href="#temporary-file-cleanup">Temporary File Cleanup</a>.</td>
 </tr>
+<tr>
+<td>Audio file search order</td>
+<td>Audio file search order</td>
+<td>See below</td>
+<td>The order used to find the audio files specified by a chart. See <a href="#audio-file-search-order">Audio File Search Order</a>. Changes apply from the next playback or recording.</td>
+</tr>
 </tbody>
 </table></div>
 <p>Enter a whole number in a <code>Network</code> field and press Enter or move to another field to confirm it. The up and down buttons adjust the value by 1. When the number field has keyboard focus, you can also use the Up and Down keys or the mouse wheel. If the input is invalid, the allowed range appears below the field and the last valid value stays in effect.</p>
@@ -1455,6 +1463,10 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <li>Files deleted with <code>Delete temporary files...</code> do not go to the Recycle Bin and cannot be restored. Files of packages pending in another <code>song.db</code> are also deleted.</li>
 </ul></div>
 <p>While the setting is off, use <code>Delete temporary files...</code> to delete files you no longer need. Press <code>OK</code> in the confirmation to delete temporary files that are not in Pending and see the result. Files of pending packages are kept. Of the temporary files created since the app started, only those of packages removed with <code>Remove from list</code> can be deleted right away. You can delete the rest after the next startup.</p>
+<h4 id="audio-file-search-order">Audio File Search Order</h4>
+<p>In <code>Advanced</code> → <code>Audio file search order</code>, change the order used to find the audio files specified by a chart. Files are tried from the top row, and the first one that loads is used. For example, if a chart specifies <code>kick.wav</code>, the <code>.ogg</code> row looks for <code>kick.ogg</code> in the same location.</p>
+<p>The default order is <code>File name written in the chart</code>, <code>.ogg</code>, <code>.wav</code>, <code>.flac</code>, <code>.mp3</code>. Select a row and use the up and down buttons to move it. Press <code>Restore default order</code> to return to the default. Changes are saved automatically.</p>
+<p>This affects both the internal player and <a href="#recording">Recording</a>, and <a href="#compare-wav-and-ogg">Audio comparison</a> for duplicate audio uses the same order. Changes apply from the next playback or recording; the song currently playing does not change. mBMplay and custom external players are not affected.</p>
 <h3 id="right-click-settings">Right-click settings</h3>
 <p><img alt="Right-click Settings" src="img/manual/en/settings-context.png"/></p>
 <p>Edit <code>Open web pages</code> and <code>Open with a program</code> entries shared by normal lists, playlists, and Play Log. Add or delete entries and change names, enabled states, and order.</p>

@@ -68,7 +68,7 @@ public partial class AdvancedSettingsPage : UserControl
         if (!pressed.IsEnabled)
         {
             // 端に達して押したボタンが無効になると、キーボードフォーカスの行き先がなくなるため、動かした行へ移します。
-            FocusCollectionSourceRow(row);
+            FocusRow(collectionSourceList, row);
         }
     }
 
@@ -78,7 +78,7 @@ public partial class AdvancedSettingsPage : UserControl
         if (e.OriginalSource is CheckBox { DataContext: SettingsDialogViewModel.CollectionSourceRow row })
         {
             collectionSourceList.SelectedItem = row;
-            FocusCollectionSourceRow(row);
+            FocusRow(collectionSourceList, row);
         }
     }
 
@@ -94,15 +94,43 @@ public partial class AdvancedSettingsPage : UserControl
         }
     }
 
-    private void FocusCollectionSourceRow(SettingsDialogViewModel.CollectionSourceRow row)
+    private void MoveAudioCandidateUp(object sender, RoutedEventArgs e) => MoveSelectedAudioCandidate((Button)sender, up: true);
+
+    private void MoveAudioCandidateDown(object sender, RoutedEventArgs e) => MoveSelectedAudioCandidate((Button)sender, up: false);
+
+    /// <summary>選択中の候補を一つ移し、続けて同じ行を動かせる選択とフォーカスを保ちます。</summary>
+    private void MoveSelectedAudioCandidate(Button pressed, bool up)
+    {
+        if (audioCandidateList.SelectedItem is not SettingsDialogViewModel.AudioCandidateRow row
+            || DataContext is not SettingsDialogViewModel settings)
+        {
+            return;
+        }
+
+        settings.MoveAudioCandidate(row, up);
+        if (!pressed.IsEnabled) { FocusRow(audioCandidateList, row); }
+    }
+
+    /// <summary>照合順を既定に戻し、無効になるボタンから選択中の行（なければ一覧）へフォーカスを移します。</summary>
+    private void ResetAudioCandidateOrder(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not SettingsDialogViewModel settings) { return; }
+        settings.ResetAudioCandidateOrder();
+        if (audioCandidateList.SelectedItem is { } row) { FocusRow(audioCandidateList, row); }
+        else { MoveFocusTo(audioCandidateList); }
+    }
+
+    private static void FocusRow(ListBox list, object row)
     {
         // 並べ替えの直後は行の表示要素が作り直されるため、配置を済ませてから取得します。
-        collectionSourceList.UpdateLayout();
-        if (collectionSourceList.ItemContainerGenerator.ContainerFromItem(row) is ListBoxItem item)
-        {
-            FocusManager.SetFocusedElement(FocusManager.GetFocusScope(item), item);
-            item.Focus();
-        }
+        list.UpdateLayout();
+        if (list.ItemContainerGenerator.ContainerFromItem(row) is ListBoxItem item) { MoveFocusTo(item); }
+    }
+
+    private static void MoveFocusTo(UIElement target)
+    {
+        FocusManager.SetFocusedElement(FocusManager.GetFocusScope(target), target);
+        target.Focus();
     }
 
     private async void uninstallLr2PlayHistorySchemaButtonClicked(object sender, RoutedEventArgs e)

@@ -340,8 +340,10 @@ internal sealed class AudioEncodingSettingsSnapshot
         string encoderExeDirectory,
         float encoderAmplifier,
         string encodeFileNameFormat,
-        int sampleRateConversionQuality = AudioResamplingQuality.Default)
+        int sampleRateConversionQuality = AudioResamplingQuality.Default,
+        Ribbit.BMS.AudioCandidateOrder audioCandidateOrder = null)
     {
+        AudioCandidateOrder = audioCandidateOrder ?? Ribbit.BMS.AudioCandidateOrder.Default;
         Encoder = encoder;
         EncoderSampleRate = encoderSampleRate;
         EncoderFormat = encoderFormat;
@@ -371,6 +373,9 @@ internal sealed class AudioEncodingSettingsSnapshot
 
     /// <summary>音声変換時に捕捉したサンプルレート変換品質を取得します。</summary>
     internal int SampleRateConversionQuality { get; }
+
+    /// <summary>音声変換時に捕捉した音源の照合順を取得します。</summary>
+    internal Ribbit.BMS.AudioCandidateOrder AudioCandidateOrder { get; }
 }
 
 internal interface IAudioSettingsGateway
@@ -419,7 +424,8 @@ internal sealed class SettingsAudioGateway : IAudioSettingsGateway
             values.EncoderExeDir,
             values.EncoderAmplifier,
             values.EncodeFileNameFormat,
-            values.PlayerResamplingQuality);
+            values.PlayerResamplingQuality,
+            Ribbit.BMS.AudioCandidateOrder.Parse(values.AudioCandidateOrder));
     }
 }
 

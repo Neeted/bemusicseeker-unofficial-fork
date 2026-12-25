@@ -45,34 +45,37 @@ internal static class BmsAudioResourceLoader
     /// <param name="bms">使用音源indexと定義を持つBMS譜面です。</param>
     /// <param name="basePath">譜面の配置フォルダです。</param>
     /// <param name="sourceGain">共有resourceのgainです。</param>
+    /// <param name="candidateOrder">この読込みで使う音源の照合順です。</param>
     /// <param name="cancellationToken">候補処理の前後と結果公開前の取消です。</param>
     /// <param name="expectedSession">先読み開始時のsessionです。未指定なら現在sessionを捕捉します。</param>
-    internal static BmsAudioResourceLoadResult Load(BMSFile bms, string basePath, float sourceGain,
+    internal static BmsAudioResourceLoadResult Load(BMSFile bms, string basePath, float sourceGain, AudioCandidateOrder candidateOrder,
         CancellationToken cancellationToken = default, BassAudioSession? expectedSession = null)
-        => Load(PlaybackChart.FromBms(bms), basePath, sourceGain, cancellationToken, expectedSession);
+        => Load(PlaybackChart.FromBms(bms), basePath, sourceGain, candidateOrder, cancellationToken, expectedSession);
 
     /// <summary>未解決参照の候補を段階ごとに並列処理し、最初の復号成功を採用します。</summary>
     /// <param name="bms">使用する音源参照と定義を持つ譜面です。</param>
     /// <param name="basePath">譜面の配置フォルダです。</param>
     /// <param name="sourceGain">共有resourceのgainです。</param>
+    /// <param name="candidateOrder">この読込みで使う音源の照合順です。</param>
     /// <param name="cancellationToken">read/decodeの前後と結果公開前の取消です。native呼出しは強制終了しません。</param>
     /// <param name="expectedSession">先読み開始時のsessionです。未指定なら現在sessionを捕捉します。</param>
     /// <param name="readInput">呼出し単位の入力read境界です。未指定なら実ファイルを読み込みます。</param>
     /// <param name="decode">呼出し単位の復号境界です。未指定なら実decoderを使います。</param>
     /// <param name="observeCandidate">比較で必要な場合だけ、共有済み候補の結果を参照ID別に通知します。候補選択には使いません。</param>
-    internal static BmsAudioResourceLoadResult Load(PlaybackChart bms, string basePath, float sourceGain,
+    internal static BmsAudioResourceLoadResult Load(PlaybackChart bms, string basePath, float sourceGain, AudioCandidateOrder candidateOrder,
         CancellationToken cancellationToken = default, BassAudioSession? expectedSession = null,
         Func<string, AudioInputFile>? readInput = null, Func<AudioInputFile, BassAudioSession, DecodedAudio>? decode = null,
         Action<BmsAudioCandidateAttempt>? observeCandidate = null)
     {
         ArgumentNullException.ThrowIfNull(bms);
         ArgumentNullException.ThrowIfNull(basePath);
+        ArgumentNullException.ThrowIfNull(candidateOrder);
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
             AudioReference[] references = bms.AudioEvents.Select(item => item.ResourceIndex).Distinct().Order()
                 .Where(index => !string.IsNullOrWhiteSpace(bms.ResourceNames[index]))
-                .Select(index => new AudioReference(index, bms.ResourceNames[index], GetCandidates(basePath, bms.ResourceNames[index])))
+                .Select(index => new AudioReference(index, bms.ResourceNames[index], GetCandidates(basePath, bms.ResourceNames[index], candidateOrder)))
                 .ToArray();
             var resources = new BmsAudioResource?[bms.ResourceNames.Count];
             // 並列workerは辞書へ書かず、段階の完了結果をこの呼出しだけが追加します。
@@ -145,13 +148,13 @@ internal static class BmsAudioResourceLoader
             : throw new InvalidOperationException("An active audio session is required to load audio.");
     }
 
-    private static string[] GetCandidates(string basePath, string name)
+    private static string[] GetCandidates(string basePath, string name, AudioCandidateOrder order)
     {
-        IEnumerable<string> names = AudioCandidateOrder.Default.EnumerateNames(name);
+        IEnumerable<string> names = order.EnumerateNames(name);
         string basename = Path.GetFileName(name);
         if (!string.Equals(name, basename, StringComparison.Ordinal))
         {
-            names = names.Concat(AudioCandidateOrder.Default.EnumerateNames(basename));
+            names = names.Concat(order.EnumerateNames(basename));
         }
 
         return names.Select(item => Path.Combine(basePath, item)).ToArray();

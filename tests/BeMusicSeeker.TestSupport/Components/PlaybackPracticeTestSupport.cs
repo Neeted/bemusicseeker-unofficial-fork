@@ -40,7 +40,7 @@ internal static class PlaybackPracticeTestSupport
         internal int PauseToggles { get; private set; }
 
         /// <inheritdoc/>
-        public override void LoadResources() => Duration = TimeSpan.FromSeconds(120);
+        internal override void LoadResources(Ribbit.BMS.AudioCandidateOrder candidateOrder, System.Threading.CancellationToken cancellationToken = default) => Duration = TimeSpan.FromSeconds(120);
 
         /// <inheritdoc/>
         public override void Pause()
@@ -65,7 +65,7 @@ internal static class PlaybackPracticeTestSupport
     private sealed class PracticePlayer(PlaybackChart chart) : BMSAutoPlayer(chart)
     {
         /// <inheritdoc/>
-        public override void LoadResources() => Duration = Chart.Duration;
+        internal override void LoadResources(Ribbit.BMS.AudioCandidateOrder candidateOrder, System.Threading.CancellationToken cancellationToken = default) => Duration = Chart.Duration;
 
         /// <inheritdoc/>
         protected override void OnPlaybackStarting() { }

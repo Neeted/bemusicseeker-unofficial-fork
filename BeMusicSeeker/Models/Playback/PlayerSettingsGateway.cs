@@ -114,6 +114,7 @@ internal sealed class PlayerSettingsSnapshot
     /// <param name="internalBmsPlaybackTimingMode">捕捉する内蔵プレイヤーのBMS系譜面の再生タイミングです。</param>
     /// <param name="keyVolume">保存済みの内蔵キー音の音量です。</param>
     /// <param name="bgmVolume">保存済みの内蔵BGMの音量です。</param>
+    /// <param name="audioCandidateOrder">捕捉する音源の照合順です。未指定なら既定の順序です。</param>
     internal PlayerSettingsSnapshot(
         AudioDriver playerDriver,
         string playerDevice,
@@ -127,7 +128,8 @@ internal sealed class PlayerSettingsSnapshot
         int playerMixerThreadCount = BassMixerThreadConfigurator.RealtimeDefaultThreadCount,
         BmsPlaybackTimingMode internalBmsPlaybackTimingMode = BmsPlaybackTimingMode.Standard,
         int keyVolume = 100,
-        int bgmVolume = 100)
+        int bgmVolume = 100,
+        AudioCandidateOrder audioCandidateOrder = null)
     {
         AudioOutputSelection normalized = AudioDriverPolicy.NormalizePersistedSelection(
             new AudioOutputSelection(playerDriver, playerDevice, playerDeviceName));
@@ -141,6 +143,7 @@ internal sealed class PlayerSettingsSnapshot
         PlayerVolume = playerVolume;
         KeyVolume = keyVolume;
         BgmVolume = bgmVolume;
+        AudioCandidateOrder = audioCandidateOrder ?? AudioCandidateOrder.Default;
         InternalBmsPlaybackTimingMode = internalBmsPlaybackTimingMode;
         SampleRateConversionQuality = AudioResamplingQuality.Validate(sampleRateConversionQuality);
         PlayerMixerThreadCount = BassMixerThreadConfigurator.ValidateRealtimeThreadCount(playerMixerThreadCount);
@@ -178,6 +181,9 @@ internal sealed class PlayerSettingsSnapshot
 
     /// <summary>内蔵再生のBGMに適用する確定音量です。</summary>
     internal int BgmVolume { get; }
+
+    /// <summary>再生開始または先読みの準備時に捕捉した、音源の照合順です。</summary>
+    internal AudioCandidateOrder AudioCandidateOrder { get; }
 
     /// <summary>再生開始または先読みの準備時に捕捉した、内蔵プレイヤーのBMS系譜面の再生タイミングです。</summary>
     internal BmsPlaybackTimingMode InternalBmsPlaybackTimingMode { get; }
@@ -235,6 +241,7 @@ internal sealed class SettingsPlayerSettingsGateway : IPlayerSettingsGateway
             values.PlayerMixerThreadCount,
             values.InternalBmsPlaybackTimingMode,
             values.InternalPlayerKeyVolume,
-            values.InternalPlayerBgmVolume);
+            values.InternalPlayerBgmVolume,
+            AudioCandidateOrder.Parse(values.AudioCandidateOrder));
     }
 }

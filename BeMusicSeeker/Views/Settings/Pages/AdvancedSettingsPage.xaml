@@ -1,6 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <UserControl x:Class="BeMusicSeeker.Views.Settings.Pages.AdvancedSettingsPage" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:vm="clr-namespace:BeMusicSeeker.ViewModels" xmlns:settings="clr-namespace:BeMusicSeeker.Views.Settings" HorizontalContentAlignment="Stretch">
-  <UserControl.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="../SettingsControls.xaml" /></ResourceDictionary.MergedDictionaries></ResourceDictionary></UserControl.Resources>
+  <UserControl.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="../SettingsControls.xaml" /></ResourceDictionary.MergedDictionaries>
+    <!-- 行数が固定の一覧で、全行を常に表示します。内側にScrollViewerを置かず、一覧の上のホイールをページのスクロールへ渡します。 -->
+    <ControlTemplate x:Key="FixedRowListTemplate" TargetType="{x:Type ListBox}">
+      <Border x:Name="ListChrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+        <ItemsPresenter />
+      </Border>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsEnabled" Value="False">
+          <Setter TargetName="ListChrome" Property="Opacity" Value="0.55" />
+        </Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate>
+  </ResourceDictionary></UserControl.Resources>
   <StackPanel>
     <settings:SettingsSection Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Details_message_diag, Mode=OneWay}"><StackPanel><CheckBox IsChecked="{Binding ShowScoreViewerRegisterConfirmMsg}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Details_show_diag_chartview, Mode=OneWay}" /><CheckBox IsChecked="{Binding ShowDuplicateFileCheckConfirmMsg}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Details_show_diag_duplicate_file_check, Mode=OneWay}" /><CheckBox IsChecked="{Binding ShowRecommUpdatedMsg}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Details_show_diag_recommend, Mode=OneWay}" /></StackPanel></settings:SettingsSection>
     <settings:SettingsSection Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Details_initialization_settings, Mode=OneWay}"><StackPanel><settings:SettingsField Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Startup_sort_cache_label, Mode=OneWay}" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Startup_sort_cache_description, Mode=OneWay}"><StackPanel><ComboBox ItemsSource="{Binding StartupSortCachePrewarmOptions}" SelectedValuePath="Key" DisplayMemberPath="Value" SelectedValue="{Binding StartupSortCachePrewarmPriority, Mode=TwoWay}" IsReadOnly="True" /><settings:SettingsStatusBanner Icon="!" Status="Warning" Style="{StaticResource SettingsMultilineStringStatusBannerStyle}" Content="{Binding StartupSortCachePrewarmWarning, Mode=OneWay}" /></StackPanel></settings:SettingsField><CheckBox IsChecked="{Binding ScanBmsFilesOnStartup}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Details_scan_bms_files_on_startup, Mode=OneWay}" /><CheckBox IsChecked="{Binding SkipInitPlaylistLoad}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Details_test_notcheck_playlists, Mode=OneWay}" /><CheckBox IsChecked="{Binding StartupSelectInstallPending}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Details_test_startup_select_install_pending, Mode=OneWay}" /></StackPanel></settings:SettingsSection>
@@ -68,23 +80,10 @@
               <ColumnDefinition Width="*" />
               <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <ListBox x:Name="collectionSourceList" ItemsSource="{Binding CollectionSources, Mode=OneWay}" SelectionMode="Single"
+            <ListBox x:Name="collectionSourceList" Template="{StaticResource FixedRowListTemplate}" ItemsSource="{Binding CollectionSources, Mode=OneWay}" SelectionMode="Single"
                      ButtonBase.Click="OnCollectionSourceCheckClicked" PreviewKeyDown="OnCollectionSourceListPreviewKeyDown"
                      AutomationProperties.AutomationId="NetworkCollectionSources"
                      AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Network_collection_sources_label, Mode=OneWay}">
-              <!-- 行数は固定で全行を常に表示します。内側にScrollViewerを置かず、一覧の上のホイールをページのスクロールへ渡します。 -->
-              <ListBox.Template>
-                <ControlTemplate TargetType="{x:Type ListBox}">
-                  <Border x:Name="ListChrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
-                    <ItemsPresenter />
-                  </Border>
-                  <ControlTemplate.Triggers>
-                    <Trigger Property="IsEnabled" Value="False">
-                      <Setter TargetName="ListChrome" Property="Opacity" Value="0.55" />
-                    </Trigger>
-                  </ControlTemplate.Triggers>
-                </ControlTemplate>
-              </ListBox.Template>
               <ListBox.ItemContainerStyle>
                 <Style TargetType="{x:Type ListBoxItem}" BasedOn="{StaticResource SettingsListBoxItemStyle}">
                   <Setter Property="AutomationProperties.Name" Value="{Binding DisplayName, Mode=OneWay}" />
@@ -159,6 +158,48 @@
             <Button x:Name="cleanUpTemporaryFilesButton" Margin="0,8,0,0" HorizontalAlignment="Left" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.TempDirectory_cleanup_button, Mode=OneWay}" IsEnabled="{Binding CanCleanUpTemporaryFiles, Mode=OneWay}" Click="cleanUpTemporaryFilesButtonClick" />
           </StackPanel>
         </settings:SettingsField>
+      </StackPanel>
+    </settings:SettingsSection>
+    <settings:SettingsSection Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioCandidateOrder_section, Mode=OneWay}"
+                              Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioCandidateOrder_description, Mode=OneWay}">
+      <StackPanel>
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <ListBox x:Name="audioCandidateList" Template="{StaticResource FixedRowListTemplate}" ItemsSource="{Binding AudioCandidates, Mode=OneWay}" SelectionMode="Single"
+                   AutomationProperties.AutomationId="AudioCandidateOrder"
+                   AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioCandidateOrder_section, Mode=OneWay}">
+            <ListBox.ItemContainerStyle>
+              <Style TargetType="{x:Type ListBoxItem}" BasedOn="{StaticResource SettingsListBoxItemStyle}">
+                <Setter Property="AutomationProperties.Name" Value="{Binding DisplayName, Mode=OneWay}" />
+              </Style>
+            </ListBox.ItemContainerStyle>
+            <ListBox.ItemTemplate>
+              <DataTemplate><TextBlock Text="{Binding DisplayName, Mode=OneWay}" /></DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <StackPanel Grid.Column="1" Margin="8,0,0,0">
+            <Button x:Name="audioCandidateMoveUp" MinWidth="40" HorizontalAlignment="Left" Click="MoveAudioCandidateUp"
+                    IsEnabled="{Binding SelectedItem.CanMoveUp, ElementName=audioCandidateList, Mode=OneWay, FallbackValue=False}"
+                    AutomationProperties.AutomationId="AudioCandidateMoveUp"
+                    AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RightClick_move_up, Mode=OneWay}"
+                    ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RightClick_move_up, Mode=OneWay}">
+              <Path Width="10" Height="6" Stretch="Fill" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" Data="M 0 4 L 4 0 L 8 4 Z" />
+            </Button>
+            <Button x:Name="audioCandidateMoveDown" Margin="0,8,0,0" MinWidth="40" HorizontalAlignment="Left" Click="MoveAudioCandidateDown"
+                    IsEnabled="{Binding SelectedItem.CanMoveDown, ElementName=audioCandidateList, Mode=OneWay, FallbackValue=False}"
+                    AutomationProperties.AutomationId="AudioCandidateMoveDown"
+                    AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RightClick_move_down, Mode=OneWay}"
+                    ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.RightClick_move_down, Mode=OneWay}">
+              <Path Width="10" Height="6" Stretch="Fill" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" Data="M 0 0 L 4 4 L 8 0 Z" />
+            </Button>
+          </StackPanel>
+        </Grid>
+        <Button x:Name="audioCandidateReset" Margin="0,8,0,0" HorizontalAlignment="Left" Style="{StaticResource SettingsQuietButtonStyle}" Click="ResetAudioCandidateOrder"
+                IsEnabled="{Binding CanResetAudioCandidateOrder, Mode=OneWay}" AutomationProperties.AutomationId="AudioCandidateReset"
+                Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.AudioCandidateOrder_reset, Mode=OneWay}" />
       </StackPanel>
     </settings:SettingsSection>
     <settings:SettingsSection Margin="0" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_danger_zone, Mode=OneWay}" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_danger_zone_description, Mode=OneWay}">

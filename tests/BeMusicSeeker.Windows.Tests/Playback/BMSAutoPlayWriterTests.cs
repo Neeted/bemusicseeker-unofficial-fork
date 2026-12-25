@@ -449,7 +449,7 @@ public sealed class BMSAutoPlayWriterTests
             normal.LoadResources();
             AssertLoaded(normal);
         }
-        var prepared = PreparedBmsSong.Prepare(chart, 1f);
+        var prepared = PreparedBmsSong.Prepare(chart, 1f, AudioCandidateOrder.Default);
         using (var adopted = new BMSAutoPlayer(chart))
         {
             adopted.AdoptPreparedSong(prepared);

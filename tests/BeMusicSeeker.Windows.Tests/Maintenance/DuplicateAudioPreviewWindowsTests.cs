@@ -118,7 +118,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
         finally { BassAudioRuntime.Shutdown(); }
     }
 
-    /// <summary>同じ元譜面のイベントから実音を合成し、両形式残しの候補順ではなく検査済み名に対する各仮想整理の選択音を鳴らす。使用しない素材の差は曲に出ない。</summary>
+    /// <summary>同じ元譜面のイベントから実音を合成し、両形式残しの候補順ではなく検査済み名に対する各仮想整理の選択音を鳴らす。使用しない素材の差は曲に出ない。両版とも、設定した照合順の先頭の形式を使う。</summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -166,6 +166,14 @@ public sealed class DuplicateAudioPreviewWindowsTests
             CollectionAssert.AreEqual(RenderOrdinaryCopy(workspace.GetPath("ogg"), missing, [@"sub\hit.ogg", "untouched.wav"]), Samples(partial.B));
             Assert.IsNotNull(partial.Waves.Residual);
             Assert.IsEmpty(partial.ReportedInputs());
+
+            // コンテナーはsignatureで判定するため、mp3の名前にもWAVEを使う。
+            string preferred = WriteWave(Path.Combine(folder, "untouched.mp3"), 48000, 1, Enumerable.Repeat(.1f, 60000).ToArray());
+            PlayerSettingsSnapshot mp3First = new SettingsPlayerSettingsGateway(
+                static () => new Settings { AudioCandidateOrder = "Mp3,Written,Ogg,Wav,Flac" }).CaptureSnapshot();
+            using DuplicateAudioPreviewPair ordered = maker.RenderChart(target, chart, false, false, mp3First, CancellationToken.None);
+            CollectionAssert.Contains(ordered.A.UsedPaths!.Values.ToArray(), preferred);
+            CollectionAssert.Contains(ordered.B.UsedPaths!.Values.ToArray(), preferred);
             CollectionAssert.AreEqual(beforeA, File.ReadAllBytes(wav));
             CollectionAssert.AreEqual(beforeB, File.ReadAllBytes(ogg));
             CollectionAssert.AreEqual(beforeChart, File.ReadAllBytes(chart));

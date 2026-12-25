@@ -112,6 +112,7 @@ internal sealed class Settings : ApplicationSettingsBase
             or nameof(PlayerBufferSize)
             or nameof(PlayerResamplingQuality)
             or nameof(InternalBmsPlaybackTimingMode)
+            or nameof(AudioCandidateOrder)
             or nameof(PlayerMixerThreadCount)
             or nameof(PlayerDeviceName)
             or nameof(PlayerWASAPIParam)
@@ -1686,6 +1687,16 @@ internal sealed class Settings : ApplicationSettingsBase
     {
         get => (BmsPlaybackTimingMode)this[nameof(InternalBmsPlaybackTimingMode)];
         set => this[nameof(InternalBmsPlaybackTimingMode)] = value;
+    }
+
+    /// <summary>内蔵再生・音声変換・音声の比較で、音源の実ファイルを探す順序の保存値です。解釈は <see cref="Ribbit.BMS.AudioCandidateOrder.Parse"/> が行います。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue(Ribbit.BMS.AudioCandidateOrder.DefaultSetting)]
+    public string AudioCandidateOrder
+    {
+        get => this[nameof(AudioCandidateOrder)] as string ?? string.Empty;
+        set => this[nameof(AudioCandidateOrder)] = value;
     }
 
     /// <summary>通常再生とデバイステストで使うSRCミキサーthread数を取得または設定します。</summary>

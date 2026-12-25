@@ -87,7 +87,7 @@ public sealed class AudioContractsTests
                                 parses++;
                                 var chart = new Ribbit.BMS.BMSFile(input.Path);
                                 decodes++;
-                                var result = PreparedBmsSong.Prepare(chart, 0.4f, token);
+                                var result = PreparedBmsSong.Prepare(chart, 0.4f, AudioCandidateOrder.Default, token);
                                 preparationMs += prepareClock.Elapsed.TotalMilliseconds;
                                 preparationFinished.SetResult();
                                 return result;

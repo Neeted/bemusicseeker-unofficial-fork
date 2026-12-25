@@ -5318,7 +5318,7 @@ public sealed class PlaybackPanelViewModelTests
     {
         private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public override void LoadResources() => Duration = duration;
+        internal override void LoadResources(Ribbit.BMS.AudioCandidateOrder candidateOrder, System.Threading.CancellationToken cancellationToken = default) => Duration = duration;
 
         public override Task Start()
         {

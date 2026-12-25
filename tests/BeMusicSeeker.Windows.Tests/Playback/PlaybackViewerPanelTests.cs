@@ -2414,7 +2414,7 @@ public sealed partial class PlaybackViewerPanelTests
     private sealed class ViewerClockPlayer(PlaybackChart chart, Func<long>? getTimestamp = null, TimeSpan? musicDuration = null)
         : BMSAutoPlayer(chart, new BassMixerSourceNativeBoundary(), getTimestamp)
     {
-        public override void LoadResources() => MusicDuration = musicDuration ?? TimeSpan.FromSeconds(40);
+        internal override void LoadResources(Ribbit.BMS.AudioCandidateOrder candidateOrder, System.Threading.CancellationToken cancellationToken = default) => MusicDuration = musicDuration ?? TimeSpan.FromSeconds(40);
 
         protected override void OnPlaybackStarting()
         {

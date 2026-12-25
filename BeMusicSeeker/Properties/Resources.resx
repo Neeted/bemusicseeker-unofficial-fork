@@ -4959,6 +4959,18 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Network_bmssearch_interval_warning" xml:space="preserve">
     <value>サーバー負荷を避けるため、600ミリ秒以上を推奨します。</value>
   </data>
+  <data name="AudioCandidateOrder_section" xml:space="preserve">
+    <value>音源ファイルの照合順</value>
+  </data>
+  <data name="AudioCandidateOrder_description" xml:space="preserve">
+    <value>譜面が指定する音源のファイルを探す順番です。上の行から試し、最初に読み込めたファイルを使います。内蔵プレイヤーと録音の両方に影響し、重複音源の「音声の比較」でも同じ順番を使います。変更は次に始める再生・録音から適用されます。mBMplay と任意の外部プレイヤーには影響しません。</value>
+  </data>
+  <data name="AudioCandidateOrder_written" xml:space="preserve">
+    <value>譜面に書かれたファイル名</value>
+  </data>
+  <data name="AudioCandidateOrder_reset" xml:space="preserve">
+    <value>既定の順番に戻す</value>
+  </data>
   <data name="TempDirectory_settings_section" xml:space="preserve">
     <value>一時フォルダ</value>
   </data>

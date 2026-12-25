@@ -40,6 +40,7 @@ This manual explains BeMusicSeeker Unofficial Fork, from registering your librar
         - [Startup Sort Cache Preparation](#startup-sort-cache-preparation)
         - [Temporary Folder Location](#temporary-folder-location)
         - [Temporary File Cleanup](#temporary-file-cleanup)
+        - [Audio File Search Order](#audio-file-search-order)
     - [Right-click settings](#right-click-settings)
 - [Startup / Reload / Progress Display](#startup--reload--progress-display)
     - [Automatic Updates](#automatic-updates)
@@ -472,7 +473,7 @@ Back up or restore playlists and configure automatic backups of LR2 files. See [
 
 ![Settings Advanced](img/manual/en/settings-advanced.png)
 
-Configure message display, initialization, LR2 integration, network, the temporary folder, and dangerous operations. Installation settings and installation confirmation messages are grouped under [Install](#install).
+Configure message display, initialization, LR2 integration, network, the temporary folder, the audio file search order, and dangerous operations. Installation settings and installation confirmation messages are grouped under [Install](#install).
 
 If startup scanning is OFF, [reload the library](#library-reload) before estimating install destinations.
 
@@ -502,6 +503,7 @@ If startup scanning is OFF, [reload the library](#library-reload) before estimat
 | Network | BMS SEARCH query interval | 600 milliseconds | Interval between queries sent to the BMS SEARCH API. Enter `0` to `10000`. |
 | Temporary folder | Temporary folder location | Blank (Windows temporary area) | Where downloaded files are stored and archives are extracted. See [Temporary Folder Location](#temporary-folder-location). Changes apply from the next application start. |
 | Temporary folder | Clean up the temporary folder automatically | ON | Deletes temporary files when you exit the app or remove packages from the Pending list. Turn it off to keep them. See [Temporary File Cleanup](#temporary-file-cleanup). |
+| Audio file search order | Audio file search order | See below | The order used to find the audio files specified by a chart. See [Audio File Search Order](#audio-file-search-order). Changes apply from the next playback or recording. |
 
 Enter a whole number in a `Network` field and press Enter or move to another field to confirm it. The up and down buttons adjust the value by 1. When the number field has keyboard focus, you can also use the Up and Down keys or the mouse wheel. If the input is invalid, the allowed range appears below the field and the last valid value stays in effect.
 
@@ -550,6 +552,14 @@ In `Advanced` → `Temporary folder`, use `Clean up the temporary folder automat
 > - Files deleted with `Delete temporary files...` do not go to the Recycle Bin and cannot be restored. Files of packages pending in another `song.db` are also deleted.
 
 While the setting is off, use `Delete temporary files...` to delete files you no longer need. Press `OK` in the confirmation to delete temporary files that are not in Pending and see the result. Files of pending packages are kept. Of the temporary files created since the app started, only those of packages removed with `Remove from list` can be deleted right away. You can delete the rest after the next startup.
+
+#### Audio File Search Order
+
+In `Advanced` → `Audio file search order`, change the order used to find the audio files specified by a chart. Files are tried from the top row, and the first one that loads is used. For example, if a chart specifies `kick.wav`, the `.ogg` row looks for `kick.ogg` in the same location.
+
+The default order is `File name written in the chart`, `.ogg`, `.wav`, `.flac`, `.mp3`. Select a row and use the up and down buttons to move it. Press `Restore default order` to return to the default. Changes are saved automatically.
+
+This affects both the internal player and [Recording](#recording), and [Audio comparison](#compare-wav-and-ogg) for duplicate audio uses the same order. Changes apply from the next playback or recording; the song currently playing does not change. mBMplay and custom external players are not affected.
 
 ### Right-click settings
 

@@ -4029,6 +4029,14 @@ public class Resources
     public static string Network_bmssearch_interval_unit => ResourceManager.GetString("Network_bmssearch_interval_unit", resourceCulture);
     /// <summary>サーバー負荷を理由に照会間隔を600ミリ秒以上に勧める警告です。</summary>
     public static string Network_bmssearch_interval_warning => ResourceManager.GetString("Network_bmssearch_interval_warning", resourceCulture);
+    /// <summary>音源の照合順の節の見出しです。</summary>
+    public static string AudioCandidateOrder_section => ResourceManager.GetString("AudioCandidateOrder_section", resourceCulture);
+    /// <summary>音源の照合順の節の説明です。試す順、影響する機能、適用時点、影響しないプレイヤーを伝えます。</summary>
+    public static string AudioCandidateOrder_description => ResourceManager.GetString("AudioCandidateOrder_description", resourceCulture);
+    /// <summary>照合順の一覧で、譜面に書かれた名前を表す行の名前です。</summary>
+    public static string AudioCandidateOrder_written => ResourceManager.GetString("AudioCandidateOrder_written", resourceCulture);
+    /// <summary>照合順を既定に戻すボタンの表示名です。</summary>
+    public static string AudioCandidateOrder_reset => ResourceManager.GetString("AudioCandidateOrder_reset", resourceCulture);
     /// <summary>詳細設定の一時フォルダの節の見出しです。</summary>
     public static string TempDirectory_settings_section => ResourceManager.GetString("TempDirectory_settings_section", resourceCulture);
     /// <summary>一時フォルダの節の説明です。次回起動から適用・空欄は既定・BeMusicSeekerフォルダを作る・BMSと同じドライブにすると速いことを伝えます。</summary>

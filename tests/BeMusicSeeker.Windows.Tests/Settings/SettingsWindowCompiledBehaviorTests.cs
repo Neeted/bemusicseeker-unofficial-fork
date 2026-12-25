@@ -2386,6 +2386,95 @@ public sealed class SettingsWindowCompiledBehaviorTests
     }
 
     /// <summary>
+    /// 実BAMLの音源ファイルの照合順で、保存済みの順を表示し、選択した行を上下ボタンで一つずつ移して保存すること、「既定に戻す」で既定の順へ戻すことを確認します。
+    /// 上下ボタンは未選択・先頭・末尾で、「既定に戻す」は既定の順のときに無効です。移動と復帰の後も同じ行を選択し、無効になったボタンのフォーカスは選択した行（なければ一覧）へ移ります。
+    /// 別の行の移動、行の選択の喪失、並びと保存値の不一致、無効なボタンへのフォーカスの残留を検出します。
+    /// </summary>
+    [TestMethod]
+    public void AdvancedPageAudioCandidateOrderMovesSelectedRowResetsAndPersists()
+    {
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            using var files = new SettingsFiles();
+            Settings values = TestSettingsFactory.OpenSettings(files.Path);
+            values.Commit((nameof(Settings.AudioCandidateOrder), "Mp3,Wav,Written,Ogg,Flac"));
+            using var harness = SettingsDialogHarness.Create(values);
+            var window = new SettingsWindow(UndeclaredDialogs.Create()) { DataContext = harness.Dialog };
+            try
+            {
+                scope.ShowAndWaitForContentRendered(window);
+                ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationAdvanced");
+                Materialize(window);
+                var page = (AdvancedSettingsPage)SettingsTabs.SelectedPage(window);
+                ListBox list = FindLogicalDescendants<ListBox>(page).Single(item => AutomationProperties.GetAutomationId(item) == "AudioCandidateOrder");
+                Button moveUp = FindCollectionSourceMoveButton(page, "AudioCandidateMoveUp");
+                Button moveDown = FindCollectionSourceMoveButton(page, "AudioCandidateMoveDown");
+                Button reset = FindCollectionSourceMoveButton(page, "AudioCandidateReset");
+                string written = Resources.AudioCandidateOrder_written;
+
+                CollectionAssert.AreEqual(new[] { ".mp3", ".wav", written, ".ogg", ".flac" }, DisplayedNames());
+                Assert.IsNull(list.SelectedItem, "開いた直後は未選択です。");
+                AssertMoveAvailability(moveUp, moveDown, up: false, down: false, "未選択");
+                Assert.IsTrue(reset.IsEnabled);
+
+                // 書かれた名前の行を先頭まで移します。
+                object row = list.Items[2];
+                SelectSourceRow(window, list, 2);
+                AssertMoveAvailability(moveUp, moveDown, up: true, down: true, "中間");
+                SetLogicalFocus(moveUp);
+                ClickButton(moveUp);
+                Assert.AreSame(moveUp, FocusManager.GetFocusedElement(FocusManager.GetFocusScope(moveUp)), "有効なままのボタンにフォーカスを残します。");
+                ClickButton(moveUp);
+                Materialize(window);
+                CollectionAssert.AreEqual(new[] { written, ".mp3", ".wav", ".ogg", ".flac" }, DisplayedNames());
+                Assert.AreSame(row, list.SelectedItem, "移動後も同じ行を選択します。");
+                Assert.AreEqual("Written,Mp3,Wav,Ogg,Flac", values.AudioCandidateOrder);
+                AssertMoveAvailability(moveUp, moveDown, up: false, down: true, "先頭へ移動後");
+                AssertLogicalFocusWithin(GetSourceRow(list, 0), "先頭に達した行");
+
+                // 末尾の一つ前から「下へ」で末尾に達します。
+                SelectSourceRow(window, list, 3);
+                SetLogicalFocus(moveDown);
+                ClickButton(moveDown);
+                Materialize(window);
+                Assert.AreEqual("Written,Mp3,Wav,Flac,Ogg", values.AudioCandidateOrder);
+                AssertMoveAvailability(moveUp, moveDown, up: true, down: false, "末尾へ移動後");
+                AssertLogicalFocusWithin(GetSourceRow(list, 4), "末尾に達した行");
+                Assert.IsTrue(WaitForSettingsSave(values.Deferred.FlushAsync()));
+                Assert.AreEqual("Written,Mp3,Wav,Flac,Ogg", TestSettingsFactory.OpenSettings(files.Path).AudioCandidateOrder);
+
+                object ogg = list.SelectedItem;
+                SetLogicalFocus(reset);
+                ClickButton(reset);
+                Materialize(window);
+                CollectionAssert.AreEqual(new[] { written, ".ogg", ".wav", ".flac", ".mp3" }, DisplayedNames());
+                Assert.AreSame(ogg, list.SelectedItem, "既定に戻した後も同じ行を選択します。");
+                Assert.IsFalse(reset.IsEnabled);
+                AssertMoveAvailability(moveUp, moveDown, up: true, down: true, "既定に戻した後");
+                AssertLogicalFocusWithin(GetSourceRow(list, 1), "選択中の行");
+                Assert.IsTrue(WaitForSettingsSave(values.Deferred.FlushAsync()));
+                Assert.AreEqual("Written,Ogg,Wav,Flac,Mp3", TestSettingsFactory.OpenSettings(files.Path).AudioCandidateOrder);
+
+                // 未選択で戻すと、フォーカスは一覧へ移ります。
+                ClickButton(moveDown);
+                list.SelectedItem = null;
+                SetLogicalFocus(reset);
+                ClickButton(reset);
+                Materialize(window);
+                Assert.IsFalse(reset.IsEnabled);
+                AssertLogicalFocusWithin(list, "一覧");
+
+                string[] DisplayedNames() => Enumerable.Range(0, list.Items.Count)
+                    .Select(index => SettingsWindowTestFixture.FindDescendants<TextBlock>(GetSourceRow(list, index)).Single().Text).ToArray();
+            }
+            finally
+            {
+                window.CloseForOwnerShutdown();
+            }
+        });
+    }
+
+    /// <summary>
     /// 実BAMLの収集元一覧で、5行すべてが一覧の枠内に見え、一覧の上のホイールがページ本文のスクロールへ渡ることを確認します。
     /// 収集元名の位置はチェックボックスの外で行の中に届き、一覧・チェックボックス・上下ボタンは契約の自動化識別子と自動化名を持ちます。
     /// 一覧の内部スクロールによるホイールの横取り、名前のクリックで有効性が変わる構成、識別子と自動化名の取り違えを検出します。

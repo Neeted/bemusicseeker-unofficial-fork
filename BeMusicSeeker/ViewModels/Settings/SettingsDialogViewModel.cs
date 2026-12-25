@@ -574,6 +574,7 @@ public partial class SettingsDialogViewModel : ViewModel
         RaisePropertyChanged(nameof(PlaylistMd5UrlMappingTsvUriValidationMessage));
         RaisePropertyChanged(nameof(PlaylistMd5UrlMappingTsvUriValidationStatus));
         RaiseNetworkFieldValidationChanged();
+        RaiseAudioCandidateNamesChanged();
         RaiseTempDirectoryValidationChanged();
         RaiseFieldReasonsChanged();
     }
@@ -3942,6 +3943,7 @@ public partial class SettingsDialogViewModel : ViewModel
         {
             ClearTransientPlaylistUriValidationState();
             ClearNetworkFieldInputState();
+            ClearAudioCandidateRows();
             ClearTempDirectoryInputState();
             ObservePlaylistCatalogVersion(workspacePort.PlaylistCatalogVersion);
             PublishPlaylistCatalogPresentationIfNeeded();

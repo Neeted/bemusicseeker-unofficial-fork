@@ -2463,7 +2463,7 @@ public sealed class SettingsWindowPresentationTests
         });
     }
 
-    /// <summary>一般ページの言語選択でWindowと分類名を更新し、未訪問ページの初回生成にも反映します。取消では保存済み言語と同じBindingへ戻します。</summary>
+    /// <summary>一般ページの言語選択でWindowと分類名を更新し、未訪問ページの初回生成と、表示済みの照合順の行にも反映します。取消では保存済み言語と同じBindingへ戻します。</summary>
     [TestMethod]
     public void SettingsWindow_LanguageChangeUpdatesTitleAndAdvancedCategoryAutomationText()
     {
@@ -2492,6 +2492,16 @@ public sealed class SettingsWindowPresentationTests
                 Assert.AreEqual(Resources.Advanced_settings, AutomationProperties.GetName(advanced));
                 string originalTitle = window.Title;
                 object originalAdvancedLabel = advanced.Header;
+                navigation.SelectedItem = advanced;
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                window.UpdateLayout();
+                var candidates = (ListBox)((AdvancedSettingsPage)SettingsTabs.SelectedPage(window)).FindName("audioCandidateList");
+                var writtenRow = (ListBoxItem)candidates.ItemContainerGenerator.ContainerFromIndex(0);
+                TextBlock writtenName = FindDescendants<TextBlock>(writtenRow).Single();
+                Assert.AreEqual(Resources.AudioCandidateOrder_written, writtenName.Text);
+                string originalWrittenName = writtenName.Text;
+                navigation.SelectedItem = window.FindName("navigationGeneral");
+                TestUiDispatcherHost.ProcessQueuedPresentation();
 
                 var generalPage = (GeneralSettingsPage)SettingsTabs.SelectedPage(window);
                 ((ComboBox)generalPage.FindName("languageComboBox")).SelectedItem = "Default(日本語)";
@@ -2502,6 +2512,9 @@ public sealed class SettingsWindowPresentationTests
                 Assert.AreEqual(Resources.Advanced_settings, AutomationProperties.GetName(advanced));
                 Assert.AreNotEqual(originalTitle, window.Title);
                 Assert.AreNotEqual(originalAdvancedLabel, advanced.Header);
+                Assert.AreEqual(Resources.AudioCandidateOrder_written, writtenName.Text);
+                Assert.AreEqual(writtenName.Text, AutomationProperties.GetName(writtenRow));
+                Assert.AreNotEqual(originalWrittenName, writtenName.Text);
                 Assert.AreNotEqual(window.Title, advanced.Header,
                     "The settings window identity must not reuse the Advanced category label.");
                 navigation.SelectedItem = window.FindName("navigationAbout");

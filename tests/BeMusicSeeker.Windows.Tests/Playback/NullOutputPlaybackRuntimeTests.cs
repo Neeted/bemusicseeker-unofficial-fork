@@ -194,6 +194,64 @@ public sealed class NullOutputPlaybackRuntimeTests
         Assert.AreEqual(readsAfterClose, native.ReadCalls, "解放済みsessionのreaderへ戻りません。");
     }
 
+    /// <summary>
+    /// 音源の照合順の変更は再生中の曲へ及ばず、先読みの有無によらず次の開始から使います。先読み後に順序を変えた開始では読み直します。
+    /// 開始時に順序を渡し忘れる誤り、再生中の差替え、古い順序の先読みの採用を検出します。
+    /// </summary>
+    /// <remarks>
+    /// コンテナーは内容で判定するため、どの名前にもWAVEを使い、採用したパスで区別します。
+    /// 同じ順序の先読みを読み直さず採用することは、パスでは区別できないため、NextSongPreloadOwnerTestsが確認します。
+    /// </remarks>
+    [TestMethod]
+    public async Task InternalPlayer_AudioCandidateOrderAppliesFromNextStartAndRejectsStalePreload()
+    {
+        const string mp3First = "Mp3,Written,Ogg,Wav,Flac";
+        const string flacFirst = "Flac,Written,Ogg,Wav,Mp3";
+        string path = FilePath("order.bms");
+        File.WriteAllText(path, "#PLAYER 1\n#BPM 120\n#WAV01 tone.wav\n#00111:01\n#02011:01\n");
+        foreach (string name in new[] { "tone.wav", "tone.mp3", "tone.flac" })
+        {
+            WritePannedWave(FilePath(name), (int)settings.PlayerSampleRate, channel: 0);
+        }
+        var player = new InternalBMSAutoPlayerSoundOnly(new SettingsPlayerSettingsGateway(() => settings), Output);
+        internalPlayer = player;
+        var starts = new List<PlaybackStartOperation>();
+        try
+        {
+            settings.AudioCandidateOrder = mp3First;
+            await StartAsync();
+            Assert.AreEqual(FilePath("tone.mp3"), UsedPath());
+
+            settings.AudioCandidateOrder = flacFirst;
+            Assert.AreEqual(FilePath("tone.mp3"), UsedPath(), "再生中の曲の音源は変わりません。");
+            await PrepareAsync();
+            await StartAsync();
+            Assert.AreEqual(FilePath("tone.flac"), UsedPath());
+
+            await PrepareAsync();
+            settings.AudioCandidateOrder = mp3First;
+            await StartAsync();
+            Assert.AreEqual(FilePath("tone.mp3"), UsedPath(), "古い順序の先読みは使いません。");
+        }
+        finally
+        {
+            try { await player.CloseAsync(); }
+            finally { foreach (PlaybackStartOperation start in starts) { await ObserveStopped(start.Completion); } }
+        }
+
+        async Task StartAsync()
+        {
+            PlaybackStartOperation start = player.BeginStart(path, null, allowPreload: true);
+            starts.Add(start);
+            await start.Ready.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        Task PrepareAsync() => ((INextSongPreloadPlayer)player).PrepareNextAsync(
+            NextSongPreloadInput.Capture(path), failure => Assert.Fail(failure.ToString())).WaitAsync(TimeSpan.FromSeconds(10));
+
+        string UsedPath() => player.ReadViewerPlayer()!.AudioResourcesByIndex.Single(resource => resource != null)!.Path;
+    }
+
     /// <summary>実内蔵プレイヤーのINFOを等倍、休止中の速度変更、シーク後に読み、譜面の分数BPMを速度補正の後で切り捨てることを確認します。</summary>
     /// <remarks>両方式で1.05倍の最小BPM 140が147になり、拡張BPM 163.9が172になることを確認します。</remarks>
     [TestMethod]
@@ -300,7 +358,7 @@ public sealed class NullOutputPlaybackRuntimeTests
         }, songPreparation: (input, token) =>
         {
             var song = PreparedBmsSong.Prepare(PlaybackChart.Load(input.Path, input.TimingMode),
-                BassAudioPlayer.DefaultVolume, token, session);
+                BassAudioPlayer.DefaultVolume, input.CandidateOrder, token, session);
             prepared.TrySetResult();
             return song;
         });

@@ -213,10 +213,12 @@ public sealed class PortableSettingsPersistenceTests
         Assert.AreEqual(string.Empty, TestSettingsFactory.OpenSettings(files.Path).TempDirectoryPath, "旧設定のキー欠損では一時フォルダは既定（空文字、nullではない）です。");
         Assert.IsTrue(TestSettingsFactory.OpenSettings(files.Path).AutoCleanTempDirectory, "旧設定のキー欠損では従来どおり自動で整理します。");
         AssertNetworkDefaults(TestSettingsFactory.OpenSettings(files.Path), "旧設定のキー欠損");
+        Assert.AreEqual("Written,Ogg,Wav,Flac,Mp3", TestSettingsFactory.OpenSettings(files.Path).AudioCandidateOrder, "旧設定のキー欠損では既定の照合順です。");
         File.Delete(files.Path);
         Assert.AreEqual(string.Empty, TestSettingsFactory.OpenSettings(files.Path).TempDirectoryPath, "ファイルなしでは一時フォルダは既定（空文字、nullではない）です。");
         Assert.IsTrue(TestSettingsFactory.OpenSettings(files.Path).AutoCleanTempDirectory);
         AssertNetworkDefaults(TestSettingsFactory.OpenSettings(files.Path), "ファイルなし");
+        Assert.AreEqual("Written,Ogg,Wav,Flac,Mp3", TestSettingsFactory.OpenSettings(files.Path).AudioCandidateOrder, "ファイルなしでは既定の照合順です。");
     }
 
     /// <summary>通信設定の既定値を、実装の定数ではなく仕様の数値と収集元で確認します。</summary>

@@ -104,10 +104,10 @@ internal static class AudioContractFixture
     /// <summary>実資源読込みの所要時間を呼出元へ返し、既存の性能検査と再生検査で共用します。</summary>
     internal sealed class MeasuredBmsAutoPlayer(Ribbit.BMS.BMSFile bms, Action<TimeSpan> report) : BMSAutoPlayer(bms)
     {
-        public override void LoadResources()
+        internal override void LoadResources(Ribbit.BMS.AudioCandidateOrder candidateOrder, System.Threading.CancellationToken cancellationToken = default)
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            base.LoadResources();
+            base.LoadResources(candidateOrder, cancellationToken);
             report(clock.Elapsed);
         }
     }

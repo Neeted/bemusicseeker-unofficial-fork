@@ -18,7 +18,7 @@ internal static class ScheduledAudioFixture
         SampleFormat format = BassAudioPlayer.Format;
         float volume = BassAudioPlayer.DefaultVolume;
         BassAudioSession? session = null;
-        var preload = new NextSongPreloadOwner((input, token) => PreparedBmsSong.Prepare(PlaybackChart.Load(input.Path), 1f, token));
+        var preload = new NextSongPreloadOwner((input, token) => PreparedBmsSong.Prepare(PlaybackChart.Load(input.Path), 1f, AudioCandidateOrder.Default, token));
         try
         {
             BassAudioPlayer.Free();
