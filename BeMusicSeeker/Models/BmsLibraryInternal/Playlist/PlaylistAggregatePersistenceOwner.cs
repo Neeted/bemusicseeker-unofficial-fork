@@ -205,8 +205,6 @@ internal sealed class PlaylistAggregatePersistenceOwner
 
     private bool reloadCollectionApplyActive;
 
-    private bool hydrationPublishActive;
-
     internal PlaylistAggregatePersistenceOwner(
         PlaylistPersistenceRepository repository,
         ReaderWriterLockSlimWrapper activeCollectionLock,
@@ -300,7 +298,7 @@ internal sealed class PlaylistAggregatePersistenceOwner
     {
         lock (synchronization)
         {
-            if (collectionTransition != CollectionTransitionPurpose.None || registrationActive || hydrationPublishActive)
+            if (collectionTransition != CollectionTransitionPurpose.None || registrationActive)
             {
                 return false;
             }
@@ -392,7 +390,7 @@ internal sealed class PlaylistAggregatePersistenceOwner
     {
         lock (synchronization)
         {
-            if (registrationActive || collectionTransition != CollectionTransitionPurpose.None || hydrationPublishActive || reloadCollectionApplyActive)
+            if (registrationActive || collectionTransition != CollectionTransitionPurpose.None || reloadCollectionApplyActive)
             {
                 return false;
             }
@@ -401,13 +399,13 @@ internal sealed class PlaylistAggregatePersistenceOwner
         }
     }
 
-    /// <summary>復元と競合する publication / reload がない場合に、UI 適用完了までの復元予約を取得します。</summary>
+    /// <summary>復元と競合する登録・再読込みがない場合に、UI 適用完了までの復元予約を取得します。</summary>
     internal bool TryBeginRestore()
     {
         lock (synchronization)
         {
             if (registrationActive || collectionTransition != CollectionTransitionPurpose.None
-                || hydrationPublishActive || reloadCollectionApplyActive)
+                || reloadCollectionApplyActive)
             {
                 return false;
             }
@@ -1093,10 +1091,6 @@ internal sealed class PlaylistAggregatePersistenceOwner
     {
         EnsureNotRestoringUnsafe();
         List<BMSTable> tableList = [.. (tables ?? []).Where(table => table != null)];
-        if (hydrationPublishActive)
-        {
-            throw new InvalidOperationException("Playlist hydration receipt publication is in progress.");
-        }
         if (!allowReloadReservation
             && tableList.Any(table => IsRetiredOrRemovedUnsafe(table)))
         {
@@ -1112,8 +1106,7 @@ internal sealed class PlaylistAggregatePersistenceOwner
     {
         EnsureNotRestoringUnsafe();
         List<BMSTable> tableList = [.. (tables ?? []).Where(table => table != null)];
-        if (hydrationPublishActive
-            || tableList.Any(table => reloadRetiredTables.TryGetValue(table, out _)))
+        if (tableList.Any(table => reloadRetiredTables.TryGetValue(table, out _)))
         {
             throw new InvalidOperationException("Playlist reload is applying a newer playlist snapshot.");
         }
@@ -1219,16 +1212,6 @@ internal sealed class PlaylistAggregatePersistenceOwner
         removedTables.GetValue(table, _ => new object());
     }
 
-    private void EndHydrationPublish(IDisposable collectionPublicationGuard)
-    {
-        lock (synchronization)
-        {
-            hydrationPublishActive = false;
-            Monitor.PulseAll(synchronization);
-        }
-        collectionPublicationGuard?.Dispose();
-    }
-
     private sealed class ReloadCollectionApplyLease : IDisposable
     {
         private readonly PlaylistAggregatePersistenceOwner owner;
@@ -1245,31 +1228,6 @@ internal sealed class PlaylistAggregatePersistenceOwner
             if (Interlocked.Exchange(ref disposed, 1) == 0)
             {
                 owner.EndReloadCollectionApply();
-            }
-        }
-    }
-
-    private sealed class HydrationPublishLease : IDisposable
-    {
-        private readonly PlaylistAggregatePersistenceOwner owner;
-
-        private readonly IDisposable collectionPublicationGuard;
-
-        private int disposed;
-
-        internal HydrationPublishLease(
-            PlaylistAggregatePersistenceOwner owner,
-            IDisposable collectionPublicationGuard)
-        {
-            this.owner = owner;
-            this.collectionPublicationGuard = collectionPublicationGuard;
-        }
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref disposed, 1) == 0)
-            {
-                owner.EndHydrationPublish(collectionPublicationGuard);
             }
         }
     }
