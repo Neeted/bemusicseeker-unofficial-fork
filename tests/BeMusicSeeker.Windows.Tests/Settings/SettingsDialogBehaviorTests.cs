@@ -1223,7 +1223,7 @@ public sealed class SettingsDialogBehaviorTests
         document.Save(configPath);
 
         var startup = StartupSettingsSnapshot.CreateCurrent(TestSettingsFactory.OpenSettings(configPath));
-        Assert.AreEqual(PlaybackPlayerKind.Mbmplay, startup.PlaybackPlayer);
+        Assert.IsTrue(startup.ExternalPlaybackProgram.IsMbmplay);
         Assert.AreEqual(values.MbmplayExecutablePath, startup.ExternalPlaybackProgram.ExecutablePath);
         Assert.IsFalse(startup.ExternalPlaybackProgram.SupportsBmson);
     }
@@ -1278,7 +1278,7 @@ public sealed class SettingsDialogBehaviorTests
             Assert.AreEqual(expected == PlaybackPlayerKind.Mbmplay, harness.Dialog.UsePlayerMbmplay);
             Assert.AreEqual(expected == PlaybackPlayerKind.Custom, harness.Dialog.UseCustomPlaybackPlayer);
             var startup = StartupSettingsSnapshot.CreateCurrent(reloaded);
-            Assert.AreEqual(expected, startup.PlaybackPlayer);
+            Assert.AreEqual(expected == PlaybackPlayerKind.Internal ? null : expected == PlaybackPlayerKind.Mbmplay, startup.ExternalPlaybackProgram?.IsMbmplay);
             Assert.AreEqual(expected == PlaybackPlayerKind.Internal ? null : executable, startup.ExternalPlaybackProgram?.ExecutablePath);
             if (expected == PlaybackPlayerKind.Mbmplay) { Assert.IsTrue(startup.ExternalPlaybackProgram!.SupportsBmson); }
             Assert.AreEqual(40, reloaded.uBMplayVolume);

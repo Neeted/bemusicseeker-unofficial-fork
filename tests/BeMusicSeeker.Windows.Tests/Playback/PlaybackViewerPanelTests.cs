@@ -1429,7 +1429,7 @@ public sealed partial class PlaybackViewerPanelTests
                 container.Children.Remove(view);
                 AwaitViewerObservation(presentation, () => !view.IsLoaded, "viewer-unloaded");
                 AssertNoClockRead("viewer-disconnected");
-                Assert.IsTrue(ExternalPlayerHostObservation.IsWindow(handle), "切離し中も再生面の子ウィンドウを保ちます。");
+                Assert.IsTrue(PlaybackWindowObservation.IsWindow(handle), "切離し中も再生面の子ウィンドウを保ちます。");
                 container.Children.Add(view);
                 AssertClockRead("viewer-reconnected", displayReads);
                 Assert.AreEqual(handle, hwndHost.Handle, "再接続で同じ子ウィンドウを使います。");

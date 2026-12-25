@@ -2223,8 +2223,6 @@ public partial class MainWindowViewModel : ViewModel,
         ChartFilters.UpdateKeywordSearchContext(context, playlistNameCandidates);
     }
 
-    public bool IS_WIN8OR10 => Environment.OSVersion.IsLaterOrEqual(OperatingSystemExt.WindowsProductName.WindowsServer2012);
-
     /// <summary>
     /// Initializes the shell ViewModel with its explicit application and startup-library boundaries.
     /// </summary>

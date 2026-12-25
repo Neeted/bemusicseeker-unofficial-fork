@@ -349,22 +349,6 @@ public sealed partial class ApplicationCompositionTests
         }
     }
 
-    /// <summary>内蔵の再生には注入した既定factoryの結果を使い、構成が別のplayerを作る誤りを検出します。</summary>
-    [TestMethod]
-    public void CompositionUsesInjectedDefaultWhenNoExternalPlayerIsSelected()
-    {
-        var expected = new InternalBMSAutoPlayerSoundOnly(
-            new SettingsPlayerSettingsGateway(() => testSettings),
-            new BassAudioPlaybackRuntime());
-        var composition = new ApplicationComposition(
-            runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(),
-            defaultBmsPlayerFactory: () => expected,
-            settingsEditSession: new FakeSettingsEditSession { Values = testSettings }, uiScheduler: new WpfUiScheduler(() => Dispatcher.CurrentDispatcher), applicationLifetime: TestApplicationContext.CreateLifetime(), cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
-            dialogService: UndeclaredDialogs.Create());
-
-        Assert.AreSame(expected, composition.CreateDefaultBmsPlayer());
-    }
-
     /// <summary>構成済みの登録で確認・通知と元バイトの送信を注入先に接続し、非公開の事実を構成のプロファイルに保存して公開一覧準備と共有します。</summary>
     [TestMethod]
     public async Task CompositionScoreViewerWorkflowUsesInjectedDialogService()

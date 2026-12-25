@@ -22,7 +22,7 @@ public sealed class QuickConverterReplacementTests
         Assert.AreEqual(Visibility.Hidden, converter.ConvertBack(false, typeof(Visibility), null, Culture));
     }
 
-    /// <summary>表示状態・正の長さ・文字列の型に応じた表示変換と不完全入力のUnsetValueを確認し、隠れた要素の高さを加算しません。</summary>
+    /// <summary>表示状態・文字列の型に応じた表示変換と不完全入力のUnsetValueを確認し、隠れた要素の高さを加算しません。</summary>
     [TestMethod]
     public void PresentationConvertersPreserveTypedBoundarySemantics()
     {
@@ -30,10 +30,6 @@ public sealed class QuickConverterReplacementTests
         Assert.AreEqual(328d, minHeight.Convert(new object[] { 286d, Visibility.Visible, 42d }, typeof(double), null, Culture));
         Assert.AreEqual(286d, minHeight.Convert(new object[] { 286d, Visibility.Collapsed, 42d }, typeof(double), null, Culture));
         Assert.AreSame(DependencyProperty.UnsetValue, minHeight.Convert(new object[] { 286d, Visibility.Visible }, typeof(double), null, Culture));
-
-        var duration = new positiveTimeSpanToVisibilityHiddenConverter();
-        Assert.AreEqual(Visibility.Visible, duration.Convert(TimeSpan.FromSeconds(1), typeof(Visibility), null, Culture));
-        Assert.AreEqual(Visibility.Hidden, duration.Convert(TimeSpan.Zero, typeof(Visibility), null, Culture));
 
         var title = new stringToVisibilityHiddenConverter();
         Assert.AreEqual(Visibility.Hidden, title.Convert(null, typeof(Visibility), null, Culture));

@@ -34,9 +34,6 @@ internal sealed class StartupSettingsSnapshot
         init => standaloneBmsRootPaths = Array.AsReadOnly(value?.ToArray() ?? Array.Empty<string>());
     }
 
-    /// <summary>起動または次の新規再生に使う一覧プレイヤーの選択です。</summary>
-    internal PlaybackPlayerKind PlaybackPlayer { get; init; }
-
     /// <summary>選択した別窓プレイヤーの起動条件です。</summary>
     internal ExternalPlaybackProgram ExternalPlaybackProgram { get; init; }
 
@@ -84,7 +81,6 @@ internal sealed class StartupSettingsSnapshot
             LR2CustomFolderOutputBaseDir = settings.LR2CustomFolderOutputBaseDir,
             LR2CustomFolderAdditionalOutputBaseDirs = settings.LR2CustomFolderAdditionalOutputBaseDirs,
             StandaloneBmsRootPaths = BmsRootRegistrationStore.CaptureStandaloneRoots(settings),
-            PlaybackPlayer = player,
             ExternalPlaybackProgram = PlaybackPlayerSelection.IsLaunchOnly(player) ? ExternalPlaybackProgram.Read(settings, player) : null,
             IsLR2BackupEnabled = settings.IsLR2BackupEnabled,
             LR2BackupTarget = settings.LR2BackupTarget,

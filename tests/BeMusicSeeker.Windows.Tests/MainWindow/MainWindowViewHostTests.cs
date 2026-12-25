@@ -1191,7 +1191,7 @@ public sealed partial class MainWindowViewHostTests
                 mutationPreparation.JoinAcceptedMutations();
                 PlaybackPanelView playbackView = GetNamedElement<PlaybackPanelView>(window, "playbackPanelView");
                 IntPtr hostHandle = ((System.Windows.Interop.HwndHost)playbackView.FindName("viewerHwndHost")).Handle;
-                ExternalPlayerHostObservation.AssertOwnedChild(hostHandle, window);
+                PlaybackWindowObservation.AssertOwnedChild(hostHandle, window);
                 if (!prepareForUpdate)
                 {
                     window.WindowState = WindowState.Normal;
@@ -1237,7 +1237,7 @@ public sealed partial class MainWindowViewHostTests
                             Assert.AreEqual(0, session.SaveCount);
                             Assert.AreEqual(0, lifetime.RequestShutdownCount);
                             Assert.IsFalse(closed);
-                            Assert.IsTrue(ExternalPlayerHostObservation.IsWindow(hostHandle));
+                            Assert.IsTrue(PlaybackWindowObservation.IsWindow(hostHandle));
                             Assert.IsFalse(viewModel.PlaybackPanel.NextCommand.CanExecute, "終了開始後は次の再生操作を受け付けない。");
                             Assert.IsFalse(viewModel.PlaybackPanel.StartCommand.CanExecute);
                             Task first = viewModel.ShellShutdownWorkflow.CompleteTerminalShutdownAsync();
@@ -1290,7 +1290,7 @@ public sealed partial class MainWindowViewHostTests
                 InvokeCaption(window, "r", "caption-authorized-close");
                 TestUiDispatcherHost.AwaitPresentationOnDispatcher(windowClosed.Task, "player-drain-window-closed");
                 Assert.IsTrue(closed);
-                Assert.IsFalse(ExternalPlayerHostObservation.IsWindow(hostHandle));
+                Assert.IsFalse(PlaybackWindowObservation.IsWindow(hostHandle));
                 Assert.AreEqual(1, player.CloseProcessCount);
                 Assert.AreEqual(1, session.SaveCount);
             }

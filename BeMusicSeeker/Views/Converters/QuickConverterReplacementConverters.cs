@@ -172,21 +172,6 @@ internal sealed class mainWindowMinWidthConverter : IMultiValueConverter
     }
 }
 
-internal sealed class positiveTimeSpanToVisibilityHiddenConverter : IValueConverter
-{
-    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
-    {
-        return value is TimeSpan duration
-            ? duration > TimeSpan.Zero ? Visibility.Visible : Visibility.Hidden
-            : DependencyProperty.UnsetValue;
-    }
-
-    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
-    {
-        return Binding.DoNothing;
-    }
-}
-
 internal sealed class mainSummaryVisibilityConverter : IMultiValueConverter
 {
     public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)

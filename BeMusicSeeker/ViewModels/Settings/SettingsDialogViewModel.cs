@@ -3782,33 +3782,6 @@ public partial class SettingsDialogViewModel : ViewModel
         this.bmsRootRegistrations.SoundSetDirectoriesPublished += SoundSetDirectoriesPublished;
     }
 
-    private bool IsLR2RootPathValid()
-    {
-        return IsLR2RootPathValid(environmentLR2RootPath);
-    }
-
-    private bool IsLR2RootPathValid(string value)
-    {
-        if (value == null)
-        {
-            return false;
-        }
-        string path = Path.Combine(value, "LR2body.exe");
-        string path2 = Path.Combine(value, "LRHbody.exe");
-        string value2 = Path.Combine(value, "LR2files\\Database\\song.db");
-        string value3 = Path.Combine(value, "LR2files\\Config\\config.xml");
-        string value4 = Path.Combine(value, "LR2files\\Config\\config.xmh");
-        if (Directory.Exists(value) && IsLR2SongDBPathValid(value2) && (IsLR2ConfigXmlPathValid(value3) || IsLR2ConfigXmlPathValid(value4)))
-        {
-            if (!File.Exists(path))
-            {
-                return File.Exists(path2);
-            }
-            return true;
-        }
-        return false;
-    }
-
     /// <summary>LR2の本体と設定XMLがあり、LR2環境として選択できるフォルダかを示します。</summary>
     private bool IsLR2EnvironmentRootSelectable(string value)
     {

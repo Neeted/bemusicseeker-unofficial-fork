@@ -5,7 +5,7 @@ using System.Windows.Interop;
 namespace BeMusicSeeker.TestSupport.Wpf;
 
 /// <summary>再生面の所有・寿命・物理配置を、読取り専用のWin32呼出しで観測します。</summary>
-internal static class ExternalPlayerHostObservation
+internal static class PlaybackWindowObservation
 {
     /// <summary>表示済みWPFウィンドウの子が、現在のプロセスとUIスレッドで有効なことを確認します。</summary>
     internal static void AssertOwnedChild(IntPtr handle, Window window)
