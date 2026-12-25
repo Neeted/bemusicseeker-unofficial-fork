@@ -69,7 +69,8 @@ public sealed class NextSongPreloadOwnerTests
     }
 
     /// <summary>
-    /// 保証：新旧bmsonは時計設定が変わっても実効方式を標準に保ち、同じ照合順を別々に解釈した入力でも、先読み結果を一度だけ採用する。
+    /// 保証：新旧bmsonは時計設定が変わっても実効方式を標準に保ち、準備開始時に加えた照合順と、開始時に別々に解釈した同じ照合順を一致とみなして、先読み結果を一度だけ採用する。
+    /// 準備側へ照合順を渡し忘れ、既定以外の順序で先読みが毎回無駄になる誤りも検出する。
     /// 不正入力の失敗は採用まで保持し、再解析や別入力への読み替えをしない。
     /// </summary>
     [TestMethod]
@@ -84,11 +85,11 @@ public sealed class NextSongPreloadOwnerTests
         var owner = new NextSongPreloadOwner((input, token) =>
             PreparedBmsSong.Prepare(PlaybackChart.Load(input.Path, input.TimingMode), 0.4f, AudioCandidateOrder.Default, token));
         const string order = "Mp3,Wav,Written,Ogg,Flac";
-        var input = NextSongPreloadInput.Capture(path, BmsPlaybackTimingMode.Lr2, AudioCandidateOrder.Parse(order));
+        NextSongPreloadInput input = NextSongPreloadInput.Capture(path).WithPlaybackSettings(BmsPlaybackTimingMode.Lr2, AudioCandidateOrder.Parse(order));
         Assert.AreEqual(BmsPlaybackTimingMode.Standard, input.TimingMode);
         PreparedBmsSong prepared = await owner.Request(input);
         Assert.AreSame(prepared, await owner.TakeAsync(
-            NextSongPreloadInput.Capture(path, BmsPlaybackTimingMode.Standard, AudioCandidateOrder.Parse(order))));
+            NextSongPreloadInput.Capture(path, BmsPlaybackTimingMode.Lr2, AudioCandidateOrder.Parse(order))));
         Assert.IsNull(prepared.Chart.Bms);
         File.WriteAllText(path, "{\"info\":{\"init_bpm\":0}}");
         input = NextSongPreloadInput.Capture(path);
