@@ -293,17 +293,6 @@ internal static class BassAudioEffectCatalog
         return definition.CreateParameters();
     }
 
-    /// <summary>Returns the explicit native ID for a project-owned effect category.</summary>
-    internal static int GetNativeTypeId(BassAudioEffectType type)
-    {
-        if (!TryGetDefinition(type, out BassAudioEffectDefinition definition))
-        {
-            throw new ArgumentOutOfRangeException(nameof(type));
-        }
-
-        return definition.NativeTypeId;
-    }
-
     /// <summary>Attaches an effect using the catalog's explicit native effect ID.</summary>
     internal static int ChannelSetFX(int channel, BassAudioEffectType type, int priority)
     {

@@ -1944,8 +1944,6 @@ internal sealed class FileScanParseCommitOwner
             writerTask = BlockingPipelineStage.Start(WriterLoop);
         }
 
-        public bool ShouldPruneCommittedInlineRows => inlineChartInfoRowsCommitted != null;
-
         public void AddDeletedBmsPath(string path)
         {
             pendingChunk.AddDeletedBmsPath(path);

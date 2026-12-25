@@ -45,19 +45,6 @@ internal sealed partial class CatalogOwnedCollectionOwner
     }
 
     /// <summary>
-    /// installed lookup が指定世代のままかを確認します。
-    /// </summary>
-    /// <param name="generation">照合する世代。</param>
-    /// <returns>指定世代と一致する場合は true。</returns>
-    internal bool IsInstalledChartLookupGenerationCurrent(long generation)
-    {
-        lock (lockInstalledChartLookupIndex)
-        {
-            return installedChartLookupGeneration == generation;
-        }
-    }
-
-    /// <summary>
     /// installed primary hash lookup の distinct hash 数を返します。
     /// </summary>
     /// <returns>構築済み primary hash の distinct 数。</returns>

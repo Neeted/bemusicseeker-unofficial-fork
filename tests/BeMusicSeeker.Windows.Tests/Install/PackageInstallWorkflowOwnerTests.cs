@@ -130,8 +130,7 @@ public sealed partial class PackageInstallWorkflowOwnerTests
                     }
                     viewModel = composition.CreateMainWindowViewModel();
                     scheduler.ReleaseAll();
-                    library = composition.CreateBmsLibrary(new LibraryProfile(false, songDbPath, [], null, null,
-                        false, false, false, "package-dispatch-test"));
+                    library = composition.CreateBmsLibrary(new LibraryProfile(false, songDbPath, [], null, null, "package-dispatch-test"));
                     viewModel.PackageInstallWorkflow.AttachLibrary(library);
                     scheduler.ReleaseAll();
                 });

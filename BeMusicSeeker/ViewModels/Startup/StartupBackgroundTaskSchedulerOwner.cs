@@ -365,9 +365,6 @@ internal sealed class StartupBackgroundTaskSchedulerOwner
         }
     }
 
-    /// <summary>実行中のスケジューラー要求を専用件数通知へ渡します。</summary>
-    internal OperationProgressRequest CaptureCurrentProgressRequest() => progressContext.Value?.Request;
-
     private static bool UsesExecutionProgressReporter(string name) =>
         name is "score_hydration_deferred" or "ranking_refresh_deferred"
             or "chart_info_hydration" or "chart_info_backfill"
@@ -496,20 +493,6 @@ internal sealed class StartupBackgroundTaskSchedulerOwner
         }
     }
 
-    /// <summary>
-    /// Gets whether no more required-initialization requests may be enrolled in the current generation.
-    /// </summary>
-    internal bool IsRequiredInitializationSchedulingComplete
-    {
-        get
-        {
-            lock (syncRoot)
-            {
-                return requiredInitializationSchedulingComplete;
-            }
-        }
-    }
-
     internal long CurrentGeneration
     {
         get
@@ -526,19 +509,6 @@ internal sealed class StartupBackgroundTaskSchedulerOwner
         lock (syncRoot)
         {
             return generation == candidateGeneration;
-        }
-    }
-
-    internal bool IsCurrentIdleSnapshot(long candidateGeneration, long candidateRevision)
-    {
-        lock (progressSynchronization)
-        {
-            lock (syncRoot)
-            {
-                return generation == candidateGeneration
-                    && idleRevision == candidateRevision
-                    && IsRequiredWorkIdleUnsafe();
-            }
         }
     }
 

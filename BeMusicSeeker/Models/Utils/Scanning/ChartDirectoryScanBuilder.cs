@@ -60,11 +60,6 @@ internal static class ChartDirectoryScanBuilder
         return true;
     }
 
-    internal static ChartScanResult BuildFromChartDirectories(IEnumerable<string> chartDirectories)
-    {
-        return BuildFromRoots(chartDirectories);
-    }
-
     internal static IReadOnlyList<RootFileEnumerationGroup> CreateDefaultEnumerationGroups(bool includeAllFiles = false, bool includeTextFiles = true, bool includeDirectoryMetadata = false)
     {
         return CreateEnumerationGroups(ChartExtensions, includeAllFiles, includeTextFiles, includeDirectoryMetadata);
@@ -297,11 +292,6 @@ internal static class ChartDirectoryScanBuilder
         }
     }
 
-    internal static void AddDirectTextFileDirectories(ChartScanResult result, IEnumerable<string> textFilePaths)
-    {
-        AddDirectTextFileEntries(result, NormalizeTextFilePaths(textFilePaths).Select(path => new RootFileEnumerationEntry(path)));
-    }
-
     internal static void AddDirectTextFileEntries(ChartScanResult result, IEnumerable<RootFileEnumerationEntry> textFileEntries)
     {
         if (result == null)
@@ -443,26 +433,6 @@ internal static class ChartDirectoryScanBuilder
         {
             destination[entry.Key] = [.. entry.Value.OrderBy(hash => hash)];
         }
-    }
-
-    internal static bool IsChartFile(string path)
-    {
-        return HasExtension(path, chartExtensionsSet);
-    }
-
-    internal static bool IsAudioFile(string path)
-    {
-        return HasExtension(path, audioExtensionsSet);
-    }
-
-    internal static bool IsImageFile(string path)
-    {
-        return HasExtension(path, imageExtensionsSet);
-    }
-
-    internal static bool IsMovieFile(string path)
-    {
-        return HasExtension(path, movieExtensionsSet);
     }
 
     private static bool HasExtension(string path, ISet<string> extensions)

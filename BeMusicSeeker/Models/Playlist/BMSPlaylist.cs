@@ -3730,15 +3730,6 @@ public partial class BMSPlaylist : ObservableObject
         return definitions;
     }
 
-    private static bool IsSameCustomFolderDirectory(string left, string right)
-    {
-        string normalizedLeft = Lr2FolderPath.NormalizeDirectoryPath(left);
-        string normalizedRight = Lr2FolderPath.NormalizeDirectoryPath(right);
-        return !string.IsNullOrWhiteSpace(normalizedLeft)
-            && !string.IsNullOrWhiteSpace(normalizedRight)
-            && string.Equals(normalizedLeft, normalizedRight, StringComparison.OrdinalIgnoreCase);
-    }
-
     private static string CreateCustomFolderManagedOutputBase(
         BMSTable bmsTable,
         bool isRootFolder,
@@ -4051,18 +4042,6 @@ public partial class BMSPlaylist : ObservableObject
         if (metadata.FolderInfoReadFailureCount > 0)
         { throw new Lr2FolderTableProjectionIncompleteException("One or more folderinfo files could not be read during folder preflight."); }
         return metadata;
-    }
-
-    private static IReadOnlyDictionary<string, RootFileEnumerationEntry> CreateOwnedCustomFolderDirectoryEntries(
-        IReadOnlyCollection<Lr2FolderFileSyncItem> items,
-        IReadOnlyCollection<string> directoryRowGenerationScopeDirectories)
-    {
-        IReadOnlyCollection<string> metadataTargets = Lr2FolderFileDbSyncService.CreateParentDirectoryMetadataTargets(
-            items,
-            directoryRowGenerationScopeDirectories);
-        var result = new Dictionary<string, RootFileEnumerationEntry>(StringComparer.OrdinalIgnoreCase);
-        AddOwnedCustomFolderDirectoryEntries(result, metadataTargets);
-        return result;
     }
 
     private static void AddOwnedCustomFolderDirectoryEntries(

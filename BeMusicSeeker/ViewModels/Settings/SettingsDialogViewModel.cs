@@ -914,14 +914,6 @@ public partial class SettingsDialogViewModel : ViewModel
         return null;
     }
 
-    /// <summary>管理データ撤去の確認をL/Pで受理し、通常終了への要求受理だけを待って受付を解放します。削除の完了は待ちません。</summary>
-    internal async Task<ApplicationDataUninstallResult> UninstallApplicationDataAsync(Func<ApplicationDataUninstallWorkflowOwner, string, Task<bool>> requestShutdown)
-    {
-        ApplicationDataUninstallResult result = ApplicationDataUninstallResult.Blocked;
-        await RunSettingsOperationAsync(async () => result = await UninstallApplicationDataCoreAsync(requestShutdown), requiresPresentation: true);
-        return result;
-    }
-
     /// <summary>受理済み撤去を通常終了へ渡し、要求元自身の終了完了は待ちません。</summary>
     internal async Task<ApplicationDataUninstallResult> UninstallApplicationDataCoreAsync(Func<ApplicationDataUninstallWorkflowOwner, string, Task<bool>> requestShutdown)
     {
@@ -1733,11 +1725,6 @@ public partial class SettingsDialogViewModel : ViewModel
 
     /// <summary>両モードで共有する、管理登録を含めないユーザー編集候補です。</summary>
     public List<string> LR2ConfigBMSDirectories => [.. BmsRootPathList];
-
-    internal bool IsManagedCustomFolderSearchRootPath(string path)
-    {
-        return IsUserVisibleBmsSearchRootExcludedPath(path);
-    }
 
     private bool IsUserVisibleBmsSearchRootExcludedPath(string path)
     {
@@ -3799,13 +3786,6 @@ public partial class SettingsDialogViewModel : ViewModel
                 || IsLR2ConfigXmlPathValid(value2) || IsLR2ConfigXmlPathValid(value3));
     }
 
-    private IReadOnlyList<string> GetStandaloneBmsRootPathsForCurrentSession()
-    {
-        return StandaloneBmsRootPathSettings.Deserialize(
-            ApplicationSettings.StandaloneBmsRootPaths,
-            ApplicationSettings.BMSRootPath);
-    }
-
     public static IReadOnlyList<string> DeserializeStandaloneBmsRootPaths(string serializedPaths, string legacyBmsRootPath = null)
     {
         return StandaloneBmsRootPathSettings.Deserialize(serializedPaths, legacyBmsRootPath);
@@ -4313,11 +4293,6 @@ public partial class SettingsDialogViewModel : ViewModel
     {
         // スコア入力では確定rootのscoreだけを解決し、BMTの外部config変更を取り込みません。
         scoreBeatorajaScoreDbPath = BeatorajaConfigService.GetScoreDbPath(ApplicationSettings.BeatorajaRootPath, scoreBeatorajaPlayerId);
-    }
-
-    private bool IsLR2CustomFolderOutputDirValid(string value)
-    {
-        return ValidateCustomFolderOutputBaseDir(value, out _);
     }
 
     private bool IsBMSInstallDirValid(string value)

@@ -205,11 +205,6 @@ internal sealed class ChartListVirtualView : IList, IChartListViewMetadata, INot
         foreach (LibraryChartRow row in RealizedRows) { action(row); }
     }
 
-    /// <summary>確定結果だけを反映し、対象の実体化済み行を更新します。未訪問行は生成しません。</summary>
-    internal bool TryApplyCatalogCommits(IReadOnlyList<CatalogCommitReceipt> commits,
-        Action<LibraryChartRow, ChartListSourceRow> update, out bool orderChanged)
-        => TryApplyLibraryChanges(commits, [], update, out orderChanged);
-
     /// <summary>参照の確定境界と構造差分を同じ元集合へ順次適用します。新hashの未配送境界では入力を保留します。</summary>
     /// <returns>渡された範囲をすべて反映できた場合はtrue。保留が残る場合と、全置換により再表示を待つ場合はfalse。</returns>
     internal bool TryApplyLibraryChanges(IReadOnlyList<CatalogCommitReceipt> commits,

@@ -561,48 +561,6 @@ internal sealed class CatalogChartInfoOwner
         }
     }
 
-    internal void ClearHydrationState()
-    {
-        lock (hydrationGate)
-        {
-            hydrationPending = false;
-            hydrationPendingReason = null;
-            hydrationPendingQueueBackfill = false;
-            hydrationRunning = false;
-            hydrationCompletion?.TrySetResult(true);
-        }
-    }
-
-    internal void SetHydrationQueueState(
-        int requestVersion,
-        string reason,
-        bool queueBackfillAfterHydration,
-        bool running)
-    {
-        lock (hydrationGate)
-        {
-            hydrationRequestedVersion = requestVersion;
-            hydrationPending = true;
-            hydrationPendingReason = reason;
-            hydrationPendingQueueBackfill = hydrationPendingQueueBackfill || queueBackfillAfterHydration;
-            hydrationRunning = running;
-        }
-    }
-
-    internal void NotifyHydrationState()
-    {
-        propertyChanged?.Invoke(nameof(BMSLibrary.ChartInfoHydrationRunning));
-        propertyChanged?.Invoke(nameof(BMSLibrary.ChartInfoHydrationRequestedVersion));
-        propertyChanged?.Invoke(nameof(BMSLibrary.ChartInfoHydrationCompletedVersion));
-    }
-
-    internal void NotifyBackfillState()
-    {
-        propertyChanged?.Invoke(nameof(BMSLibrary.ChartInfoBackfillRunning));
-        propertyChanged?.Invoke(nameof(BMSLibrary.ChartInfoBackfillRequestedVersion));
-        propertyChanged?.Invoke(nameof(BMSLibrary.ChartInfoBackfillCompletedVersion));
-    }
-
     internal bool TrySkip(string operation, string reason) => trySkipForShutdown(operation, reason);
 
     internal bool IsShutdownRequested => isShutdownRequested();

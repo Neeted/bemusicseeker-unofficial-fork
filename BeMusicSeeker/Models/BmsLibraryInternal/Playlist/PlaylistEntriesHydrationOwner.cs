@@ -459,11 +459,6 @@ internal sealed class PlaylistEntriesHydrationOwner
         return true;
     }
 
-    private bool IsShutdownOrEpochChanged(int workShutdownEpoch)
-    {
-        return isShutdownRequested() || Volatile.Read(ref shutdownEpoch) != workShutdownEpoch;
-    }
-
     private void SetRunning(bool value)
     {
         if (Interlocked.Exchange(ref running, value ? 1 : 0) != (value ? 1 : 0))

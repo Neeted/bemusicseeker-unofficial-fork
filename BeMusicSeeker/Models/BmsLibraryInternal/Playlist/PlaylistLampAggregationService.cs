@@ -39,16 +39,6 @@ internal sealed class PlaylistLampAggregationService
     ];
 
     /// <summary>
-    /// clear category の公開順です。
-    /// </summary>
-    internal IReadOnlyList<PlaylistLampClearCategory> ClearCategoryOrder => clearCategoryOrder;
-
-    /// <summary>
-    /// DJレベル category の公開順です。
-    /// </summary>
-    internal IReadOnlyList<PlaylistLampRankCategory> RankCategoryOrder => rankCategoryOrder;
-
-    /// <summary>
     /// 変更不能な要求を集計します。欠損した指標はカテゴリへ入れず、所属総数を分母に使います。
     /// </summary>
     /// <param name="request">集計対象 snapshot。</param>

@@ -204,13 +204,6 @@ internal static class ChartResourcePathNormalizer
         return ChartResourceKind.Unknown;
     }
 
-    public static bool HasDirectorySegments(string path)
-    {
-        string normalized = NormalizeReferencePathForLookup(path);
-        return !string.IsNullOrWhiteSpace(normalized)
-            && (normalized.IndexOf(Path.DirectorySeparatorChar) >= 0 || normalized.IndexOf(Path.AltDirectorySeparatorChar) >= 0);
-    }
-
     private static string NormalizeExtensionAlias(string value)
     {
         if (string.IsNullOrWhiteSpace(value))

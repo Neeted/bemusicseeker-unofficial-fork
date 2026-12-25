@@ -152,11 +152,6 @@ internal static class GridRowResolver
         return true;
     }
 
-    internal static bool IsBmsonChartRow(object row)
-    {
-        return TryGetChartFile(row, out ChartFile chart) && chart.Kind == ChartFileKind.Bmson;
-    }
-
     /// <summary>
     /// 行の URL1 を取得します。
     /// </summary>
@@ -366,18 +361,6 @@ internal static class GridRowResolver
         if (TryGetChartFile(row, out ChartFile chart))
         {
             return chart.Title;
-        }
-        return string.Empty;
-    }
-
-    /// <summary>
-    /// 行の表示用タイトルから subtitle を含まない title 部分を取得します。
-    /// </summary>
-    internal static string GetDisplayRawTitle(object row)
-    {
-        if (TryGetChartFile(row, out ChartFile chart))
-        {
-            return string.IsNullOrWhiteSpace(chart.RawTitle) ? chart.Title : chart.RawTitle;
         }
         return string.Empty;
     }

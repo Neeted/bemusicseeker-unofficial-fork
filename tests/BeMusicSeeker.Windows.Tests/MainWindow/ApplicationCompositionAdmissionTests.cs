@@ -167,7 +167,7 @@ public sealed partial class ApplicationCompositionTests
             fileDbMutationDialogService: dialogs, settingsDialogService: dialogs,
             dialogService: busyDialogs);
         MainWindowViewModel viewModel = TestUiDispatcherHost.Dispatcher.Invoke(composition.CreateMainWindowViewModel);
-        var profile = new LibraryProfile(true, scope.SongDbPath, [], composition.ResolveLr2Config(values.LR2ConfigXmlPath), null, false, false, false, "admission-lr2-test");
+        var profile = new LibraryProfile(true, scope.SongDbPath, [], composition.ResolveLr2Config(values.LR2ConfigXmlPath), null, "admission-lr2-test");
         BMSLibrary library = composition.CreateBmsLibrary(profile);
         BMSPlaylist playlist = composition.CreateBmsPlaylist(profile, library);
         var runtime = new BmsLr2SongDbSyncWorkflowRuntime(() => library, () => playlist, () => true);

@@ -1,13 +1,10 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
-using System.Windows.Markup;
 using System.Windows.Media;
-using System.Xml;
 
 namespace BeMusicSeeker.Views;
 
@@ -367,10 +364,5 @@ public static class WPFUtil
             return [.. list2.SelectMany(parent2 => GetVisualChildren<T>(parent2))];
         }
         return list;
-    }
-
-    public static UIElement DeepCopy(UIElement element)
-    {
-        return (UIElement)XamlReader.Load(new XmlTextReader(new StringReader(XamlWriter.Save(element))));
     }
 }

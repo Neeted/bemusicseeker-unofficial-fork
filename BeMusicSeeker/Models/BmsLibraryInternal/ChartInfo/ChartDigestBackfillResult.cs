@@ -12,11 +12,7 @@ internal sealed class ChartDigestBackfillResult
 
     public int FailedCount { get; set; }
 
-    public int LoadedFromMapCount { get; set; }
-
     public int BackfilledCount { get; set; }
-
-    public long LoadMapMs { get; set; }
 
     public long ComputeMs { get; set; }
 

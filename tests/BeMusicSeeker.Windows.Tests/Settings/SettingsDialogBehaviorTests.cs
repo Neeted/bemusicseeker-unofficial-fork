@@ -2633,7 +2633,7 @@ public sealed class SettingsDialogBehaviorTests
             string database = composition.ApplicationPathSnapshot.StandaloneSongDbPath;
             Directory.CreateDirectory(Path.GetDirectoryName(database) ?? throw new InvalidOperationException());
             if (!File.Exists(database)) { File.WriteAllBytes(database, []); }
-            var profile = new LibraryProfile(false, database, [root], null, null, false, false, false);
+            var profile = new LibraryProfile(false, database, [root], null, null);
             BMSLibrary library = composition.CreateBmsLibrary(profile);
             using var harness = SettingsDialogHarness.Create(values, activeLibraryProfile: true, composition: composition);
             string candidate = Path.Combine(directory.Path, "Unconfirmed");

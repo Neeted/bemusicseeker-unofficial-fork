@@ -1733,14 +1733,6 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
         }
     }
 
-    internal void SetDisplayTargetIdentity(string identity)
-    {
-        lock (PresentationState.SyncRoot)
-        {
-            PresentationState.CurrentDisplayTargetIdentity = identity ?? string.Empty;
-        }
-    }
-
     internal bool TryBeginKeywordRefresh(string identity, bool advanceRevision, out PlayHistoryViewRequest request)
     {
         lock (PresentationState.SyncRoot)

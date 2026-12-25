@@ -106,7 +106,6 @@ internal sealed partial class RegularChartListOwner : IDisposable
     private RegularChartListPrewarmLease virtualOrderPrewarmLease;
     private Task virtualOrderPrewarmCompletion = Task.CompletedTask;
     private Task shutdownCompletion = Task.CompletedTask;
-    private Task folderRenameTail = Task.CompletedTask;
     private int virtualOrderPrewarmRunId;
     private bool disposed;
 

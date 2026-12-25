@@ -39,7 +39,7 @@ public sealed partial class ApplicationCompositionTests
             applicationLifetime: TestApplicationContext.CreateLifetime(),
             cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
             dialogService: UndeclaredDialogs.Create());
-        var profile = new LibraryProfile(true, scope.SongDbPath, [], composition.ResolveLr2Config(values.LR2ConfigXmlPath), null, false, true, false, "binding-output-test");
+        var profile = new LibraryProfile(true, scope.SongDbPath, [], composition.ResolveLr2Config(values.LR2ConfigXmlPath), null, "binding-output-test");
         BMSLibrary library = composition.CreateBmsLibrary(profile);
         BMSPlaylist playlist = composition.CreateBmsPlaylist(profile, library);
         var table = new BMSTable
@@ -139,7 +139,7 @@ public sealed partial class ApplicationCompositionTests
             TestBmsFactory.AvailableEverythingBridge, scanner, new TestUiScheduler(() => null), new FastRootFileEnumerator(),
             operationAdmission: composition.OperationAdmission, settings: values)
         { BmsCharts = [], BmsonCharts = [] };
-        var profile = new LibraryProfile(lr2Mode, scope.SongDbPath, [music], configOwner, null, false, lr2Mode, false, "parallel-daily-test");
+        var profile = new LibraryProfile(lr2Mode, scope.SongDbPath, [music], configOwner, null, "parallel-daily-test");
         BMSPlaylist playlist = composition.CreateBmsPlaylist(profile, library);
         var table = new BMSTable
         {

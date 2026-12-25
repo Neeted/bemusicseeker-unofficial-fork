@@ -718,11 +718,6 @@ internal sealed class DirectoryResourceLookupCache
             replacedDirectoryCount: 0);
     }
 
-    public bool ReplaceDir(string oldPath, string newPath)
-    {
-        return ReplaceDirWithResult(oldPath, newPath).Changed;
-    }
-
     internal ReverseLookupMutationResult ReplaceDirWithResult(string oldPath, string newPath)
     {
         if (string.IsNullOrWhiteSpace(oldPath) || string.IsNullOrWhiteSpace(newPath))
@@ -1472,11 +1467,9 @@ internal sealed class DirectoryResourceLookupCache
         return null;
     }
 
-    private readonly struct ReverseLookupBuildResult(int addedEntryCount, long elapsedMs)
+    private readonly struct ReverseLookupBuildResult(long elapsedMs)
     {
-        public static ReverseLookupBuildResult Empty => new(0, 0L);
-
-        public int AddedEntryCount { get; } = addedEntryCount;
+        public static ReverseLookupBuildResult Empty => new(0L);
 
         public long ElapsedMs { get; } = elapsedMs;
     }

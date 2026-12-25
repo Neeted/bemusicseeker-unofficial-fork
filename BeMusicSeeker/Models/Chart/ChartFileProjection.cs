@@ -387,25 +387,6 @@ internal static class ChartFileProjection
         return sourceWarnings ?? [];
     }
 
-    private static double? ParseNullableDouble(string value, ChartFileLevelParsing levelParsing)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return null;
-        }
-
-        string trimmed = value.Trim();
-        if (levelParsing == ChartFileLevelParsing.CurrentCultureThenInvariant
-            && double.TryParse(trimmed, NumberStyles.Float, CultureInfo.CurrentCulture, out double currentCultureValue))
-        {
-            return currentCultureValue;
-        }
-
-        return double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out double invariantCultureValue)
-            ? invariantCultureValue
-            : null;
-    }
-
     private static string FormatNullableDouble(double? value)
     {
         return value.HasValue ? value.Value.ToString(CultureInfo.InvariantCulture) : string.Empty;

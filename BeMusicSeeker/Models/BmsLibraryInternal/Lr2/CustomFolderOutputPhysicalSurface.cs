@@ -46,13 +46,6 @@ internal sealed class CustomFolderOutputPhysicalSurface
         return new CustomFolderOutputPhysicalSurface(result, discoveryComplete);
     }
 
-    public static CustomFolderOutputPhysicalSurface FromDictionary(
-        IReadOnlyDictionary<string, RootFileEnumerationEntry> entries,
-        bool discoveryComplete)
-    {
-        return new CustomFolderOutputPhysicalSurface(entries, discoveryComplete);
-    }
-
     private static IReadOnlyDictionary<string, RootFileEnumerationEntry> NormalizeEntries(
         IReadOnlyDictionary<string, RootFileEnumerationEntry> entries)
     {

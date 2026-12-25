@@ -146,9 +146,6 @@ public sealed partial class ApplicationCompositionTests
                 searchRoots: [tempDirectory],
                 lr2ConfigOwner: null,
                 lr2ScoreDbPath: null,
-                canWriteLr2Config: false,
-                canOutputLr2Folders: false,
-                canUseLr2Backup: false,
                 startupRequiredFileScanReason: "typed-playlist-binding-test");
 
             BMSLibrary library = composition.CreateBmsLibrary(profile);
@@ -218,9 +215,6 @@ public sealed partial class ApplicationCompositionTests
                 searchRoots: [tempDirectory],
                 lr2ConfigOwner: null,
                 lr2ScoreDbPath: null,
-                canWriteLr2Config: false,
-                canOutputLr2Folders: false,
-                canUseLr2Backup: false,
                 startupRequiredFileScanReason: "typed-playlist-binding-failure-test");
             Assert.ThrowsExactly<ArgumentException>(
                 () => composition.CreateBmsPlaylist(missingProfile, library));
@@ -804,7 +798,7 @@ public sealed partial class ApplicationCompositionTests
                     var expectedTable = new BMSTable { playlist_id = 17, name = "Summary fixture", symbol = "S" };
                     expectedTable.entries = [PlaylistSummaryAggregationTestSupport.CreateEntry("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", null)];
                     playlist.BMSTables = new ObservableCollection<BMSTable>([expectedTable]);
-                    var profile = new LibraryProfile(false, songDb, [root], null, null, false, false, false);
+                    var profile = new LibraryProfile(false, songDb, [root], null, null);
                     IStartupLibraryApplicationPort applicationPort = viewModel;
                     applicationPort.AttachStartupLibrary(library);
                     applicationPort.AttachStartupServices(new StartupLibraryServices(profile, library, playlist));

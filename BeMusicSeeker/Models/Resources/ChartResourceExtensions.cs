@@ -44,11 +44,6 @@ internal static class ChartResourceExtensions
     internal static readonly string[] MovieExtensions = [".mpg", ".mpeg", ".mp4", ".m4v", ".mp4v", ".avi", ".wmv", ".mov", ".webm", ".mkv", ".m1v", ".m2v", ".3gp", ".flv", ".rm"];
 
     /// <summary>
-    /// Gets all supported visual resource extensions.
-    /// </summary>
-    internal static readonly string[] VisualExtensions = [.. ImageExtensions, .. MovieExtensions];
-
-    /// <summary>
     /// Determines whether the extension identifies an audio resource.
     /// </summary>
     /// <param name="extension">The extension to classify.</param>

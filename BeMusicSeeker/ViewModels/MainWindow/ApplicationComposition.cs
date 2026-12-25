@@ -249,13 +249,9 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
 
     internal Func<PlaylistUrlCompletionOptionsSnapshot> PlaylistUrlCompletionOptionsProvider => playlistUrlCompletionOptionsProvider;
 
-    internal Func<PlaylistUrlAcquisitionOptionsSnapshot> PlaylistUrlAcquisitionOptionsProvider => playlistUrlAcquisitionOptionsProvider;
-
     internal Func<BeatorajaBmtOptionsSnapshot> BeatorajaBmtOptionsProvider => beatorajaBmtOptionsProvider;
 
     internal Func<CustomFolderOutputSettingsSnapshot> CustomFolderOutputSettingsProvider => customFolderOutputSettingsProvider;
-
-    internal IMainChartColumnSettingsStore MainChartColumnSettingsStore => mainChartColumnSettingsStore;
 
     internal IMainWindowViewSettingsStore MainWindowViewSettingsStore => mainWindowViewSettingsStore;
 
@@ -286,13 +282,9 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
 
     internal IApplicationLifetimePort ApplicationLifetime => applicationLifetime;
 
-    internal ICultureCatalog CultureCatalog => cultureCatalog;
-
     internal ApplicationPathSnapshot ApplicationPathSnapshot => applicationPathSnapshot;
 
     internal IExternalShellGateway ExternalShellGateway => externalShellGateway;
-
-    internal IExternalProgramLaunchGateway ExternalProgramLaunchGateway => externalProgramLaunchGateway;
 
 
     internal MainChartListViewModel CreateMainChartListViewModel(

@@ -367,33 +367,4 @@ public class ReaderWriterLockSlimWrapper(LockRecursionPolicy recursionPolicy = L
             }
         });
     }
-
-    public Ribbit.Threading.UpgradeableGuard GetUpgradeableGuard()
-    {
-        return new UpgradeableGuard(readerWriterLockSlim, delegate
-        {
-            lock (lockThis)
-            {
-                LockingWriteCount++;
-            }
-        }, delegate
-        {
-            lock (lockThis)
-            {
-                LockingWriteCount--;
-            }
-        }, delegate
-        {
-            lock (lockThis)
-            {
-                LockingWriteCount++;
-            }
-        }, delegate
-        {
-            lock (lockThis)
-            {
-                LockingWriteCount--;
-            }
-        });
-    }
 }

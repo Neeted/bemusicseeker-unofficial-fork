@@ -772,11 +772,6 @@ internal sealed class OwnedChartCollectionState
         return CreateLibraryChartRefIndexSnapshot().CountBmsChartRefsUnderRealPath(directoryPath);
     }
 
-    internal List<string> CreateBmsChartPathsUnderRealPath(string directoryPath)
-    {
-        return CreateLibraryChartRefIndexSnapshot().GetBmsChartPathsUnderRealPath(directoryPath);
-    }
-
     internal List<string> CreateChartDirectoriesUnderRealPath(string directoryPath)
     {
         IEnumerable<LibraryChartRef> refs = string.IsNullOrWhiteSpace(directoryPath)
@@ -1341,15 +1336,6 @@ internal sealed class OwnedChartCollectionState
         return new HashSet<string>(
             (paths ?? []).Where(path => !string.IsNullOrWhiteSpace(path)),
             StringComparer.Ordinal);
-    }
-
-    private static void AddOwnerPath(ISet<string> ownerPaths, string path)
-    {
-        string pathKey = path;
-        if (!string.IsNullOrWhiteSpace(pathKey))
-        {
-            ownerPaths.Add(pathKey);
-        }
     }
 
     internal ChartInfoHydrationOwnerSummary CreateChartInfoHydrationOwnerSummary(
@@ -1932,8 +1918,6 @@ internal sealed class OwnedChartCollectionState
             && bmsPaths.Count == 0
             && bmsonPaths.Count == 0;
 
-        public bool HasBmsKeys => tokens.Count > 0 || bmsPaths.Count > 0;
-
         public static RemovedChartKeySet FromCharts(IEnumerable<ChartFile> charts, bool includePaths = true)
         {
             var keys = new RemovedChartKeySet();
@@ -1942,33 +1926,6 @@ internal sealed class OwnedChartCollectionState
                 keys.AddChart(chart, includePaths);
             }
             return keys;
-        }
-
-        public bool ContainsDuplicateRow(DuplicateChartRow row)
-        {
-            if (row == null)
-            {
-                return false;
-            }
-            if (row.Chart?.Token != null && tokens.Contains(row.Chart.Token))
-            {
-                return true;
-            }
-            if (bmsPaths.Count == 0 && bmsonPaths.Count == 0)
-            {
-                return false;
-            }
-            string pathKey = row.Path;
-            if (string.IsNullOrWhiteSpace(pathKey))
-            {
-                return false;
-            }
-            return row.ChartKind switch
-            {
-                ChartFileKind.Bms => bmsPaths.Contains(pathKey),
-                ChartFileKind.Bmson => bmsonPaths.Contains(pathKey),
-                _ => false
-            };
         }
 
         private void AddChart(ChartFile chart, bool includePath)

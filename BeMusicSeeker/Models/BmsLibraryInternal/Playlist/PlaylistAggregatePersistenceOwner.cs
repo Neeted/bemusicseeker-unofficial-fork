@@ -296,24 +296,6 @@ internal sealed class PlaylistAggregatePersistenceOwner
         }
     }
 
-    internal IDisposable TryBeginHydrationPublish(long generation)
-    {
-        IDisposable collectionPublicationGuard = activeCollectionLock.GetWriterGuard();
-        lock (synchronization)
-        {
-            if (hydrationPublishActive
-                || registrationActive
-                || collectionTransition != CollectionTransitionPurpose.None
-                || activeCollectionGeneration != generation)
-            {
-                collectionPublicationGuard.Dispose();
-                return null;
-            }
-            hydrationPublishActive = true;
-            return new HydrationPublishLease(this, collectionPublicationGuard);
-        }
-    }
-
     internal bool TryBeginRegistration()
     {
         lock (synchronization)
@@ -1327,20 +1309,6 @@ internal sealed class PlaylistAggregatePersistenceOwner
     }
 
 
-    private static bool PlaylistEntryIdentityMatches(BMSTableEntry candidate, BMSTableEntry source)
-    {
-        bool sameHash = !string.IsNullOrWhiteSpace(source.md5)
-            ? string.Equals(candidate.md5, source.md5, StringComparison.OrdinalIgnoreCase)
-                || (!string.IsNullOrWhiteSpace(source.sha256)
-                    && string.Equals(candidate.sha256, source.sha256, StringComparison.OrdinalIgnoreCase))
-            : !string.IsNullOrWhiteSpace(source.sha256)
-                && string.Equals(candidate.sha256, source.sha256, StringComparison.OrdinalIgnoreCase);
-        bool sameFolder = string.Equals(candidate.folder, source.folder, StringComparison.Ordinal);
-        bool sameLr2BmsId = string.Equals(candidate.lr2_bmsid, source.lr2_bmsid, StringComparison.Ordinal);
-        bool sameTitle = string.Equals(candidate.title, source.title, StringComparison.Ordinal);
-        return sameHash
-            && (sameFolder || sameLr2BmsId || sameTitle);
-    }
     internal static BMSTable MergeReloadedBMSTableState(BMSTable oldTable, BMSTable reloadedTable, bool logLastUpdateDecision = false)
     {
         return MergeReloadedBMSTableState(oldTable, reloadedTable, BuildComparablePlaylistEntryRows(oldTable.entries.Where(entry => !entry.is_removed)), out bool _, logLastUpdateDecision);
@@ -1800,29 +1768,6 @@ internal sealed class PlaylistAggregatePersistenceOwner
             return candidates[0];
         }
         return candidates.OrderBy(ne => Math.Abs((ne.level ?? 0.0) - (oldEntry.level ?? 0.0))).First();
-    }
-
-    /// <summary>
-    /// プレイリストの構成差分有無を判定します。
-    /// </summary>
-    /// <param name="oldTable">既存プレイリスト。</param>
-    /// <param name="newTable">再取得プレイリスト。</param>
-    /// <param name="matchedOldEntryCount">新旧で対応付けられた既存エントリ数。</param>
-    /// <returns>構成差分があれば <see langword="true"/>。</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="oldTable"/> または <paramref name="newTable"/> が <see langword="null"/> の場合。</exception>
-    internal static bool HasPlaylistStructuralChanges(BMSTable oldTable, BMSTable newTable, int matchedOldEntryCount)
-    {
-        if (oldTable == null)
-        {
-            throw new ArgumentNullException("oldTable");
-        }
-        if (newTable == null)
-        {
-            throw new ArgumentNullException("newTable");
-        }
-        IReadOnlyList<string> oldFolderList = oldTable.folder_list;
-        IReadOnlyList<string> newFolderList = newTable.folder_list;
-        return newTable.entries.Count != matchedOldEntryCount || matchedOldEntryCount != oldTable.entries.Where(entry => !entry.is_removed).Count() || oldFolderList.Except(newFolderList).Any() || newFolderList.Except(oldFolderList).Any();
     }
 
 }

@@ -1081,11 +1081,6 @@ internal static class Lr2SongDbWriter
             tableName) > 0;
     }
 
-    internal static void UpdateDate(LR2SongDBExtended songDb, string path, int date)
-    {
-        UpdateMetadata(songDb, path, date, null);
-    }
-
     internal static void UpdateMetadata(LR2SongDBExtended songDb, string path, int date, int? textFlag)
     {
         if (songDb == null)
@@ -1249,14 +1244,6 @@ internal static class Lr2SongDbWriter
     }
 
 
-
-    private static void AddMismatchName(List<string> names, string name, bool mismatched)
-    {
-        if (mismatched)
-        {
-            names.Add(name);
-        }
-    }
 
     private static void UpdateGeneratedColumns(LR2SongDBExtended songDb, LR2SongDB.song song)
     {

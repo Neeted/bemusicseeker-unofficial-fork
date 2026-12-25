@@ -169,9 +169,6 @@ internal sealed class PlaylistLibraryResolveIndexSnapshot
     /// <summary>現在のMD5 hash bucket数です。</summary>
     internal int Md5HashCount => candidatesByMd5.Count;
 
-    /// <summary>現在のSHA-256 hash bucket数です。</summary>
-    internal int Sha256HashCount => candidatesBySha256.Count;
-
     /// <summary>共通基本値を入力順に捕捉した索引を作成します。</summary>
     internal static PlaylistLibraryResolveIndexSnapshot FromCharts(IEnumerable<ChartFile> charts)
     {
@@ -466,14 +463,6 @@ internal sealed class PlaylistLibraryResolveIndexSnapshot
                 ? new PlaylistEntryLookupKey(PlaylistEntryLookupKeyKind.Sha256, sha256)
                 : default);
         return ResolveChartForPlaylistLookupKey(lookupKey);
-    }
-
-    /// <summary>捕捉したMD5索引に所持BMSが存在するかを調べます。bmsonは含めません。</summary>
-    internal bool ContainsBmsMd5(string md5)
-    {
-        return !string.IsNullOrWhiteSpace(md5)
-            && candidatesByMd5.TryGetValue(md5, out ImmutableArray<PlaylistLibraryResolveChartFact> candidates)
-            && candidates.Any(candidate => candidate.Kind == ChartFileKind.Bms);
     }
 
     internal LibraryChartRef ResolveChartForPlaylistLookupKey(PlaylistEntryLookupKey lookupKey)

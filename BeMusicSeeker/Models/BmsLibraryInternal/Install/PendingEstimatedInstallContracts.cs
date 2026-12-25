@@ -11,8 +11,6 @@ namespace BeMusicSeeker.Models.BmsLibraryInternal;
 internal sealed class PendingEstimatedInstallCatalogPreparation
 {
     internal IReadOnlyList<string> AffectedDirectories { get; init; } = [];
-
-    internal ChartScanResult DirectoryScan { get; init; }
 }
 
 internal sealed class PendingEstimatedInstallPostGuardResult(

@@ -205,9 +205,6 @@ public partial class BMSLibrary : ObservableObject
     /// <summary>現在受け付けた導入可能譜面保守要求の表示識別です。</summary>
     internal OperationProgressRequest InstallableMaintenanceProgressRequest => packageLifecycleOwner.InstallableMaintenanceProgressRequest;
 
-    /// <summary>現在受け付けた譜面情報要求の表示識別です。</summary>
-    internal OperationProgressRequest ChartInfoBackfillProgressRequest => catalogChartInfoOwner.BackfillProgressRequest;
-
     /// <summary>現在受け付けた譜面情報読込み要求の表示識別です。</summary>
     internal OperationProgressRequest ChartInfoHydrationProgressRequest => catalogChartInfoOwner.HydrationProgressRequest;
 
@@ -687,8 +684,6 @@ public partial class BMSLibrary : ObservableObject
 
 
 
-    private readonly object lockRankingScores = new();
-
     private readonly object lockParentFolderList = new();
 
     private bool bmsParentFolderListDirty = true;
@@ -792,57 +787,13 @@ public partial class BMSLibrary : ObservableObject
 
     private readonly ReaderWriterLockSlimWrapper rwlockSongDBInstall = new();
 
-    private object lockChartInfoBackfill => catalogChartInfoOwner.BackfillGate;
-
-    private List<ChartInfoBackfillRequest> chartInfoBackfillRequests => catalogChartInfoOwner.BackfillRequests;
-
-    private object lockChartInfoHydration => catalogChartInfoOwner.HydrationGate;
-
     private bool chartInfoHydrationRunning
     {
         get => catalogChartInfoOwner.HydrationRunningState;
         set => catalogChartInfoOwner.HydrationRunningState = value;
     }
 
-    private bool chartInfoHydrationPending
-    {
-        get => catalogChartInfoOwner.HydrationPending;
-        set => catalogChartInfoOwner.HydrationPending = value;
-    }
-
-    private string chartInfoHydrationPendingReason
-    {
-        get => catalogChartInfoOwner.HydrationPendingReason;
-        set => catalogChartInfoOwner.HydrationPendingReason = value;
-    }
-
-    private bool chartInfoHydrationPendingQueueBackfill
-    {
-        get => catalogChartInfoOwner.HydrationPendingQueueBackfill;
-        set => catalogChartInfoOwner.HydrationPendingQueueBackfill = value;
-    }
-
     private object lockChartInfoIndex => catalogChartInfoOwner.IndexGate;
-
-    private object lockChartInfoLazyDisplayIndexLoad => catalogChartInfoOwner.LazyDisplayIndexGate;
-
-    private Dictionary<string, BeMusicSeeker.Models.ChartDetails> chartInfoIndexBySha256
-    {
-        get => catalogChartInfoOwner.IndexBySha256;
-        set => catalogChartInfoOwner.IndexBySha256 = value;
-    }
-
-    private Dictionary<string, SortedDictionary<string, BeMusicSeeker.Models.ChartDetails>> chartInfoIndexByMd5
-    {
-        get => catalogChartInfoOwner.IndexByMd5;
-        set => catalogChartInfoOwner.IndexByMd5 = value;
-    }
-
-    private bool chartInfoDisplayIndexLoaded
-    {
-        get => catalogChartInfoOwner.DisplayIndexLoaded;
-        set => catalogChartInfoOwner.DisplayIndexLoaded = value;
-    }
 
     private readonly object lockScoreSnapshot = new();
 
@@ -871,12 +822,6 @@ public partial class BMSLibrary : ObservableObject
     internal Lr2SynchronizationOwner Lr2Synchronization => lr2SynchronizationOwner;
 
     internal ILr2PlaylistFolderSynchronizationPort Lr2PlaylistFolderSynchronization => lr2SynchronizationOwner;
-
-    private int chartInfoHydrationRequestedVersion
-    {
-        get => catalogChartInfoOwner.HydrationRequestedVersionState;
-        set => catalogChartInfoOwner.HydrationRequestedVersionState = value;
-    }
 
     private readonly object lockDeferredScoreHydration = new();
 
@@ -911,8 +856,6 @@ public partial class BMSLibrary : ObservableObject
     private readonly PropertyChangedSubscription listenerForRwlockBMSFiles;
 
     private IReadOnlyList<ChartFile> _BMSFiles => catalogOwnedCollectionOwner.BmsRows;
-
-    private IReadOnlyList<ChartFile> _BmsonSongs => catalogOwnedCollectionOwner.BmsonRows;
 
     private readonly NormalLibraryRefreshPublisher normalLibraryRefreshPublisher = new();
 
@@ -1014,12 +957,6 @@ public partial class BMSLibrary : ObservableObject
     {
         get => catalogChartInfoOwner.ChartInfoBackfillCurrentPath;
         set => catalogChartInfoOwner.ChartInfoBackfillCurrentPath = value;
-    }
-
-    private ChartInfoHydrationAllCurrentSnapshot chartInfoHydrationAllCurrentSnapshot
-    {
-        get => catalogChartInfoOwner.HydrationAllCurrentSnapshot;
-        set => catalogChartInfoOwner.HydrationAllCurrentSnapshot = value;
     }
 
     private bool _ChartInfoHydrationRunning
@@ -3153,30 +3090,6 @@ public partial class BMSLibrary : ObservableObject
         using (rwlockBMSScores.GetReaderGuard())
         {
             return activeScoreSource;
-        }
-    }
-
-    /// <summary>
-    /// 現在の score source のロード状態を返します。
-    /// </summary>
-    /// <returns>score source のロード状態。</returns>
-    internal ScoreTableLoadStatus GetScoreTableLoadStatusForDiagnostics()
-    {
-        using (rwlockBMSScores.GetReaderGuard())
-        {
-            return scoreTableLoadStatus;
-        }
-    }
-
-    /// <summary>
-    /// score source のロード失敗理由を返します。
-    /// </summary>
-    /// <returns>失敗時の診断メッセージ。失敗していない場合は空文字列。</returns>
-    internal string GetScoreTableLoadFailureMessageForDiagnostics()
-    {
-        using (rwlockBMSScores.GetReaderGuard())
-        {
-            return scoreTableLoadFailureMessage ?? string.Empty;
         }
     }
 
@@ -5914,14 +5827,6 @@ public partial class BMSLibrary : ObservableObject
             .SetEquals((second ?? []).Where(path => !string.IsNullOrWhiteSpace(path)).Select(SafeFullPathOrOriginal));
     }
 
-    private static bool AreLr2BuiltinCustomFolderConfigurationEqual(
-        Lr2BuiltinCustomFolderSettings first,
-        Lr2BuiltinCustomFolderSettings second)
-    {
-        return (first?.CustomFolderMask ?? 0) == (second?.CustomFolderMask ?? 0)
-            && (first?.TitleFlashHours ?? 24) == (second?.TitleFlashHours ?? 24);
-    }
-
     private static string SafeFullPathOrOriginal(string path)
     {
         if (string.IsNullOrWhiteSpace(path))
@@ -6366,11 +6271,6 @@ public partial class BMSLibrary : ObservableObject
     internal Dictionary<string, BeMusicSeeker.Models.ChartDetails> LoadChartInfoMapSnapshot()
     {
         return catalogChartInfoOwner.LoadChartInfoMap(dbGateway);
-    }
-
-    private Dictionary<string, BeMusicSeeker.Models.ChartDetails> CreateHydratedChartInfoIndexSha256Snapshot()
-    {
-        return catalogChartInfoOwner.CreateSha256Snapshot();
     }
 
     internal Dictionary<string, BeMusicSeeker.Models.ChartDetails> LoadChartInfosBySha256(IEnumerable<string> sha256s)
@@ -7731,9 +7631,6 @@ public partial class BMSLibrary : ObservableObject
             throw new OperationCanceledException();
         }
     }
-
-    private static List<ChartFile> CreateBmsChartSubsetSnapshot(IEnumerable<ChartFile> charts) =>
-        [.. (charts ?? []).Where(chart => chart?.Kind == ChartFileKind.Bms)];
 
     private static List<ChartFile> NormalizeResourceMaintenanceTargetCharts(IEnumerable<ChartFile> charts)
     {

@@ -725,11 +725,6 @@ internal sealed class BmsLibraryLibraryFileOperationsService
         return result;
     }
 
-    private static bool HasPath(LibraryChartRef chart)
-    {
-        return !string.IsNullOrWhiteSpace(chart?.Path);
-    }
-
     /// <summary>
     /// 指定folderの移動結果からcatalogとpackage参照のfactsを捕捉します。
     /// </summary>

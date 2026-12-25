@@ -3426,7 +3426,7 @@ public sealed class SettingDialogEditCompletionTests
                     var applicationPort = (IStartupLibraryApplicationPort)activeOwner;
                     applicationPort.AttachStartupLibrary(actualLibrary);
                     applicationPort.AttachStartupServices(new StartupLibraryServices(new LibraryProfile(true, targetDb,
-                        [Path.Combine(root, "Songs")], configOwner, null, true, true, false, "leap-reinitialize-fixture"), actualLibrary, playlist));
+                        [Path.Combine(root, "Songs")], configOwner, null, "leap-reinitialize-fixture"), actualLibrary, playlist));
                 }
                 dialogs.ConfirmationObserved = request =>
                 {

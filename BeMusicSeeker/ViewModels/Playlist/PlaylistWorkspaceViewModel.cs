@@ -750,21 +750,6 @@ public sealed partial class PlaylistWorkspaceViewModel : ViewModel, ISettingsDia
         return commit.Generation == Interlocked.Read(ref columnPresentationGeneration);
     }
 
-    internal bool CommitPlaylistDetailActivationWithoutNotification(bool playlistDetailActive)
-    {
-        bool detailActiveChanged = isPlaylistDetailViewActive != playlistDetailActive;
-        isPlaylistDetailViewActive = playlistDetailActive;
-        return detailActiveChanged;
-    }
-
-    internal void PublishPlaylistDetailActivation(bool changed)
-    {
-        if (changed)
-        {
-            RaisePropertyChanged(nameof(IsPlaylistDetailViewActive));
-        }
-    }
-
     /// <summary>
     /// Publishes the playlist-owned notifications for a completed main chart-table terminal apply.
     /// Each notification group is attempted independently so one subscriber cannot suppress the other.

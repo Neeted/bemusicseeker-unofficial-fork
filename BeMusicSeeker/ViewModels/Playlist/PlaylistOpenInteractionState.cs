@@ -10,7 +10,6 @@ internal sealed class PlaylistOpenReadinessSnapshot
     internal bool PlaylistRefDeferredRunning;
     internal int PlaylistRefDeferredLastCompletedVersion;
     internal bool MaintenanceHydrationRunning;
-    internal int MaintenanceHydrationLastCompletedVersion;
     internal string PlaylistLibraryIndexState = "inline";
     internal long PlaylistLibraryIndexBuildMs;
     internal bool ScoreSnapshotReady;

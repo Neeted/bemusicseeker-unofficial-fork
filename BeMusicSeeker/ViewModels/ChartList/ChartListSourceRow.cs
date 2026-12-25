@@ -127,8 +127,6 @@ internal sealed class ChartListSourceRow
     /// <summary>保存列や表示値とは独立した、所持項目の識別です。</summary>
     internal OwnedChartToken Token => IdentityChart.Token;
 
-    internal bool HasSourceChartProjection => hasSourceChartProjection;
-
     internal bool HideResourceHealthDigestWhenInstallDestinationSet => hideResourceHealthDigestWhenInstallDestinationSet;
 
     private ChartFile IdentityChart => packageEntry?.Chart ?? sourceChart;

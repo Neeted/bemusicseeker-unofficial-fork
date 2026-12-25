@@ -164,8 +164,6 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
     private int retiredVoiceCount;
     private long preparedVoiceCount;
     private long preparationTicks;
-    private long minimumPreparationTicks = long.MaxValue;
-    private long maximumPreparationTicks;
     private long commitTicks;
     private long maxCommitTicks;
     private long nativeLockTicks;
@@ -256,9 +254,6 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
     /// <summary>scheduleとnative mixerが共有する実効sample rate。</summary>
     internal int SampleRate => sampleRate;
 
-    /// <summary>Float32 output frameあたりのnative byte数。</summary>
-    internal long BytesPerFrame => bytesPerFrame;
-
     /// <summary>現在追跡中のnative voice数を取得します。直接合成のブロックは一つのvoiceとして数えます。</summary>
     internal int ReservedVoiceCount
     {
@@ -318,12 +313,6 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
 
     /// <summary>source準備に要した合計Stopwatch tick。</summary>
     internal long PreparationTicks => Interlocked.Read(ref preparationTicks);
-
-    /// <summary>voice準備の最短Stopwatch tick。</summary>
-    internal long MinimumPreparationTicks => Interlocked.Read(ref minimumPreparationTicks);
-
-    /// <summary>voice準備の最長Stopwatch tick。</summary>
-    internal long MaximumPreparationTicks => Interlocked.Read(ref maximumPreparationTicks);
 
     /// <summary>native commitに要した合計Stopwatch tick。</summary>
     internal long CommitTicks => Interlocked.Read(ref commitTicks);
@@ -1024,8 +1013,6 @@ internal sealed class BmsScheduledAudioMixer : IDisposable
         {
             long elapsed = Stopwatch.GetTimestamp() - preparationStart;
             Interlocked.Add(ref preparationTicks, elapsed);
-            UpdateMinimum(ref minimumPreparationTicks, elapsed);
-            UpdateMaximum(ref maximumPreparationTicks, elapsed);
         }
 
         CommitPrepared(prepared);

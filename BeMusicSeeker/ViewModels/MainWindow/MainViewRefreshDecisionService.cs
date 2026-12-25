@@ -37,24 +37,9 @@ internal static class MainViewRefreshDecisionService
     internal const string NormalLibraryBmsonSortKeyChangedReason = "bmson_sort_key_changed";
 
     /// <summary>
-    /// Reason used when chart info digest backfill invalidates normal-library sort keys.
-    /// </summary>
-    internal const string NormalLibraryChartInfoDigestBackfilledReason = "chart_info_digest_backfilled";
-
-    /// <summary>
     /// Reason used when install destination projection invalidates normal-library sort keys.
     /// </summary>
     internal const string NormalLibraryInstallDestinationChangedReason = "install_destination_changed";
-
-    /// <summary>
-    /// Reason used when reference table symbols invalidate normal-library sort keys.
-    /// </summary>
-    internal const string NormalLibraryReferenceTablesChangedReason = "ref_tables_changed";
-
-    /// <summary>
-    /// Reason used when maintenance projection invalidates normal-library sort keys.
-    /// </summary>
-    internal const string NormalLibraryMaintenanceChangedReason = "maintenance_changed";
 
     /// <summary>
     /// Reason used when warning projection invalidates normal-library sort keys.

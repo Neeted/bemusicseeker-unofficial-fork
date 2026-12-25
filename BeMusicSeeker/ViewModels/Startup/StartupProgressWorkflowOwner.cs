@@ -1347,6 +1347,4 @@ internal sealed class StartupProgressState
     internal int ChartInfoHydrationAppliedCount;
 
     internal bool CompletionHideScheduled;
-
-    internal DateTime? LastCompletedAtUtc;
 }

@@ -710,11 +710,6 @@ internal sealed class PlaylistExternalSyncOwner
             : new PlaylistReloadOperationResult(results, CombineFailures([results.OperationException, workflowFailure]));
     }
 
-    internal BMSTable RegistrateExternalTable(Uri pageUri)
-    {
-        return RegistrateExternalTableAsync(pageUri).GetAwaiter().GetResult();
-    }
-
     /// <summary>URI入力の通信前に保存受付を判定し、初回取得して実登録・管理出力・必要公開の終端まで待ちます。</summary>
     /// <param name="capability">同じ受理済み変更の生存局所権限。nullは通信前に新規受付を判定します。</param>
     internal async Task<BMSTable> RegistrateExternalTableAsync(

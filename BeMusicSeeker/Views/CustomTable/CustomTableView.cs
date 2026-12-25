@@ -3461,20 +3461,6 @@ internal static class CustomTableColumnLayout
 {
     internal const double GridLineThickness = 1d;
 
-    internal static double CalculateExtentWidth(IReadOnlyList<CustomTableColumn> columns)
-    {
-        if (columns == null || columns.Count == 0)
-        {
-            return 0d;
-        }
-        double width = 0d;
-        foreach (CustomTableColumn column in columns)
-        {
-            width += column?.Width ?? 0d;
-        }
-        return width;
-    }
-
     internal static bool TryResolveColumn(IReadOnlyList<CustomTableColumn> columns, double tableX, out CustomTableColumn column, out int columnIndex, out double columnX)
     {
         double currentX = 0d;

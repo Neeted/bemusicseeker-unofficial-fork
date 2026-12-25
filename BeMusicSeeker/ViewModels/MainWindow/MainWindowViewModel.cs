@@ -261,10 +261,6 @@ public partial class MainWindowViewModel : ViewModel,
         DuplicateTree = 16
     }
 
-    private const UiRefreshChannel StartupBasicPresentationChannels =
-        UiRefreshChannel.LibraryFolderTree
-        | UiRefreshChannel.PlaylistTree;
-
 
 
     private bool initializationCompleted;
@@ -867,15 +863,6 @@ public partial class MainWindowViewModel : ViewModel,
     private static void LogBeatorajaTableUrlImportInfo(string message)
     {
         NLogWrapper.FileLogger?.Info(message);
-    }
-
-    /// <summary>
-    /// playlist build request / worker の制御ログを出力します。
-    /// </summary>
-    /// <param name="message">出力するログ本文。</param>
-    private static void LogPlaylistWorker(string message)
-    {
-        LogMainViewBuild(message);
     }
 
     /// <summary>
@@ -1889,13 +1876,6 @@ public partial class MainWindowViewModel : ViewModel,
         });
     }
 
-    private void IncrementNormalLibrarySourceGenerationForBmsonSync(
-        BmsonLibraryRowCacheSyncResult result,
-        string reasonPrefix)
-    {
-        ConsumeNormalLibrarySourceChangeForBmsonSync(result, reasonPrefix, out _);
-    }
-
     private bool ConsumeNormalLibrarySourceChangeForBmsonSync(
         BmsonLibraryRowCacheSyncResult result,
         string reasonPrefix,
@@ -2052,27 +2032,6 @@ public partial class MainWindowViewModel : ViewModel,
             ? null
             : new MainChartListSortPresentation(sortParameters.ColumnsName, sortParameters.Direction);
     }
-
-    /// <summary>
-    /// 最新の一覧更新要求を識別するIDを返します。
-    /// MainWindow 側の描画遅延計測ログを main_view_build と突き合わせるために使用します。
-    /// </summary>
-    public long LastMainViewBuildRequestId => MainChartList.LastCompletion.RequestId;
-
-    /// <summary>
-    /// 最新の main_view_build 完了時刻 (Stopwatch タイムスタンプ) を返します。
-    /// </summary>
-    public long LastMainViewBuildEndTimestamp => MainChartList.LastCompletion.EndTimestamp;
-
-    /// <summary>
-    /// 最新の main_view_build を実行したスレッドIDを返します。
-    /// </summary>
-    public int LastMainViewBuildThreadId => MainChartList.LastCompletion.ThreadId;
-
-    /// <summary>
-    /// 最新の main_view_build 実行時モードを int 値で返します。
-    /// </summary>
-    public int LastMainViewBuildMode => (int)MainChartList.LastCompletion.Mode;
 
     /// <summary>実必須UIの成功公開前と変更作業中だけ操作を抑止します。完了表示・通知・任意通信の寿命は含めません。</summary>
     public bool IsLibraryOperationInProgress
@@ -4688,15 +4647,6 @@ public partial class MainWindowViewModel : ViewModel,
         {
             RefreshNormalLibraryAfterWarningChanged(refreshReason);
         }
-    }
-
-    private void RefreshNormalLibraryAfterInstallDestinationChanged(string reason)
-    {
-        if (TrySuppress(UiRefreshChannel.LibraryMainView))
-        {
-            return;
-        }
-        RefreshLibraryMainViewForDataDependency(MainViewDataDependency.InstallDestination, reason);
     }
 
     private bool TryDispatchPackageInstallUi(Action action)

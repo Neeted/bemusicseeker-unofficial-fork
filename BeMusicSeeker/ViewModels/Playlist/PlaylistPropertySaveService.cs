@@ -1037,12 +1037,6 @@ internal sealed class PlaylistPropertySaveService
         return getPlaylistStore()
             ?? throw new InvalidOperationException("Playlist persistence is not available.");
     }
-
-    private BMSLibrary GetLibrary()
-    {
-        return getLibrary()
-            ?? throw new InvalidOperationException("Playlist library is not available.");
-    }
 }
 
 internal sealed class PlaylistPropertyEditSession : IDisposable

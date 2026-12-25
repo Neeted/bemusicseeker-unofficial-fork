@@ -242,30 +242,6 @@ internal static class BmtTableExportService
         SongHashResolution Resolve(BmtSongHashResolveRequest request);
     }
 
-    /// <summary>所有台帳を検証して出力し、旧ファイルの cleanup 結果を返します。</summary>
-    internal static ExportResult ExportTables(string tablePath, IEnumerable<BMSTable> tables, bool cleanupStaleManagedFiles)
-    {
-        if (string.IsNullOrWhiteSpace(tablePath))
-        {
-            return new ExportResult();
-        }
-        LongPathFileSystem.CreateDirectory(tablePath);
-        lock (ManifestLock)
-        {
-            ReadManifest(tablePath);
-        }
-        var exportedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (BMSTable table in tables ?? [])
-        {
-            string fileName = ExportTable(tablePath, table);
-            if (!string.IsNullOrWhiteSpace(fileName))
-            {
-                exportedFiles.Add(fileName);
-            }
-        }
-        return UpdateManifest(tablePath, exportedFiles, new Dictionary<string, ManifestPlaylistEntry>(StringComparer.Ordinal), cleanupStaleManagedFiles);
-    }
-
     internal static ExportResult ExportTableDataSet(string tablePath, IEnumerable<JObject> tableDataSet, bool cleanupStaleManagedFiles)
     {
         return ExportTableDataSet(tablePath, (tableDataSet ?? []).Select(tableData => Tuple.Create<string, JObject>(null, tableData)), cleanupStaleManagedFiles, null);

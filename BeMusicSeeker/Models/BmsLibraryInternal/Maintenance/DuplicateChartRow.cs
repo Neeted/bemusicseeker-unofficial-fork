@@ -56,19 +56,6 @@ internal sealed class DuplicateChartRow
         };
     }
 
-    internal DuplicateChartRow WithMd5(string md5)
-    {
-        return new DuplicateChartRow
-        {
-            Path = Path,
-            DirectoryPath = DirectoryPath,
-            LookupHash = SelectPrimaryHash(md5),
-            HashKind = SelectPrimaryHashKind(md5),
-            ChartKind = ChartKind,
-            Chart = Chart with { Md5 = md5 },
-        };
-    }
-
     private static string SelectPrimaryHash(string md5)
     {
         return string.IsNullOrWhiteSpace(md5) ? null : md5.Trim();

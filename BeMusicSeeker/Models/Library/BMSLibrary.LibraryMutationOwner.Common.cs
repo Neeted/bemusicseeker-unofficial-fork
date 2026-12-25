@@ -52,12 +52,6 @@ internal sealed partial class LibraryMutationOwner
         }
     }
 
-    /// <summary>digest mutation の完了を待ちます。</summary>
-    internal void WaitForOwnedDigestMutationWindowIdle(CancellationToken cancellationToken = default)
-    {
-        catalogOwnedCollectionOwner.WaitForDigestMutationWindowIdle(cancellationToken);
-    }
-
     private sealed class OwnedDigestMutationWindowScope(
         LibraryMutationOwner owner,
         ResourceHealthIndexOwner.ResourceHealthInputMutation resourceHealthMutation) : IDisposable
@@ -195,9 +189,6 @@ internal sealed partial class LibraryMutationOwner
 
         public bool OwnedHashIndexMutationApplied { get; set; }
 
-        /// <summary>今回のmutation factsをplaylist resolve rootへ適用済みか。</summary>
-        public bool PlaylistResolveIndexMutationApplied { get; set; }
-
         public bool PlaylistResolveIndexInvalidated { get; set; }
 
         public InstallDestinationRuntimeStateMutation InstallDestinationRuntimeStateMutation { get; } = new();
@@ -257,8 +248,6 @@ internal sealed partial class LibraryMutationOwner
         public bool BmsonSongsStorageRowsChanged { get; set; }
 
         public bool StorageRowsChanged => BmsFilesStorageRowsChanged || BmsonSongsStorageRowsChanged;
-
-        public bool StorageRowsRemoveDeltaComplete { get; set; }
 
         public bool ShouldDispatchInstalledLookup => InstalledLookupMutation?.HasChanges == true;
 
@@ -788,11 +777,6 @@ internal sealed partial class LibraryMutationOwner
         IEnumerable<ChartFile> songs)
     {
         return songs == null ? [] : [.. songs];
-    }
-
-    private OwnedChartCollectionVersionSnapshot CreateCurrentOwnedChartCollectionVersionSnapshotUnsafe()
-    {
-        return catalogOwnedCollectionOwner.CaptureVersionSnapshot();
     }
 
 

@@ -265,11 +265,6 @@ internal sealed class PlaylistUrlCompletionCandidate
     internal Uri UrlDiff { get; }
 
     /// <summary>
-    /// 候補が少なくとも 1 つ存在するかどうかを返します。
-    /// </summary>
-    internal bool HasAnyValue => Url != null || UrlDiff != null;
-
-    /// <summary>
     /// 候補を初期化します。
     /// </summary>
     /// <param name="url">URL1 候補。</param>

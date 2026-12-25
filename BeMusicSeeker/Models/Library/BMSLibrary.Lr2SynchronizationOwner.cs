@@ -1931,10 +1931,6 @@ public partial class BMSLibrary
         internal async Task<LibraryFileMutationLease> AcquireAcceptedBackgroundMutationAsync(string operation)
             => (LibraryFileMutationLease)await operationAdmission.EnterAcceptedBackgroundAsync().ConfigureAwait(false);
 
-        /// <summary>本モデルの共通受付から発行した生存権限だけを検査します。</summary>
-        internal void ThrowIfLr2SongDbSyncMutationBlocked(string operation, LibraryFileMutationCapability mutationCapability)
-            => RequireMutationCapability(mutationCapability);
-
         private int BeginLr2SongDbSyncRequestUnsafe()
         {
             RequestedVersion++;

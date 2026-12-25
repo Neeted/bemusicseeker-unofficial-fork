@@ -657,9 +657,6 @@ internal sealed class PlaylistLampHistoricalScoreSnapshotResult
     /// <summary>degraded/unavailable の診断メッセージ。</summary>
     public string FailureMessage { get; }
 
-    /// <summary>historical date を適用しているかどうか。</summary>
-    public bool IsHistorical => SelectedLocalDate.HasValue;
-
     /// <summary>score projection が degraded かどうか。</summary>
     public bool IsDegraded => Status == PlaylistLampHistoricalSnapshotStatus.Unavailable;
 }
@@ -1035,10 +1032,6 @@ internal sealed class PlaylistLampFolderRow
 
     /// <summary>DJレベル segments。常に仕様順です。</summary>
     public IReadOnlyList<PlaylistLampSegment> RankSegments { get; }
-
-    /// <summary>folder row の segment invocation が有効かどうかです。</summary>
-    public bool HasInvokableSegments => ClearSegments.Any(segment => segment.IsInvokable)
-        || RankSegments.Any(segment => segment.IsInvokable);
 }
 
 /// <summary>
@@ -1233,12 +1226,6 @@ internal sealed class PlaylistLampAggregationResult
 
     /// <summary>UI 層で扱いやすい rows alias。</summary>
     public IReadOnlyList<PlaylistLampFolderRow> Folders => FolderRows;
-
-    /// <summary>UI 層で扱いやすい clear graph alias。</summary>
-    public IReadOnlyList<PlaylistLampSegment> ClearGraphSegments => ClearSegments;
-
-    /// <summary>UI 層で扱いやすい rank graph alias。</summary>
-    public IReadOnlyList<PlaylistLampSegment> RankGraphSegments => RankSegments;
 
     private static PlaylistLampScoreSnapshot CreateUnavailableScoreSnapshot()
     {

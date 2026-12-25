@@ -247,9 +247,6 @@ internal sealed class DuplicateMergeCandidateRowSet : IList, IReadOnlyList<Dupli
     /// <summary>表示順の指定したグループの先頭の行です。</summary>
     internal DuplicateMergeCandidateRow GetFirstRowOfGroup(int groupIndex) => rows[groupFirstRowIndexes[groupIndex]];
 
-    /// <summary>表示順の指定したグループの行数です。</summary>
-    internal int GetRowCountOfGroup(int groupIndex) => groupRowCounts[groupIndex];
-
     /// <inheritdoc />
     public CustomTableRowGroup GetRowGroup(int rowIndex)
     {

@@ -57,8 +57,6 @@ internal sealed class PendingInstallBatchResult
 
     public long MaintenanceMs { get; set; }
 
-    public long ZeroNoteMs { get; set; }
-
     public long ScoreMs { get; set; }
 
     public long ApplyMs { get; set; }

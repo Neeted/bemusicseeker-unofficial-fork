@@ -11,9 +11,6 @@ internal sealed class LibraryProfile(
     IReadOnlyList<string> searchRoots,
     Lr2ConfigOwner lr2ConfigOwner,
     string lr2ScoreDbPath,
-    bool canWriteLr2Config,
-    bool canOutputLr2Folders,
-    bool canUseLr2Backup,
     string startupRequiredFileScanReason = null)
 {
     public bool OperationModeLR2DB { get; } = operationModeLR2DB;
@@ -26,12 +23,6 @@ internal sealed class LibraryProfile(
     public Lr2ConfigOwner Lr2ConfigOwner { get; } = lr2ConfigOwner;
 
     public string Lr2ScoreDbPath { get; } = lr2ScoreDbPath;
-
-    public bool CanWriteLr2Config { get; } = canWriteLr2Config;
-
-    public bool CanOutputLr2Folders { get; } = canOutputLr2Folders;
-
-    public bool CanUseLr2Backup { get; } = canUseLr2Backup;
 
     public string StartupRequiredFileScanReason { get; } = startupRequiredFileScanReason;
 }

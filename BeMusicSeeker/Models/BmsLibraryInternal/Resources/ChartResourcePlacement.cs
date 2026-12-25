@@ -104,9 +104,6 @@ internal sealed class ChartResourcePlacement(
         return count;
     }
 
-    /// <summary>メタデータ判定と独立して、推定対象群の導入後音源完全性を返します。</summary>
-    internal InstallAudioCompleteness EvaluateAudio(ChartResourceSnapshot resources) => EvaluateAudioResources(resources).Completeness;
-
     /// <summary>存在確認を一回だけ行い、許可と警告で同じ結果を共有します。</summary>
     internal InstallAudioEvaluation EvaluateAudioResources(ChartResourceSnapshot resources)
     {

@@ -162,10 +162,7 @@ internal sealed class StartupLibraryConstructionOwner
                 songDbPath: startupSettings.LR2SongDBPath,
                 searchRoots: [],
                 lr2ConfigOwner: lr2config,
-                lr2ScoreDbPath: scoreDbPath,
-                canWriteLr2Config: true,
-                canOutputLr2Folders: true,
-                canUseLr2Backup: true);
+                lr2ScoreDbPath: scoreDbPath);
         }
 
         StandaloneLibraryDatabaseEnsureResult standaloneSongDb = StandaloneLibraryDatabase.EnsurePortableSongDb(
@@ -176,9 +173,6 @@ internal sealed class StartupLibraryConstructionOwner
             searchRoots: startupSettings.StandaloneBmsRootPaths,
             lr2ConfigOwner: null,
             lr2ScoreDbPath: null,
-            canWriteLr2Config: false,
-            canOutputLr2Folders: false,
-            canUseLr2Backup: false,
             startupRequiredFileScanReason: standaloneSongDb.RequiresInitialLibraryBuild ? standaloneSongDb.InitialLibraryBuildReason : null);
     }
 
