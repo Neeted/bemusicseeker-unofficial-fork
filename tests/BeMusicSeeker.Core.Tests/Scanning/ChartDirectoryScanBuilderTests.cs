@@ -1,6 +1,7 @@
 using System.Collections;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.Utils;
+using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
 
 namespace BeMusicSeeker.Tests;
@@ -102,7 +103,7 @@ public sealed class ChartDirectoryScanBuilderTests
         File.WriteAllText(Path.Combine(imageDir, "bg.jpg"), "image");
         try
         {
-            ChartScanResult result = ChartDirectoryScanBuilder.BuildFromRoots([tempRoot]);
+            ChartScanResult result = ChartDirectoryScanTestSupport.BuildFromRoots([tempRoot]);
 
             CollectionAssert.Contains(result.ChartDirectories.ToList(), chartDir);
             Assert.AreEqual(1, result.ChartFilePaths.Count);
@@ -137,7 +138,7 @@ public sealed class ChartDirectoryScanBuilderTests
         File.WriteAllText(Path.Combine(nestedSoundDir, "01.ogg"), "audio");
         try
         {
-            ChartScanResult result = ChartDirectoryScanBuilder.BuildFromRoots([tempRoot]);
+            ChartScanResult result = ChartDirectoryScanTestSupport.BuildFromRoots([tempRoot]);
 
             Assert.IsTrue(result.AudioRelativePathHashesByChartDirectory.TryGetValue(rootChartDir, out uint[]? rootRelativeHashes));
             Assert.IsTrue(result.AudioRelativePathHashesByChartDirectory.TryGetValue(nestedChartDir, out uint[]? nestedRelativeHashes));
@@ -174,7 +175,7 @@ public sealed class ChartDirectoryScanBuilderTests
         File.WriteAllText(Path.Combine(nestedImageDir, "00_001_00.bmp"), "image");
         try
         {
-            ChartScanResult result = ChartDirectoryScanBuilder.BuildFromRoots([tempRoot]);
+            ChartScanResult result = ChartDirectoryScanTestSupport.BuildFromRoots([tempRoot]);
 
             Assert.IsTrue(result.AudioRelativePathHashesByChartDirectory.TryGetValue(chartDir, out uint[]? audioRelativeHashes));
             Assert.IsTrue(result.ImageRelativePathHashesByChartDirectory.TryGetValue(chartDir, out uint[]? imageRelativeHashes));
@@ -220,7 +221,7 @@ public sealed class ChartDirectoryScanBuilderTests
         File.SetLastWriteTimeUtc(rootFolderInfo, rootFolderInfoTimestamp);
         try
         {
-            ChartScanResult result = ChartDirectoryScanBuilder.BuildFromRoots([tempRoot]);
+            ChartScanResult result = ChartDirectoryScanTestSupport.BuildFromRoots([tempRoot]);
 
             CollectionAssert.Contains(result.ChartDirectoriesWithTextFiles.ToList(), directChartDir);
             CollectionAssert.DoesNotContain(result.ChartDirectoriesWithTextFiles.ToList(), nestedChartDir);

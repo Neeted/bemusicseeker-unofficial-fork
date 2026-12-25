@@ -519,20 +519,6 @@ internal static class BmtTableExportService
         return false;
     }
 
-    internal static string ExportTable(string tablePath, BMSTable table)
-    {
-        if (string.IsNullOrWhiteSpace(tablePath) || table == null)
-        {
-            return null;
-        }
-        JObject tableData = BuildTableData(table);
-        if (tableData == null)
-        {
-            return null;
-        }
-        return ExportTableData(tablePath, tableData);
-    }
-
     internal static string ExportTableData(string tablePath, JObject tableData)
     {
         return ExportTableData(tablePath, tableData, (PlaylistExportMetadata)null);

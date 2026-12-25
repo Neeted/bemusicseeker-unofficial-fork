@@ -391,7 +391,7 @@ public sealed class BmsLibraryFolderRenameRefreshTests
             { BmsCharts = [parentChart, target, keep] };
             new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath).UpsertSongs([parentChart, target, keep]);
             LibraryResourceIndexOwner owner = LibraryResourceIndexTestSupport.GetOwner(library);
-            owner.Replace(LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanBuilder.BuildFromRoots([parent])));
+            owner.Replace(LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanTestSupport.BuildFromRoots([parent])));
             LibraryResourceIndexSnapshot before = owner.CaptureSnapshot();
             uint oldHash = LibraryResourceIndexTestSupport.ResourceHash("Child/sound.wav");
             CollectionAssert.AreEqual(new[] { parent }, before.DirectoryLookupCache.GetDirectoriesByAudioRelativeHash(oldHash).ToArray());

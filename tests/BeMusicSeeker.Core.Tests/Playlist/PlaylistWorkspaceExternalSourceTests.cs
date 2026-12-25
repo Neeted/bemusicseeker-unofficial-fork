@@ -1263,7 +1263,6 @@ public sealed class PlaylistWorkspaceExternalSourceTests
             var library = new TestBmsLibrary(databaseScope, songDbPath, null, null, null, new UnexpectedBmsLibraryDialogService(), new TestUiScheduler(() => null));
             var propertySaveService = new PlaylistPropertySaveService(
                 () => playlist,
-                () => library,
                 () => null!,
                 () => new CustomFolderOutputSettingsSnapshot { OperationModeLR2DB = false });
             var catalogNotificationQueue = new Queue<Action>();

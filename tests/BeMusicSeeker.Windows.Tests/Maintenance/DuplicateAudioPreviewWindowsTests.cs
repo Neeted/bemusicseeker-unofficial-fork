@@ -684,7 +684,7 @@ public sealed class DuplicateAudioPreviewWindowsTests
                     var gateway = new BmsLibraryDbGateway(scope, new BmsDatabaseLoadOptions(true, true, true), dbPath);
                     gateway.UpsertSongs(owned);
                     LibraryResourceIndexTestSupport.GetOwner(library).Replace(
-                        LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanBuilder.BuildFromRoots([root])));
+                        LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanTestSupport.BuildFromRoots([root])));
                     run(library, folders[0], folders[1..], owned);
                 }
                 finally { library.RequestShutdown("preview-organized-audio-fixture"); }

@@ -1876,82 +1876,18 @@ public partial class MainWindowViewModel : ViewModel,
         });
     }
 
-    private bool ConsumeNormalLibrarySourceChangeForBmsonSync(
-        BmsonLibraryRowCacheSyncResult result,
-        string reasonPrefix,
-        out bool sourceGenerationChanged)
-    {
-        sourceGenerationChanged = false;
-        if (!result.SourceChanged)
-        {
-            return false;
-        }
-
-        if (regularChartListOwner.TryInvalidateSourceForCatalogRevision(
-            files?.CatalogRevision ?? 0,
-            out int cacheCount))
-        {
-            sourceGenerationChanged = true;
-            LogNormalLibrarySortCacheInvalidation(
-                "source",
-                ResolveBmsonSourceGenerationReason(result, reasonPrefix),
-                cacheCount);
-            return true;
-        }
-
-        regularChartListOwner.InvalidateVirtualSourceRows();
-        return true;
-    }
-
-    private void InvalidateNormalLibraryIdentitySortKeys(string reason)
-    {
-        bool clearSourceRows = ShouldClearVirtualNormalLibrarySourceRowsForSortKeyChange(reason);
-        int cacheCount = regularChartListOwner.InvalidateIdentitySortKeys(clearSourceRows);
-        LogNormalLibrarySortCacheInvalidation("sort_key", reason, cacheCount);
-    }
-
     private void InvalidateNormalLibrarySortDependency(MainViewDataDependency dependency, string reason)
     {
         int removedCount = regularChartListOwner.InvalidateSortCacheByDependency(dependency, out int cacheCount);
         LogNormalLibrarySortCacheInvalidation("dependency", reason, cacheCount, dependency, removedCount);
     }
 
-    private void InvalidateNormalLibrarySortKeysForBmsonSync(BmsonLibraryRowCacheSyncResult result, string reason = null)
-    {
-        if (!result.SortKeyChanged)
-        {
-            return;
-        }
-
-        InvalidateNormalLibraryIdentitySortKeys(result.SourceIdentityChanged
-            ? NormalLibraryBmsonSourceIdentityChangedReason
-            : (string.IsNullOrWhiteSpace(reason) ? NormalLibraryBmsonSortKeyChangedReason : reason));
-    }
-
-    private const string NormalLibraryBmsonSortKeyChangedReason = "bmson_sort_key_changed";
-
 
     private const string NormalLibraryInstallDestinationChangedReason = "install_destination_changed";
 
     private const string NormalLibraryWarningChangedReason = "warning_changed";
 
-    private const string NormalLibraryBmsonSourceIdentityChangedReason = "bmson_source_identity_changed";
 
-
-
-    private static bool ShouldClearVirtualNormalLibrarySourceRowsForSortKeyChange(string reason)
-    {
-        return MainViewRefreshDecisionService.ShouldClearSourceRowsForSortKeyChange(reason);
-    }
-
-    private void LogNormalLibrarySortCacheInvalidation(string reason, string detail, int cacheCountBefore)
-    {
-        LogMainViewBuild("normal_library_sort_cache_invalidate reason=" + (reason ?? string.Empty)
-            + " detail=" + (detail ?? string.Empty)
-            + " cacheCountBefore=" + cacheCountBefore
-            + " sourceGeneration=" + regularChartListOwner.SourceGeneration
-            + " sortKeyGeneration=" + regularChartListOwner.SortKeyGeneration);
-    }
 
     private void LogNormalLibrarySortCacheInvalidation(string reason, string detail, int cacheCountBefore, MainViewDataDependency dependency, int removedCount)
     {
@@ -4529,20 +4465,6 @@ public partial class MainWindowViewModel : ViewModel,
         return RefreshChartRowsViewCaptured(MainViewUpdateMode.DuplicateFilterSelected, context, navigation: navigation,
             confirmedUnresolvedDuplicateSource: RegularChartListSubsetSource.ForCharts([], "duplicate_unresolved",
                 ChartListSourceProjectionMode.DuplicateCurrent, applyResourceHealthProjection: true));
-    }
-
-    private static string ResolveBmsonSourceGenerationReason(BmsonLibraryRowCacheSyncResult result, string reasonPrefix)
-    {
-        string prefix = string.IsNullOrWhiteSpace(reasonPrefix) ? "bmson" : reasonPrefix;
-        if (result.MembershipChanged)
-        {
-            return prefix + "_membership_changed";
-        }
-        if (result.SourceIdentityChanged)
-        {
-            return NormalLibraryBmsonSourceIdentityChangedReason;
-        }
-        return prefix + "_source_reference_changed";
     }
 
     private static void ReportMaintenanceRescanWorkflowNotificationFailure(Exception exception)

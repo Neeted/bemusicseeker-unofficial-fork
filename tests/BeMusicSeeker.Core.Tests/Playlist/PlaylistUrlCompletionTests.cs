@@ -1669,7 +1669,7 @@ public sealed class PlaylistUrlCompletionTests
             playlist.CommitBMSTableWithEntriesToDB(table);
             library = new TestBmsLibrary(databaseScope, path, null, null, null, new UnexpectedBmsLibraryDialogService(), new TestUiScheduler(() => null), settings: testSettings);
             TestBmsPlaylist store = playlist; TestBmsLibrary catalog = library;
-            var service = new PlaylistPropertySaveService(() => store, () => catalog, () => null!, () => new CustomFolderOutputSettingsSnapshot());
+            var service = new PlaylistPropertySaveService(() => store, () => null!, () => new CustomFolderOutputSettingsSnapshot());
             // 保存後の公開先（概要・候補の更新）を実workspaceへ接続し、保存の全終端を通します。
             workspace = SharedPlaylistWorkspaceFixture.CreateDetailWorkspace(out _, playlistStoreProvider: () => store,
                 playlistLibraryProvider: () => catalog, propertySaveService: service);

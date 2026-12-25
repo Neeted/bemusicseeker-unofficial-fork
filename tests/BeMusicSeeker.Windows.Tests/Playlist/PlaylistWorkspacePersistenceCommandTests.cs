@@ -153,7 +153,7 @@ public sealed class PlaylistWorkspacePersistenceCommandTests
             playlist.StartupBackgroundTaskScheduler = (_, _, _, work) => { auxiliary.Enqueue(Task.Run(work)); return true; };
             library = new TestBmsLibrary(databaseScope, songDbPath);
             TestBmsPlaylist accepted = playlist;
-            var propertyService = new PlaylistPropertySaveService(() => accepted, () => library, () => null, () => outputSettings);
+            var propertyService = new PlaylistPropertySaveService(() => accepted, () => null, () => outputSettings);
             using var notices = new PlaylistNoticeProbe(() => TestUiDispatcherHost.Dispatcher.CheckAccess());
             workspace = CreateDetailWorkspace(out _, playlistStoreProvider: () => accepted, playlistLibraryProvider: () => library,
                 propertySaveService: propertyService, playlistWorkspaceDialogService: notices.Dialogs,

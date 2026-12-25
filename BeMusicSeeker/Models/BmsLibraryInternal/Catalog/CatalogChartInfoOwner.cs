@@ -232,33 +232,7 @@ internal sealed class CatalogChartInfoOwner
         failure?.Throw();
     }
 
-    internal object BackfillGate => backfillGate;
-
-    internal List<ChartInfoBackfillRequest> BackfillRequests => backfillRequests;
-
-    internal object HydrationGate => hydrationGate;
-
     internal object IndexGate => indexGate;
-
-    internal object LazyDisplayIndexGate => lazyDisplayIndexGate;
-
-    internal Dictionary<string, BeMusicSeeker.Models.ChartDetails> IndexBySha256
-    {
-        get => indexBySha256;
-        set => indexBySha256 = value ?? new(StringComparer.OrdinalIgnoreCase);
-    }
-
-    internal Dictionary<string, SortedDictionary<string, BeMusicSeeker.Models.ChartDetails>> IndexByMd5
-    {
-        get => indexByMd5;
-        set => indexByMd5 = value ?? new(StringComparer.OrdinalIgnoreCase);
-    }
-
-    internal bool DisplayIndexLoaded
-    {
-        get => displayIndexLoaded;
-        set => displayIndexLoaded = value;
-    }
 
     internal bool HydrationRunningState
     {
@@ -274,78 +248,6 @@ internal sealed class CatalogChartInfoOwner
             lock (hydrationGate)
             {
                 hydrationRunning = value;
-            }
-        }
-    }
-
-    internal bool HydrationPending
-    {
-        get
-        {
-            lock (hydrationGate)
-            {
-                return hydrationPending;
-            }
-        }
-        set
-        {
-            lock (hydrationGate)
-            {
-                hydrationPending = value;
-            }
-        }
-    }
-
-    internal string HydrationPendingReason
-    {
-        get
-        {
-            lock (hydrationGate)
-            {
-                return hydrationPendingReason;
-            }
-        }
-        set
-        {
-            lock (hydrationGate)
-            {
-                hydrationPendingReason = value;
-            }
-        }
-    }
-
-    internal bool HydrationPendingQueueBackfill
-    {
-        get
-        {
-            lock (hydrationGate)
-            {
-                return hydrationPendingQueueBackfill;
-            }
-        }
-        set
-        {
-            lock (hydrationGate)
-            {
-                hydrationPendingQueueBackfill = value;
-            }
-        }
-    }
-
-    internal int HydrationRequestedVersionState
-    {
-        get
-        {
-            lock (hydrationGate)
-            {
-                return hydrationRequestedVersion;
-            }
-        }
-        set
-        {
-            lock (hydrationGate)
-            {
-                hydrationRequestedVersion = value;
             }
         }
     }
@@ -382,24 +284,6 @@ internal sealed class CatalogChartInfoOwner
             lock (backfillGate)
             {
                 chartInfoBackfillCompletedVersion = value;
-            }
-        }
-    }
-
-    internal ChartInfoHydrationAllCurrentSnapshot HydrationAllCurrentSnapshot
-    {
-        get
-        {
-            lock (hydrationGate)
-            {
-                return hydrationAllCurrentSnapshot;
-            }
-        }
-        set
-        {
-            lock (hydrationGate)
-            {
-                hydrationAllCurrentSnapshot = value;
             }
         }
     }

@@ -1904,64 +1904,6 @@ internal sealed class OwnedChartCollectionState
         }
     }
 
-    private sealed class RemovedChartKeySet
-    {
-        private readonly HashSet<OwnedChartToken> tokens = [];
-        private readonly HashSet<string> bmsPaths = new(System.StringComparer.Ordinal);
-        private readonly HashSet<string> bmsonPaths = new(System.StringComparer.Ordinal);
-
-        private RemovedChartKeySet()
-        {
-        }
-
-        public bool IsEmpty => tokens.Count == 0
-            && bmsPaths.Count == 0
-            && bmsonPaths.Count == 0;
-
-        public static RemovedChartKeySet FromCharts(IEnumerable<ChartFile> charts, bool includePaths = true)
-        {
-            var keys = new RemovedChartKeySet();
-            foreach (ChartFile chart in charts ?? [])
-            {
-                keys.AddChart(chart, includePaths);
-            }
-            return keys;
-        }
-
-        private void AddChart(ChartFile chart, bool includePath)
-        {
-            if (chart == null)
-            {
-                return;
-            }
-            if (chart.Token != null)
-            {
-                tokens.Add(chart.Token);
-            }
-            if (includePath)
-            {
-                AddPath(chart.Kind, GetCurrentPath(chart));
-            }
-        }
-
-        private void AddPath(ChartFileKind kind, string path)
-        {
-            string pathKey = path;
-            if (string.IsNullOrWhiteSpace(pathKey))
-            {
-                return;
-            }
-            if (kind == ChartFileKind.Bms)
-            {
-                bmsPaths.Add(pathKey);
-            }
-            else if (kind == ChartFileKind.Bmson)
-            {
-                bmsonPaths.Add(pathKey);
-            }
-        }
-    }
-
     private static void AddHashes(OwnedChartHashIndexSnapshot snapshot, string md5, string sha256)
     {
         if (!string.IsNullOrWhiteSpace(md5))

@@ -442,7 +442,6 @@ internal static class RootFileEnumerationService
         return reason.StartsWith("bridge_contract_mismatch:", StringComparison.OrdinalIgnoreCase)
             || reason.StartsWith("bridge_header_size_mismatch:", StringComparison.OrdinalIgnoreCase)
             || reason.StartsWith("bridge_fixed_scan_export_missing", StringComparison.OrdinalIgnoreCase)
-            || reason.StartsWith("bridge_source_root_scan_export_missing", StringComparison.OrdinalIgnoreCase)
             || reason.StartsWith("bridge_grouped_enumeration_export_missing", StringComparison.OrdinalIgnoreCase)
             || reason.StartsWith(EverythingNative.WavOggCollisionExportMissingReason, StringComparison.OrdinalIgnoreCase)
             || reason.StartsWith("bridge_dll_not_found:", StringComparison.OrdinalIgnoreCase)

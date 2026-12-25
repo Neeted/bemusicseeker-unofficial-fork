@@ -17,24 +17,9 @@ internal static class MainViewRefreshDecisionService
     internal const string NormalLibraryBmsPathChangedReason = "bms_path_changed";
 
     /// <summary>
-    /// Reason used when a BMS title mutation invalidates normal-library sort keys.
-    /// </summary>
-    internal const string NormalLibraryBmsTitleChangedReason = "bms_title_changed";
-
-    /// <summary>
     /// Reason used when a bmson path mutation invalidates normal-library sort keys.
     /// </summary>
     internal const string NormalLibraryBmsonPathChangedReason = "bmson_path_changed";
-
-    /// <summary>
-    /// Reason used when bmson source identity changes and source rows must be rebuilt.
-    /// </summary>
-    internal const string NormalLibraryBmsonSourceIdentityChangedReason = "bmson_source_identity_changed";
-
-    /// <summary>
-    /// Reason used when bmson sort keys change without changing source identity.
-    /// </summary>
-    internal const string NormalLibraryBmsonSortKeyChangedReason = "bmson_sort_key_changed";
 
     /// <summary>
     /// Reason used when install destination projection invalidates normal-library sort keys.
@@ -310,24 +295,6 @@ internal static class MainViewRefreshDecisionService
         }
 
         return reasons;
-    }
-
-    /// <summary>
-    /// Determines whether source rows must be cleared for a normal-library sort-key invalidation reason.
-    /// </summary>
-    /// <param name="reason">Invalidation reason, potentially with a suffix added by a caller.</param>
-    /// <returns><see langword="true"/> when source identity changed and cached source rows are unsafe.</returns>
-    internal static bool ShouldClearSourceRowsForSortKeyChange(string reason)
-    {
-        if (string.IsNullOrWhiteSpace(reason))
-        {
-            return false;
-        }
-
-        return reason.IndexOf(NormalLibraryBmsPathChangedReason, StringComparison.Ordinal) >= 0
-            || reason.IndexOf(NormalLibraryBmsTitleChangedReason, StringComparison.Ordinal) >= 0
-            || reason.IndexOf(NormalLibraryBmsonPathChangedReason, StringComparison.Ordinal) >= 0
-            || reason.IndexOf(NormalLibraryBmsonSourceIdentityChangedReason, StringComparison.Ordinal) >= 0;
     }
 
     /// <summary>

@@ -7,7 +7,6 @@ using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
-using BeMusicSeeker.Models.BmsLibraryInternal;
 
 namespace BeMusicSeeker.Models.Utils;
 
@@ -29,8 +28,6 @@ internal sealed class EverythingNative
     private const uint WavOggCollisionsContractVersion = 2026112601u;
 
     internal const string FixedScanNativeBridgeReason = "everything_bridge_fixed_scan";
-
-    internal const string SourceRootScanBackendName = "everything_bridge_source_surface";
 
     private const uint FixedScanContractVersion = 2026060601u;
 
@@ -59,10 +56,6 @@ internal sealed class EverythingNative
 
     private FreeResultDelegate freeResult;
 
-    private ScanSourceRootsDelegate scanSourceRoots;
-
-    private FreeSourceRootsResultDelegate freeSourceRootsResult;
-
     private EnumerateGroupedFilesDelegate enumerateGroupedFiles;
 
     private FreeGroupedFilesResultDelegate freeGroupedFilesResult;
@@ -78,10 +71,6 @@ internal sealed class EverythingNative
     private bool bridgeFixedScanAvailable;
 
     private bool bridgeFreeResultAvailable;
-
-    private bool bridgeSourceRootScanAvailable;
-
-    private bool bridgeFreeSourceRootResultAvailable;
 
     private bool bridgeGroupedEnumerationQueryAvailable;
 
@@ -134,8 +123,6 @@ internal sealed class EverythingNative
             }
             scanChartAndResources = null;
             freeResult = null;
-            scanSourceRoots = null;
-            freeSourceRootsResult = null;
             enumerateGroupedFiles = null;
             freeGroupedFilesResult = null;
             findWavOggCollisions = null;
@@ -291,8 +278,6 @@ internal sealed class EverythingNative
     {
         scanChartAndResources = GetDelegate<ScanChartAndResourcesDelegate>("EBridge_ScanChartAndResources");
         freeResult = GetDelegate<FreeResultDelegate>("EBridge_FreeResult");
-        scanSourceRoots = GetDelegate<ScanSourceRootsDelegate>("EBridge_ScanSourceRoots");
-        freeSourceRootsResult = GetDelegate<FreeSourceRootsResultDelegate>("EBridge_FreeSourceRootsResult");
         enumerateGroupedFiles = GetDelegate<EnumerateGroupedFilesDelegate>("EBridge_EnumerateGroupedFiles");
         freeGroupedFilesResult = GetDelegate<FreeGroupedFilesResultDelegate>("EBridge_FreeGroupedFilesResult");
         findWavOggCollisions = GetDelegate<FindWavOggCollisionsDelegate>("EBridge_FindWavOggCollisions");
@@ -300,8 +285,6 @@ internal sealed class EverythingNative
         shutdownBridge = GetDelegate<ShutdownBridgeDelegate>("EBridge_Shutdown");
         bridgeFixedScanAvailable = scanChartAndResources != null;
         bridgeFreeResultAvailable = freeResult != null;
-        bridgeSourceRootScanAvailable = scanSourceRoots != null;
-        bridgeFreeSourceRootResultAvailable = freeSourceRootsResult != null;
         bridgeGroupedEnumerationQueryAvailable = enumerateGroupedFiles != null;
         bridgeFreeGroupedEnumerationResultAvailable = freeGroupedFilesResult != null;
         bridgeWavOggCollisionsAvailable = findWavOggCollisions != null;
@@ -328,21 +311,6 @@ internal sealed class EverythingNative
         if (!bridgeFixedScanAvailable || !bridgeFreeResultAvailable)
         {
             reason = "bridge_fixed_scan_export_missing";
-            return false;
-        }
-        reason = null;
-        return true;
-    }
-
-    private bool EnsureSourceRootScanAvailable(out string reason)
-    {
-        if (!EnsureBridgeLoaded(out reason))
-        {
-            return false;
-        }
-        if (!bridgeSourceRootScanAvailable || !bridgeFreeSourceRootResultAvailable)
-        {
-            reason = "bridge_source_root_scan_export_missing";
             return false;
         }
         reason = null;
@@ -844,34 +812,6 @@ internal sealed class EverythingNative
         }
     }
 
-    private static SourceRootDecodedResult DecodeSourceRootsResult(EBridgeSourceRootsResultHeader header)
-    {
-        string[] rootPaths = ReadStringArray(header.root_count, header.root_offsets, header.root_blob);
-        var entries = new SourceRootDecodedEntry[checked((int)header.root_count)];
-        int entryHeaderSize = Marshal.SizeOf<EBridgeSourceRootEntryHeader>();
-        for (ulong i = 0; i < header.root_count; i += 1)
-        {
-            EBridgeSourceRootEntryHeader entryHeader = Marshal.PtrToStructure<EBridgeSourceRootEntryHeader>(
-                IntPtr.Add(header.roots, checked((int)(i * (ulong)entryHeaderSize))));
-            entries[checked((int)i)] = new SourceRootDecodedEntry
-            {
-                RootId = entryHeader.root_id,
-                ChartPaths = [.. ReadStringList(entryHeader.chart_count, entryHeader.chart_offsets, header.chart_blob)],
-                AudioRelativeHashes = ReadHashArray(entryHeader.audio_resource_key_hash_offset, entryHeader.audio_resource_key_hash_length, header.audio_resource_key_hashes_blob),
-                ImageRelativeHashes = ReadHashArray(entryHeader.image_resource_key_hash_offset, entryHeader.image_resource_key_hash_length, header.image_resource_key_hashes_blob),
-                MovieRelativeHashes = ReadHashArray(entryHeader.movie_resource_key_hash_offset, entryHeader.movie_resource_key_hash_length, header.movie_resource_key_hashes_blob),
-                ChartFileCount = checked((int)entryHeader.chart_file_count),
-                ResourceFileCount = checked((int)entryHeader.categorized_resource_file_count),
-                TrackedFileCount = checked((int)entryHeader.tracked_file_count)
-            };
-        }
-        return new SourceRootDecodedResult
-        {
-            RootPaths = rootPaths,
-            Entries = entries
-        };
-    }
-
     private static List<string> ReadStringList(ulong count, IntPtr offsets, IntPtr blob)
     {
         List<string> values = [];
@@ -885,25 +825,6 @@ internal sealed class EverythingNative
             }
         }
         return values;
-    }
-
-    private static unsafe uint[] ReadHashArray(uint byteOffset, uint length, IntPtr blob)
-    {
-        if (blob == IntPtr.Zero || length == 0)
-        {
-            return [];
-        }
-        int count = checked((int)length);
-        uint[] hashes = new uint[count];
-        fixed (uint* destination = hashes)
-        {
-            Buffer.MemoryCopy(
-                (byte*)blob.ToPointer() + checked((int)byteOffset),
-                destination,
-                count * sizeof(uint),
-                count * sizeof(uint));
-        }
-        return hashes;
     }
 
     private static unsafe uint[][] ReadHashGroupArray(ulong dirCount, IntPtr hashOffsets, IntPtr hashLengths, IntPtr hashesBlob)
@@ -1034,78 +955,6 @@ internal sealed class EverythingNative
             }
         }
         return set;
-    }
-
-    private static BridgeSourceRootScanResult CreateSourceRootScanResult(
-        EBridgeSourceRootsResultHeader header,
-        long nativeBridgeMs,
-        long managedDecodeMs,
-        SourceRootDecodedResult decodedResult)
-    {
-        var result = new BridgeSourceRootScanResult
-        {
-            BackendName = SourceRootScanBackendName,
-            NativeBridgeMs = nativeBridgeMs,
-            ManagedDecodeMs = managedDecodeMs,
-            ChartQueryHitCount = header.chart_query_hits,
-            AudioQueryHitCount = header.audio_query_hits,
-            ImageQueryHitCount = header.image_query_hits,
-            MovieQueryHitCount = header.movie_query_hits,
-            ChartQueryMs = header.chart_query_ms,
-            AudioQueryMs = header.audio_query_ms,
-            ImageQueryMs = header.image_query_ms,
-            MovieQueryMs = header.movie_query_ms,
-            AssignMs = header.assign_ms,
-            DedupeMs = header.dedupe_ms,
-            PackMs = header.pack_ms
-        };
-        string[] rootPaths = decodedResult?.RootPaths ?? [];
-        SourceRootDecodedEntry[] entries = decodedResult?.Entries ?? [];
-        int count = Math.Min(rootPaths.Length, entries.Length);
-        for (int i = 0; i < count; i++)
-        {
-            string rootPath = NormalizeSourceRootDirectory(rootPaths[i]);
-            if (string.IsNullOrWhiteSpace(rootPath))
-            {
-                continue;
-            }
-
-            SourceRootDecodedEntry decodedEntry = entries[i] ?? new SourceRootDecodedEntry();
-            result.Entries[rootPath] = new BridgeSourceRootEntryResult
-            {
-                RootPath = rootPath,
-                ChartPaths = decodedEntry.ChartPaths ?? [],
-                ResourceEntry = new DirectoryResourceLookupCache.Entry(
-                    decodedEntry.AudioRelativeHashes,
-                    decodedEntry.ImageRelativeHashes,
-                    decodedEntry.MovieRelativeHashes),
-                ChartFileCount = decodedEntry.ChartFileCount,
-                ResourceFileCount = decodedEntry.ResourceFileCount,
-                TrackedFileCount = decodedEntry.TrackedFileCount
-            };
-        }
-        return result;
-    }
-
-    private static string NormalizeSourceRootDirectory(string rootDirectory)
-    {
-        if (string.IsNullOrWhiteSpace(rootDirectory))
-        {
-            return string.Empty;
-        }
-        string normalized;
-        try
-        {
-            normalized = Path.GetFullPath(rootDirectory);
-        }
-        catch
-        {
-            normalized = rootDirectory;
-        }
-        // nativeの既知キーに合わせ、UNC共有rootは末尾なし、絶対drive rootはseparatorを保持する。
-        return normalized.StartsWith(@"\\", StringComparison.Ordinal)
-            ? normalized.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-            : PathWithoutTrailingSeparator(normalized);
     }
 
     private static ChartScanExecutionResult CreateExecutionResult(
@@ -1309,19 +1158,6 @@ internal sealed class EverythingNative
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void FreeResultDelegate(IntPtr result);
 
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
-    private delegate int ScanSourceRootsDelegate(
-        IntPtr roots,
-        uint rootCount,
-        [MarshalAs(UnmanagedType.LPWStr)] string chartQuery,
-        [MarshalAs(UnmanagedType.LPWStr)] string audioQuery,
-        [MarshalAs(UnmanagedType.LPWStr)] string imageQuery,
-        [MarshalAs(UnmanagedType.LPWStr)] string movieQuery,
-        out IntPtr outResult);
-
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate void FreeSourceRootsResultDelegate(IntPtr result);
-
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int EnumerateGroupedFilesDelegate(IntPtr queries, uint queryCount, out IntPtr outResult);
 
@@ -1411,65 +1247,6 @@ internal sealed class EverythingNative
         internal long EnumerationMs { get; set; }
     }
 
-    internal sealed class BridgeSourceRootEntryResult
-    {
-        internal string RootPath { get; set; } = string.Empty;
-
-        internal string[] ChartPaths { get; set; } = [];
-
-        internal DirectoryResourceLookupCache.Entry ResourceEntry { get; set; } = new DirectoryResourceLookupCache.Entry();
-
-        internal int ChartFileCount { get; set; }
-
-        internal int ResourceFileCount { get; set; }
-
-        internal int TrackedFileCount { get; set; }
-    }
-
-    internal sealed class BridgeSourceRootScanResult
-    {
-        internal Dictionary<string, BridgeSourceRootEntryResult> Entries { get; } = new Dictionary<string, BridgeSourceRootEntryResult>(StringComparer.OrdinalIgnoreCase);
-
-        internal string BackendName { get; set; } = SourceRootScanBackendName;
-
-        internal long TotalMs { get; set; }
-
-        internal long NativeBridgeMs { get; set; }
-
-        internal long ManagedDecodeMs { get; set; }
-
-        internal long ManagedMaterializeMs { get; set; }
-
-        internal ulong RawBufferBytes { get; set; }
-
-        internal ulong ChartQueryHitCount { get; set; }
-
-        internal ulong AudioQueryHitCount { get; set; }
-
-        internal ulong ImageQueryHitCount { get; set; }
-
-        internal ulong MovieQueryHitCount { get; set; }
-
-        internal long ChartQueryMs { get; set; }
-
-        internal long AudioQueryMs { get; set; }
-
-        internal long ImageQueryMs { get; set; }
-
-        internal long MovieQueryMs { get; set; }
-
-        internal long AssignMs { get; set; }
-
-        internal long DedupeMs { get; set; }
-
-        internal long PackMs { get; set; }
-
-        internal bool TryGetEntry(string rootPath, out BridgeSourceRootEntryResult entry)
-        {
-            return Entries.TryGetValue(NormalizeSourceRootDirectory(rootPath), out entry);
-        }
-    }
-
     private sealed class FixedScanDecodedResult
     {
         internal string[] ChartPaths { get; set; } = [];
@@ -1497,39 +1274,6 @@ internal sealed class EverythingNative
         internal Dictionary<uint, string[]> ImageRelativeReverseDirectories { get; set; } = [];
 
         internal Dictionary<uint, string[]> MovieRelativeReverseDirectories { get; set; } = [];
-    }
-
-    private sealed class SourceRootDecodedEntry
-    {
-        internal uint RootId { get; set; }
-
-        internal string[] ChartPaths { get; set; } = [];
-
-        internal uint[] AudioRelativeHashes { get; set; } = [];
-
-        internal uint[] ImageRelativeHashes { get; set; } = [];
-
-        internal uint[] MovieRelativeHashes { get; set; } = [];
-
-        internal int ChartFileCount { get; set; }
-
-        internal int ResourceFileCount { get; set; }
-
-        internal int TrackedFileCount { get; set; }
-    }
-
-    private sealed class SourceRootDecodedResult
-    {
-        internal string[] RootPaths { get; set; } = [];
-
-        internal SourceRootDecodedEntry[] Entries { get; set; } = [];
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct EBridgeSourceRootRequestNative
-    {
-        public uint root_id;
-        public IntPtr root_path;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -1579,50 +1323,6 @@ internal sealed class EverythingNative
         public IntPtr path_blob;
         public ulong total_file_count;
         public long enumeration_ms;
-        public ulong raw_buffer_size;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct EBridgeSourceRootEntryHeader
-    {
-        public uint root_id;
-        public ulong chart_count;
-        public IntPtr chart_offsets;
-        public uint audio_resource_key_hash_offset;
-        public uint audio_resource_key_hash_length;
-        public uint image_resource_key_hash_offset;
-        public uint image_resource_key_hash_length;
-        public uint movie_resource_key_hash_offset;
-        public uint movie_resource_key_hash_length;
-        public ulong chart_file_count;
-        public ulong categorized_resource_file_count;
-        public ulong tracked_file_count;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct EBridgeSourceRootsResultHeader
-    {
-        public int status;
-        public int error_code;
-        public ulong root_count;
-        public IntPtr roots;
-        public IntPtr root_offsets;
-        public IntPtr root_blob;
-        public IntPtr chart_blob;
-        public IntPtr audio_resource_key_hashes_blob;
-        public IntPtr image_resource_key_hashes_blob;
-        public IntPtr movie_resource_key_hashes_blob;
-        public ulong chart_query_hits;
-        public ulong audio_query_hits;
-        public ulong image_query_hits;
-        public ulong movie_query_hits;
-        public long chart_query_ms;
-        public long audio_query_ms;
-        public long image_query_ms;
-        public long movie_query_ms;
-        public long assign_ms;
-        public long dedupe_ms;
-        public long pack_ms;
         public ulong raw_buffer_size;
     }
 

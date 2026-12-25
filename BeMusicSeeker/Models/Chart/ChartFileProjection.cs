@@ -5,12 +5,6 @@ using BeMusicSeeker.Models.BmsLibraryInternal;
 
 namespace BeMusicSeeker.Models;
 
-internal enum ChartFileLevelParsing
-{
-    Invariant,
-    CurrentCultureThenInvariant
-}
-
 internal static class ChartFileProjection
 {
     /// <summary>確定した保守値を共通現在値へ投影します。基本値と所持識別は継承します。</summary>
@@ -311,7 +305,6 @@ internal static class ChartFileProjection
     /// <summary>共通基本値を保持し、要求された表示値だけを捕捉します。現在値や保存行へ遡りません。</summary>
     internal static ChartFile CaptureBasicSnapshot(
         ChartFile source,
-        ChartFileLevelParsing bmsLevelParsing = ChartFileLevelParsing.Invariant,
         bool includeWarningSnapshot = true,
         bool includeScoreSnapshot = false)
     {
@@ -326,17 +319,14 @@ internal static class ChartFileProjection
     internal static ChartFile CaptureBasicSnapshotWithTransientState(
         ChartFile source,
         ChartFileTransientState transientState,
-        ChartFileLevelParsing bmsLevelParsing = ChartFileLevelParsing.Invariant,
         bool includeWarningSnapshot = true,
         bool includeScoreSnapshot = false)
     {
-        return WithTransientState(CaptureBasicSnapshot(source, bmsLevelParsing,
-            includeWarningSnapshot, includeScoreSnapshot), transientState, includeWarningSnapshot);
+        return WithTransientState(CaptureBasicSnapshot(source, includeWarningSnapshot, includeScoreSnapshot), transientState, includeWarningSnapshot);
     }
 
     /// <summary>既に捕捉した一覧の共通基本値をそのまま返します。</summary>
-    internal static ChartFile CaptureListSnapshot(ChartFile source,
-        ChartFileLevelParsing bmsLevelParsing = ChartFileLevelParsing.Invariant) => source;
+    internal static ChartFile CaptureListSnapshot(ChartFile source) => source;
 
     internal static ChartFile FromBmsMetadata(
         string path,

@@ -718,47 +718,6 @@ internal sealed class DirectoryResourceLookupCache
             replacedDirectoryCount: 0);
     }
 
-    internal ReverseLookupMutationResult ReplaceDirWithResult(string oldPath, string newPath)
-    {
-        if (string.IsNullOrWhiteSpace(oldPath) || string.IsNullOrWhiteSpace(newPath))
-        {
-            return ReverseLookupMutationResult.Empty;
-        }
-        if (string.Equals(oldPath, newPath, StringComparison.Ordinal))
-        {
-            return ReverseLookupMutationResult.Empty;
-        }
-        Entry entry = null;
-        Entry overwrittenEntry = null;
-        lock (lockEntries)
-        {
-            if (!entries.TryGetValue(oldPath, out entry))
-            {
-                return ReverseLookupMutationResult.Empty;
-            }
-            entries.Remove(oldPath, out _);
-            entries.TryGetValue(newPath, out overwrittenEntry);
-            entries.Set(newPath, entry);
-        }
-        ReverseLookupMutationResult result = ReverseLookupMutationResult.Empty;
-        if (overwrittenEntry != null)
-        {
-            result = result.Combine(ApplyReverseLookupMutation(
-                addedDirectoryPath: null,
-                addedEntry: null,
-                removedDirectoryPath: newPath,
-                removedEntry: overwrittenEntry,
-                replacedDirectoryCount: 0));
-        }
-        result = result.Combine(ApplyReverseLookupMutation(
-            addedDirectoryPath: newPath,
-            addedEntry: entry,
-            removedDirectoryPath: oldPath,
-            removedEntry: entry,
-            replacedDirectoryCount: 1));
-        return result;
-    }
-
     internal ReverseLookupMutationResult ReplaceDirsWithResult(IEnumerable<KeyValuePair<string, string>> pathReplacements)
     {
         List<KeyValuePair<string, string>> replacements = [.. (pathReplacements ?? [])
@@ -1465,13 +1424,6 @@ internal sealed class DirectoryResourceLookupCache
             return hashes ?? [];
         }
         return null;
-    }
-
-    private readonly struct ReverseLookupBuildResult(long elapsedMs)
-    {
-        public static ReverseLookupBuildResult Empty => new(0L);
-
-        public long ElapsedMs { get; } = elapsedMs;
     }
 
     private enum ReverseLookupCategory

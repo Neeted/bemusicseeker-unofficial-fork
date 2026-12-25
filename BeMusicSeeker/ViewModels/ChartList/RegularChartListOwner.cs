@@ -1908,25 +1908,6 @@ internal sealed partial class RegularChartListOwner : IDisposable
         LogNormalLibrarySortCacheInvalidation("dependency", reason, cacheCount, dependency, removedCount);
     }
 
-    private void InvalidateNormalLibrarySortKeysForBmsonSync(
-        BmsonLibraryRowCacheSyncResult result,
-        string reason = null)
-    {
-        if (!result.SortKeyChanged)
-        {
-            return;
-        }
-
-        string invalidationReason = result.SourceIdentityChanged
-            ? MainViewRefreshDecisionService.NormalLibraryBmsonSourceIdentityChangedReason
-            : (string.IsNullOrWhiteSpace(reason)
-                ? MainViewRefreshDecisionService.NormalLibraryBmsonSortKeyChangedReason
-                : reason);
-        bool clearSourceRows = MainViewRefreshDecisionService.ShouldClearSourceRowsForSortKeyChange(invalidationReason);
-        int cacheCount = InvalidateIdentitySortKeys(clearSourceRows);
-        LogNormalLibrarySortCacheInvalidation("sort_key", invalidationReason, cacheCount);
-    }
-
     private void LogNormalLibrarySortCacheInvalidation(string reason, string detail, int cacheCountBefore)
     {
         log("normal_library_sort_cache_invalidate reason=" + (reason ?? string.Empty)
@@ -2333,24 +2314,6 @@ internal sealed partial class RegularChartListOwner : IDisposable
     /// <summary>診断用の通常元集合の反映済み参照位置です。独立した手動世代は持ちません。</summary>
     internal long ReferenceTablesGeneration => ReadGeneration(() => virtualSourceRows?.References.Revision ?? 0);
 
-    internal int InvalidateSource()
-    {
-        CancellationTokenSource previous;
-        CancellationTokenSource prewarmCancellation;
-        int cacheCount;
-        lock (syncRoot)
-        {
-            cacheCount = GetCacheCountUnsafe();
-            sourceGeneration++;
-            previous = InvalidateCurrentRequestUnsafe();
-            ClearAllSortCachesUnsafe(clearSourceRows: true);
-            prewarmCancellation = GetActivePrewarmCancellationUnsafe();
-        }
-        CancelAndDispose(previous);
-        Cancel(prewarmCancellation);
-        return cacheCount;
-    }
-
     internal bool TryInvalidateSourceForCatalogRevision(int currentVersion, out int cacheCount, bool clearSourceRows = true)
     {
         CancellationTokenSource previous = null;
@@ -2372,11 +2335,6 @@ internal sealed partial class RegularChartListOwner : IDisposable
         CancelAndDispose(previous);
         Cancel(prewarmCancellation);
         return true;
-    }
-
-    internal void InvalidateVirtualSourceRows()
-    {
-        _ = InvalidateSource();
     }
 
     internal int InvalidateIdentitySortKeys(bool clearSourceRows)

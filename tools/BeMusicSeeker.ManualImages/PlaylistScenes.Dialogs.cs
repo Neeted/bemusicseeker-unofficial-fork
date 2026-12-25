@@ -103,7 +103,6 @@ internal static partial class PlaylistScenes
         IUiDialogService dialogs = UndeclaredDialogs.Create();
         var service = new PlaylistPropertySaveService(
             () => throw new InvalidOperationException("撮影中はプレイリストを保存できません。"),
-            () => throw new InvalidOperationException("撮影中はライブラリを変更できません。"),
             () => throw new InvalidOperationException("撮影中は LR2 を操作できません。"),
             () => output);
         var values = new PlaylistPropertyValues

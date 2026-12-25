@@ -1726,11 +1726,6 @@ public partial class SettingsDialogViewModel : ViewModel
     /// <summary>両モードで共有する、管理登録を含めないユーザー編集候補です。</summary>
     public List<string> LR2ConfigBMSDirectories => [.. BmsRootPathList];
 
-    private bool IsUserVisibleBmsSearchRootExcludedPath(string path)
-    {
-        return ContainsSameOrChildDirectory(GetUserVisibleBmsSearchRootExcludedDirectories(), path);
-    }
-
     private IReadOnlyList<string> GetUserVisibleBmsSearchRootExcludedDirectories()
     {
         var paths = new List<string> { ApplicationSettings.LR2CustomFolderOutputBaseDir, ApplicationSettings.LR2CustomFolderOutputBaseDirRootType };

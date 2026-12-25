@@ -13,8 +13,6 @@ internal sealed class PlaylistPropertySaveService
 {
     private readonly Func<BMSPlaylist> getPlaylistStore;
 
-    private readonly Func<BMSLibrary> getLibrary;
-
     private readonly Func<Lr2ConfigOwner> getLr2Config;
 
     private readonly Func<CustomFolderOutputSettingsSnapshot> getSettings;
@@ -49,12 +47,10 @@ internal sealed class PlaylistPropertySaveService
 
     internal PlaylistPropertySaveService(
         Func<BMSPlaylist> playlistStore,
-        Func<BMSLibrary> library,
         Func<Lr2ConfigOwner> lr2Config,
         Func<CustomFolderOutputSettingsSnapshot> settings)
     {
         getPlaylistStore = playlistStore ?? throw new ArgumentNullException(nameof(playlistStore));
-        getLibrary = library ?? throw new ArgumentNullException(nameof(library));
         getLr2Config = lr2Config ?? throw new ArgumentNullException(nameof(lr2Config));
         getSettings = settings ?? throw new ArgumentNullException(nameof(settings));
     }

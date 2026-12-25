@@ -497,7 +497,7 @@ public sealed class BmtTableExportServiceTests
             }
 
             string exportPath = Path.Combine(tempDirectory, "exported");
-            string fileName = BmtTableExportService.ExportTable(exportPath, table);
+            string fileName = BmtTableExportService.ExportTableData(exportPath, BmtTableExportService.BuildTableData(table));
             JObject exported = ReadBmtJson(Path.Combine(exportPath, fileName));
             JToken[] songs = exported["folder"]?[0]?["songs"]?.ToArray() ?? throw new AssertFailedException("譜面配列がありません。");
             Assert.AreEqual(fixtures.Length, songs.Length);
@@ -813,7 +813,7 @@ public sealed class BmtTableExportServiceTests
             table.LoadHeaderJSON("{\"name\":\"2024-01-02T03:04:05.1234567+09:00\",\"symbol\":\"sl\",\"tag\":\"st\",\"data_url\":\"data.json\",\"level_order\":[0],\"course\":[[{\"name\":\"2024-03-04T05:06:07.1234567+09:00\",\"constraint\":[\"grade_mirror\",\"gauge_lr2\",\"ln\"],\"trophy\":[{\"name\":\"drop\",\"missrate\":0,\"scorerate\":100},{\"name\":\"gold\",\"missrate\":1.5,\"scorerate\":99.9}],\"md5\":[\"" + Md5A + "\"],\"sha256\":[\"" + Sha256B + "\"]}]]}", new Uri("https://example.com/sl/"), new Uri("https://example.com/sl/header.json"));
             table.LoadDataJSON("[{\"title\":\"2024-02-03T04:05:06Z\",\"artist\":\"Artist\",\"md5\":\"" + Md5A + "\",\"level\":\"0\",\"url\":\"https://example.com/song.zip\"},{\"title\":\"Sha Only\",\"sha256\":\"" + Sha256A + "\",\"level\":\"0\"},{\"title\":\"No Hash\",\"level\":\"0\"}]");
 
-            string fileName = BmtTableExportService.ExportTable(tempDirectory, table);
+            string fileName = BmtTableExportService.ExportTableData(tempDirectory, BmtTableExportService.BuildTableData(table));
 
             Assert.AreEqual(BMSTable.ComputeSha256Hex("https://example.com/sl/") + ".bmt", fileName);
             JObject json = ReadBmtJson(Path.Combine(tempDirectory, fileName));
@@ -1040,7 +1040,7 @@ public sealed class BmtTableExportServiceTests
                     new BMSTableEntry(JObject.Parse("{\"title\":\"Local Song\",\"md5\":\"" + Md5A + "\",\"level\":\"Alpha\"}"))
                 ]
             };
-            string managedFileName = BmtTableExportService.ExportTable(tempDirectory, table);
+            string managedFileName = BmtTableExportService.ExportTableData(tempDirectory, BmtTableExportService.BuildTableData(table));
             string unmanagedPath = Path.Combine(tempDirectory, "unmanaged.bmt");
             File.WriteAllText(unmanagedPath, "keep");
 
@@ -1770,7 +1770,7 @@ public sealed class BmtTableExportServiceTests
             CollectionAssert.AreEquivalent(expectedMemberships, persisted.entries.Select(savedEntry => (savedEntry.md5, savedEntry.folder, savedEntry.level)).ToArray());
 
             string exportPath = Path.Combine(tempDirectory, "exported");
-            string fileName = BmtTableExportService.ExportTable(exportPath, persisted);
+            string fileName = BmtTableExportService.ExportTableData(exportPath, BmtTableExportService.BuildTableData(persisted));
             JObject exported = ReadBmtJson(Path.Combine(exportPath, fileName));
             Assert.AreEqual(configTableUrl, exported.Value<string>("url"));
             Assert.AreEqual("2024-01-02T03:04:05.1234567+09:00", exported.Value<string>("name"));

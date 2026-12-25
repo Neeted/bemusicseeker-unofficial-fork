@@ -1382,7 +1382,6 @@ public sealed class BmsPlaylistCustomFolderOutputTests
             subscribedTable = table;
             var service = new PlaylistPropertySaveService(
                 () => playlist,
-                () => library,
                 () => null!,
                 () => new CustomFolderOutputSettingsSnapshot { OperationModeLR2DB = false });
 
@@ -1468,10 +1467,8 @@ public sealed class BmsPlaylistCustomFolderOutputTests
             {
                 BMSTables = new ObservableCollection<BMSTable>([table])
             };
-            var library = new TestBmsLibrary(databaseScope, songDbPath, null, null, null, new UnexpectedBmsLibraryDialogService(), new TestUiScheduler(() => null), settings: testSettings);
             var service = new PlaylistPropertySaveService(
                 () => playlist,
-                () => library,
                 () => null!,
                 () => new CustomFolderOutputSettingsSnapshot { OperationModeLR2DB = false });
             int remapRequestCount = 0;
@@ -1555,7 +1552,6 @@ public sealed class BmsPlaylistCustomFolderOutputTests
             };
             var service = new PlaylistPropertySaveService(
                 () => playlist,
-                () => new TestBmsLibrary(databaseScope, songDbPath, null, null, null, new UnexpectedBmsLibraryDialogService(), new TestUiScheduler(() => null), settings: testSettings),
                 () => null!,
                 () => new CustomFolderOutputSettingsSnapshot { OperationModeLR2DB = false });
             service.PlaylistPropertyFolderSelectionRemapped += (_, _) => { };
@@ -1643,7 +1639,6 @@ public sealed class BmsPlaylistCustomFolderOutputTests
             };
             var service = new PlaylistPropertySaveService(
                 () => playlist,
-                () => new TestBmsLibrary(databaseScope, songDbPath, null, null, null, new UnexpectedBmsLibraryDialogService(), new TestUiScheduler(() => null), settings: testSettings),
                 () => null!,
                 () => new CustomFolderOutputSettingsSnapshot { OperationModeLR2DB = false });
             int remapCount = 0;
@@ -1722,10 +1717,8 @@ public sealed class BmsPlaylistCustomFolderOutputTests
                 }
             }
             playlist.BMSTables = new ObservableCollection<BMSTable>([table]);
-            var library = new TestBmsLibrary(databaseScope, songDbPath, null, null, null, new UnexpectedBmsLibraryDialogService(), new TestUiScheduler(() => null), settings: testSettings);
             var service = new PlaylistPropertySaveService(
                 () => playlist,
-                () => library,
                 () => null!,
                 () => new CustomFolderOutputSettingsSnapshot { OperationModeLR2DB = false });
             bool failConfirmation = true;
@@ -1846,7 +1839,6 @@ public sealed class BmsPlaylistCustomFolderOutputTests
             File.WriteAllText(data, "[{\"md5\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"title\":\"Before\",\"level\":\"1\"}]");
             var output = new CustomFolderOutputSettingsSnapshot();
             var playlist = new TestBmsPlaylist(databaseScope, songPath, null, null, null, () => new PlaylistUrlCompletionOptionsSnapshot(), () => new BeatorajaBmtOptionsSnapshot { EnableBeatorajaBmtOutput = true, BeatorajaBmtTablePath = bmtDirectory }, () => output, CreateDeterministicLr2PlaylistFolderSynchronizationPort(databaseScope, songPath, CustomFolderOutputPhysicalSurface.Empty), settings: settings, uiScheduler: new TestUiScheduler(() => null));
-            var library = new TestBmsLibrary(databaseScope, songPath, null, null, null, new UnexpectedBmsLibraryDialogService(), new TestUiScheduler(() => null), settings: settings);
             BMSTable table = await playlist.ExternalSyncOwner.LoadExternalTableAsync(new Uri(new Uri(header).AbsoluteUri));
             table.playlist_id = 7316;
             table.Page_url = null;
@@ -1857,7 +1849,7 @@ public sealed class BmsPlaylistCustomFolderOutputTests
             string oldHash = table.data_sha256;
             string failedHeader = Path.Combine(directory, "failed-header.json");
             File.WriteAllText(failedHeader, "{\"name\":\"External\",\"symbol\":\"E\",\"data_url\":\"bad%00-data.json\"}");
-            var service = new PlaylistPropertySaveService(() => playlist, () => library, () => null, () => output);
+            var service = new PlaylistPropertySaveService(() => playlist, () => null, () => output);
             var dialogs = new PlaylistWorkspaceFixturePorts.PlaylistWorkspaceDialogService
             {
                 ConfirmationResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.OK)
@@ -4298,7 +4290,7 @@ public sealed class BmsPlaylistCustomFolderOutputTests
         await using var fixture = new PlaylistRestoreOutputFixture();
         bool root = operation is "deleteColliding" or "deleteBoth";
         (BMSTable t1, BMSTable t2, BMSTable t3, string shared, string sharedFile, DateTime sharedTimestamp) = await CreateCollidingLayoutAsync(fixture, root);
-        var service = new PlaylistPropertySaveService(() => fixture.Playlist, () => fixture.Library, () => fixture.Config, () => fixture.OutputSettings);
+        var service = new PlaylistPropertySaveService(() => fixture.Playlist, () => fixture.Config, () => fixture.OutputSettings);
         service.PlaylistPropertyCatalogChanged += (_, _) => { };
         service.PlaylistPropertySummaryDataRefreshRequested += (_, _) => { };
         string t3Directory = fixture.OutputDirectory(t3);

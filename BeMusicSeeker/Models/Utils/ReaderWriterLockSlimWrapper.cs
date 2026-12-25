@@ -45,45 +45,6 @@ public class ReaderWriterLockSlimWrapper(LockRecursionPolicy recursionPolicy = L
         }
     }
 
-    private class UpgradeableGuard : Ribbit.Threading.UpgradeableGuard
-    {
-        private class UpgradedGuardExt : UpgradedGuard
-        {
-            public UpgradedGuardExt(UpgradeableGuard parentGuard, Action onEnterWriteLock = null, Action onExitWriteLock = null)
-                : base(parentGuard)
-            {
-                _writerLock = new WriterGuard(parentGuard._readerWriterLock, onEnterWriteLock, onExitWriteLock);
-            }
-        }
-
-        private readonly Action onExitUpgradeLock;
-
-        private readonly Action onEnterWriteLock;
-
-        private readonly Action onExitWriteLock;
-
-        public UpgradeableGuard(ReaderWriterLockSlim readerWriterLock, Action onEnterUpgradeLock = null, Action onExitUpgradeLock = null, Action onEnterWriteLock = null, Action onExitWriteLock = null)
-            : base(readerWriterLock)
-        {
-            this.onExitUpgradeLock = onExitUpgradeLock;
-            this.onEnterWriteLock = onEnterWriteLock;
-            this.onExitWriteLock = onExitWriteLock;
-            onEnterUpgradeLock?.Invoke();
-        }
-
-        public override void Dispose()
-        {
-            base.Dispose();
-            onExitUpgradeLock?.Invoke();
-        }
-
-        public override IDisposable UpgradeToWriterLock()
-        {
-            _upgradedLock ??= new UpgradedGuardExt(this, onEnterWriteLock, onExitWriteLock);
-            return _upgradedLock;
-        }
-    }
-
     private readonly ReaderWriterLockSlim readerWriterLockSlim = new(recursionPolicy);
 
     private readonly object lockThis = new();

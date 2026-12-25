@@ -208,7 +208,7 @@ public sealed class SettingDialogEnvironmentConfirmationTests
                         Assert.IsTrue(owner.HasActiveLibraryProfile);
                         Assert.IsTrue(owner.IsInitializationCompleted);
                         AwaitStartupBackgroundCompletionOnDispatcher(owner, "corrected-startup-background");
-                        BMSLibrary library = factory.CreatedLibrary ?? throw new AssertFailedException();
+                        Assert.IsNotNull(factory.CreatedLibrary);
                         BMSPlaylist playlist = factory.CreatedPlaylist ?? throw new AssertFailedException();
                         Lr2ConfigOwner config = composition.ResolveLr2Config(layout.Config);
                         var table = new BMSTable
@@ -220,7 +220,7 @@ public sealed class SettingDialogEnvironmentConfirmationTests
                         };
                         playlist.BMSTables = new ObservableCollection<BMSTable>([table]);
                         playlist.CommitBMSTableHeadersToDB([table]);
-                        var service = new PlaylistPropertySaveService(() => playlist, () => library, () => config, composition.CustomFolderOutputSettingsProvider);
+                        var service = new PlaylistPropertySaveService(() => playlist, () => config, composition.CustomFolderOutputSettingsProvider);
                         // この代表は実保存・出力までを担い、Windowを要しない表示通知は終端だけ受けます。
                         service.PlaylistPropertyCatalogChanged += (_, _) => { };
                         service.PlaylistPropertySummaryDataRefreshRequested += (_, _) => { };

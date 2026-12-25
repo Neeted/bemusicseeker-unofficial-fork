@@ -169,7 +169,7 @@ public sealed class DirectoryResourceLookupCacheTests
     {
         DirectoryResourceLookupCache cache = CreateNativeCanonicalCache();
 
-        DirectoryResourceLookupCache.ReverseLookupMutationResult mutation = cache.ReplaceDirWithResult("C:\\Songs\\A", "C:\\Songs\\RenamedA");
+        DirectoryResourceLookupCache.ReverseLookupMutationResult mutation = cache.ReplaceDirsWithResult([new KeyValuePair<string, string>("C:\\Songs\\A", "C:\\Songs\\RenamedA")]);
 
         Assert.IsTrue(mutation.Changed);
         Assert.IsTrue(mutation.MaintainedFullReverseLookup);
@@ -332,7 +332,7 @@ public sealed class DirectoryResourceLookupCacheTests
 
         cache.AddDir(dirC, [audioRelativeHash], [imageRelativeHash], [movieRelativeHash]);
         cache.RemoveDirWithResult(dirA);
-        cache.ReplaceDirWithResult(dirC, dirRenamed);
+        cache.ReplaceDirsWithResult([new KeyValuePair<string, string>(dirC, dirRenamed)]);
 
         CollectionAssert.AreEquivalent(new[] { dirB, dirRenamed }, cache.GetDirectoriesByAudioRelativeHash(audioRelativeHash).ToArray());
         CollectionAssert.AreEquivalent(new[] { dirRenamed }, cache.GetDirectoriesByImageRelativeHash(imageRelativeHash).ToArray());
@@ -406,7 +406,7 @@ public sealed class DirectoryResourceLookupCacheTests
         DirectoryResourceLookupCache original = CreateNativeCanonicalCache();
         DirectoryResourceLookupCache clone = original.CloneForMutation();
 
-        clone.ReplaceDirWithResult(@"C:\Songs\A", @"C:\Songs\RenamedA");
+        clone.ReplaceDirsWithResult([new KeyValuePair<string, string>(@"C:\Songs\A", @"C:\Songs\RenamedA")]);
         clone.RemoveDirWithResult(@"C:\Songs\B");
         clone.AddDir(@"C:\Songs\C", [4u], [], []);
 

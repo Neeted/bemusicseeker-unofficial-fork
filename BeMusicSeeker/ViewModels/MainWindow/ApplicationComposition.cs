@@ -333,7 +333,6 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
     {
         var playlistPropertySaveService = new PlaylistPropertySaveService(
             tablesProvider,
-            libraryProvider,
             lr2ConfigProvider,
             customFolderOutputSettingsProvider);
         var playlistWorkspace = new PlaylistWorkspaceViewModel(

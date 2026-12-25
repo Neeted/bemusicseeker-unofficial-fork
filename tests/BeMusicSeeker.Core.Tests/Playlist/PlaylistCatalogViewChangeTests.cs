@@ -373,7 +373,7 @@ public sealed class PlaylistCatalogViewChangeTests
             modelWork.Count, viewWork.Count(kind => kind is "playlist_reference_projection" or "playlist_order_write" or "playlist_detail_materialized"), rows.RealizedRowCount };
         Assert.IsTrue(viewWork.Count(kind => kind == "playlist_order_access") <= 4 * Math.Ceiling(Math.Log2(background)) + 4);
 
-        var service = new PlaylistPropertySaveService(() => fixture.Playlist, () => fixture.Library, () => null!,
+        var service = new PlaylistPropertySaveService(() => fixture.Playlist, () => null!,
             () => new CustomFolderOutputSettingsSnapshot());
         service.PlaylistPropertyCatalogChanged += (_, _) => { };
         service.PlaylistPropertySummaryDataRefreshRequested += (_, _) => { };

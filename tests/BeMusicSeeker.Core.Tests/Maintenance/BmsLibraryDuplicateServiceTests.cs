@@ -53,7 +53,7 @@ public sealed class BmsLibraryDuplicateServiceTests
             {
                 BmsLibraryInitializationTestSupport.ExecuteSongDbFixtureTransaction(databaseScope, songDbPath, db =>
                 { foreach (ChartFile chart in library.BmsCharts) { db.InsertOrReplace(ChartSongStorageMapping.ToBmsRow(chart), typeof(LR2SongDB.song)); } });
-                LibraryResourceIndexTestSupport.GetOwner(library).Replace(LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanBuilder.BuildFromRoots([root])));
+                LibraryResourceIndexTestSupport.GetOwner(library).Replace(LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanTestSupport.BuildFromRoots([root])));
                 library.InstallChartPackagesAutoWithProgressAsync([input], CancellationToken.None,
                     new InstallServiceComponentTestSupport.RecordingPackageInstallProgressWriter(), new LibraryOperationNotices()).GetAwaiter().GetResult();
                 ChartPackage pending = library.ChartPackagesPending.Single();
@@ -543,7 +543,7 @@ public sealed class BmsLibraryDuplicateServiceTests
             var gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath);
             gateway.UpsertSongs(bmsCharts);
             gateway.UpsertBmsonSongs(bmsonCharts);
-            LibraryResourceIndexTestSupport.GetOwner(library).Replace(LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanBuilder.BuildFromRoots([root])));
+            LibraryResourceIndexTestSupport.GetOwner(library).Replace(LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanTestSupport.BuildFromRoots([root])));
             foreach (string path in deleted) { File.Delete(path); }
             SortedDictionary<string, byte[]> TreeNow() => new(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
                 .ToDictionary(path => path, File.ReadAllBytes, StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
@@ -867,7 +867,7 @@ public sealed class BmsLibraryDuplicateServiceTests
             { BmsCharts = charts };
             new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath).UpsertSongs(charts);
             LibraryResourceIndexOwner owner = LibraryResourceIndexTestSupport.GetOwner(library);
-            owner.Replace(LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanBuilder.BuildFromRoots([common])));
+            owner.Replace(LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanTestSupport.BuildFromRoots([common])));
             LibraryResourceIndexSnapshot before = owner.CaptureSnapshot();
             library.FixtureSettings.SoundSetDirectories = StandaloneBmsRootPathSettings.Serialize([source, Path.Combine(source, "Sub"), destination, sibling]);
             try
@@ -3402,7 +3402,7 @@ public sealed class BmsLibraryDuplicateServiceTests
             try
             {
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath).UpsertSongs(charts);
-                LibraryResourceIndexTestSupport.GetOwner(library).Replace(LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanBuilder.BuildFromRoots([root])));
+                LibraryResourceIndexTestSupport.GetOwner(library).Replace(LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanTestSupport.BuildFromRoots([root])));
                 var analyses = new List<DuplicateAnalysisResult>();
                 library.DuplicateAnalysisObserver = analyses.Add;
                 var service = new BmsLibraryDuplicateService();

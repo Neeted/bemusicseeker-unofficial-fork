@@ -58,7 +58,7 @@ public sealed class BmsLibraryMutationBoundaryTests
                 BmsLibraryInitializationTestSupport.ExecuteSongDbFixtureTransaction(databaseScope, database, db =>
                 { foreach (ChartFile chart in library.BmsCharts) { db.InsertOrReplace(ChartSongStorageMapping.ToBmsRow(chart), typeof(LR2SongDB.song)); } });
                 LibraryResourceIndexOwner owner = LibraryResourceIndexTestSupport.GetOwner(library);
-                owner.Replace(LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanBuilder.BuildFromRoots([actual])));
+                owner.Replace(LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanTestSupport.BuildFromRoots([actual])));
                 long generation = owner.CaptureSnapshot().Generation;
                 uint[][] lookupKeys = [
                     [ChartResourceKeyHash.GetLookupHash("tone.wav"), ChartResourceKeyHash.GetLookupHash("child.wav"), ChartResourceKeyHash.GetLookupHash(Path.Combine("C", "child.wav"))],
@@ -86,7 +86,7 @@ public sealed class BmsLibraryMutationBoundaryTests
                 }
                 LibraryResourceIndexSnapshot current = owner.CaptureSnapshot();
                 Assert.AreEqual(generation + (condition == "remaining" ? 0 : 1), current.Generation);
-                DirectoryResourceLookupCache expectedCache = LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanBuilder.BuildFromRoots([expected])).DirectoryLookupCache;
+                DirectoryResourceLookupCache expectedCache = LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanTestSupport.BuildFromRoots([expected])).DirectoryLookupCache;
                 foreach (string relative in new[] { "P", Path.Combine("P", "C") })
                 {
                     DirectoryResourceLookupCache.Entry expectedEntry = expectedCache.GetEntryOrNull(Path.Combine(expected, relative));
