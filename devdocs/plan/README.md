@@ -4,6 +4,7 @@
 
 | 計画 | 内容 |
 | --- | --- |
+| [EverythingのC#直接IPC移行](everything-direct-ipc.md) | UTF-8保持、リソースキーの統一、固定走査・グループ列挙・音源重複探索、SDKとブリッジの撤去、統合受入。 |
 | [テスト基盤の残課題](test-platform-migration.md) | 追加速度目標、環境不足で未実行の条件、テスト側の改善候補。 |
 | [既知の課題・未採用の任意改善](release-follow-up-candidates.md) | 共有URLのBMTなどの未採用案と、実装・検証まで残す既知の課題。 |
 
