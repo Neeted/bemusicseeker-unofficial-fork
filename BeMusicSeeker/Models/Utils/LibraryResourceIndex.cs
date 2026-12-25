@@ -46,9 +46,13 @@ internal sealed class LibraryResourceIndex
     }
 
     /// <summary>
-    /// ネイティブの正規化済み配列と所有権を移す逆引き基底からresource indexを作成する。
+    /// ディレクトリ順に対応する、ソート済み・重複なしの6配列と3逆引きからresource indexを作成する。
     /// </summary>
-    public static LibraryResourceIndex CreateFromNativeCanonicalArrays(
+    /// <remarks>
+    /// 配列・辞書・候補配列の所有権を受け取り、複製しない。呼出元は受渡し後に変更しない。
+    /// 総所有と自己所有、複数の逆引きキーが同じ配列を共有してよい。以後の更新は索引の世代が差し替える。
+    /// </remarks>
+    public static LibraryResourceIndex CreateFromCanonicalArrays(
         string[] chartDirectories,
         uint[][] audioRelativePathHashesByDirectoryIndex,
         uint[][] imageRelativePathHashesByDirectoryIndex,
@@ -62,8 +66,8 @@ internal sealed class LibraryResourceIndex
     {
         var index = new LibraryResourceIndex();
         var stopwatch = Stopwatch.StartNew();
-        index.Source = "native_canonical";
-        index.DirectoryLookupCache = DirectoryResourceLookupCache.CreateFromNativeCanonicalArrays(
+        index.Source = "canonical";
+        index.DirectoryLookupCache = DirectoryResourceLookupCache.CreateFromCanonicalArrays(
             chartDirectories,
             audioRelativePathHashesByDirectoryIndex,
             imageRelativePathHashesByDirectoryIndex,

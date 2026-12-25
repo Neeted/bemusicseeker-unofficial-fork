@@ -2058,7 +2058,7 @@ public sealed class BmsLibraryInitializationFileScanTests
 
             uint audioRelativeHash = ChartResourceKeyHash.GetLookupHash("sound\\sound");
             uint movieRelativeHash = ChartResourceKeyHash.GetLookupHash("movie");
-            var nativeIndex = LibraryResourceIndex.CreateFromNativeCanonicalArrays(
+            var nativeIndex = LibraryResourceIndex.CreateFromCanonicalArrays(
                 [chartDirectoryPath],
                 [[audioRelativeHash]],
                 [[]],

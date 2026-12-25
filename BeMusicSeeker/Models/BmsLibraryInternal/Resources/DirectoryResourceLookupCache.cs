@@ -515,9 +515,9 @@ internal sealed class DirectoryResourceLookupCache
     }
 
     /// <summary>
-    /// ネイティブの正規化済みディレクトリ配列と所有権を移す逆引き基底からcacheを作成する。
+    /// ソート済み・重複なしのディレクトリ別配列と逆引きの所有権を受け取り、複製せずにcacheを作成する。
     /// </summary>
-    public static DirectoryResourceLookupCache CreateFromNativeCanonicalArrays(
+    public static DirectoryResourceLookupCache CreateFromCanonicalArrays(
         string[] chartDirectories,
         uint[][] audioRelativePathHashesByDirectoryIndex,
         uint[][] imageRelativePathHashesByDirectoryIndex,
@@ -530,9 +530,9 @@ internal sealed class DirectoryResourceLookupCache
         IReadOnlyDictionary<uint, string[]> movieRelativeReverseDirectories)
     {
         var cache = new DirectoryResourceLookupCache(
-            new ResourceReverseLookupMap(PrepareNativeReverseMap(audioRelativeReverseDirectories)),
-            new ResourceReverseLookupMap(PrepareNativeReverseMap(imageRelativeReverseDirectories)),
-            new ResourceReverseLookupMap(PrepareNativeReverseMap(movieRelativeReverseDirectories)));
+            new ResourceReverseLookupMap(PrepareReverseMap(audioRelativeReverseDirectories)),
+            new ResourceReverseLookupMap(PrepareReverseMap(imageRelativeReverseDirectories)),
+            new ResourceReverseLookupMap(PrepareReverseMap(movieRelativeReverseDirectories)));
         int count = chartDirectories?.Length ?? 0;
         for (int i = 0; i < count; i++)
         {
@@ -544,12 +544,12 @@ internal sealed class DirectoryResourceLookupCache
             cache.entries.Set(
                 chartDirectory,
                 Entry.FromSortedDistinctArrays(
-                    GetNativeHashes(audioRelativePathHashesByDirectoryIndex, i),
-                    GetNativeHashes(imageRelativePathHashesByDirectoryIndex, i),
-                    GetNativeHashes(movieRelativePathHashesByDirectoryIndex, i),
-                    GetNativeHashes(selfOwnedAudioRelativePathHashesByDirectoryIndex, i),
-                    GetNativeHashes(selfOwnedImageRelativePathHashesByDirectoryIndex, i),
-                    GetNativeHashes(selfOwnedMovieRelativePathHashesByDirectoryIndex, i),
+                    GetHashes(audioRelativePathHashesByDirectoryIndex, i),
+                    GetHashes(imageRelativePathHashesByDirectoryIndex, i),
+                    GetHashes(movieRelativePathHashesByDirectoryIndex, i),
+                    GetHashes(selfOwnedAudioRelativePathHashesByDirectoryIndex, i),
+                    GetHashes(selfOwnedImageRelativePathHashesByDirectoryIndex, i),
+                    GetHashes(selfOwnedMovieRelativePathHashesByDirectoryIndex, i),
                     takeOwnership: true));
         }
         cache.isFullReverseLookupBuilt = cache.CategoryReverseLookupEntryCount > 0;
@@ -960,7 +960,7 @@ internal sealed class DirectoryResourceLookupCache
         return [];
     }
 
-    private static IReadOnlyDictionary<uint, string[]> PrepareNativeReverseMap(
+    private static IReadOnlyDictionary<uint, string[]> PrepareReverseMap(
         IReadOnlyDictionary<uint, string[]> source)
     {
         if (source == null)
@@ -983,7 +983,7 @@ internal sealed class DirectoryResourceLookupCache
         return withoutZero;
     }
 
-    private static uint[] GetNativeHashes(uint[][] hashesByDirectoryIndex, int directoryIndex)
+    private static uint[] GetHashes(uint[][] hashesByDirectoryIndex, int directoryIndex)
     {
         if (hashesByDirectoryIndex == null || directoryIndex < 0 || directoryIndex >= hashesByDirectoryIndex.Length)
         {

@@ -1065,7 +1065,7 @@ internal sealed class EverythingNative
             MovieAssignMs = header.movie_assign_ms,
             MovieMergeMs = header.movie_merge_ms,
             Result = scanResult,
-            ResourceIndex = LibraryResourceIndex.CreateFromNativeCanonicalArrays(
+            ResourceIndex = LibraryResourceIndex.CreateFromCanonicalArrays(
                 decodedResult?.ChartDirectories,
                 decodedResult?.AudioRelativeHashes,
                 decodedResult?.ImageRelativeHashes,

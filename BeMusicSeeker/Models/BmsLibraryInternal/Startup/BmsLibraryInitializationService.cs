@@ -1155,23 +1155,23 @@ internal sealed class BmsLibraryInitializationService
         result.ManagedDecodeMs = scanResult.ManagedDecodeMs;
         result.ManagedMaterializeMs = scanResult.ManagedMaterializeMs;
         result.BridgeRawBufferBytes = scanResult.BridgeRawBufferBytes;
-        bool canUseNativeResourceIndex = executeBmsonScan == null && scanResult.ResourceIndex != null && ReferenceEquals(mergedScanResult, scanResult.Result);
-        result.NextResourceIndex = canUseNativeResourceIndex
+        bool canUseScanResourceIndex = executeBmsonScan == null && scanResult.ResourceIndex != null && ReferenceEquals(mergedScanResult, scanResult.Result);
+        result.NextResourceIndex = canUseScanResourceIndex
             ? scanResult.ResourceIndex
             : LibraryResourceIndex.CreateFromScanResult(mergedScanResult);
         result.NextDirectoryResourceLookupCache = result.NextResourceIndex.DirectoryLookupCache;
         result.ResourceIndexBuildMs = result.NextResourceIndex.BuildMs;
         result.DirhashBuildMs = result.NextResourceIndex.BuildMs;
         result.ResourceLookupCacheMs = result.NextResourceIndex.ResourceLookupMs;
-        ulong audioResourceKeyEntryCount = canUseNativeResourceIndex ? scanResult.AudioResourceKeyHashCount : CountHashEntries(mergedScanResult.AudioRelativePathHashesByChartDirectory);
-        ulong imageResourceKeyEntryCount = canUseNativeResourceIndex ? scanResult.ImageResourceKeyHashCount : CountHashEntries(mergedScanResult.ImageRelativePathHashesByChartDirectory);
-        ulong movieResourceKeyEntryCount = canUseNativeResourceIndex ? scanResult.MovieResourceKeyHashCount : CountHashEntries(mergedScanResult.MovieRelativePathHashesByChartDirectory);
+        ulong audioResourceKeyEntryCount = canUseScanResourceIndex ? scanResult.AudioResourceKeyHashCount : CountHashEntries(mergedScanResult.AudioRelativePathHashesByChartDirectory);
+        ulong imageResourceKeyEntryCount = canUseScanResourceIndex ? scanResult.ImageResourceKeyHashCount : CountHashEntries(mergedScanResult.ImageRelativePathHashesByChartDirectory);
+        ulong movieResourceKeyEntryCount = canUseScanResourceIndex ? scanResult.MovieResourceKeyHashCount : CountHashEntries(mergedScanResult.MovieRelativePathHashesByChartDirectory);
         ulong chartRelativeKeyCount = audioResourceKeyEntryCount + imageResourceKeyEntryCount + movieResourceKeyEntryCount;
         logInstallPerformance?.Invoke("resource_index_build source=" + (result.NextResourceIndex.Source ?? "managed")
             + " directories=" + result.NextResourceIndex.DirectoryCount
             + " chartRelativeKeys=" + chartRelativeKeyCount
             + " reverseLookupKeys=" + (result.NextDirectoryResourceLookupCache?.CategoryReverseLookupEntryCount ?? 0)
-            + " reverseLookupSource=" + (string.Equals(result.NextResourceIndex.Source, "native_canonical", StringComparison.OrdinalIgnoreCase) ? "native" : "managed")
+            + " reverseLookupSource=" + (string.Equals(result.NextResourceIndex.Source, "canonical", StringComparison.OrdinalIgnoreCase) ? "canonical" : "managed")
             + " buildMs=" + result.ResourceIndexBuildMs
             + " lookupMs=" + result.ResourceLookupCacheMs
             + " nativePackMs=" + scanResult.PackMs

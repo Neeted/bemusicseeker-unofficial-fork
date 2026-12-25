@@ -481,7 +481,7 @@ public sealed class OwnedChartCollectionLibraryMutationTests
             uint[] parentHashes = [.. new[] { "A/shared.wav", "B/shared.wav", "C/shared.wav", "Sibling/keep.wav" }.Select(LibraryResourceIndexTestSupport.ResourceHash)];
             Array.Sort(parentHashes);
             LibraryResourceIndexOwner owner = LibraryResourceIndexTestSupport.GetOwner(library);
-            owner.Replace(LibraryResourceIndex.CreateFromNativeCanonicalArrays(
+            owner.Replace(LibraryResourceIndex.CreateFromCanonicalArrays(
                 [.. folders, root, siblingDirectory],
                 [[shared], [shared], [shared], parentHashes, [siblingHash]],
                 [[], [], [], [], []], [[], [], [], [], []],
@@ -622,7 +622,7 @@ public sealed class OwnedChartCollectionLibraryMutationTests
             }
             uint shared = ChartResourceKeyHash.GetLookupHash("shared");
             LibraryResourceIndexOwner resourceOwner = LibraryResourceIndexTestSupport.GetOwner(library);
-            resourceOwner.Replace(LibraryResourceIndex.CreateFromNativeCanonicalArrays(
+            resourceOwner.Replace(LibraryResourceIndex.CreateFromCanonicalArrays(
                 [folder],
                 [new[] { shared }],
                 [[]], [[]],

@@ -11,11 +11,11 @@ public sealed class DirectoryResourceLookupCacheTests
 {
     /// <summary>producerが渡す絶対rootと通常directoryを六面・三逆引きでそのまま所有し、drive相対キーへ縮約しない。</summary>
     [TestMethod]
-    public void CreateFromNativeCanonicalArrays_PreservesAbsoluteDriveRootInEverySurface()
+    public void CreateFromCanonicalArrays_PreservesAbsoluteDriveRootInEverySurface()
     {
         const string root = @"C:\";
         const string child = @"C:\Songs";
-        var cache = DirectoryResourceLookupCache.CreateFromNativeCanonicalArrays(
+        var cache = DirectoryResourceLookupCache.CreateFromCanonicalArrays(
             [root, child], [[11u, 12u], [13u]], [[21u, 22u], [23u]], [[31u, 32u], [33u]],
             [[11u], [13u]], [[21u], [23u]], [[31u], [33u]],
             new Dictionary<uint, string[]> { [11u] = [root], [12u] = [root], [13u] = [child] },
@@ -39,6 +39,31 @@ public sealed class DirectoryResourceLookupCacheTests
         CollectionAssert.AreEqual(new[] { child }, cache.GetDirectoriesByMovieRelativeHash(33u).ToArray());
     }
 
+    /// <summary>
+    /// 保証：総所有と自己所有、複数の逆引きキーが同じ配列を共有して渡されても、分岐した世代の更新は一方のキーだけを差し替え、
+    /// 元の世代・同じ候補配列を使う他のキー・渡した配列を変えない。共有配列をその場で書き換える誤りを検出する。
+    /// </summary>
+    [TestMethod]
+    public void CreateFromCanonicalArrays_SharedArraysStayImmutableAcrossGenerations()
+    {
+        const string first = @"C:\Songs\First";
+        const string second = @"C:\Songs\Second";
+        uint[] sharedHashes = [11u, 12u];
+        string[] sharedCandidates = [first];
+        var original = DirectoryResourceLookupCache.CreateFromCanonicalArrays(
+            [first], [sharedHashes], [[]], [[]], [sharedHashes], [[]], [[]],
+            new Dictionary<uint, string[]> { [11u] = sharedCandidates, [12u] = sharedCandidates }, null, null);
+        DirectoryResourceLookupCache next = original.CloneForMutation();
+
+        next.AddDir(second, [11u], [], []);
+
+        CollectionAssert.AreEquivalent(new[] { first, second }, next.GetDirectoriesByAudioRelativeHash(11u).ToArray());
+        CollectionAssert.AreEqual(new[] { first }, next.GetDirectoriesByAudioRelativeHash(12u).ToArray());
+        CollectionAssert.AreEqual(new[] { first }, original.GetDirectoriesByAudioRelativeHash(11u).ToArray());
+        CollectionAssert.AreEqual(new[] { 11u, 12u }, original.GetEntryOrNull(first).SelfOwnedAudioRelativePathHashArray);
+        CollectionAssert.AreEqual(new[] { first }, sharedCandidates);
+        CollectionAssert.AreEqual(new[] { 11u, 12u }, sharedHashes);
+    }
     /// <summary>
     /// 保証：未正規化の走査ハッシュは整列・重複除去し、正規化済み入力も三分類の値を欠落なく索引へ渡す。
     /// </summary>
@@ -216,7 +241,7 @@ public sealed class DirectoryResourceLookupCacheTests
         const string first = @"C:\Songs\First";
         const string second = @"C:\Songs\Second";
         string moved = caseOnly ? @"C:\Songs\FIRST" : @"C:\Renamed\First";
-        var cache = DirectoryResourceLookupCache.CreateFromNativeCanonicalArrays(
+        var cache = DirectoryResourceLookupCache.CreateFromCanonicalArrays(
             [first, second],
             [[11u], [12u]],
             [[21u], []],
@@ -557,7 +582,7 @@ public sealed class DirectoryResourceLookupCacheTests
     public void SelfOwnedOnlyChange_PreservesEntryChangeWithoutRewritingIdenticalCandidates()
     {
         const string directory = @"C:\Songs\Only";
-        var original = DirectoryResourceLookupCache.CreateFromNativeCanonicalArrays(
+        var original = DirectoryResourceLookupCache.CreateFromCanonicalArrays(
             [directory], [[11u]], [[22u]], [[33u]], [[11u]], [[22u]], [[33u]],
             new Dictionary<uint, string[]> { [11u] = [directory] },
             new Dictionary<uint, string[]> { [22u] = [directory] },
@@ -586,7 +611,7 @@ public sealed class DirectoryResourceLookupCacheTests
     {
         const string first = @"C:\Songs\First";
         const string second = @"C:\Songs\Second";
-        var original = DirectoryResourceLookupCache.CreateFromNativeCanonicalArrays(
+        var original = DirectoryResourceLookupCache.CreateFromCanonicalArrays(
             [first, second], [[11u], [11u]], [[22u], [22u]], [[33u], [33u]],
             [[11u], [11u]], [[22u], [22u]], [[33u], [33u]],
             new Dictionary<uint, string[]> { [11u] = [first, second] },
@@ -691,7 +716,7 @@ public sealed class DirectoryResourceLookupCacheTests
         DirectoryResourceLookupCache cache;
         if (native)
         {
-            cache = DirectoryResourceLookupCache.CreateFromNativeCanonicalArrays(
+            cache = DirectoryResourceLookupCache.CreateFromCanonicalArrays(
                 [a, b], [[1u, 2u], [2u]], [[10u], [11u]], [[20u], []],
                 [[1u, 2u], [2u]], [[10u], [11u]], [[20u], []],
                 new Dictionary<uint, string[]> { [1u] = [a], [2u] = [a, b] },
@@ -791,7 +816,7 @@ public sealed class DirectoryResourceLookupCacheTests
     {
         string dirA = "C:\\Songs\\A";
         string dirB = "C:\\Songs\\B";
-        return DirectoryResourceLookupCache.CreateFromNativeCanonicalArrays(
+        return DirectoryResourceLookupCache.CreateFromCanonicalArrays(
             [dirA, dirB],
             [[1u, 2u], [2u, 3u]],
             [[], []],

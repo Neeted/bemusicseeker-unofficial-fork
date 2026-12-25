@@ -669,7 +669,7 @@ public sealed class LibraryResourceIndexOwnerTests
 
     private static LibraryResourceIndex CreateFullResourceIndex(params string[] directories)
     {
-        return LibraryResourceIndex.CreateFromNativeCanonicalArrays(
+        return LibraryResourceIndex.CreateFromCanonicalArrays(
             directories,
             directories.Select(_ => new uint[] { 17u }).ToArray(),
             directories.Select(_ => new uint[] { 23u }).ToArray(),
@@ -689,7 +689,7 @@ public sealed class LibraryResourceIndexOwnerTests
     {
         if (full)
         {
-            return LibraryResourceIndex.CreateFromNativeCanonicalArrays(
+            return LibraryResourceIndex.CreateFromCanonicalArrays(
                 directories,
                 directories.Select(_ => new[] { hash }).ToArray(),
                 directories.Select(_ => new[] { hash }).ToArray(),

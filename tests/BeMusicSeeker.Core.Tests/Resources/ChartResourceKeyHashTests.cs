@@ -20,4 +20,59 @@ public sealed class ChartResourceKeyHashTests
         Assert.AreNotEqual(flatLookupHash, nestedLookupHash);
     }
 
+    /// <summary>
+    /// 保証：連結済みのキーと「大文字化済み接頭辞＋末尾名」は、大文字化したUTF-16LEのxxHash32（seed 0）という同じ値になる。
+    /// 期待値は製品と別の実装で計算した。入口ごとの計算の違い、区切り漏れ、U+01CBの大文字変換の違い、長さ境界の切詰めを検出する。
+    /// </summary>
+    [TestMethod]
+    [DataRow("", "tone", 0x324026B0u)]
+    [DataRow("CHILD\\", "tone", 0x37F66D88u)]
+    [DataRow("AUDIO.OGG\\", "cover", 0x064FF08Eu)]
+    [DataRow("PACK.OGG\\SOUND.JPG\\", "video", 0xCE65FD42u)]
+    [DataRow("日本語.OGG\\", "tone", 0xE7D2C09Cu)]
+    [DataRow("", "\u01CB", 0x745CF05Cu)]
+    [DataRow("", "\u01CA", 0x745CF05Cu)]
+    [DataRow("\u01CA\\", "tone", 0x9292FF39u)]
+    [DataRow("", "a.b", 0xC0821887u)]
+    [DataRow("", "\U0001F600", 0x9FEC023Au)]
+    public void LookupHash_AllEntrancesMatchIndependentValues(string upperPrefix, string stem, uint expected)
+    {
+        string key = upperPrefix + stem;
+
+        Assert.AreEqual(expected, ChartResourceKeyHash.GetLookupHash(key));
+        Assert.AreEqual(expected, ChartResourceKeyHash.GetLookupHash(key.ToLowerInvariant().AsSpan()));
+        Assert.AreEqual(expected, ChartResourceKeyHash.GetLookupHash(upperPrefix.AsSpan(), stem.AsSpan()));
+    }
+
+    /// <summary>
+    /// 保証：短いキーと、作業領域を借りる長いキーで計算が変わらない。長いキーの後に短いキーを計算しても前の内容が混ざらない。
+    /// </summary>
+    [TestMethod]
+    public void LookupHash_LengthBoundariesDoNotTruncateOrReuseStaleCharacters()
+    {
+        (int Length, uint Expected)[] cases =
+        [
+            (1025, 0xAF7F7A35u), (1024, 0x63F7DA16u), (257, 0xBBC99E8Bu), (256, 0x5E019E34u), (255, 0x0243E594u),
+            (9, 0x19A27F88u), (8, 0xE32A59D3u), (7, 0xE9FDA3BBu)
+        ];
+        foreach ((int length, uint expected) in cases)
+        {
+            Assert.AreEqual(expected, ChartResourceKeyHash.GetLookupHash(new string('a', length)), "length=" + length);
+        }
+
+        string prefix = string.Concat(Enumerable.Repeat("DIR\\", 300));
+        Assert.AreEqual(0x9CFF652Cu, ChartResourceKeyHash.GetLookupHash(prefix.AsSpan(), "tone".AsSpan()));
+    }
+
+    /// <summary>保証：空・空白だけのキーは、どの入口でも索引に入れない0になる。</summary>
+    [TestMethod]
+    [DataRow("")]
+    [DataRow(" ")]
+    [DataRow("\u3000")]
+    public void LookupHash_EmptyKeysAreExcluded(string key)
+    {
+        Assert.AreEqual(0u, ChartResourceKeyHash.GetLookupHash(key));
+        Assert.AreEqual(0u, ChartResourceKeyHash.GetLookupHash([], key.AsSpan()));
+    }
+
 }

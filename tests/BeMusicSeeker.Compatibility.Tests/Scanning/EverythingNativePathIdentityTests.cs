@@ -75,7 +75,7 @@ public sealed class EverythingNativePathIdentityTests
             Assert.IsTrue(execution.IsComplete);
             Assert.IsTrue(execution.NativeBridgeUsed);
             Assert.IsNotNull(execution.ResourceIndex);
-            Assert.AreEqual("native_canonical", execution.ResourceIndex.Source);
+            Assert.AreEqual("canonical", execution.ResourceIndex.Source);
             DirectoryResourceLookupCache cache = execution.ResourceIndex.DirectoryLookupCache;
             Assert.AreEqual(2, cache.Count);
             Assert.IsTrue(cache.IsFullReverseLookupBuilt);

@@ -952,7 +952,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             uint image = ChartResourceKeyHash.GetLookupHash("picture");
             uint movie = ChartResourceKeyHash.GetLookupHash("clip");
             LibraryResourceIndexOwner owner = LibraryResourceIndexTestSupport.GetOwner(library);
-            owner.Replace(LibraryResourceIndex.CreateFromNativeCanonicalArrays(
+            owner.Replace(LibraryResourceIndex.CreateFromCanonicalArrays(
                 [existingDirectory], [[shared]], [[]], [[]], [[shared]], [[]], [[]],
                 new Dictionary<uint, string[]> { [shared] = [existingDirectory] }, new Dictionary<uint, string[]>(), new Dictionary<uint, string[]>()));
             LibraryResourceIndexSnapshot before = owner.CaptureSnapshot();
@@ -1564,7 +1564,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             };
 
             LibraryResourceIndexOwner resourceOwner = LibraryResourceIndexTestSupport.GetOwner(library);
-            resourceOwner.Replace(LibraryResourceIndex.CreateFromNativeCanonicalArrays(
+            resourceOwner.Replace(LibraryResourceIndex.CreateFromCanonicalArrays(
                 [], [], [], [], [], [], [], new Dictionary<uint, string[]>(), new Dictionary<uint, string[]>(), new Dictionary<uint, string[]>()));
             LibraryResourceIndexSnapshot before = resourceOwner.CaptureSnapshot();
 
@@ -6537,7 +6537,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             }
 
             LibraryResourceIndexOwner resourceOwner = LibraryResourceIndexTestSupport.GetOwner(library);
-            resourceOwner.Replace(LibraryResourceIndex.CreateFromNativeCanonicalArrays(
+            resourceOwner.Replace(LibraryResourceIndex.CreateFromCanonicalArrays(
                 [], [], [], [], [], [], [], new Dictionary<uint, string[]>(), new Dictionary<uint, string[]>(), new Dictionary<uint, string[]>()));
             LibraryResourceIndexSnapshot before = resourceOwner.CaptureSnapshot();
 
