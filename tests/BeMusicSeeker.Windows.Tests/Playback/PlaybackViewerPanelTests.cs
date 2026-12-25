@@ -757,6 +757,8 @@ public sealed partial class PlaybackViewerPanelTests
                     if (kind == PlaybackPlayerKind.Mbmplay)
                     {
                         Assert.IsFalse(single.IsVisible);
+                        Assert.IsFalse(info.IsVisible);
+                        Assert.IsFalse(Field("playerPracticeSetAButton").IsVisible);
                         AssertUniformSettingsRow(repeat, folder);
                     }
                     else
@@ -2278,13 +2280,13 @@ public sealed partial class PlaybackViewerPanelTests
 
                 ((ISettingsDialogPlaybackRuntimePort)panel).UseExternalProgramForNextPlayback(
                     new ExternalPlaybackProgram(PlaybackPlayerKind.Mbmplay, executable, arguments));
-                Assert.AreEqual(PlaybackPlayerKind.Internal, panel.ControlsPlayerKind);
+                Assert.IsTrue(panel.CanControlPlaybackSession);
                 Assert.IsNotNull(surface.Data);
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(panel.StartAtIndex(0), "viewer-switch-external-start");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
 
                 Assert.AreEqual(1, starter.Starts.Length);
-                Assert.AreEqual(PlaybackPlayerKind.Mbmplay, panel.ControlsPlayerKind);
+                Assert.IsFalse(panel.CanControlPlaybackSession);
                 Assert.IsNull(panel.NowPlayingChart);
                 Assert.AreEqual(PlayerPanelState.TITLE_LARGE, panel.PlayerPanelState);
                 Assert.AreEqual(PlayerPanelExpandedView.BMS_PLAYER, panel.PlayerPanelExpandedView);

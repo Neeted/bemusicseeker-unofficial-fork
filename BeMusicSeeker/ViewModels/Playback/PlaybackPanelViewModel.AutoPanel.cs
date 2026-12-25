@@ -42,7 +42,7 @@ public sealed partial class PlaybackPanelViewModel
     {
         lock (sessionGate)
         {
-            bool active = !shutdownStarted && NowPlayingChart != null && ControlsPlayerKind == PlaybackPlayerKind.Internal;
+            bool active = !shutdownStarted && NowPlayingChart != null;
             if (active)
             {
                 if (autoPanelSequence != null) { return; }

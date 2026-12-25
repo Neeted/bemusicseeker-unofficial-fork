@@ -1941,6 +1941,10 @@ public sealed class PlaybackPanelViewModelTests
                 var compact = (Button)view.FindName("buttonBMSPlayerControlsRotatePanelState2");
                 Button openSettings = ((StackPanel)compact.Parent).Children.OfType<Button>()
                     .Single(button => AutomationProperties.GetAutomationId(button) == "OpenSettings");
+                foreach (string seekButton in new[] { "buttonBMSPlayerControlsFastBackwardButton", "buttonBMSPlayerControlsFastForwardButton" })
+                {
+                    Assert.AreEqual(Visibility.Collapsed, ((Button)view.FindName(seekButton)).Visibility, seekButton);
+                }
                 Assert.IsFalse(surface.IsEnabled);
                 Assert.IsTrue(compact.IsEnabled);
                 Assert.AreEqual(PlayerPanelState.TITLE_LARGE, settings.PlayerPanelState);
@@ -1977,6 +1981,10 @@ public sealed class PlaybackPanelViewModelTests
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.AreEqual(Visibility.Collapsed, stop.Visibility);
                 Assert.IsTrue(play.IsVisible && play.IsEnabled);
+                foreach (string seekButton in new[] { "buttonBMSPlayerControlsFastBackwardButton", "buttonBMSPlayerControlsFastForwardButton" })
+                {
+                    Assert.AreEqual(Visibility.Collapsed, ((Button)view.FindName(seekButton)).Visibility, seekButton);
+                }
                 Assert.IsFalse(surface.IsEnabled);
                 Assert.IsTrue(compact.IsEnabled);
                 Assert.AreEqual(PlayerPanelState.TITLE_SMALL, settings.PlayerPanelState);
@@ -2196,7 +2204,6 @@ public sealed class PlaybackPanelViewModelTests
                 Assert.IsNull(panel.NowPlayingChart);
                 Assert.IsFalse(panel.IsPlaying);
                 Assert.IsFalse(panel.IsPaused);
-                Assert.IsTrue(panel.IsStoppedOrPaused);
                 Assert.AreEqual(0, panel.PlaybackStatusValue & (int)ChartFileStatus.PLAYALL);
                 Assert.AreEqual(preparations, player.Preloads.Count, "停止後に先読みを再登録しません。");
                 Assert.AreEqual(1, player.Starts.Count, "停止後に自動再開しません。");

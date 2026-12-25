@@ -62,7 +62,7 @@ public partial class PlaybackPanelView
             viewerSkinMode = PlaybackViewerSkins.For(current.Placement.Mode) ?? PlaybackSkinMode.Keys7;
         }
 
-        bool hasInternalChart = panel is { SupportsAbsoluteSeek: true, HasNowPlayingChart: true };
+        bool hasInternalChart = panel is { HasNowPlayingChart: true };
         bool showChart = hasInternalChart && !compact && EffectivePlayerPanelState == PlayerPanelSurface.PlayerSurface;
         bool showBga = showChart && preferences.ShowBga;
         bool showSeekBar = panel is { ShowSeekBar: true };

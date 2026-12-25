@@ -349,7 +349,7 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
 
             panel.CommitViewerSequence(playback, isRight, candidate);
             // フォーカスの離脱では保存だけを終え、既に隠れた欄は次に表示するときに揃える。
-            if (!numeric.IsVisible || !panel.SupportsAbsoluteSeek) { return; }
+            if (!numeric.IsVisible || !panel.CanControlPlaybackSession) { return; }
             // 再生前・SP右・不正入力では実配置の変更通知が来ない。入力元によらず、この側だけを確定値に揃える。
             updating = true;
             UpdateSide(resetSequenceEdit: true);
@@ -615,7 +615,7 @@ public partial class PlaybackChartViewerSettingsEditor : UserControl
     private void RefreshFields(bool resetSequenceEdits = false, bool opening = false)
     {
         // データの接続やReadyだけで非表示の側まで抽選しない。開く直前の測定だけは実際の表示内容を必要とする。
-        if (DataContext is not PlaybackPanelViewModel { SupportsAbsoluteSeek: true } panel || (!IsVisible && !opening)) { return; }
+        if (DataContext is not PlaybackPanelViewModel { CanControlPlaybackSession: true } panel || (!IsVisible && !opening)) { return; }
         updating = true;
         PlaybackViewerPreferences preferences = panel.ViewerPreferences;
         BmsTimingMode.SelectedIndex = panel.ViewerBmsTimingMode == BmsPlaybackTimingMode.Lr2 ? 1 : 0;

@@ -40,8 +40,6 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
 
     private readonly SemaphoreSlim playerOperationGate = new(1, 1);
 
-    private readonly SemaphoreSlim playerReplacementGate = new(1, 1);
-
     // 曲開始・変更前停止と必要な準備の合流を順序付けます。演奏全体や背景の先読み実行中は保持しません。
     private readonly SemaphoreSlim playbackInputGate = new(1, 1);
 
@@ -126,13 +124,11 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         internal PlaybackStartObservation(
             long generation,
             IBMSPlayer player,
-            ChartFile file,
-            Action<object, EventArgs, long, IBMSPlayer, ChartFile> onExit)
+            ChartFile file)
         {
             Generation = generation;
             Player = player;
             File = file;
-            OnExit = onExit;
         }
 
         internal long Generation { get; }
@@ -141,8 +137,6 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
 
         internal ChartFile File { get; }
 
-        internal Action<object, EventArgs, long, IBMSPlayer, ChartFile> OnExit { get; }
-
         internal bool StartCompleted { get; set; }
 
         internal bool StartSucceeded { get; set; }
@@ -150,8 +144,6 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         internal bool ExitRequested { get; set; }
 
         internal object ExitSender { get; set; }
-
-        internal EventArgs ExitArgs { get; set; }
 
         internal bool ExitClaimed { get; set; }
     }
@@ -270,13 +262,8 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
     /// <summary>次の新規開始で使う方式を保持します。別窓方式は <see cref="Program"/>、内蔵はプレイヤーの生成手段を持ちます。</summary>
     private sealed record NextPlaybackPlayerRequest(Func<IBMSPlayer> CreatePlayer, ExternalPlaybackProgram Program = null)
     {
-        internal PlaybackPlayerKind Kind => Program?.Kind ?? PlaybackPlayerKind.Internal;
-
         /// <summary>内蔵はbmsonを受理し、別窓方式は設定した能力に従います。</summary>
         internal bool SupportsBmson => Program?.SupportsBmson ?? true;
-
-        /// <summary>未導入の譜面の一時配置は内蔵だけが利用できます。</summary>
-        internal bool AllowsTemporaryInstall => Program == null;
     }
 
     /// <summary>
@@ -442,7 +429,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         await playbackInputGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            await CloseProcessCore(forShutdown: true).ConfigureAwait(false);
+            await CloseCurrentPlayerForShutdownAsync().ConfigureAwait(false);
         }
         finally
         {
@@ -654,8 +641,6 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
 
     public bool IsPaused => NowPlayingChart != null && playbackStatus.HasFlag(ChartFileStatus.PAUSE);
 
-    public bool IsStoppedOrPaused => NowPlayingChart == null || IsPaused;
-
     /// <summary>現在曲に再生中または一時停止中の操作を行える状態です。</summary>
     public bool IsPlaybackReady => IsPlaying || IsPaused;
 
@@ -720,14 +705,10 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         set => SetPlaybackSetting(playbackSettings.SinglePlay, value, v => playbackSettings.SinglePlay = v, nameof(SinglePlayMode));
     }
 
-    /// <summary>現在曲があれば内蔵、停止中に保留があれば次回方式の操作項目を表示します。</summary>
-    internal PlaybackPlayerKind ControlsPlayerKind =>
-        (HasNowPlayingChart ? null : nextPlayerRequest?.Kind) ?? PlaybackPlayerKind.Internal;
-
-    /// <summary>現在曲または停止中の次回方式が内蔵のとき、キー音・BGM・速度・音程と連動の切替を表示します。</summary>
-    public bool ShowsInternalAudioControls => ControlsPlayerKind == PlaybackPlayerKind.Internal;
-
-    /// <summary>現在曲があるか別窓方式を待っていないときに、音量などのパネルで扱う設定を表示できることを示します。</summary>
+    /// <summary>
+    /// 現在曲があるか、次回の方式が内蔵のときに、音量・速度・音程、シーク、曲情報、練習、譜面表示の設定を操作できることを示します。
+    /// 再生状態を持つ方式は内蔵だけなので、現在曲がある間は次回の方式によらず操作できます。
+    /// </summary>
     public bool CanControlPlaybackSession => HasNowPlayingChart || nextPlayerRequest?.Program == null;
 
     /// <summary>現在の再生や受理済み開始を中止できる方式、またはmBMplayで停止を扱います。</summary>
@@ -742,14 +723,8 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
     /// <summary>終了後の自動選曲を設定できる方式かを示します。</summary>
     public bool CanConfigureAutomaticPlayback => nextPlayerRequest?.Program == null;
 
-    /// <summary>操作欄の方式が早送り・巻き戻しに対応するかを示します。</summary>
-    public bool CanSeek => ControlsPlayerKind == PlaybackPlayerKind.Internal;
-
-    /// <summary>操作欄の方式が曲内の指定時刻へのシークに対応するかを示します。</summary>
-    public bool SupportsAbsoluteSeek => ControlsPlayerKind == PlaybackPlayerKind.Internal;
-
     /// <summary>現在の内蔵再生で正の曲長を取得済みかを示し、曲長と再生時刻の表示に使います。</summary>
-    public bool CanSeekToPosition => HasNowPlayingChart && SupportsAbsoluteSeek && currentlyPlayingDuration > TimeSpan.Zero;
+    public bool CanSeekToPosition => HasNowPlayingChart && currentlyPlayingDuration > TimeSpan.Zero;
 
     /// <summary>現在の世代に開始済みの譜面と時計があり、時刻を指定できる間だけシークバーを表示します。</summary>
     internal bool ShowSeekBar => ViewerPlayback is { } playback && playback.Duration > TimeSpan.Zero
@@ -782,9 +757,6 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
 
     /// <summary>一回の演奏から読み取った反復候補と移動方向を、画面がまとめて使うための値です。</summary>
     internal BMSPlaybackPracticeState PracticeState => Volatile.Read(ref practiceState);
-
-    /// <summary>操作欄の方式が譜面情報表示に対応し、内蔵の情報欄を切り替えられるかを示します。</summary>
-    public bool CanShowInfo => ControlsPlayerKind == PlaybackPlayerKind.Internal;
 
     public bool UseExternalPanelImage => playbackSettings.UseExternalPanelImage;
 
@@ -826,8 +798,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         {
             lock (sessionGate)
             {
-                if (shutdownStarted || bmsPlayer == null || !CanControlPlaybackSession
-                    || (bmsPlayer is InternalBMSAutoPlayerSoundOnly && !ShowSeekBar))
+                if (shutdownStarted || !ShowSeekBar)
                 {
                     RaisePropertyChanged(nameof(CurrentlyPlayingTime));
                     return;
@@ -946,77 +917,46 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         RaisePropertyChanged(nameof(CurrentlyPlayingTime));
     }
 
-    /// <summary>次曲要求は捕捉済み世代を置換へ引き継ぎ、停止による未採用をnullで返します。実故障はそのまま返します。</summary>
+    /// <summary>
+    /// 次曲要求は捕捉済み世代を置換へ引き継ぎ、停止による未採用をnullで返します。実故障はそのまま返します。
+    /// 曲開始の直列化（<see cref="playbackInputGate"/>）の保持中だけ呼び出すため、置換同士は重なりません。
+    /// </summary>
     private async Task<long?> ReplacePlayerCoreAsync(IBMSPlayer player, long expectedGeneration, NextPlaybackPlayerRequest adoptedRequest)
     {
-        if (player == null)
+        ArgumentNullException.ThrowIfNull(player);
+
+        var preparedState = PlayerStateSnapshot.Capture(player);
+        player.PropertyChanged += BmsPlayerPropertyChanged;
+
+        IBMSPlayer previousPlayer;
+        long replacementGeneration;
+        bool keepViewerSession;
+        lock (sessionGate)
         {
-            throw new ArgumentNullException(nameof(player));
+            if (!IsCurrentPlaybackGeneration(expectedGeneration))
+            {
+                player.PropertyChanged -= BmsPlayerPropertyChanged;
+                return null;
+            }
+            previousPlayer = bmsPlayer;
+            keepViewerSession = HasAcceptedViewerSession;
+            replacementGeneration = AdvancePlaybackGeneration(keepViewerSession);
         }
 
-        await playerReplacementGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            IBMSPlayer previousPlayer;
-            bool samePlayer;
-            lock (sessionGate)
-            {
-                if (!IsCurrentPlaybackGeneration(expectedGeneration)) { return null; }
-                samePlayer = ReferenceEquals(bmsPlayer, player);
-                previousPlayer = bmsPlayer;
-                if (samePlayer && ReferenceEquals(nextPlayerRequest, adoptedRequest)) { nextPlayerRequest = null; }
-            }
-            if (samePlayer)
-            {
-                await uiDispatcher.DispatchAsync(() =>
-                {
-                    RefreshPlayerState(player);
-                    NotifyCurrentPlaybackControlsChanged();
-                }).ConfigureAwait(false);
-                return expectedGeneration;
-            }
-
-            var preparedState = PlayerStateSnapshot.Capture(player);
-            player.PropertyChanged += BmsPlayerPropertyChanged;
-
-            long replacementGeneration;
-            bool keepViewerSession;
-            lock (sessionGate)
-            {
-                if (!IsCurrentPlaybackGeneration(expectedGeneration))
-                {
-                    player.PropertyChanged -= BmsPlayerPropertyChanged;
-                    return null;
-                }
-                if (!ReferenceEquals(bmsPlayer, previousPlayer))
-                {
-                    player.PropertyChanged -= BmsPlayerPropertyChanged;
-                    throw new InvalidOperationException(
-                        "Playback player changed while a settings replacement was being prepared.");
-                }
-                keepViewerSession = HasAcceptedViewerSession && player is InternalBMSAutoPlayerSoundOnly;
-                replacementGeneration = AdvancePlaybackGeneration(keepViewerSession);
-            }
-
-            try
-            {
-                return await ReplacePlayerAfterPreparationAsync(
-                        player,
-                        previousPlayer,
-                        preparedState,
-                        replacementGeneration,
-                        adoptedRequest)
-                    .ConfigureAwait(false);
-            }
-            catch when (keepViewerSession)
-            {
-                ReleaseViewerSession(replacementGeneration);
-                throw;
-            }
+            return await ReplacePlayerAfterPreparationAsync(
+                    player,
+                    previousPlayer,
+                    preparedState,
+                    replacementGeneration,
+                    adoptedRequest)
+                .ConfigureAwait(false);
         }
-        finally
+        catch when (keepViewerSession)
         {
-            playerReplacementGate.Release();
+            ReleaseViewerSession(replacementGeneration);
+            throw;
         }
     }
 
@@ -1038,8 +978,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
                     await ClosePlayerAsync(previousPlayer).ConfigureAwait(false);
                     lock (sessionGate)
                     {
-                        if (!ReferenceEquals(bmsPlayer, previousPlayer)
-                            || playbackGeneration != replacementGeneration)
+                        if (playbackGeneration != replacementGeneration)
                         {
                             return;
                         }
@@ -1084,10 +1023,8 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         return replacementGeneration;
     }
 
-    /// <summary>通常の player close。終了受付後の遅い要求は terminal close に委ねる。</summary>
-    internal Task CloseProcess() => CloseProcessCore(forShutdown: false);
-
-    private async Task CloseProcessCore(bool forShutdown)
+    /// <summary>終了受付後に、現在のプレイヤーを最後に閉じます。</summary>
+    private async Task CloseCurrentPlayerForShutdownAsync()
     {
         IBMSPlayer player;
         long stoppedGeneration;
@@ -1101,14 +1038,13 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
             stoppedGeneration = AdvancePlaybackGeneration();
             player = bmsPlayer;
         }
-        await CloseCapturedPlayer(player, stoppedGeneration, forShutdown).ConfigureAwait(false);
+        await CloseCapturedPlayer(player, stoppedGeneration, forShutdown: true).ConfigureAwait(false);
     }
 
     /// <summary>現行 session の player 開始を試みる。終了受付後や失効済みの要求は false を返す。</summary>
     private Task<bool> TryPlayStart(
         long expectedGeneration,
         string bmsFilePath,
-        Action<object, EventArgs, long, IBMSPlayer, ChartFile> onExitEventHandler,
         out PlaybackStartObservation observation,
         bool allowPreload = true, PlaybackInputReceipt receipt = null, PlaybackBgaResources temporaryBgaResources = null)
     {
@@ -1131,8 +1067,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
             currentObservation = new PlaybackStartObservation(
                 expectedGeneration,
                 player,
-                file,
-                onExitEventHandler);
+                file);
             observation = currentObservation;
         }
 
@@ -1150,7 +1085,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
             {
                 if (!IsCurrentPlaybackObservation(observation)) { return false; }
             }
-            void OnExit(object sender, EventArgs args) => HandlePlaybackExit(observation, sender, args);
+            void OnExit(object sender, EventArgs _) => HandlePlaybackExit(observation, sender);
             void OnFailure(Exception failure) => HandlePreloadFailure(observation.Generation, observation.Player, observation.File, failure);
             operation = player.BeginStart(path, OnExit, allowPreload, OnFailure, () => panelAudio);
             receipt?.CaptureStart(new PlaybackStartReceipt(observation.Generation, observation.File.Path, path,
@@ -1180,8 +1115,9 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         return true;
     }
 
-    private void OnNaturalPlaybackExit(object sender, EventArgs args, long generation, IBMSPlayer player, ChartFile file) =>
-        ObservePlaybackActionAsync(() => NextCore(sender, args, (generation, player, file)), "PlaybackPanel.NaturalNext")
+    /// <summary>自然終了した演奏の次の曲へ進みます。失敗は再生失敗の通知へ渡し、プレイヤーの終了通知へ送出しません。</summary>
+    private void ContinueAfterNaturalExit(PlaybackStartObservation observation, object sender, long generation) =>
+        ObservePlaybackActionAsync(AcceptNextPlayback(sender, (generation, observation.Player, observation.File)), "PlaybackPanel.NaturalNext")
             .ObserveFault("PlaybackPanel.NaturalNext");
 
     private static bool NeedsTemporaryInstall(ChartFile chart) =>
@@ -1209,7 +1145,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         int count = playbackQueue.Count;
         var cursor = new PlaybackCandidateCursor(MovePlaybackIndex(currentIndex, 1, count, modes.RepeatPlay),
             count, 1, modes, currentIndex, GetPlaybackFolderIdentity(currentFile));
-        PlaybackQueueItem candidate = FindNextPlaybackCandidate(cursor, supportsBmson: true, allowsTemporaryInstall: true);
+        PlaybackQueueItem candidate = FindNextPlaybackCandidate(cursor);
         ChartFile chart = candidate.Chart;
         if (chart == null) { return; }
         if (NeedsTemporaryInstall(chart)) { return; }
@@ -1271,10 +1207,8 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         PlaybackStartObservation observation,
         bool succeeded)
     {
-        Action<object, EventArgs, long, IBMSPlayer, ChartFile> exitCallback = null;
-        long exitGeneration = 0;
+        long? exitGeneration = null;
         object exitSender = null;
-        EventArgs exitArgs = null;
         lock (sessionGate)
         {
             observation.StartCompleted = true;
@@ -1288,23 +1222,20 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
                 else if (observation.ExitRequested && !observation.ExitClaimed)
                 {
                     observation.ExitClaimed = true;
-                    exitGeneration = AdvancePlaybackGenerationForExit(observation);
-                    exitCallback = observation.OnExit;
+                    exitGeneration = AdvancePlaybackGenerationForExit();
                     exitSender = observation.ExitSender;
-                    exitArgs = observation.ExitArgs;
                 }
             }
         }
-        if (exitCallback != null)
+        if (exitGeneration is { } generation)
         {
-            InvokePlaybackExitCallback(exitCallback, exitSender, exitArgs, exitGeneration, observation);
+            ContinueAfterNaturalExit(observation, exitSender, generation);
         }
     }
 
-    private void HandlePlaybackExit(PlaybackStartObservation observation, object sender, EventArgs e)
+    private void HandlePlaybackExit(PlaybackStartObservation observation, object sender)
     {
-        Action<object, EventArgs, long, IBMSPlayer, ChartFile> exitCallback = null;
-        long exitGeneration = 0;
+        long exitGeneration;
         lock (sessionGate)
         {
             if (!IsCurrentPlaybackObservation(observation))
@@ -1316,7 +1247,6 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
             {
                 observation.ExitRequested = true;
                 observation.ExitSender = sender;
-                observation.ExitArgs = e;
                 return;
             }
 
@@ -1326,19 +1256,14 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
             }
 
             observation.ExitClaimed = true;
-            exitGeneration = AdvancePlaybackGenerationForExit(observation);
-            exitCallback = observation.OnExit;
+            exitGeneration = AdvancePlaybackGenerationForExit();
         }
-        if (exitCallback != null)
-        {
-            InvokePlaybackExitCallback(exitCallback, sender, e, exitGeneration, observation);
-        }
+        ContinueAfterNaturalExit(observation, sender, exitGeneration);
     }
 
-    private long AdvancePlaybackGenerationForExit(PlaybackStartObservation observation) =>
+    private long AdvancePlaybackGenerationForExit() =>
         AdvancePlaybackGeneration(keepViewerSession: HasAcceptedViewerSession
-            && observation.OnExit == OnNaturalPlaybackExit
-            && (nextPlayerRequest is null or { Kind: PlaybackPlayerKind.Internal })
+            && nextPlayerRequest?.Program == null
             && (!SinglePlayMode || RepeatPlayMode));
 
     private bool IsCurrentPlaybackObservation(PlaybackStartObservation observation)
@@ -1347,23 +1272,6 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
             && observation.Generation == playbackGeneration
             && ReferenceEquals(observation.Player, bmsPlayer)
             && ReferenceEquals(observation.File, NowPlayingChart);
-    }
-
-    private void InvokePlaybackExitCallback(
-        Action<object, EventArgs, long, IBMSPlayer, ChartFile> exitCallback,
-        object sender,
-        EventArgs e,
-        long generation,
-        PlaybackStartObservation observation)
-    {
-        try
-        {
-            exitCallback(sender, e, generation, observation.Player, observation.File);
-        }
-        catch (Exception exception)
-        {
-            Task.FromException(exception).ObserveFault("PlaybackPanel.PlaybackExit");
-        }
     }
 
     private void StopAfterPlaybackStartFailure(
@@ -1494,14 +1402,10 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         });
 
     /// <summary>次の有効な譜面へ前方向に進み、手動の初回候補ゼロは現在曲を維持します。開始時入力不良後も同方向で探索し、終了受付後は操作しません。</summary>
-    internal Task Next(object sender = null, EventArgs e = null) => AcceptNextPlayback(sender, e)();
-
-    private Task NextCore(object sender, EventArgs e,
-        (long Generation, IBMSPlayer Player, ChartFile File)? naturalExit = null, PlaybackInputReceipt receipt = null) =>
-        AcceptNextPlayback(sender, e, naturalExit, receipt)();
+    internal Task Next(object sender = null) => AcceptNextPlayback(sender)();
 
     /// <summary>次曲入力の停止境界を受付時に捕捉します。自然終了は元曲の識別も保持します。</summary>
-    internal Func<Task> AcceptNextPlayback(object sender = null, EventArgs e = null,
+    internal Func<Task> AcceptNextPlayback(object sender = null,
         (long Generation, IBMSPlayer Player, ChartFile File)? naturalExit = null, PlaybackInputReceipt receipt = null)
     {
         long acceptedStopEpoch = CapturePlaybackStopEpoch();
@@ -1543,10 +1447,10 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
     }
 
     /// <summary>前の有効な譜面へ後方向に戻り、初回候補ゼロは現在曲を維持します。開始時入力不良後も同方向で探索し、終了受付後は操作しません。</summary>
-    internal Task Previous(object sender = null, EventArgs e = null) => AcceptPreviousPlayback(sender, e)();
+    internal Task Previous(object sender = null) => AcceptPreviousPlayback(sender)();
 
     /// <summary>前曲入力の停止境界を受付時に捕捉し、一回実行する業務処理を返します。</summary>
-    internal Func<Task> AcceptPreviousPlayback(object sender = null, EventArgs e = null)
+    internal Func<Task> AcceptPreviousPlayback(object sender = null)
     {
         long acceptedStopEpoch = CapturePlaybackStopEpoch();
         return () => NavigatePlayback(acceptedStopEpoch, sender, direction: -1);
@@ -1620,7 +1524,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         PlaybackModeSnapshot modes = CapturePlaybackModes();
         int index = MovePlaybackIndex(origin, direction, count, modes.RepeatPlay);
         var cursor = new PlaybackCandidateCursor(index, count, direction, modes, origin, GetPlaybackFolderIdentity(selected.Chart));
-        PlaybackQueueItem candidate = FindNextPlaybackCandidate(cursor, program.SupportsBmson, allowsTemporaryInstall: false, program);
+        PlaybackQueueItem candidate = FindNextPlaybackCandidate(cursor, program);
         if (candidate.Chart != null)
         {
             await LaunchExternalPlaybackAsync(program, candidate, generation, acceptedStopEpoch).ConfigureAwait(false);
@@ -1718,7 +1622,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
     }
 
     /// <summary>各行の訪問時に予算を消費し、利用可能性を先に判定してから固定folder条件を適用します。</summary>
-    private PlaybackQueueItem FindNextPlaybackCandidate(PlaybackCandidateCursor cursor, bool supportsBmson, bool allowsTemporaryInstall, ExternalPlaybackProgram program = null)
+    private PlaybackQueueItem FindNextPlaybackCandidate(PlaybackCandidateCursor cursor, ExternalPlaybackProgram program = null)
     {
         while (cursor.Remaining > 0 && (cursor.IsCurrentOnly || cursor.Index >= 0 && cursor.Index < cursor.Count))
         {
@@ -1728,10 +1632,9 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
             cursor.Initial = null;
             cursor.Index = MovePlaybackIndex(index, cursor.Direction, cursor.Count, cursor.Modes.RepeatPlay);
             ChartFile chart = candidate.Chart;
-            if (chart == null || chart.Kind == ChartFileKind.Bmson && !supportsBmson
+            if (chart == null
                 || string.IsNullOrWhiteSpace(chart.Path) || !LongPathFileSystem.FileExists(chart.Path)
-                || !allowsTemporaryInstall && NeedsTemporaryInstall(chart)
-                || program != null && !program.CanOpen(chart)) { continue; }
+                || program != null && (NeedsTemporaryInstall(chart) || !program.CanOpen(chart))) { continue; }
             if (!cursor.IsCurrentOnly && cursor.Modes.FolderSkipPlay && index != cursor.OriginIndex
                 && string.Equals(cursor.OriginFolder, GetPlaybackFolderIdentity(chart), StringComparison.OrdinalIgnoreCase)) { continue; }
             return candidate;
@@ -1753,33 +1656,31 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         PlaybackModeSnapshot? capturedModes = null, PlaybackCandidateCursor cursor = null, bool preserveCurrentOnInitialEmpty = false, PlaybackInputReceipt receipt = null, long acceptedStopEpoch = 0)
     {
         PlaybackModeSnapshot modes = capturedModes ?? CapturePlaybackModes();
-        bool supportsBmson = request?.SupportsBmson ?? true;
-        bool allowsTemporaryInstall = request?.AllowsTemporaryInstall ?? true;
         if (cursor == null)
         {
             int count = playbackQueue.Count;
             if (index < 0 || index >= count) { return; }
             PlaybackQueueItem initial = playbackQueue.CapturePlaybackItem(index, useInitialRow ? initialRow : null);
-            if (!allowsTemporaryInstall && NeedsTemporaryInstall(initial.Chart))
-            {
-                temporaryPlaybackOutcome = TemporaryPlaybackOutcome.RequiresInternalPlayer;
-                return;
-            }
             if (request?.Program is { } program)
             {
+                if (NeedsTemporaryInstall(initial.Chart))
+                {
+                    temporaryPlaybackOutcome = TemporaryPlaybackOutcome.RequiresInternalPlayer;
+                    return;
+                }
                 if (initial.Chart is { } chart && program.CanOpen(chart))
                 {
                     await LaunchExternalPlaybackAsync(program, initial, generation, acceptedStopEpoch, explicitStart: true).ConfigureAwait(false);
                 }
                 return;
             }
-            if (useInitialRow && (initial.Chart == null || initial.Chart.Kind == ChartFileKind.Bmson && !supportsBmson)) { return; }
+            if (useInitialRow && initial.Chart == null) { return; }
             cursor = new(index, count, 1, modes, index, GetPlaybackFolderIdentity(initial.Chart), initial);
         }
         ChartFile failedChart = null;
     ResolveCandidate:
         lock (sessionGate) { if (!IsCurrentPlaybackGeneration(generation)) { return; } }
-        PlaybackQueueItem candidate = FindNextPlaybackCandidate(cursor, supportsBmson, allowsTemporaryInstall);
+        PlaybackQueueItem candidate = FindNextPlaybackCandidate(cursor);
         if (candidate.Chart == null)
         {
             if (!preserveCurrentOnInitialEmpty) { await CaptureStopPlayback(invalidateInputs: false)().ConfigureAwait(false); }
@@ -1828,7 +1729,6 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
             Task<bool> playStartTask = TryPlayStart(
                 generation,
                 bmsFile.Path,
-                OnNaturalPlaybackExit,
                 out observation, receipt: receipt);
             if (!await playStartTask.ConfigureAwait(false))
             {
@@ -1950,7 +1850,6 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
                             playbackStartTask = TryPlayStart(
                                 generation,
                                 playbackPath,
-                                OnNaturalPlaybackExit,
                                 out playbackStartObservation,
                                 allowPreload: false, receipt: receipt,
                                 temporaryBgaResources: temporaryFiles.CreateBgaResources(playbackPath, sourceRoot, installDestination, directoryPackage));
@@ -2126,10 +2025,10 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
             {
                 return null;
             }
-            AdvancePlaybackGeneration(keepViewerSession: bmsPlayer is InternalBMSAutoPlayerSoundOnly);
+            AdvancePlaybackGeneration(keepViewerSession: true);
             ClearCurrentPlaybackStatus();
-            // 同じ内蔵プレイヤーでも、旧曲の解放や新曲の準備を待つ前に絶対シークを無効にします。
-            if (bmsPlayer is InternalBMSAutoPlayerSoundOnly) { CurrentlyPlayingDuration = TimeSpan.MinValue; }
+            // 同じプレイヤーでも、旧曲の解放や新曲の準備を待つ前に絶対シークを無効にします。
+            CurrentlyPlayingDuration = TimeSpan.MinValue;
             nowPlayingLocator = locator;
             NowPlayingChart = bmsFile;
             PlaybackStatus = ChartFileStatus.NONE;
@@ -2245,7 +2144,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         {
             lock (sessionGate)
             {
-                if (shutdownStarted || seekDragActive || (bmsPlayer is InternalBMSAutoPlayerSoundOnly && !ShowSeekBar))
+                if (shutdownStarted || seekDragActive || !ShowSeekBar)
                 {
                     return;
                 }
@@ -2611,7 +2510,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
         {
             PlaybackPanelAudioSnapshot current = panelAudio;
             if (value == current.LinkSpeedAndPitch || shutdownStarted
-                || !ShowsInternalAudioControls || !CanControlPlaybackSession) { return; }
+                || !CanControlPlaybackSession) { return; }
 
             playbackSettings.CommitLinkSpeedAndPitch(value);
 
@@ -2704,10 +2603,8 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
     {
         RaisePropertyChanged(nameof(IsPlaying));
         RaisePropertyChanged(nameof(IsPaused));
-        RaisePropertyChanged(nameof(IsStoppedOrPaused));
         RaisePropertyChanged(nameof(IsPlaybackReady));
         RaisePropertyChanged(nameof(ShowSeekBar));
-        RaisePropertyChanged(nameof(CanShowInfo));
         RefreshPracticeState();
     }
 
@@ -2737,15 +2634,10 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
     private void NotifyCurrentPlaybackControlsChanged()
     {
         SyncAutoPanelSequence();
-        RaisePropertyChanged(nameof(ControlsPlayerKind));
-        RaisePropertyChanged(nameof(ShowsInternalAudioControls));
         RaisePropertyChanged(nameof(CanControlPlaybackSession));
         RaisePropertyChanged(nameof(CanStopPlayback));
-        RaisePropertyChanged(nameof(CanSeek));
-        RaisePropertyChanged(nameof(SupportsAbsoluteSeek));
         RaisePropertyChanged(nameof(CanSeekToPosition));
         RaisePropertyChanged(nameof(ShowSeekBar));
-        RaisePropertyChanged(nameof(CanShowInfo));
         RefreshPracticeState();
     }
 
@@ -2926,7 +2818,7 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
 
     private void BmsPlayerPropertyChanged(object sender, PropertyChangedEventArgs e)
     {
-        if (sender is InternalBMSAutoPlayerSoundOnly internalPlayer && e?.PropertyName == nameof(IBMSPlayer.Duration))
+        if (sender is IBMSPlayer player && e?.PropertyName == nameof(IBMSPlayer.Duration))
         {
             // 同じ実プレイヤーの旧曲長が、UI配送待ちの間に新曲の曲長として復元されるのを防ぎます。
             long generation = Volatile.Read(ref playbackGeneration);
@@ -2934,9 +2826,9 @@ public sealed partial class PlaybackPanelViewModel : ViewModel,
             {
                 lock (sessionGate)
                 {
-                    if (generation == playbackGeneration && ReferenceEquals(internalPlayer, bmsPlayer))
+                    if (generation == playbackGeneration && ReferenceEquals(player, bmsPlayer))
                     {
-                        CurrentlyPlayingDuration = internalPlayer.Duration;
+                        CurrentlyPlayingDuration = player.Duration;
                     }
                 }
             });

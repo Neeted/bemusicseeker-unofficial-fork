@@ -888,7 +888,7 @@ public sealed class SettingsDialogBehaviorTests
             new ChartFileOperationSynchronizer());
         Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse("--play {filePath}", out ExternalProgramArgumentTemplate arguments, out _));
         panel.UseExternalProgramForNextPlayback(new ExternalPlaybackProgram(PlaybackPlayerKind.Mbmplay, Path.Combine(root, "mBMplay.exe"), arguments));
-        Assert.IsFalse(panel.SupportsAbsoluteSeek, "前提: 外部プレイヤーの選択中は、再生パネルの設定欄から保存できません。");
+        Assert.IsFalse(panel.CanControlPlaybackSession, "前提: 外部プレイヤーの選択中は、再生パネルの設定欄から保存できません。");
         PlaybackViewerPreferences rejected = initial with { Chart = initial.Chart with { DrawStyle = PlaybackChartViewerDrawStyle.Standard } };
         panel.CommitViewerPreferences(rejected);
         Assert.AreEqual(initial, panel.ViewerPreferences, "前提: 再生パネルの設定欄の経路は拒否します。");

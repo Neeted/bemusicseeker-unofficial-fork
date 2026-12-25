@@ -1159,7 +1159,8 @@ public sealed class PlaybackPanelViewModelTests
             await panel.StartAtIndex(0);
             Assert.AreEqual(paths[1], player.Preloads.Single().Path);
             await panel.Start(forceNewPlay: false); // 同じ曲のPause
-            panel.CurrentlyPlayingTime = TimeSpan.FromSeconds(1);
+            panel.RestartPlayingBmsFile();
+            Assert.IsTrue(player.Commands.Contains("Restart"), "曲の先頭へ戻す操作はplayerへ届きます。");
             rows.Rows = new List<object> { (ChartTestValues.Empty() with { Path = paths[0] }), (ChartTestValues.Empty() with { Path = paths[2] }) };
             panel.RepeatPlayMode = true;
             Assert.AreEqual(1, player.Preloads.Count, "曲の途中では候補を差し替えません。");
@@ -1271,7 +1272,7 @@ public sealed class PlaybackPanelViewModelTests
             PlaybackStartReceipt start = receipt.Start ?? throw new AssertFailedException("開始の受領が記録されませんでした。");
             ChartFile current = panel.NowPlayingChart ?? throw new AssertFailedException("現在曲がありません。");
             Assert.IsTrue(operations.TryEnter(out held));
-            await panel.AcceptNextPlayback(player, EventArgs.Empty, (start.Generation, player, current))();
+            await panel.AcceptNextPlayback(player, (start.Generation, player, current))();
             Assert.AreEqual(0, dialogs.LibraryOperationBusyNotificationCount, "自然終了の次曲は警告しません。");
             Assert.IsNull(panel.NowPlayingChart, "使用中の自然終了は従来どおり現在曲を停止します。");
             Assert.AreEqual(1, player.Starts.Count, "使用中の自然終了は次曲を開始しません。");
@@ -1333,7 +1334,7 @@ public sealed class PlaybackPanelViewModelTests
                 PlaybackStartReceipt start = receipt.Start ?? throw new AssertFailedException("保留譜面の通常開始がありません。");
                 ChartFile current = panel.NowPlayingChart ?? throw new AssertFailedException("現在曲がありません。");
                 Assert.AreEqual(paths[2], current.Path);
-                await panel.AcceptNextPlayback(player, EventArgs.Empty, (start.Generation, player, current))();
+                await panel.AcceptNextPlayback(player, (start.Generation, player, current))();
                 Assert.AreEqual(paths[3], panel.NowPlayingChart?.Path);
                 Assert.IsTrue(panel.IsPlaying);
                 Assert.IsTrue(operations.IsActive, "試聴がコピーの受付を解放しません。");
@@ -1385,7 +1386,7 @@ public sealed class PlaybackPanelViewModelTests
             {
                 if (natural)
                 {
-                    await panel.AcceptNextPlayback(player, EventArgs.Empty, (start.Generation, player, current))();
+                    await panel.AcceptNextPlayback(player, (start.Generation, player, current))();
                     Assert.IsNull(panel.NowPlayingChart);
                     Assert.IsFalse(panel.IsPlaying);
                     Assert.AreEqual(ChartFileStatus.NONE, panel.GetPlaybackStatus(current));
@@ -1412,7 +1413,7 @@ public sealed class PlaybackPanelViewModelTests
             if (natural)
             {
                 await panel.StartAtIndex(2);
-                await panel.AcceptNextPlayback(player, EventArgs.Empty, (start.Generation, player, current))();
+                await panel.AcceptNextPlayback(player, (start.Generation, player, current))();
                 Assert.AreEqual(paths[2], panel.NowPlayingChart?.Path);
                 Assert.IsTrue(panel.IsPlaying);
             }
@@ -1467,7 +1468,7 @@ public sealed class PlaybackPanelViewModelTests
             using (copy)
             {
                 Task attempt = natural
-                    ? panel.AcceptNextPlayback(player, EventArgs.Empty, (start.Generation, player, current))()
+                    ? panel.AcceptNextPlayback(player, (start.Generation, player, current))()
                     : panel.Next();
                 try
                 {
@@ -1802,7 +1803,8 @@ public sealed class PlaybackPanelViewModelTests
         {
             ready.TrySetResult();
             await start;
-            await panel.CloseProcess();
+            panel.BeginShutdown();
+            await panel.CloseForShutdown();
             File.Delete(path);
         }
         Assert.AreEqual(0, unexpectedNotificationCount, "想定外の通知を呼び出しません。");
@@ -1931,10 +1933,10 @@ public sealed class PlaybackPanelViewModelTests
         var cleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var player = new FakeBmsPlayer
         {
-            Duration = TimeSpan.FromSeconds(10),
+            MusicDuration = TimeSpan.FromSeconds(10),
             CloseCompletion = () => { entered.TrySetResult(); return cleanup.Task; }
         };
-        var replacement = new FakeBmsPlayer { Duration = TimeSpan.FromSeconds(20) };
+        var replacement = new FakeBmsPlayer { MusicDuration = TimeSpan.FromSeconds(20) };
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         (PlaybackPanelViewModel panel, _) = CreatePanelWithCharts(workspace, player, 1);
         if (!shutdown) { ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(() => replacement); }
@@ -1943,16 +1945,17 @@ public sealed class PlaybackPanelViewModelTests
         {
             await TestUiDispatcherHost.AwaitNotificationAsync(entered.Task, terminal, "playback.terminal-close");
             Assert.IsFalse(terminal.IsCompleted);
-            Assert.AreEqual(TimeSpan.FromSeconds(10), panel.CurrentlyPlayingDuration);
+            Assert.AreEqual(TimeSpan.FromSeconds(10), panel.CurrentlyPlayingMusicDuration);
             cleanup.SetResult();
             await terminal;
-            if (!shutdown) { Assert.AreEqual(TimeSpan.FromSeconds(20), panel.CurrentlyPlayingDuration); }
+            if (!shutdown) { Assert.AreEqual(TimeSpan.FromSeconds(20), panel.CurrentlyPlayingMusicDuration); }
         }
         finally
         {
             cleanup.TrySetResult();
             await terminal;
-            await panel.CloseProcess();
+            panel.BeginShutdown();
+            await panel.CloseForShutdown();
         }
     }
 
@@ -2231,7 +2234,7 @@ public sealed class PlaybackPanelViewModelTests
         await fastForwardEndObserved;
     }
 
-    /// <summary>指定したplayer統計とその変更を表示へ反映し、seek・pause・restart・方向操作・音量変更が同じplayerへ正しく渡ることを確認します。</summary>
+    /// <summary>指定したplayer統計とその変更を表示へ反映し、現在曲がない間の時刻指定は届かず、pause・restart・方向操作・音量変更が同じplayerへ正しく渡ることを確認します。</summary>
     [TestMethod]
     public void PlaybackPanel_TracksTelemetryAndDelegatesPlayerCommands()
     {
@@ -2282,7 +2285,7 @@ public sealed class PlaybackPanelViewModelTests
         Assert.AreEqual(player.CurrentTime, panel.CurrentlyPlayingTime);
 
         panel.CurrentlyPlayingTime = TimeSpan.FromSeconds(15);
-        Assert.AreEqual(TimeSpan.FromSeconds(15), player.CurrentTime);
+        Assert.AreEqual(TimeSpan.FromSeconds(5), player.CurrentTime, "現在曲がない間の時刻指定はplayerへ届きません。");
 
         panel.StartAtIndex(0).GetAwaiter().GetResult();
         Assert.IsTrue(panel.IsPlaying);
@@ -2322,7 +2325,7 @@ public sealed class PlaybackPanelViewModelTests
     [TestMethod]
     public void PlaybackPanel_DispatchesTelemetryAndSuppressesStalePlaybackEventsThroughUiBoundary()
     {
-        var player = new FakeBmsPlayer { Duration = TimeSpan.FromSeconds(10) };
+        var player = new FakeBmsPlayer { MusicDuration = TimeSpan.FromSeconds(10) };
         var dispatcher = new QueuedPlaybackUiDispatcher();
         var panel = new PlaybackPanelViewModel(
             player,
@@ -2337,20 +2340,20 @@ public sealed class PlaybackPanelViewModelTests
         panel.PlaybackStarting += (_, _) => startingCount++;
         panel.PlaybackStarted += (_, _) => startedCount++;
 
-        player.Duration = TimeSpan.FromSeconds(20);
-        player.Raise(nameof(IBMSPlayer.Duration));
+        player.MusicDuration = TimeSpan.FromSeconds(20);
+        player.Raise(nameof(IBMSPlayer.MusicDuration));
         long generation = panel.BeginPlayback(ChartTestValues.Empty(), 0);
         panel.StopPlayback().GetAwaiter().GetResult();
 
-        Assert.AreEqual(TimeSpan.FromSeconds(10), panel.CurrentlyPlayingDuration);
+        Assert.AreEqual(TimeSpan.FromSeconds(10), panel.CurrentlyPlayingMusicDuration);
         Assert.AreEqual(0, startingCount);
         Assert.AreEqual(0, startedCount);
-        // 内訳はDurationの通知、再生開始イベント、停止でplayerを閉じた後の表示値の再取得です。
+        // 内訳はMusicDurationの通知、再生開始イベント、停止でplayerを閉じた後の表示値の再取得です。
         Assert.AreEqual(3, dispatcher.PendingCount);
 
         dispatcher.RunAll();
 
-        Assert.AreEqual(TimeSpan.FromSeconds(20), panel.CurrentlyPlayingDuration);
+        Assert.AreEqual(TimeSpan.FromSeconds(20), panel.CurrentlyPlayingMusicDuration);
         Assert.AreEqual(0, startingCount);
         Assert.AreEqual(0, startedCount);
         panel.NotifyPlaybackStarted(generation);
@@ -2362,25 +2365,25 @@ public sealed class PlaybackPanelViewModelTests
     [TestMethod]
     public async Task PlaybackPanel_CloseRefreshUsesUiBoundaryAndIgnoresReplacedPlayer()
     {
-        var first = new FakeBmsPlayer { Duration = TimeSpan.FromSeconds(10) };
+        var first = new FakeBmsPlayer { MusicDuration = TimeSpan.FromSeconds(10) };
         var dispatcher = new QueuedPlaybackUiDispatcher();
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         (PlaybackPanelViewModel panel, _) = CreatePanelWithCharts(workspace, first, 1, dispatcher: dispatcher);
 
-        first.Duration = TimeSpan.FromSeconds(20);
-        panel.CloseProcess().GetAwaiter().GetResult();
-        Assert.AreEqual(TimeSpan.FromSeconds(10), panel.CurrentlyPlayingDuration);
+        first.MusicDuration = TimeSpan.FromSeconds(20);
+        panel.StopPlayback().GetAwaiter().GetResult();
+        Assert.AreEqual(TimeSpan.FromSeconds(10), panel.CurrentlyPlayingMusicDuration);
         dispatcher.RunAll();
-        Assert.AreEqual(TimeSpan.FromSeconds(20), panel.CurrentlyPlayingDuration);
+        Assert.AreEqual(TimeSpan.FromSeconds(20), panel.CurrentlyPlayingMusicDuration);
 
-        first.Duration = TimeSpan.FromSeconds(30);
-        panel.CloseProcess().GetAwaiter().GetResult();
-        var replacement = new FakeBmsPlayer { Duration = TimeSpan.FromSeconds(40) };
+        first.MusicDuration = TimeSpan.FromSeconds(30);
+        panel.StopPlayback().GetAwaiter().GetResult();
+        var replacement = new FakeBmsPlayer { MusicDuration = TimeSpan.FromSeconds(40) };
         ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(() => replacement);
         var displayed = new List<TimeSpan>();
         panel.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(PlaybackPanelViewModel.CurrentlyPlayingDuration)) { displayed.Add(panel.CurrentlyPlayingDuration); }
+            if (e.PropertyName == nameof(PlaybackPanelViewModel.CurrentlyPlayingMusicDuration)) { displayed.Add(panel.CurrentlyPlayingMusicDuration); }
         };
         Task replacementTask = panel.StartAtIndex(0);
         // 旧playerの未受信更新を残したまま採用を終え、採用後の反映と合わせて配送します。
@@ -2395,7 +2398,7 @@ public sealed class PlaybackPanelViewModelTests
         dispatcher.RunAll();
 
         Assert.IsFalse(displayed.Contains(TimeSpan.FromSeconds(30)), "交換した旧playerの未受信更新は一度も表示しません。");
-        Assert.AreEqual(TimeSpan.FromSeconds(40), panel.CurrentlyPlayingDuration);
+        Assert.AreEqual(TimeSpan.FromSeconds(40), panel.CurrentlyPlayingMusicDuration);
     }
 
     /// <summary>player Close中にも別Taskからsession開始を完了でき、外部呼出しをsession guardの内側で待つdeadlockを起こさないことを確認します。</summary>
@@ -2454,22 +2457,22 @@ public sealed class PlaybackPanelViewModelTests
     public async Task PlaybackPanel_ReplacementClosesOldPlayerAndDetachesEvents()
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        var first = new FakeBmsPlayer { Duration = TimeSpan.FromSeconds(10) };
-        var second = new FakeBmsPlayer { Duration = TimeSpan.FromSeconds(20) };
+        var first = new FakeBmsPlayer { MusicDuration = TimeSpan.FromSeconds(10) };
+        var second = new FakeBmsPlayer { MusicDuration = TimeSpan.FromSeconds(20) };
         (PlaybackPanelViewModel panel, _) = CreatePanelWithCharts(workspace, first, 1);
         ((ISettingsDialogPlaybackRuntimePort)panel).UsePlayerForNextPlayback(() => second);
 
         await panel.StartAtIndex(0);
 
         Assert.AreEqual(1, first.CloseProcessCount);
-        Assert.AreEqual(second.Duration, panel.CurrentlyPlayingDuration);
+        Assert.AreEqual(second.MusicDuration, panel.CurrentlyPlayingMusicDuration);
 
-        first.Duration = TimeSpan.FromSeconds(99);
-        first.Raise(nameof(IBMSPlayer.Duration));
-        Assert.AreEqual(second.Duration, panel.CurrentlyPlayingDuration);
+        first.MusicDuration = TimeSpan.FromSeconds(99);
+        first.Raise(nameof(IBMSPlayer.MusicDuration));
+        Assert.AreEqual(second.MusicDuration, panel.CurrentlyPlayingMusicDuration);
 
         int closed = second.CloseProcessCount;
-        await panel.CloseProcess();
+        await panel.StopPlayback();
         Assert.AreEqual(closed + 1, second.CloseProcessCount);
     }
 
@@ -2529,7 +2532,6 @@ public sealed class PlaybackPanelViewModelTests
         thirdExit(player, EventArgs.Empty);
         CollectionAssert.AreEqual(paths, player.Starts.ToArray());
         Assert.IsNull(panel.NowPlayingChart);
-        Assert.IsTrue(panel.IsStoppedOrPaused);
         Assert.AreEqual(closed, player.CloseProcessCount);
     }
 
@@ -2546,16 +2548,14 @@ public sealed class PlaybackPanelViewModelTests
 
         Assert.IsTrue(panel.IsPlaying);
         Assert.IsFalse(panel.IsPaused);
-        Assert.IsFalse(panel.IsStoppedOrPaused);
         changed.Clear();
 
         panel.Start(forceNewPlay: false).GetAwaiter().GetResult();
 
         Assert.IsFalse(panel.IsPlaying);
         Assert.IsTrue(panel.IsPaused);
-        Assert.IsTrue(panel.IsStoppedOrPaused);
         CollectionAssert.IsSubsetOf(
-            new[] { nameof(panel.IsPlaying), nameof(panel.IsPaused), nameof(panel.IsStoppedOrPaused) },
+            new[] { nameof(panel.IsPlaying), nameof(panel.IsPaused) },
             changed);
         changed.Clear();
 
@@ -2563,10 +2563,9 @@ public sealed class PlaybackPanelViewModelTests
 
         Assert.IsTrue(panel.IsPlaying);
         Assert.IsFalse(panel.IsPaused);
-        Assert.IsFalse(panel.IsStoppedOrPaused);
         Assert.AreEqual(2, player.Commands.Count(command => command == "Pause"));
         CollectionAssert.IsSubsetOf(
-            new[] { nameof(panel.IsPlaying), nameof(panel.IsPaused), nameof(panel.IsStoppedOrPaused) },
+            new[] { nameof(panel.IsPlaying), nameof(panel.IsPaused) },
             changed);
     }
 
@@ -2802,7 +2801,8 @@ public sealed class PlaybackPanelViewModelTests
 
         Action<object, EventArgs> closedExit = replacementPlayer.ExitHandler!;
         int closed = replacementPlayer.CloseProcessCount;
-        await panel.CloseProcess();
+        panel.BeginShutdown();
+        await panel.CloseForShutdown();
         closedExit(replacementPlayer, EventArgs.Empty);
 
         CollectionAssert.AreEqual(new[] { paths[1] }, replacementPlayer.Starts.ToArray());
@@ -3433,7 +3433,7 @@ public sealed class PlaybackPanelViewModelTests
             Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount);
             Assert.IsFalse(panel.CanStopPlayback);
             Assert.IsFalse(panel.CanNavigatePlayback);
-            Assert.IsFalse(panel.CanSeek);
+            Assert.IsFalse(panel.CanControlPlaybackSession);
         }
         finally
         {
@@ -3589,9 +3589,8 @@ public sealed class PlaybackPanelViewModelTests
             PlaybackStartReceipt initial = receipt.Start ?? throw new AssertFailedException("開始の記録がありません。");
             ChartFile active = panel.NowPlayingChart ?? throw new AssertFailedException("現在曲がありません。");
             panel.UseExternalProgramForNextPlayback(CreateExternalPlaybackProgram(PlaybackPlayerKind.Custom, executable, "{filePath}"));
-            Assert.AreEqual(PlaybackPlayerKind.Internal, panel.ControlsPlayerKind);
+            Assert.IsTrue(panel.CanControlPlaybackSession);
             Assert.IsTrue(panel.CanStopPlayback);
-            Assert.IsTrue(panel.SupportsAbsoluteSeek);
             Assert.IsFalse(panel.CanNavigatePlayback);
             Assert.IsFalse(panel.CanConfigureAutomaticPlayback);
             await panel.HandlePlayButton(null);
@@ -3602,7 +3601,7 @@ public sealed class PlaybackPanelViewModelTests
 
             if (endsNaturally)
             {
-                await panel.AcceptNextPlayback(player, EventArgs.Empty, (initial.Generation, player, active))();
+                await panel.AcceptNextPlayback(player, (initial.Generation, player, active))();
                 Assert.IsNull(panel.NowPlayingChart);
                 Assert.AreEqual(0, starter.Starts.Length);
                 await panel.HandlePlayButton(null);
@@ -3619,9 +3618,7 @@ public sealed class PlaybackPanelViewModelTests
             Assert.AreEqual(1, dialogs.PlaybackFailureNotificationCount);
             Assert.AreSame(starter.Failure, dialogs.LastPlaybackFailure?.InnerException);
             Assert.IsNull(panel.NowPlayingChart);
-            Assert.AreEqual(PlaybackPlayerKind.Custom, panel.ControlsPlayerKind);
             Assert.IsFalse(panel.CanStopPlayback);
-            Assert.IsFalse(panel.SupportsAbsoluteSeek);
             Assert.IsFalse(panel.CanControlPlaybackSession);
         }
         finally
@@ -4066,7 +4063,6 @@ public sealed class PlaybackPanelViewModelTests
                 panel.StartAtIndex(1).GetAwaiter().GetResult();
                 panel.ExecuteTableRowActivation(1, rows.Rows[1]).GetAwaiter().GetResult();
                 panel.StopPlayback().GetAwaiter().GetResult();
-                panel.CloseProcess().GetAwaiter().GetResult();
                 panel.TogglePause();
                 panel.RestartPlayingBmsFile();
                 panel.FastForwardStart();
@@ -4074,7 +4070,6 @@ public sealed class PlaybackPanelViewModelTests
                 panel.FastBackwardStart();
                 panel.FastBackwardEnd();
                 panel.PlayerVolume = 37;
-                panel.CurrentlyPlayingTime = TimeSpan.FromSeconds(17);
             });
             await panel.HandleTableRowActivation(1, rows.Rows[1]);
             await panel.HandlePlayButton();
@@ -4082,7 +4077,6 @@ public sealed class PlaybackPanelViewModelTests
             Assert.IsFalse(panel.NextCommand.CanExecute);
             Assert.IsFalse(panel.StartCommand.CanExecute);
             CollectionAssert.AreEqual(before, player.Commands.ToArray());
-            Assert.AreEqual(TimeSpan.Zero, player.CurrentTime);
             panel.CloseForShutdown().GetAwaiter().GetResult();
             Assert.AreEqual(2, player.CloseProcessCount);
         }
@@ -4310,7 +4304,7 @@ public sealed class PlaybackPanelViewModelTests
                 else { runtime.UsePlayerForNextPlayback(() => { factoryCalls++; return replacement; }); }
 
                 if (operation == "Previous") { await panel.Previous(); }
-                else { await panel.Next(operation == "Natural" ? player : null, EventArgs.Empty); }
+                else { await panel.Next(operation == "Natural" ? player : null); }
 
                 CollectionAssert.AreEqual(new[] { "PlayStart:" + currentPath },
                     player.Commands.Where(command => command.StartsWith("PlayStart:", StringComparison.Ordinal)).ToArray());
@@ -4663,7 +4657,7 @@ public sealed class PlaybackPanelViewModelTests
             else
             {
                 if (scenario == "SingleRepeatInvalid") { player.PlayStartException = new InvalidDataException("same chart reload failed"); }
-                await panel.Next(player, EventArgs.Empty);
+                await panel.Next(player);
                 CollectionAssert.AreEqual(single ? new[] { paths[0], paths[0] } : new[] { paths[0] },
                     player.Commands.Where(command => command.StartsWith("PlayStart:", StringComparison.Ordinal)).Select(command => command[10..]).ToArray());
                 Assert.AreEqual(scenario == "SingleRepeat" ? paths[0] : null, panel.NowPlayingChart?.Path);
@@ -4816,7 +4810,7 @@ public sealed class PlaybackPanelViewModelTests
             await panel.StartAtIndex(2);
             player.BeforePlayStart = () => player.PlayStartException = allInvalid || player.Commands.Last() == "PlayStart:" + paths[0]
                 ? new InvalidDataException("repeat input failed") : null;
-            await panel.Next(natural ? player : null, EventArgs.Empty);
+            await panel.Next(natural ? player : null);
             CollectionAssert.AreEqual(allInvalid ? new[] { paths[2], paths[0], paths[1], paths[2] } : new[] { paths[2], paths[0], paths[1] },
                 player.Commands.Where(command => command.StartsWith("PlayStart:", StringComparison.Ordinal)).Select(command => command[10..]).ToArray());
             Assert.AreEqual(allInvalid ? null : paths[1], panel.NowPlayingChart?.Path);
@@ -5201,7 +5195,7 @@ public sealed class PlaybackPanelViewModelTests
         }
     }
 
-    /// <summary>内蔵再生はReadyで採用した曲の長さを確定します。同じプレイヤーで次曲へ移ると、旧曲長はUI通知の配送前後を問わず失効し、新曲長の表示が可能になってもシークの受付はReadyまで待ちます。</summary>
+    /// <summary>内蔵再生はReadyで採用した曲の長さを確定します。同じプレイヤーで次曲へ移ると、旧曲長はUI通知の配送前後を問わず失効し、新曲長の表示が可能になっても、時刻指定とドラッグ開始の受付はReadyまで待ちます。</summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -5285,6 +5279,7 @@ public sealed class PlaybackPanelViewModelTests
             var seekTime = TimeSpan.FromSeconds(31);
             panel.CurrentlyPlayingTime = seekTime;
             Assert.AreEqual(TimeSpan.Zero, player.CurrentTime, "Ready前のシーク要求は実プレイヤーへ届きません。");
+            panel.BeginSeekDrag();
 
             releaseSecondStart.SetResult();
             await switching;
@@ -5293,6 +5288,11 @@ public sealed class PlaybackPanelViewModelTests
             Assert.IsTrue(panel.ShowSeekBar);
             panel.CurrentlyPlayingTime = seekTime;
             Assert.AreEqual(seekTime, player.CurrentTime, "Ready後のシーク要求を実プレイヤーへ反映します。");
+            Assert.IsTrue(panel.IsPlaying, "Ready前のドラッグ開始は、Ready後にも一時停止を起こしません。");
+            panel.BeginSeekDrag();
+            Assert.IsTrue(panel.IsPaused, "Ready後のドラッグ開始は、Ready前の要求に妨げられず一時停止します。");
+            panel.EndSeekDrag();
+            Assert.IsTrue(panel.IsPlaying, "ドラッグの終了で再開します。");
             Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount);
         }
         finally
@@ -5313,7 +5313,8 @@ public sealed class PlaybackPanelViewModelTests
 
     /// <summary>実内蔵プレイヤーの曲長通知を保ったまま、音声出力を使わず曲替えを所定の時点で保留します。</summary>
     private sealed class SeekDurationBmsAutoPlayer(
-        string path, TimeSpan duration, Action? beforeStart = null, Action? beforeNextRelease = null) : BMSAutoPlayer(new BMSFile(path))
+        string path, TimeSpan duration, Action? beforeStart = null, Action? beforeNextRelease = null, Action? beforePause = null)
+        : BMSAutoPlayer(new BMSFile(path))
     {
         private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -5323,6 +5324,12 @@ public sealed class PlaybackPanelViewModelTests
         {
             beforeStart?.Invoke();
             return completion.Task;
+        }
+
+        public override void Pause()
+        {
+            beforePause?.Invoke();
+            base.Pause();
         }
 
         internal override void DisposeBeforeNextSong()
@@ -5368,17 +5375,15 @@ public sealed class PlaybackPanelViewModelTests
         {
             await panel.StartAtIndex(0);
             Assert.IsTrue(panel.IsPlaybackReady);
+            player.Raise(nameof(IBMSPlayer.Duration));
             Assert.IsTrue(panel.CanSeekToPosition);
             var runtime = (ISettingsDialogPlaybackRuntimePort)panel;
             runtime.UseExternalProgramForNextPlayback(CreateExternalPlaybackProgram(PlaybackPlayerKind.Mbmplay, executable, "{filePath}"));
 
-            Assert.AreEqual(PlaybackPlayerKind.Internal, panel.ControlsPlayerKind);
-            Assert.IsTrue(panel.ShowsInternalAudioControls);
+            Assert.IsTrue(panel.CanControlPlaybackSession);
             panel.PlaybackSpeed = 0.75d;
             panel.PlaybackPitch = -4;
-            Assert.IsTrue(panel.SupportsAbsoluteSeek);
             Assert.IsTrue(panel.CanSeekToPosition);
-            Assert.IsTrue(panel.CanShowInfo);
             Assert.IsTrue(panel.CanNavigatePlayback);
             Assert.IsFalse(panel.CanConfigureAutomaticPlayback, "別窓起動の保留中は自動の曲送りを設定できません。");
             Assert.AreEqual(0, player.CloseProcessCount);
@@ -5387,26 +5392,19 @@ public sealed class PlaybackPanelViewModelTests
             await panel.StopPlayback();
 
             Assert.AreEqual(0, starter.Starts.Length, "停止だけでは保留した外部プログラムを起動しません。");
-            Assert.AreEqual(PlaybackPlayerKind.Mbmplay, panel.ControlsPlayerKind);
-            Assert.IsFalse(panel.ShowsInternalAudioControls);
-            Assert.IsFalse(panel.CanSeek);
-            Assert.IsFalse(panel.SupportsAbsoluteSeek);
             Assert.IsFalse(panel.CanSeekToPosition);
-            Assert.IsFalse(panel.CanShowInfo);
             Assert.IsFalse(panel.IsPlaybackReady);
             Assert.IsTrue(panel.CanStopPlayback);
             Assert.IsFalse(panel.CanControlPlaybackSession);
             Assert.IsTrue(panel.CanNavigatePlayback);
             CollectionAssert.IsSubsetOf(new[]
             {
-                nameof(PlaybackPanelViewModel.ControlsPlayerKind), nameof(PlaybackPanelViewModel.SupportsAbsoluteSeek),
-                nameof(PlaybackPanelViewModel.CanSeekToPosition), nameof(PlaybackPanelViewModel.CanShowInfo),
-                nameof(PlaybackPanelViewModel.IsPlaybackReady), nameof(PlaybackPanelViewModel.ShowsInternalAudioControls)
+                nameof(PlaybackPanelViewModel.CanControlPlaybackSession), nameof(PlaybackPanelViewModel.CanSeekToPosition),
+                nameof(PlaybackPanelViewModel.IsPlaybackReady)
             }, changed.ToArray());
 
             runtime.UsePlayerForNextPlayback(() => throw new AssertFailedException("設定の確定はファクトリを実行しません。"));
-            Assert.AreEqual(PlaybackPlayerKind.Internal, panel.ControlsPlayerKind);
-            Assert.IsTrue(panel.ShowsInternalAudioControls);
+            Assert.IsTrue(panel.CanControlPlaybackSession);
             Assert.AreEqual((0.75d, -4d), (panel.PlaybackSpeed, panel.PlaybackPitch));
             Assert.AreEqual(0, starter.Starts.Length, "保留方式の確定・停止・取消では外部プログラムを起動しません。");
         }
@@ -5418,7 +5416,7 @@ public sealed class PlaybackPanelViewModelTests
         }
     }
 
-    /// <summary>画像設定の通知は画像とパネルの表示状態を更新し、player能力の通知を混在させません。</summary>
+    /// <summary>画像設定の通知は画像とパネルの表示状態を更新し、操作可否の通知を混在させません。</summary>
     [TestMethod]
     public async Task PlaybackPanel_RefreshesImageBindingsAfterSettingsChange()
     {
@@ -5435,7 +5433,7 @@ public sealed class PlaybackPanelViewModelTests
             Assert.AreEqual(!originalExternalPanelImage, panel.UseExternalPanelImage);
             Assert.AreEqual("playback-panel-stage.png", panel.StagefilePath);
             CollectionAssert.IsSubsetOf(new[] { "PlayerPanelState", "UseExternalPanelImage", "StagefilePath" }, changed.ToArray());
-            Assert.IsFalse(new[] { "CanSeek", "CanShowInfo" }.Any(changed.Contains), "画像通知にplayer能力通知を混在させません。");
+            Assert.IsFalse(changed.Contains(nameof(PlaybackPanelViewModel.CanControlPlaybackSession)), "画像通知に操作可否の通知を混在させません。");
         }
         finally
         {
@@ -5465,35 +5463,99 @@ public sealed class PlaybackPanelViewModelTests
         return (panel, paths);
     }
 
-    /// <summary>二曲の一覧と代替playerで再生パネルを作り、先頭の曲を再生中にします。</summary>
-    private static async Task<(PlaybackPanelViewModel Panel, FakeBmsPlayer Player, FakePlaybackDialogService Dialogs)> StartSeekDragPanelAsync(TestWorkspace workspace)
+    /// <summary>実際の内蔵プレイヤーと音声出力を使わない曲で再生パネルを構成し、曲を通した一時停止の切替を数えます。</summary>
+    private sealed class SeekDragScenario : IAsyncDisposable
     {
-        string[] paths = [workspace.GetPath("first.tmp"), workspace.GetPath("second.tmp")];
-        foreach (string path in paths) { File.WriteAllBytes(path, []); }
-        var player = new FakeBmsPlayer { Duration = TimeSpan.FromSeconds(120) };
-        var dialogs = new FakePlaybackDialogService();
-        var list = new MainChartListViewModel
-        {
-            Rows = new List<object> { ChartTestValues.Empty() with { Path = paths[0] }, ChartTestValues.Empty() with { Path = paths[1] } }
-        };
-        var panel = new PlaybackPanelViewModel(player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(list),
-            new InMemoryPlaybackSettingsStore(), dialogs, _ => Assert.Fail("想定外の譜面警告です。"), new ChartFileOperationSynchronizer(),
-            temporaryPreviewHold: PlaybackPanelTestSupport.ShortTemporaryPreviewHold);
-        try
-        {
-            await panel.StartAtIndex(0);
-            Assert.IsTrue(panel.IsPlaying, "準備として先頭の曲を再生中にします。");
-        }
-        catch
-        {
-            panel.BeginShutdown();
-            await panel.CloseForShutdown();
-            throw;
-        }
-        return (panel, player, dialogs);
-    }
+        private readonly TestWorkspace workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        private readonly MainChartListViewModel rows;
+        private readonly ChartFile[] charts;
+        private int pauseToggleCount;
 
-    private static int PauseToggleCount(FakeBmsPlayer player) => player.Commands.Count(command => command == "Pause");
+        private SeekDragScenario()
+        {
+            charts = [.. new[] { "first.bms", "second.bms" }.Select(name =>
+            {
+                string path = workspace.GetPath(name);
+                File.WriteAllText(path, "#PLAYER 1\n#TITLE seek drag\n#BPM 120\n#00011:00\n");
+                return ChartTestValues.Empty() with { Path = path };
+            })];
+            // 次曲の先読みは実音声資源を要するため、開始時の一覧は一曲にします。
+            rows = new MainChartListViewModel { Rows = new List<object> { charts[0] } };
+            var runtime = new AudioContractFixture.RecordingAudioPlaybackRuntime([])
+            {
+                InitializeResult = AudioContractFixture.CreatePlaybackInitializationResult()
+            };
+            Player = new InternalBMSAutoPlayerSoundOnly(new RecordingPlayerSettingsGateway(), runtime,
+                autoPlayerFactory: path => new SeekDurationBmsAutoPlayer(path, TimeSpan.FromSeconds(120), beforePause: () =>
+                {
+                    Interlocked.Increment(ref pauseToggleCount);
+                    if (PauseToggleException is { } failure) { throw failure; }
+                }));
+            Panel = new PlaybackPanelViewModel(Player, new ImmediatePlaybackUiDispatcher(), new MainChartListPlaybackQueue(rows),
+                new InMemoryPlaybackSettingsStore(), Dialogs, _ => Assert.Fail("想定外の譜面警告です。"), new ChartFileOperationSynchronizer());
+        }
+
+        internal PlaybackPanelViewModel Panel { get; }
+
+        internal InternalBMSAutoPlayerSoundOnly Player { get; }
+
+        internal FakePlaybackDialogService Dialogs { get; } = new();
+
+        /// <summary>切替を数えた後に、曲から送出する失敗です。</summary>
+        internal Exception? PauseToggleException { get; set; }
+
+        internal int PauseToggleCount => Volatile.Read(ref pauseToggleCount);
+
+        /// <summary>先頭の曲を再生中にし、シークを受け付ける状態で返します。</summary>
+        internal static async Task<SeekDragScenario> StartAsync()
+        {
+            var scenario = new SeekDragScenario();
+            try
+            {
+                await scenario.Panel.StartAtIndex(0);
+                scenario.AssertAcceptsSeek();
+                return scenario;
+            }
+            catch
+            {
+                await scenario.DisposeAsync();
+                throw;
+            }
+        }
+
+        /// <summary>二曲目を一覧へ加え、次の曲へ進みます。</summary>
+        internal async Task NextAsync()
+        {
+            rows.Rows = charts.Cast<object>().ToList();
+            await Panel.Next();
+            Assert.AreEqual(charts[1].Path, Panel.NowPlayingChart?.Path);
+            AssertAcceptsSeek();
+        }
+
+        /// <summary>同じ譜面を先頭から開始し直します。</summary>
+        internal async Task RestartSameChartAsync()
+        {
+            await Panel.StartAtIndex(0);
+            AssertAcceptsSeek();
+        }
+
+        private void AssertAcceptsSeek()
+        {
+            Assert.IsTrue(Panel.IsPlaying, "準備として曲を再生中にします。");
+            Assert.IsTrue(Panel.ShowSeekBar, "シークを受け付ける状態でなければ、切替が起きないことを確認できません。");
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            PauseToggleException = null;
+            try
+            {
+                Panel.BeginShutdown();
+                await Panel.CloseForShutdown();
+            }
+            finally { workspace.Dispose(); }
+        }
+    }
 
     /// <summary>
     /// 再生中のシークのドラッグは最初の移動で一回だけ一時停止し、終了で一回だけ再開します。明示的な一時停止からのドラッグは切り替えません。
@@ -5507,41 +5569,33 @@ public sealed class PlaybackPanelViewModelTests
     [DataRow(true)]
     public async Task SeekDragPausesOnceAndResumesOnceOnlyWhenItStartedWhilePlaying(bool explicitlyPaused)
     {
-        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        (PlaybackPanelViewModel panel, FakeBmsPlayer player, FakePlaybackDialogService dialogs) = await StartSeekDragPanelAsync(workspace);
-        try
+        await using SeekDragScenario scene = await SeekDragScenario.StartAsync();
+        PlaybackPanelViewModel panel = scene.Panel;
+        panel.EndSeekDrag();
+        Assert.AreEqual(0, scene.PauseToggleCount, "ドラッグを伴わない終了はplayerを操作しません。");
+        Assert.IsTrue(panel.IsPlaying);
+        if (explicitlyPaused) { panel.TogglePause(); }
+        int baseline = scene.PauseToggleCount;
+        for (int cycle = 0; cycle < 2; cycle++)
         {
-            panel.EndSeekDrag();
-            Assert.AreEqual(0, PauseToggleCount(player), "ドラッグを伴わない終了はplayerを操作しません。");
-            Assert.IsTrue(panel.IsPlaying);
-            if (explicitlyPaused) { panel.TogglePause(); }
-            int baseline = PauseToggleCount(player);
-            for (int cycle = 0; cycle < 2; cycle++)
+            for (int move = 0; move < 3; move++)
             {
-                for (int move = 0; move < 3; move++)
-                {
-                    panel.BeginSeekDrag();
-                    panel.CurrentlyPlayingTime = TimeSpan.FromSeconds(10 * (move + 1));
-                    Assert.AreEqual(TimeSpan.FromSeconds(10 * (move + 1)), player.CurrentTime, "ドラッグ中も位置を反映します。");
-                    Assert.IsTrue(panel.IsPaused, "ドラッグ中は一時停止です。");
-                    Assert.AreEqual(baseline + (explicitlyPaused ? 0 : 1), PauseToggleCount(player), "移動を繰り返しても切替は一回です。");
-                }
-                for (int end = 0; end < 2; end++)
-                {
-                    panel.EndSeekDrag();
-                    Assert.AreEqual(explicitlyPaused, panel.IsPaused);
-                    Assert.AreEqual(!explicitlyPaused, panel.IsPlaying);
-                    Assert.AreEqual(baseline + (explicitlyPaused ? 0 : 2), PauseToggleCount(player), "終了が重複しても再開は一回です。");
-                }
-                baseline = PauseToggleCount(player);
+                panel.BeginSeekDrag();
+                panel.CurrentlyPlayingTime = TimeSpan.FromSeconds(10 * (move + 1));
+                Assert.AreEqual(TimeSpan.FromSeconds(10 * (move + 1)), scene.Player.CurrentTime, "ドラッグ中も位置を反映します。");
+                Assert.IsTrue(panel.IsPaused, "ドラッグ中は一時停止です。");
+                Assert.AreEqual(baseline + (explicitlyPaused ? 0 : 1), scene.PauseToggleCount, "移動を繰り返しても切替は一回です。");
             }
-            Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount);
+            for (int end = 0; end < 2; end++)
+            {
+                panel.EndSeekDrag();
+                Assert.AreEqual(explicitlyPaused, panel.IsPaused);
+                Assert.AreEqual(!explicitlyPaused, panel.IsPlaying);
+                Assert.AreEqual(baseline + (explicitlyPaused ? 0 : 2), scene.PauseToggleCount, "終了が重複しても再開は一回です。");
+            }
+            baseline = scene.PauseToggleCount;
         }
-        finally
-        {
-            panel.BeginShutdown();
-            await panel.CloseForShutdown();
-        }
+        Assert.AreEqual(0, scene.Dialogs.PlaybackFailureNotificationCount);
     }
 
     /// <summary>
@@ -5562,65 +5616,57 @@ public sealed class PlaybackPanelViewModelTests
     [DataRow("PausedThenUserResume")]
     public async Task SeekDragEndKeepsStateAfterPlaybackTargetOrExplicitToggleChanges(string scenario)
     {
-        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        (PlaybackPanelViewModel panel, FakeBmsPlayer player, FakePlaybackDialogService dialogs) = await StartSeekDragPanelAsync(workspace);
-        try
+        await using SeekDragScenario scene = await SeekDragScenario.StartAsync();
+        PlaybackPanelViewModel panel = scene.Panel;
+        if (scenario == "PausedThenUserResume") { panel.TogglePause(); }
+        panel.BeginSeekDrag();
+        Assert.IsTrue(panel.IsPaused);
+        switch (scenario)
         {
-            if (scenario == "PausedThenUserResume") { panel.TogglePause(); }
-            panel.BeginSeekDrag();
-            Assert.IsTrue(panel.IsPaused);
-            switch (scenario)
-            {
-                case "Next":
-                    await panel.Next();
-                    break;
-                case "NextThenPause":
-                    await panel.Next();
-                    panel.TogglePause();
-                    break;
-                case "Stop":
-                    await panel.StopPlayback();
-                    break;
-                case "RestartSameChart":
-                    await panel.StartAtIndex(0);
-                    break;
-                case "RestartSameChartThenPause":
-                    await panel.StartAtIndex(0);
-                    panel.TogglePause();
-                    break;
-                case "UserResume":
-                case "PausedThenUserResume":
-                    panel.TogglePause();
-                    break;
-                case "UserResumeThenPause":
-                    panel.TogglePause();
-                    panel.TogglePause();
-                    break;
-                default:
-                    throw new AssertFailedException("未定義の条件です: " + scenario);
-            }
-            bool expectedPlaying = scenario is "Next" or "RestartSameChart" or "UserResume" or "PausedThenUserResume";
-            bool expectedPaused = scenario is "NextThenPause" or "RestartSameChartThenPause" or "UserResumeThenPause";
-            Assert.AreEqual(expectedPlaying, panel.IsPlaying, "準備した状態です。");
-            Assert.AreEqual(expectedPaused, panel.IsPaused, "準備した状態です。");
-            int toggles = PauseToggleCount(player);
+            case "Next":
+                await scene.NextAsync();
+                break;
+            case "NextThenPause":
+                await scene.NextAsync();
+                panel.TogglePause();
+                break;
+            case "Stop":
+                await panel.StopPlayback();
+                break;
+            case "RestartSameChart":
+                await scene.RestartSameChartAsync();
+                break;
+            case "RestartSameChartThenPause":
+                await scene.RestartSameChartAsync();
+                panel.TogglePause();
+                break;
+            case "UserResume":
+            case "PausedThenUserResume":
+                panel.TogglePause();
+                break;
+            case "UserResumeThenPause":
+                panel.TogglePause();
+                panel.TogglePause();
+                break;
+            default:
+                throw new AssertFailedException("未定義の条件です: " + scenario);
+        }
+        bool expectedPlaying = scenario is "Next" or "RestartSameChart" or "UserResume" or "PausedThenUserResume";
+        bool expectedPaused = scenario is "NextThenPause" or "RestartSameChartThenPause" or "UserResumeThenPause";
+        Assert.AreEqual(expectedPlaying, panel.IsPlaying, "準備した状態です。");
+        Assert.AreEqual(expectedPaused, panel.IsPaused, "準備した状態です。");
+        int toggles = scene.PauseToggleCount;
 
-            panel.BeginSeekDrag();
-            Assert.AreEqual(toggles, PauseToggleCount(player), "同じドラッグの以降の移動では切り替えません。");
-            for (int end = 0; end < 2; end++)
-            {
-                panel.EndSeekDrag();
-                Assert.AreEqual(toggles, PauseToggleCount(player), "ドラッグの終了で切り替えません。");
-                Assert.AreEqual(expectedPlaying, panel.IsPlaying);
-                Assert.AreEqual(expectedPaused, panel.IsPaused);
-            }
-            Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount);
-        }
-        finally
+        panel.BeginSeekDrag();
+        Assert.AreEqual(toggles, scene.PauseToggleCount, "同じドラッグの以降の移動では切り替えません。");
+        for (int end = 0; end < 2; end++)
         {
-            panel.BeginShutdown();
-            await panel.CloseForShutdown();
+            panel.EndSeekDrag();
+            Assert.AreEqual(toggles, scene.PauseToggleCount, "ドラッグの終了で切り替えません。");
+            Assert.AreEqual(expectedPlaying, panel.IsPlaying);
+            Assert.AreEqual(expectedPaused, panel.IsPaused);
         }
+        Assert.AreEqual(0, scene.Dialogs.PlaybackFailureNotificationCount);
     }
 
     /// <summary>
@@ -5637,61 +5683,54 @@ public sealed class PlaybackPanelViewModelTests
     [DataRow("EndFails")]
     public async Task SeekDragDoesNotOperateAfterShutdownAndReportsToggleFailureOnce(string scenario)
     {
-        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        (PlaybackPanelViewModel panel, FakeBmsPlayer player, FakePlaybackDialogService dialogs) = await StartSeekDragPanelAsync(workspace);
+        await using SeekDragScenario scene = await SeekDragScenario.StartAsync();
+        PlaybackPanelViewModel panel = scene.Panel;
         var failure = new InvalidOperationException("pause toggle failed");
-        try
+        switch (scenario)
         {
-            switch (scenario)
-            {
-                case "AfterShutdown":
-                    panel.BeginShutdown();
-                    panel.BeginSeekDrag();
-                    panel.EndSeekDrag();
-                    Assert.AreEqual(0, PauseToggleCount(player));
-                    Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount);
-                    break;
-                case "ShutdownDuringDrag":
-                    panel.BeginSeekDrag();
-                    Assert.AreEqual(1, PauseToggleCount(player));
-                    panel.BeginShutdown();
-                    panel.EndSeekDrag();
-                    panel.EndSeekDrag();
-                    Assert.AreEqual(1, PauseToggleCount(player), "終了受付の後は再開しません。");
-                    Assert.AreEqual(0, dialogs.PlaybackFailureNotificationCount);
-                    break;
-                case "BeginFails":
-                    player.PauseToggleException = failure;
-                    panel.BeginSeekDrag();
-                    Assert.AreEqual(1, PauseToggleCount(player));
-                    Assert.AreEqual(1, dialogs.PlaybackFailureNotificationCount);
-                    Assert.AreSame(failure, dialogs.LastPlaybackFailure);
-                    panel.BeginSeekDrag();
-                    panel.EndSeekDrag();
-                    panel.EndSeekDrag();
-                    Assert.AreEqual(1, PauseToggleCount(player), "失敗した切替を、以降の移動と終了で再試行しません。");
-                    Assert.AreEqual(1, dialogs.PlaybackFailureNotificationCount);
-                    break;
-                case "EndFails":
-                    panel.BeginSeekDrag();
-                    player.PauseToggleException = failure;
-                    panel.EndSeekDrag();
-                    Assert.AreEqual(2, PauseToggleCount(player));
-                    Assert.AreEqual(1, dialogs.PlaybackFailureNotificationCount);
-                    Assert.AreSame(failure, dialogs.LastPlaybackFailure);
-                    panel.EndSeekDrag();
-                    Assert.AreEqual(2, PauseToggleCount(player), "失敗した再開を、重複した終了で再試行しません。");
-                    Assert.AreEqual(1, dialogs.PlaybackFailureNotificationCount);
-                    break;
-                default:
-                    throw new AssertFailedException("未定義の条件です: " + scenario);
-            }
-        }
-        finally
-        {
-            player.PauseToggleException = null;
-            panel.BeginShutdown();
-            await panel.CloseForShutdown();
+            case "AfterShutdown":
+                panel.BeginShutdown();
+                panel.CurrentlyPlayingTime = TimeSpan.FromSeconds(17);
+                Assert.AreEqual(TimeSpan.Zero, scene.Player.CurrentTime, "終了受付の後は位置を変えません。");
+                panel.BeginSeekDrag();
+                panel.EndSeekDrag();
+                Assert.AreEqual(0, scene.PauseToggleCount);
+                Assert.AreEqual(0, scene.Dialogs.PlaybackFailureNotificationCount);
+                break;
+            case "ShutdownDuringDrag":
+                panel.BeginSeekDrag();
+                Assert.AreEqual(1, scene.PauseToggleCount);
+                panel.BeginShutdown();
+                panel.EndSeekDrag();
+                panel.EndSeekDrag();
+                Assert.AreEqual(1, scene.PauseToggleCount, "終了受付の後は再開しません。");
+                Assert.AreEqual(0, scene.Dialogs.PlaybackFailureNotificationCount);
+                break;
+            case "BeginFails":
+                scene.PauseToggleException = failure;
+                panel.BeginSeekDrag();
+                Assert.AreEqual(1, scene.PauseToggleCount);
+                Assert.AreEqual(1, scene.Dialogs.PlaybackFailureNotificationCount);
+                Assert.AreSame(failure, scene.Dialogs.LastPlaybackFailure);
+                panel.BeginSeekDrag();
+                panel.EndSeekDrag();
+                panel.EndSeekDrag();
+                Assert.AreEqual(1, scene.PauseToggleCount, "失敗した切替を、以降の移動と終了で再試行しません。");
+                Assert.AreEqual(1, scene.Dialogs.PlaybackFailureNotificationCount);
+                break;
+            case "EndFails":
+                panel.BeginSeekDrag();
+                scene.PauseToggleException = failure;
+                panel.EndSeekDrag();
+                Assert.AreEqual(2, scene.PauseToggleCount);
+                Assert.AreEqual(1, scene.Dialogs.PlaybackFailureNotificationCount);
+                Assert.AreSame(failure, scene.Dialogs.LastPlaybackFailure);
+                panel.EndSeekDrag();
+                Assert.AreEqual(2, scene.PauseToggleCount, "失敗した再開を、重複した終了で再試行しません。");
+                Assert.AreEqual(1, scene.Dialogs.PlaybackFailureNotificationCount);
+                break;
+            default:
+                throw new AssertFailedException("未定義の条件です: " + scenario);
         }
     }
 

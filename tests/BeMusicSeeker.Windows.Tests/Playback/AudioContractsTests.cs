@@ -102,7 +102,7 @@ public sealed class AudioContractsTests
                 Assert.AreEqual(first, panel.NowPlayingChart?.Path);
                 Assert.AreEqual(0, notices.Count);
             }
-            navigation = panel.Next(natural ? player : null, EventArgs.Empty);
+            navigation = panel.Next(natural ? player : null);
             if (adoptWhilePreparing) { Assert.IsFalse(navigation.IsCompleted); }
             release.Set();
             if (failCleanup)

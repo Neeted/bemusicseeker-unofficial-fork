@@ -507,7 +507,7 @@ public partial class PlaybackPanelView : UserControl
         {
             RefreshArtwork(expectedPanel.DisplayedChart);
         }
-        if (e.PropertyName is nameof(PlaybackPanelViewModel.ControlsPlayerKind)
+        if (e.PropertyName is nameof(PlaybackPanelViewModel.CanControlPlaybackSession)
             or nameof(PlaybackPanelViewModel.NowPlayingChart))
         {
             ApplyPlaybackPanelState(expectedPanel, useTransitions: true);
@@ -809,8 +809,7 @@ public partial class PlaybackPanelView : UserControl
         ApplyPlaybackPanelState(PlaybackPanel, useTransitions: true);
 
     private static bool IsInternalPlayerSurfaceAvailable(PlaybackPanelViewModel playbackPanel) =>
-        playbackPanel?.SupportsAbsoluteSeek == true
-        && playbackPanel.HasNowPlayingChart;
+        playbackPanel?.HasNowPlayingChart == true;
 
     private void ApplySelectedSurface(PlaybackPanelViewModel playbackPanel)
     {
@@ -1043,7 +1042,7 @@ public partial class PlaybackPanelView : UserControl
 
     private void gridBMSPlayerControlsShowInfoButtonClicked(object sender, RoutedEventArgs e)
     {
-        if (DataContext is not PlaybackPanelViewModel { CanShowInfo: true })
+        if (DataContext is not PlaybackPanelViewModel { CanControlPlaybackSession: true })
         {
             return;
         }

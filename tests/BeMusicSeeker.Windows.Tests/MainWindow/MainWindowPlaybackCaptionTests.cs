@@ -128,7 +128,7 @@ public sealed class MainWindowPlaybackCaptionTests
                 Assert.AreEqual(0, GetProjectedWindows(ownerHandle).Count);
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.RequestPlaybackFromTable(0, row), "caption-ready-internal-player");
                 Assert.IsTrue(viewModel.PlaybackPanel.HasNowPlayingChart);
-                Assert.IsTrue(viewModel.PlaybackPanel.SupportsAbsoluteSeek);
+                Assert.IsTrue(viewModel.PlaybackPanel.CanControlPlaybackSession);
 
                 // 再生要求の終端と、譜面を受け取った画面が面切替を有効にする通知は別に届きます。
                 if (!surface.IsEnabled)
