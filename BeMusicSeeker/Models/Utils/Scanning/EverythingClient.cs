@@ -111,14 +111,17 @@ internal sealed class EverythingSession(IEverythingPipeTransport transport, Time
     /// 検索を並列に実行し、すべてが成功したときだけ戻ります。
     /// </summary>
     /// <remarks>
-    /// 一つが失敗したら他の送受信を取り消し、全検索の終端を待って接続を破棄してから、最初の失敗を送出します。
+    /// 一つが失敗したら他の送受信を取り消し、全検索の終端を待って接続を破棄してから、失敗を一つ送出します。
+    /// 呼出元は <see cref="EverythingQueryException"/> だけを代替の走査へ変換するため、それ以外の例外があれば、発生順によらず優先します。
+    /// なければ最初の <see cref="EverythingQueryException"/> です。
     /// 受取り先は途中までの行を受け取っている場合があるため、失敗時は呼出元がその内容を捨てます。
     /// </remarks>
     internal void Execute(params EverythingQuery[] queries)
     {
         using var cancellation = new CancellationTokenSource();
         var streams = new Stream[queries.Length];
-        ExceptionDispatchInfo failure = null;
+        ExceptionDispatchInfo queryFailure = null;
+        ExceptionDispatchInfo otherFailure = null;
 
         void Run(int index)
         {
@@ -130,10 +133,18 @@ internal sealed class EverythingSession(IEverythingPipeTransport transport, Time
                 EverythingProtocol.Execute(stream, query, stopwatch, cancellation.Token);
                 query.ElapsedMs = stopwatch.ElapsedMilliseconds;
             }
+            catch (OperationCanceledException ex) when (ex.CancellationToken == cancellation.Token)
+            {
+                // 取消は失敗を記録した後にだけ通知するため、原因は別の検索が記録している。
+            }
+            catch (EverythingQueryException ex)
+            {
+                Interlocked.CompareExchange(ref queryFailure, ExceptionDispatchInfo.Capture(ex), null);
+                cancellation.Cancel();
+            }
             catch (Exception ex)
             {
-                // 最初の失敗を記録してから取り消すため、取消による後続の失敗が原因として残ることはない。
-                Interlocked.CompareExchange(ref failure, ExceptionDispatchInfo.Capture(ex), null);
+                Interlocked.CompareExchange(ref otherFailure, ExceptionDispatchInfo.Capture(ex), null);
                 cancellation.Cancel();
             }
         }
@@ -149,7 +160,7 @@ internal sealed class EverythingSession(IEverythingPipeTransport transport, Time
         {
             stream?.Dispose();
         }
-        failure?.Throw();
+        (otherFailure ?? queryFailure)?.Throw();
     }
 
     private Stream Open(CancellationToken cancellationToken)

@@ -129,9 +129,10 @@ internal sealed class EverythingRootFileEnumerator : IRootFileEnumerator
     }
 
     /// <summary>全ルートをまとめて一度だけ照会し、どれかのルート自身か配下のフォルダが索引にあるかを返します。</summary>
+    /// <remarks>パスの値は使いませんが、不正な応答を「ルートがある」の根拠にしないように、通常の列挙と同じ範囲で受理します。</remarks>
     private static bool AreRootsVisible(EverythingSession session, string[] roots)
     {
-        var probe = new EverythingQuery(EverythingQueryBuilder.BuildDirectoriesQuery(roots), folders: true, includeLastWriteTime: false, static _ => { });
+        var probe = new EverythingQuery(EverythingQueryBuilder.BuildDirectoriesQuery(roots), folders: true, includeLastWriteTime: false, static row => EverythingText.Validate(row.Path));
         session.Execute(probe);
         return probe.HitCount > 0uL;
     }

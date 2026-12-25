@@ -157,6 +157,60 @@ public sealed class EverythingSessionTests
     }
 
     /// <summary>
+    /// 保証：並列の検索の失敗が重なったら、発生順によらず、問い合わせの失敗ではない例外を元のスタック付きで伝える。
+    /// なければ最初の問い合わせの失敗を伝える。どの場合も全検索の終了後に、全接続を一度だけ破棄する。
+    /// 検出する誤り：内部の不具合を先の通信失敗で隠すこと、このセッションに由来しない取消を後続の取消とみなすこと、
+    /// 最後の失敗や検索の並び順で原因を選ぶこと。
+    /// </summary>
+    /// <remarks>後に失敗する検索は、先の失敗による取消を受け取ってから失敗します。並び順では先に置きます。</remarks>
+    [TestMethod]
+    [DataRow("query", "internal", false)]
+    [DataRow("query", "unrelated-cancellation", false)]
+    [DataRow("internal", "query", true)]
+    [DataRow("query", "query", true)]
+    public void ParallelFailures_PreferNonQueryFailureOverQueryFailure(string earlierKind, string laterKind, bool expectsEarlier)
+    {
+        Exception earlier = CreateFailure(earlierKind, "earlier");
+        Exception later = CreateFailure(laterKind, "later");
+        var streams = new System.Collections.Concurrent.ConcurrentDictionary<string, ScriptedEverythingStream>();
+        var transport = new ScriptedEverythingTransport(_ =>
+        {
+            ScriptedEverythingStream? stream = null;
+            stream = new ScriptedEverythingStream(query =>
+            {
+                streams[query] = stream!;
+                return EverythingResponseBuilder.ForFiles(false, @"C:\a.wav");
+            });
+            return stream;
+        });
+        var laterEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool earlierFailed = false;
+        bool earlierFailedBeforeCancellation = false;
+
+        Exception actual = Assert.Throws<Exception>(() => transport.CreateClient().CreateSession().Execute(
+            new EverythingQuery("later", folders: false, includeLastWriteTime: false, _ =>
+            {
+                laterEntered.SetResult();
+                streams["later"].RequestCancellationToken.WaitHandle.WaitOne();
+                earlierFailedBeforeCancellation = Volatile.Read(ref earlierFailed);
+                ThrowFromRow(later);
+            }),
+            new EverythingQuery("earlier", folders: false, includeLastWriteTime: false, _ =>
+            {
+                // もう一方が行を受け取る前に失敗した場合は、共有の取消で待機を終える。
+                laterEntered.Task.Wait(streams["earlier"].RequestCancellationToken);
+                Volatile.Write(ref earlierFailed, true);
+                ThrowFromRow(earlier);
+            })));
+
+        Assert.IsTrue(earlierFailedBeforeCancellation);
+        Assert.AreSame(expectsEarlier ? earlier : later, actual);
+        StringAssert.Contains(actual.StackTrace, nameof(ThrowFromRow));
+        Assert.AreEqual(2, streams.Count);
+        Assert.IsTrue(streams.Values.All(stream => stream.DisposeCount == 1));
+    }
+
+    /// <summary>
     /// 保証：検索の失敗ではない例外は、代替の走査を選ばせる失敗へ変換せずにそのまま伝える。
     /// 実在するルートでは管理側の列挙が成功するため、代替へ進む誤りは例外の消失として検出する。
     /// </summary>
@@ -183,6 +237,16 @@ public sealed class EverythingSessionTests
             Assert.AreSame(expected, Assert.Throws<Exception>(run, label), label);
         }
     }
+
+    private static Exception CreateFailure(string kind, string name) => kind switch
+    {
+        "query" => new EverythingQueryException("everything_test_" + name),
+        "internal" => new InvalidOperationException(name),
+        _ => new OperationCanceledException(new CancellationToken(canceled: true))
+    };
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void ThrowFromRow(Exception failure) => throw failure;
 
     private static EverythingQuery Query() => new("q", folders: false, includeLastWriteTime: false, static _ => { });
 

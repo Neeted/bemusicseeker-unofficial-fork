@@ -130,6 +130,9 @@ internal sealed class ScriptedEverythingStream(Func<string, byte[]> respond, int
     /// <summary>受け取った要求。先頭のヘッダーを含みます。</summary>
     internal byte[] Request { get; private set; } = [];
 
+    /// <summary>要求の送信で受け取った取消トークン。応答を作る処理の時点で参照できます。</summary>
+    internal CancellationToken RequestCancellationToken { get; private set; }
+
     internal int DisposeCount { get; private set; }
 
     public override bool CanRead => true;
@@ -162,6 +165,7 @@ internal sealed class ScriptedEverythingStream(Func<string, byte[]> respond, int
     public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
     {
         Request = buffer.ToArray();
+        RequestCancellationToken = cancellationToken;
         string searchText = ReadSearchText(Request);
         response = respond(searchText);
         gate = ResponseGate(searchText);

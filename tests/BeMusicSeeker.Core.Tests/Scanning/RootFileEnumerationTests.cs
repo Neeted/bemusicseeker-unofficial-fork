@@ -624,6 +624,45 @@ public sealed class RootFileEnumerationTests
     }
 
     /// <summary>
+    /// 保証：0件の後の照会でも全行のパスを検査し、不正な文字列を含む応答を、索引にあるルートの完全な0件として扱わない。
+    /// 対にならないサロゲートは、Everythingが返す有効な名前として受理する。
+    /// 検出する誤り：照会での検査の欠落、先頭の有効行での打切り、通常の列挙より厳しい検査への置換。
+    /// </summary>
+    [TestMethod]
+    [DataRow("invalid", false)]
+    [DataRow("valid,invalid", false)]
+    [DataRow("surrogate", true)]
+    public void EverythingEnumerator_EmptyResultProbeValidatesEveryFolderPath(string rows, bool accepted)
+    {
+        string root = CaseWorkspace.RootDirectory;
+        EverythingResponseBuilder.Item[] items = [.. rows.Split(',').Select(row => new EverythingResponseBuilder.Item(row switch
+        {
+            "valid" => System.Text.Encoding.UTF8.GetBytes(root),
+            "invalid" => [0x43, 0x3A, 0x5C, 0xFF],
+            _ => [0x43, 0x3A, 0x5C, 0x61, 0xED, 0xA0, 0x80]
+        }))];
+        int folderQueries = 0;
+        var transport = new ScriptedEverythingTransport(_ => new ScriptedEverythingStream(query =>
+        {
+            if (!query.StartsWith("folder:", StringComparison.Ordinal))
+            {
+                return EverythingResponseBuilder.ForFiles(true);
+            }
+            Interlocked.Increment(ref folderQueries);
+            return new EverythingResponseBuilder { Folders = true, Items = items }.ToResponse();
+        }));
+
+        RootFileEnumerationResult result = new EverythingRootFileEnumerator(transport.CreateClient())
+            .EnumerateFiles([root], [new("lr2folder", [".lr2folder"])]);
+
+        Assert.AreEqual(1, folderQueries);
+        Assert.AreEqual(accepted, RootFileEnumerationService.IsAuthoritativeComplete(result));
+        Assert.AreEqual(accepted, result.Success);
+        Assert.AreEqual(accepted, result.IsComplete);
+        Assert.AreEqual(accepted ? string.Empty : "everything_response_invalid_text", result.ErrorReason ?? string.Empty);
+    }
+
+    /// <summary>
     /// 保証：ドライブ自体のフォルダは、応答の末尾に区切りがあってもなくても <c>C:\</c> として返す。
     /// 検出する誤り：現在のディレクトリを表す <c>C:</c> を後段へ渡す誤り、区切りの二重付加。
     /// </summary>
