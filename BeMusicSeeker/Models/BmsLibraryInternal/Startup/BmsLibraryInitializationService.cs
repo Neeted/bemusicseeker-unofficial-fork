@@ -735,12 +735,11 @@ internal sealed class BmsLibraryInitializationService
             folders = [.. songDb.Table<LR2SongDB.folder>()];
             folderRead.Stop();
             result.FolderTableLoadMs = folderRead.ElapsedMilliseconds;
-            if (options?.OperationModeLR2DB == true)
+            // 値のpathを補正する間もキーは元のまま保持し、DBと同じ削除→upsert順で有効集合を確定します。
+            effectiveFolders = new Dictionary<string, LR2SongDB.folder>(folders.Count, StringComparer.Ordinal);
+            foreach (LR2SongDB.folder folder in folders)
             {
-                // 補正前のraw exactキーを保持し、DBと同じ削除→upsert順で有効集合を確定します。
-                effectiveFolders = new Dictionary<string, LR2SongDB.folder>(StringComparer.Ordinal);
-                foreach (LR2SongDB.folder folder in folders)
-                { if (folder.path != null) { effectiveFolders[folder.path] = folder; } }
+                if (folder.path != null) { effectiveFolders[folder.path] = folder; }
             }
         }
         List<LR2SongDB.song> deletedFiles = [];
@@ -753,6 +752,7 @@ internal sealed class BmsLibraryInitializationService
                 loadedSongs,
                 deletedFiles,
                 folders,
+                effectiveFolders,
                 result,
                 logInstallPerformance, leapYearRepairApproval, generatedAtUtc ?? DateTime.UtcNow);
         }
@@ -2234,6 +2234,7 @@ internal sealed class BmsLibraryInitializationService
         List<LR2SongDB.song> loadedSongs,
         List<LR2SongDB.song> deletedFiles,
         List<LR2SongDB.folder> folders,
+        IReadOnlyDictionary<string, LR2SongDB.folder> originalFolders,
         SongTableLoadResult result,
         Action<string> logInstallPerformance, LeapYearFolderRepairApproval leapYearRepairApproval,
         DateTime generatedAtUtc)
@@ -2276,20 +2277,12 @@ internal sealed class BmsLibraryInitializationService
                     updatedSongs.Add((song, CrcOnly: false));
                     continue;
                 }
-                if (Lr2SongFolderParentNormalizer.IsLikelyCrcHex(song.folder) && Lr2SongFolderParentNormalizer.IsLikelyCrcHex(song.parent))
-                {
-                    if (Lr2SongFolderParentNormalizer.ApplyIfMissingOrInvalid(song))
-                    {
-                        updatedSongs.Add((song, CrcOnly: true));
-                    }
-                    result.CrcSkippedCount++;
-                    continue;
-                }
-                if (Lr2SongFolderParentNormalizer.ApplyExpected(song, lr2RootPath, fixRelativePath: false))
+                if (Lr2SongFolderParentNormalizer.ApplyIfMissingOrInvalid(song, out bool skipped))
                 {
                     updatedSongs.Add((song, CrcOnly: true));
                 }
-                result.CrcRecalculatedCount++;
+                if (skipped) { result.CrcSkippedCount++; }
+                else { result.CrcRecalculatedCount++; }
             }
             catch
             {
@@ -2301,7 +2294,6 @@ internal sealed class BmsLibraryInitializationService
         result.SongNormalizeLoopMs = stopwatchSongNormalizeLoop.ElapsedMilliseconds;
 
         var stopwatchFolderNormalizeLoop = Stopwatch.StartNew();
-        var originalFolderPaths = new HashSet<string>(folders.Select(folder => folder.path), StringComparer.Ordinal);
         result.UpdatedFolders.AddRange(folders.Where(delegate (LR2SongDB.folder folder)
         {
             try
@@ -2314,7 +2306,7 @@ internal sealed class BmsLibraryInitializationService
                         string targetPath = Path.Combine(lr2RootPath, folder.path);
                         result.DeletedFolderPaths.Add(folder.path);
                         // 元集合にtargetがあれば、その行自身の日時補正・削除結果だけを採用します。
-                        if (originalFolderPaths.Contains(targetPath)) { return false; }
+                        if (originalFolders.ContainsKey(targetPath)) { return false; }
                         folder.path = targetPath;
                         folder.adddate = generatedAtUtc.ToUnixtime();
                         string directoryName = Path.GetDirectoryName(folder.path);

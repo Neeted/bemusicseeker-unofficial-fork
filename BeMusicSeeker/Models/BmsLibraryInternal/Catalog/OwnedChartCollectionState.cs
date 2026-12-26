@@ -396,54 +396,33 @@ internal sealed class OwnedChartCollectionState
     private LibraryChartRefIndexSnapshot libraryChartRefIndexSnapshot;
     private OwnedDuplicateChartRowSnapshot duplicateChartRowSnapshot;
 
-    internal OwnedChartCollectionState()
-        : this(new List<ChartFile>())
-    {
-    }
-
-    private OwnedChartCollectionState(List<ChartFile> charts)
-        : this(charts, CancellationToken.None)
-    {
-    }
-
-    private OwnedChartCollectionState(List<ChartFile> charts, CancellationToken cancellationToken)
-        : this(charts, cancellationToken, null)
-    {
-    }
-
-    private OwnedChartCollectionState(
-        List<ChartFile> charts,
-        CancellationToken cancellationToken,
-        ICatalogStorageSequenceWorkObserver sequenceWorkObserver)
+    /// <summary>変更を受け付けられる空の所持集合を作ります。</summary>
+    internal OwnedChartCollectionState(ICatalogStorageSequenceWorkObserver sequenceWorkObserver = null)
     {
         this.sequenceWorkObserver = sequenceWorkObserver;
-        InitializeCanonicalSequence(charts, cancellationToken);
-        RebuildCurrentIndexes(cancellationToken);
+        chartSequence = CatalogStorageIndexedSequence<ChartFile>.Empty(CompareRawCanonicalEntries, sequenceWorkObserver);
+        RefreshCanonicalSequenceView();
     }
 
     private void InitializeCanonicalSequence(
-        IEnumerable<ChartFile> initialCharts,
+        List<ChartFile> initialCharts,
         CancellationToken cancellationToken)
     {
-        var entries = new List<CatalogStorageSequenceEntry<ChartFile>>();
-        foreach (ChartFile chart in initialCharts ?? [])
+        var entries = new List<CatalogStorageSequenceEntry<ChartFile>>(initialCharts.Count);
+        foreach (ChartFile chart in initialCharts)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (chart == null)
-            {
-                continue;
-            }
-
             entries.Add(CreateCanonicalEntry(chart.Token != null ? chart : chart with { Token = new OwnedChartToken() }));
         }
 
+        var entriesByToken = entries.ToImmutableDictionary(entry => entry.Value.Token);
         chartSequence = CatalogStorageIndexedSequence<ChartFile>.FromEntries(
             entries,
             CompareRawCanonicalEntries,
             sequenceWorkObserver);
-        chartEntriesByChart = entries.ToImmutableDictionary(entry => entry.Value.Token);
-        bmsonNeedsCanonicalNormalization = entries.Any(entry => entry.Value?.Kind == ChartFileKind.Bmson);
-        bmsonChartCount = entries.Count(entry => entry.Value?.Kind == ChartFileKind.Bmson);
+        chartEntriesByChart = entriesByToken;
+        bmsonChartCount = entries.Count(entry => entry.Value.Kind == ChartFileKind.Bmson);
+        bmsonNeedsCanonicalNormalization = bmsonChartCount > 0;
         sequenceUsesCanonicalComparer = false;
         RefreshCanonicalSequenceView();
     }
@@ -503,12 +482,31 @@ internal sealed class OwnedChartCollectionState
     internal static OwnedChartCollectionState FromCharts(IEnumerable<ChartFile> charts,
         CancellationToken cancellationToken = default, ICatalogStorageSequenceWorkObserver sequenceWorkObserver = null)
     {
-        List<ChartFile> input = [.. (charts ?? []).Where(chart => chart != null)];
+        List<ChartFile> input = [.. charts ?? []];
+        var state = new OwnedChartCollectionState(sequenceWorkObserver);
+        state.InitializeCharts(input, input, cancellationToken);
+        return state;
+    }
+
+    /// <summary>初回の空集合へ両形式を一括構築し、確定処理へ採用した各行の追加を記録します。</summary>
+    internal void ReplaceInitialCharts(IEnumerable<ChartFile> bmsCharts, IEnumerable<ChartFile> bmsonCharts)
+    {
+        InitializeCharts(bmsCharts, bmsonCharts, CancellationToken.None);
+        foreach (ChartFile chart in charts)
+        {
+            CurrentValueChanged?.Invoke(null, chart);
+        }
+    }
+
+    private void InitializeCharts(IEnumerable<ChartFile> bmsCharts, IEnumerable<ChartFile> bmsonCharts, CancellationToken cancellationToken)
+    {
         int[] skipped = new int[6];
         var paths = new HashSet<string>(StringComparer.Ordinal);
-        var accepted = new List<ChartFile>(input.Count);
-        foreach (ChartFile chart in input.Where(chart => chart.Kind == ChartFileKind.Bms)
-            .Concat(input.Where(chart => chart.Kind == ChartFileKind.Bmson)))
+        bmsCharts ??= [];
+        bmsCharts.TryGetNonEnumeratedCount(out int count);
+        var accepted = new List<ChartFile>(count);
+        foreach (ChartFile chart in bmsCharts.Where(chart => chart?.Kind == ChartFileKind.Bms)
+            .Concat((bmsonCharts ?? []).Where(chart => chart?.Kind == ChartFileKind.Bmson)))
         {
             cancellationToken.ThrowIfCancellationRequested();
             int kind = chart.Kind == ChartFileKind.Bms ? 0 : 1;
@@ -529,8 +527,12 @@ internal sealed class OwnedChartCollectionState
                 accepted.Add(chart);
             }
         }
-        return new OwnedChartCollectionState(accepted, cancellationToken, sequenceWorkObserver)
-        { FilterSummary = new(skipped[0], skipped[1], skipped[2], skipped[3], skipped[4], skipped[5]) };
+        InitializeCanonicalSequence(accepted, cancellationToken);
+        MembershipOrderIdentity = new object();
+        libraryChartRefIndexSnapshot = null;
+        duplicateChartRowSnapshot = null;
+        RebuildCurrentIndexes(cancellationToken);
+        FilterSummary = new(skipped[0], skipped[1], skipped[2], skipped[3], skipped[4], skipped[5]);
     }
 
     /// <summary>読込み時の従来の除外条件と件数です。受理範囲を変更しません。</summary>

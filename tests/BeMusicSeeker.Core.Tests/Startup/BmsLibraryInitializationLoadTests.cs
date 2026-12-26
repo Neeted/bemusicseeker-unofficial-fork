@@ -116,12 +116,14 @@ public sealed class BmsLibraryInitializationLoadTests
 
     /// <summary>
     /// LR2の相対譜面の三列と親hashを保ち、folderの新規targetだけ通常adddateで作る。共存target自身の保持・削除をDBと返却面で揃え、maintenanceを混ぜない。
+    /// 大小文字だけ異なる宛先を上書きせず、NULLキーはDBに残して有効集合から除く。
     /// </summary>
     [TestMethod]
-    [DataRow(false, false)]
-    [DataRow(true, false)]
-    [DataRow(true, true)]
-    public void LoadSongTable_FixesRelativePathsWithoutMaintenanceHydration(bool targetExists, bool targetUnreadable)
+    [DataRow(false, false, false)]
+    [DataRow(true, false, false)]
+    [DataRow(true, true, false)]
+    [DataRow(true, false, true)]
+    public void LoadSongTable_FixesRelativePathsWithoutMaintenanceHydration(bool targetExists, bool targetUnreadable, bool correctDate)
     {
 
         WithTemporaryLr2SongDb(delegate (string lr2RootPath, string songDbPath)
@@ -131,7 +133,8 @@ public sealed class BmsLibraryInitializationLoadTests
             File.WriteAllText(rootedChartPath, "#PLAYER 1");
 
             DateTime generatedAt = new(2026, 6, 20, 1, 2, 3, DateTimeKind.Utc);
-            var target = new LR2SongDB.folder { path = ToFolderPath(Path.Combine(lr2RootPath, "Songs")), title = "Exact target", parent = "target-parent", type = 1, date = targetUnreadable ? -1 : 77, adddate = 678 };
+            var target = new LR2SongDB.folder { path = ToFolderPath(Path.Combine(lr2RootPath, "Songs")), title = "Exact target", parent = "target-parent", type = 1, date = targetUnreadable ? -1 : 77, adddate = correctDate ? -1 : 678 };
+            string caseVariant = target.path.ToUpperInvariant();
             string untouched = ToFolderPath(Path.Combine(lr2RootPath, "Untouched"));
             string fixedDate = ToFolderPath(Path.Combine(lr2RootPath, "DateCorrection"));
             var unreadable = new LR2SongDB.folder { path = ToFolderPath(Path.Combine(lr2RootPath, "Unreadable")), title = "Unreadable", type = 1, date = -1, adddate = 123 };
@@ -141,7 +144,12 @@ public sealed class BmsLibraryInitializationLoadTests
                 songDb.RunInTransaction(() =>
                 {
                     songDb.CreateTable<LR2SongDB.song>();
-                    songDb.CreateTable<LR2SongDB.folder>();
+                    // LR2のTEXT主キーではNULLも保存できる。パスで引く辞書には含めない。
+                    songDb.Execute("CREATE TABLE folder (title TEXT, subtitle TEXT, category TEXT, info_a TEXT, info_b TEXT, command TEXT,"
+                        + " path TEXT PRIMARY KEY, type INTEGER, banner TEXT, parent TEXT, date INTEGER, max INTEGER, adddate INTEGER);");
+                    songDb.Execute("INSERT INTO folder (title, path) VALUES ('no path', NULL);");
+                    Assert.AreEqual(1, songDb.ExecuteScalar<int>("SELECT COUNT(*) FROM folder WHERE path IS NULL;"));
+                    songDb.Insert(new LR2SongDB.folder { path = caseVariant, title = "Case variant", type = 1, date = 11, adddate = 234 });
                     songDb.CreateTable<LR2SongDBExtended.maintenance>();
 
                     ChartFile song = ChartTestValues.Empty() with
@@ -208,7 +216,9 @@ public sealed class BmsLibraryInitializationLoadTests
             }
             Assert.IsNotNull(result.FolderTableSnapshot);
             IReadOnlyDictionary<string, LR2SongDB.folder> reused = result.FolderTableSnapshot.ExistingRowsByPath;
-            CollectionAssert.AreEquivalent(verify.Table<LR2SongDB.folder>().Select(row => row.path).ToArray(), reused.Values.Select(row => row.path).ToArray());
+            Assert.AreEqual("no path", verify.ExecuteScalar<string>("SELECT title FROM folder WHERE path IS NULL;"));
+            CollectionAssert.AreEquivalent(verify.Table<LR2SongDB.folder>().Where(row => row.path != null).Select(row => row.path).ToArray(), reused.Keys.ToArray());
+            Assert.AreEqual(("Case variant", (int?)234), (reused[caseVariant].title, reused[caseVariant].adddate));
             Assert.AreEqual(nested.path, reused[rootedNestedFolderPath].path);
             Assert.AreEqual(nested.parent, reused[rootedNestedFolderPath].parent);
             if (targetUnreadable)
@@ -222,7 +232,12 @@ public sealed class BmsLibraryInitializationLoadTests
             if (!targetUnreadable)
             {
                 LR2SongDB.folder savedTarget = verify.Find<LR2SongDB.folder>(target.path);
-                Assert.AreEqual(targetExists ? 678 : ToUnixSeconds(generatedAt), savedTarget.adddate);
+                Assert.AreEqual(correctDate ? null : targetExists ? 678 : ToUnixSeconds(generatedAt), savedTarget.adddate);
+                if (correctDate)
+                {
+                    Assert.IsNull(savedTarget.date);
+                    Assert.IsNull(reused[target.path].date);
+                }
                 Assert.AreEqual(targetExists ? "Exact target" : "Songs", savedTarget.title);
                 Assert.AreEqual(savedTarget.adddate, reused[target.path].adddate);
                 Assert.AreEqual(savedTarget.title, reused[target.path].title);
@@ -585,105 +600,66 @@ public sealed class BmsLibraryInitializationLoadTests
     }
 
     /// <summary>
-    /// LR2でCP932不能な既存絶対パスを保持して警告し、DB行の削除や不正な親hashの保存を防ぐ。
+    /// LR2連携・単独のどちらも、形式が有効なCRCは再計算値と異なっても書き換えない。
+    /// ファイル名だけ、またはディレクトリがCP932非対応なら両列をNULLにし、保存行と他列を保って警告する。
     /// </summary>
     [TestMethod]
-    public void LoadSongTable_PreservesShiftJisUnsupportedExistingSongAndWarns()
+    [DataRow(true, "Songs", "chart😀.bms", "A", "00BcDeF0", true)]
+    [DataRow(false, "Songs", "chart😀.bms", "A", "00BcDeF0", true)]
+    [DataRow(true, "Songs", "chart.bms", "A", "00BcDeF0", false)]
+    [DataRow(false, "Songs", "chart.bms", "A", "00BcDeF0", false)]
+    [DataRow(true, "Songs😀", "chart.bms", "folder", "parent", true)]
+    [DataRow(false, "Songs😀", "chart.bms", "folder", "parent", true)]
+    public void LoadSongTable_ChecksWholePathBeforeReusingStoredCrc(bool lr2Mode, string folderName, string fileName, string folder, string parent, bool unsupported)
     {
-
-        WithTemporaryLr2SongDb(delegate (string lr2RootPath, string songDbPath)
+        Action<Action<string, string>> withSongDb = lr2Mode ? WithTemporaryLr2SongDb : WithTemporaryStandaloneSongDb;
+        withSongDb((root, songDbPath) =>
         {
-            string chartDirectoryPath = Path.Combine(lr2RootPath, "Songs😀");
-            Directory.CreateDirectory(chartDirectoryPath);
-            string chartPath = Path.Combine(chartDirectoryPath, "chart.bms");
-            File.WriteAllText(chartPath, CreateValidBmsText("Emoji Path"), Encoding.ASCII);
-
-            using (LR2SongDBExtended songDb = databaseScope.OpenSongWrite(songDbPath))
+            string directory = Directory.CreateDirectory(Path.Combine(root, folderName)).FullName;
+            string chartPath = Path.Combine(directory, fileName);
+            File.WriteAllText(chartPath, CreateValidBmsText("Stored CRC"), Encoding.ASCII);
+            if (!unsupported)
             {
-                songDb.RunInTransaction(() =>
-                {
-                    songDb.CreateTable<LR2SongDB.song>();
-                    songDb.CreateTable<LR2SongDB.folder>();
-                    songDb.CreateTable<LR2SongDBExtended.maintenance>();
-                    ChartFile song = ChartTestValues.Empty() with
-                    {
-                        Path = chartPath,
-                        Folder = "folder"
-                    };
-                    song = song with { Md5 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" };
-                    songDb.InsertOrReplace(ChartTestValues.CreateBmsStorageRow(song, "parent"), typeof(LR2SongDB.song));
-                });
+                Assert.AreNotEqual(folder, Lr2StoredPathReference.Compute(ToFolderPath(directory)));
+                Assert.AreNotEqual(parent, Lr2StoredPathReference.Compute(ToFolderPath(root)));
             }
-
-            var service = new BmsLibraryInitializationService();
-            SongTableLoadResult result = service.LoadSongTable(
-                new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new BmsLibraryOptionsSnapshot(),
-                new TestFileMutationService(),
-                null,
-                ex => ex.Message);
-
-            Assert.AreEqual(1, result.LoadedFiles.Count);
-            Assert.AreEqual(0, result.DeletedSongPaths.Count);
-            Assert.AreEqual(chartPath, result.LoadedFiles[0].Path);
-            Assert.AreEqual(Path.GetFileName(Path.GetDirectoryName(chartPath)), result.LoadedFiles[0].Folder);
-            Assert.IsTrue(string.IsNullOrWhiteSpace(ChartSongStorageMapping.ToBmsRow(result.LoadedFiles[0]).parent));
-            Assert.IsTrue(result.LoadedFiles[0].Warnings.Any(warning => warning.Kind == ChartWarningKind.Lr2PathEncodingUnsupported));
-
-            using LR2SongDBExtended verify = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath).OpenSongDbReadOnly();
-            Assert.AreEqual(1L, verify.ExecuteScalar<long>("SELECT COUNT(1) FROM song WHERE path = ?;", chartPath));
-            Assert.IsTrue(string.IsNullOrWhiteSpace(verify.ExecuteScalar<string>("SELECT parent FROM song WHERE path = ?;", chartPath)));
-        });
-    }
-
-    /// <summary>
-    /// 独立DBでもCP932不能な既存パスを保持して警告し、動作modeによるDB行の削除を防ぐ。
-    /// </summary>
-    [TestMethod]
-    public void LoadSongTable_StandalonePreservesShiftJisUnsupportedExistingSongAndWarns()
-    {
-
-        WithTemporaryStandaloneSongDb(delegate (string rootPath, string songDbPath)
-        {
-            string chartDirectoryPath = Path.Combine(rootPath, "Songs😀");
-            Directory.CreateDirectory(chartDirectoryPath);
-            string chartPath = Path.Combine(chartDirectoryPath, "chart.bms");
-            File.WriteAllText(chartPath, CreateValidBmsText("Standalone Emoji Path"), Encoding.ASCII);
-
-            using (LR2SongDBExtended songDb = databaseScope.OpenSongWrite(songDbPath))
+            ExecuteSongDbFixtureTransaction(databaseScope, songDbPath, db =>
             {
-                songDb.RunInTransaction(() =>
+                db.CreateTable<LR2SongDB.song>();
+                if (lr2Mode) { db.CreateTable<LR2SongDB.folder>(); }
+                db.Insert(new LR2SongDB.song
                 {
-                    songDb.CreateTable<LR2SongDB.song>();
-                    songDb.CreateTable<LR2SongDBExtended.maintenance>();
-                    ChartFile song = ChartTestValues.Empty() with
-                    {
-                        Path = chartPath,
-                        Folder = "folder"
-                    };
-                    song = song with { Md5 = "abababababababababababababababab" };
-                    songDb.InsertOrReplace(ChartTestValues.CreateBmsStorageRow(song, "parent"), typeof(LR2SongDB.song));
+                    path = chartPath,
+                    hash = new string('a', 32),
+                    folder = folder,
+                    parent = parent,
+                    tag = "keep"
                 });
-            }
+                Assert.AreEqual(1, db.ExecuteScalar<int>("SELECT COUNT(*) FROM song WHERE folder = ? AND parent = ?;", folder, parent));
+            });
 
-            var service = new BmsLibraryInitializationService();
-            SongTableLoadResult result = service.LoadSongTable(
-                new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new BmsLibraryOptionsSnapshot { OperationModeLR2DB = false },
-                new TestFileMutationService(),
-                null,
-                ex => ex.Message);
+            var gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(!lr2Mode, true, true), songDbPath);
+            SongTableLoadResult result = new BmsLibraryInitializationService().LoadSongTable(gateway,
+                new BmsLibraryOptionsSnapshot { OperationModeLR2DB = lr2Mode, LR2RootPath = lr2Mode ? root : string.Empty },
+                null, null, ex => ex.Message);
 
-            Assert.AreEqual(1, result.LoadedFiles.Count);
+            ChartFile loaded = result.LoadedFiles.Single();
+            Assert.AreEqual(chartPath, loaded.Path);
             Assert.AreEqual(0, result.DeletedSongPaths.Count);
-            Assert.AreEqual(chartPath, result.LoadedFiles[0].Path);
-            Assert.AreEqual(Path.GetFileName(Path.GetDirectoryName(chartPath)), result.LoadedFiles[0].Folder);
-            Assert.IsTrue(string.IsNullOrWhiteSpace(ChartSongStorageMapping.ToBmsRow(result.LoadedFiles[0]).parent));
-            Assert.IsTrue(result.LoadedFiles[0].Warnings.Any(warning => warning.Kind == ChartWarningKind.Lr2PathEncodingUnsupported));
-
-            using LR2SongDBExtended verify = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath).OpenSongDbReadOnly();
-            Assert.AreEqual(1L, verify.ExecuteScalar<long>("SELECT COUNT(1) FROM song WHERE path = ?;", chartPath));
-            Assert.IsTrue(string.IsNullOrWhiteSpace(verify.ExecuteScalar<string>("SELECT parent FROM song WHERE path = ?;", chartPath)));
+            Assert.AreEqual(unsupported, result.DbWriteRequired);
+            Assert.AreEqual(unsupported, loaded.Warnings.Any(warning => warning.Kind == ChartWarningKind.Lr2PathEncodingUnsupported));
+            if (lr2Mode && folder == "A") { Assert.AreEqual((1, 0), (result.CrcSkippedCount, result.CrcRecalculatedCount)); }
+            using LR2SongDBExtended saved = gateway.OpenSongDbReadOnly();
+            LR2SongDB.song row = saved.Table<LR2SongDB.song>().Single();
+            Assert.AreEqual((chartPath, "keep"), (row.path, row.tag));
+            if (unsupported)
+            {
+                Assert.IsNull(row.folder);
+                Assert.IsNull(row.parent);
+                Assert.AreEqual(Path.GetFileName(directory), loaded.Folder);
+                Assert.IsTrue(string.IsNullOrWhiteSpace(ChartSongStorageMapping.ToBmsRow(loaded).parent));
+            }
+            else { Assert.AreEqual((folder, parent), (row.folder, row.parent)); }
         });
     }
 
@@ -721,7 +697,7 @@ public sealed class BmsLibraryInitializationLoadTests
             var service = new BmsLibraryInitializationService();
             SongTableLoadResult result = service.LoadSongTable(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new BmsLibraryOptionsSnapshot(),
+                new BmsLibraryOptionsSnapshot { OperationModeLR2DB = true, LR2RootPath = lr2RootPath },
                 new TestFileMutationService(),
                 null,
                 ex => ex.Message);

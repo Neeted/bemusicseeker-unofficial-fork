@@ -54,28 +54,36 @@ internal static class Lr2SongFolderParentNormalizer
         return hasChanged;
     }
 
-    internal static bool ApplyIfMissingOrInvalid(LR2SongDB.song song)
-    {
-        return ApplyIfMissingOrInvalid(song, null);
-    }
+    /// <summary>絶対パスの欠落・不正CRCを補い、CP932で表せない場合は両列を消去します。戻り値は保存値の変更有無です。</summary>
+    internal static bool ApplyIfMissingOrInvalid(LR2SongDB.song song, Lr2FolderParentHashCache cache = null)
+        => ApplyIfMissingOrInvalid(song, out _, cache);
 
-    internal static bool ApplyIfMissingOrInvalid(LR2SongDB.song song, Lr2FolderParentHashCache cache)
+    /// <summary>起動時の補正と同時に、保存値の形式が有効でCRC計算を省いたかを集計用に返します。</summary>
+    internal static bool ApplyIfMissingOrInvalid(LR2SongDB.song song, out bool skipped, Lr2FolderParentHashCache cache = null)
     {
+        skipped = false;
         if (song == null || string.IsNullOrWhiteSpace(song.path) || !PathIsRooted(song.path))
         {
             return false;
         }
 
-        bool crcMissingOrInvalid = !IsLikelyCrcHex(song.folder) || !IsLikelyCrcHex(song.parent);
+        skipped = IsLikelyCrcHex(song.folder) && IsLikelyCrcHex(song.parent);
+        if (skipped)
+        {
+            // ディレクトリだけが表現できても、ファイル名を含むパスが非対応なら保存CRCは使えません。
+            try
+            {
+                StrictShiftJis.GetByteCount(song.path);
+                return false;
+            }
+            catch (EncoderFallbackException)
+            {
+                return MarkUnsupported(song);
+            }
+        }
         if (!TryCompute(song.path, cache, out string folder, out string parent))
         {
             return MarkUnsupported(song);
-        }
-
-        if (!crcMissingOrInvalid)
-        {
-
-            return false;
         }
 
         bool hasChanged = false;
@@ -93,7 +101,7 @@ internal static class Lr2SongFolderParentNormalizer
         return hasChanged;
     }
 
-    internal static bool IsLikelyCrcHex(string value)
+    private static bool IsLikelyCrcHex(string value)
     {
         if (string.IsNullOrWhiteSpace(value) || value.Length < 1 || value.Length > 8)
         {

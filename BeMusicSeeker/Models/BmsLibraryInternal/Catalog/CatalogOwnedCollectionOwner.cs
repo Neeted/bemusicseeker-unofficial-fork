@@ -10,12 +10,12 @@ namespace BeMusicSeeker.Models.BmsLibraryInternal;
 internal sealed partial class CatalogOwnedCollectionOwner
 {
     private readonly object gate = new();
-    private OwnedChartCollectionState collection;
+    private readonly OwnedChartCollectionState collection;
 
     /// <summary>構築時に有効な空の共通集合を作り、既存の排他と処理量の診断を引き継ぎます。</summary>
     internal CatalogOwnedCollectionOwner(ICatalogStorageSequenceWorkObserver sequenceWorkObserver = null)
     {
-        collection = OwnedChartCollectionState.FromCharts([], CancellationToken.None, sequenceWorkObserver);
+        collection = new OwnedChartCollectionState(sequenceWorkObserver);
     }
     private int collectionVersion;
     private readonly object hashIndexSnapshotGate = new();
@@ -148,11 +148,17 @@ internal sealed partial class CatalogOwnedCollectionOwner
     private OwnedChartHashIndexVersionedSnapshot CreateHashIndexVersionedSnapshotUnsafe(long elapsed, int version)
         => OwnedChartHashIndexVersionedSnapshot.CreateFromRoot(hashIndexRoot, hashIndexSnapshotVersion, elapsed, hashIndexInvalidationVersion, version, StoreWorkObserver);
 
-    /// <summary>DB一回読込みまたは確定走査の共通値で集合を置換します。既存の識別は入力が明示的に継承した場合だけ保持します。</summary>
+    /// <summary>DB読込みまたは確定走査の共通値で集合を置換します。初版の両形式だけを一括構築し、明示的に継承した識別を保持します。</summary>
     internal void ReplaceCharts(IEnumerable<ChartFile> bmsCharts, IEnumerable<ChartFile> bmsonCharts, bool replaceBms = true, bool replaceBmson = true)
     {
         Commit(state =>
         {
+            if (replaceBms && replaceBmson && collectionVersion == 0 && state.CreateCollectionView().Count == 0)
+            {
+                state.ReplaceInitialCharts(bmsCharts, bmsonCharts);
+                return;
+            }
+
             if (replaceBms)
             {
                 state.ReplaceKindCharts(ChartFileKind.Bms, bmsCharts);
