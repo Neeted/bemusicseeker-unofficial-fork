@@ -942,19 +942,15 @@ internal sealed class PlaylistCustomFolderOutputOwner
 
         internal string OutputDirectory { get; } = outputDirectory;
 
-        internal void AddFile(string filePath, DateTime? lastWriteTimeUtc)
+        /// <summary>所有先の判定に使った正規化済みパスを署名へ追加し、未登録の祖先だけを収集します。</summary>
+        internal void AddFile(string normalizedFile, DateTime? lastWriteTimeUtc)
         {
-            string normalizedFile = CustomFolderOutputPhysicalSurface.NormalizeFilePath(filePath);
-            if (string.IsNullOrWhiteSpace(normalizedFile))
-            {
-                return;
-            }
             builder.Append("F\t").Append(normalizedFile).Append('\t')
                 .Append(lastWriteTimeUtc?.Ticks.ToString(CultureInfo.InvariantCulture) ?? "missing").Append('\n');
             string parent = Lr2FolderPath.NormalizeDirectoryPath(Lr2FolderPath.SafeGetDirectoryName(normalizedFile));
-            while (!string.IsNullOrWhiteSpace(parent))
+            // 同じ出力先で登録済みの親から先は、最初のファイルで収集済みです。
+            while (!string.IsNullOrWhiteSpace(parent) && parentDirectories.Add(parent))
             {
-                parentDirectories.Add(parent);
                 if (string.Equals(parent, OutputDirectory, StringComparison.OrdinalIgnoreCase))
                 {
                     break;
