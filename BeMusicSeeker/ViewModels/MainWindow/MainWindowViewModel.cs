@@ -3362,6 +3362,10 @@ public partial class MainWindowViewModel : ViewModel,
             startupReadyOperableReached = true;
             bool firstStartup = result.OperationKind == StartupProgressOperationKind.Startup && applicationLifetime.IsFirstStartup;
             if (firstStartup) { applicationLifetime.CompleteFirstStartup(); }
+            if (result.OperationKind == StartupProgressOperationKind.Startup)
+            {
+                PlaylistWorkspace.PrepareExternalTableCollection(result.Settings.TableListURL);
+            }
             initializationCompleted = true;
             hasActiveLibraryProfile = true;
             RaisePropertyChanged(nameof(IsInitializationCompleted));
@@ -3398,7 +3402,7 @@ public partial class MainWindowViewModel : ViewModel,
                 {
                     // 未開始要求には取得資源がないため、終了受付はShellShutdownの通知でだけ閉じます。
                     startupBackgroundTaskScheduler.Queue("external_table_catalog", "Initialize", null,
-                        () => PlaylistWorkspace.LoadExternalTableCollectionAsync(result.Settings.TableListURL, BMSPlaylist.GetBMSTableInfoAsync));
+                        () => PlaylistWorkspace.LoadExternalTableCollectionAsync(result.Settings.TableListURL, BMSPlaylist.GetBMSTableInfoJsonAsync));
                     if (!result.Settings.SkipInitPlaylistLoad) { PlaylistWorkspace.QueueExternalPlaylistSync("Initialize", false, true, 0); }
                 }
                 startupBackgroundTaskScheduler.MarkRequiredInitializationSchedulingComplete();

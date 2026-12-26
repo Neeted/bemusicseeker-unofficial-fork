@@ -660,6 +660,7 @@ public partial class BMSPlaylist : ObservableObject
     /// <param name="initializeEntryWriteConnection">ownerが取得したentry保存接続へ、寿命内の観測・設定を取り付けます。</param>
     /// <param name="lr2PlaylistFolderSynchronization">独立構成で明示する出力境界。省略時は所有ライブラリの同期能力を使います。</param>
     /// <param name="externalNetworkOptionsProvider">外部難度表の同時取得数・取得期限・本文上限を操作の開始時に捕捉する関数。省略時は既定値です。</param>
+    /// <param name="externalDataCache">構成の専用領域に置く URL 補完元の本文保存先。省略時は永続化しません。</param>
     internal BMSPlaylist(
         BmsPlaylistLibraryBindings libraryBindings,
         string _lr2SongDB,
@@ -675,7 +676,8 @@ public partial class BMSPlaylist : ObservableObject
         Func<CancellationToken, Task<WalkureScoreInput>> recommendationScoreReader = null,
         Action<LR2SongDBExtended> initializeEntryWriteConnection = null,
         ILr2PlaylistFolderSynchronizationPort lr2PlaylistFolderSynchronization = null,
-        Func<PlaylistExternalNetworkOptionsSnapshot> externalNetworkOptionsProvider = null)
+        Func<PlaylistExternalNetworkOptionsSnapshot> externalNetworkOptionsProvider = null,
+        ExternalDataCache externalDataCache = null)
         : this(
             RequireLibraryBindings(libraryBindings).SourceLibrary.DatabaseScope,
             _lr2SongDB,
@@ -693,7 +695,8 @@ public partial class BMSPlaylist : ObservableObject
             playlistUrlCompletionStellaContentFetcher,
             recommendationScoreReader,
             initializeEntryWriteConnection,
-            externalNetworkOptionsProvider)
+            externalNetworkOptionsProvider,
+            externalDataCache)
     {
         this.libraryBindings = RequireLibraryBindings(libraryBindings);
         playlistMutationAdmission = libraryBindings.SourceLibrary.Lr2Synchronization.PlaylistOperationAdmission;
@@ -720,6 +723,7 @@ public partial class BMSPlaylist : ObservableObject
     /// <param name="recommendationScoreReader">テスト等の独立構成で使う選択スコアの読取り能力。通常構成では所有ライブラリへ接続します。</param>
     /// <param name="initializeEntryWriteConnection">ownerが取得したentry保存接続へ、寿命内の観測・設定を取り付けます。</param>
     /// <param name="externalNetworkOptionsProvider">外部難度表の同時取得数・取得期限・本文上限を操作の開始時に捕捉する関数。省略時は既定値です。</param>
+    /// <param name="externalDataCache">構成の専用領域に置く URL 補完元の本文保存先。省略時は永続化しません。</param>
     /// <param name="databaseScope">保存・復元と終了処理が共有する構成寿命のDB所有者。</param>
     internal BMSPlaylist(
         ApplicationDatabaseScope databaseScope,
@@ -738,7 +742,8 @@ public partial class BMSPlaylist : ObservableObject
         Func<Uri, CancellationToken, Task<string>> playlistUrlCompletionStellaContentFetcher = null,
         Func<CancellationToken, Task<WalkureScoreInput>> recommendationScoreReader = null,
         Action<LR2SongDBExtended> initializeEntryWriteConnection = null,
-        Func<PlaylistExternalNetworkOptionsSnapshot> externalNetworkOptionsProvider = null)
+        Func<PlaylistExternalNetworkOptionsSnapshot> externalNetworkOptionsProvider = null,
+        ExternalDataCache externalDataCache = null)
     {
         if (_lr2SongDB == null)
         {
@@ -770,6 +775,7 @@ public partial class BMSPlaylist : ObservableObject
         this.everythingClient = everythingClient ?? throw new ArgumentNullException(nameof(everythingClient));
         this.playlistUrlCompletionTsvContentFetcher = playlistUrlCompletionTsvContentFetcher;
         this.playlistUrlCompletionStellaContentFetcher = playlistUrlCompletionStellaContentFetcher;
+        this.externalDataCache = externalDataCache;
         this.lr2PlaylistFolderSynchronization = lr2PlaylistFolderSynchronization
             ?? throw new ArgumentNullException(nameof(lr2PlaylistFolderSynchronization));
         playlistMutationAdmission = playlistOperationAdmission ?? throw new ArgumentNullException(nameof(playlistOperationAdmission));
@@ -4931,56 +4937,49 @@ public partial class BMSPlaylist : ObservableObject
     }
 
     /// <summary>
-    /// テーブル一覧 API から簡易プレイリスト情報を非同期に取得します。
+    /// テーブル一覧の本文を非同期に取得します。解析は保存版と同じ入口で行います。
     /// </summary>
     /// <param name="tableinfoUri">一覧 API の絶対 URI。</param>
     /// <param name="cancellationToken">取得を中断するトークン。</param>
-    /// <returns>簡易プレイリスト情報の一覧。</returns>
-    /// <exception cref="InvalidOperationException">URI が絶対 URI でない場合。</exception>
-    /// <exception cref="ArgumentException">JSON の解釈に失敗した場合。</exception>
-    internal static async Task<IReadOnlyList<BMSTableSimple>> GetBMSTableInfoAsync(
+    /// <returns>テーブル一覧の本文。</returns>
+    /// <exception cref="FormatException">URI が絶対 URI でない場合。</exception>
+    internal static Task<string> GetBMSTableInfoJsonAsync(
         Uri tableinfoUri,
         CancellationToken cancellationToken)
     {
         if (!tableinfoUri.IsAbsoluteUri)
         {
-            throw new InvalidOperationException("tableinfoUri.IsAbsoluteUri is not true");
+            throw new FormatException("The external table-list URI must be absolute.");
         }
-        string json;
-        try
-        {
-            json = await playlistHttpClient
-                .GetStringAsync(tableinfoUri, cancellationToken: cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch
-        {
-            throw;
-        }
-        JArray source;
-        try
-        {
-            source = ParseTableInfoJson(json);
-        }
-        catch
-        {
-            throw new ArgumentException(Resources.Error_ParseFailed, "tableinfoUri");
-        }
-        return [.. source.Select(token => new BMSTableSimple(token as JObject ?? throw new InvalidOperationException("table info row must be an object")))];
+        return playlistHttpClient.GetStringAsync(tableinfoUri, cancellationToken: cancellationToken);
     }
 
-    private static JArray ParseTableInfoJson(string json)
+    /// <summary>
+    /// 保存版と受信版の一覧本文を同じ規則で解析し、各行の簡易プレイリスト情報を確定します。
+    /// </summary>
+    /// <exception cref="FormatException">JSON 配列またはその行を解釈できない場合。</exception>
+    internal static IReadOnlyList<BMSTableSimple> ParseTableInfoJson(string json)
     {
         using var reader = new JsonTextReader(new StringReader(json))
         {
             DateParseHandling = DateParseHandling.None
         };
-        var token = JToken.ReadFrom(reader);
-        if (reader.Read())
+        JToken token;
+        try
         {
-            throw new JsonReaderException("JSON document contains trailing content.");
+            token = JToken.ReadFrom(reader);
+            if (reader.Read())
+            {
+                throw new FormatException("Table-list JSON contains trailing content.");
+            }
         }
-        return token as JArray ?? throw new FormatException("table info JSON must be an array.");
+        catch (JsonReaderException failure)
+        {
+            throw new FormatException("Table-list JSON could not be read.", failure);
+        }
+        JArray rows = token as JArray ?? throw new FormatException("Table-list JSON must be an array.");
+        return [.. rows.Select(row => new BMSTableSimple(
+            row as JObject ?? throw new FormatException("A table-list row must be an object.")))];
     }
 
     /// <summary>

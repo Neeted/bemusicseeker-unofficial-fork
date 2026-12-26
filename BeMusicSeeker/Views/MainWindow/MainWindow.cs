@@ -5129,17 +5129,21 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
 
     private async Task ShowPlaylistImportDialogAsync()
     {
-        if (activePlaylistImportDialog != null || IsShellClosingOrClosed()
+        if (!playlistImportDialogCleanupTask.IsCompleted || IsShellClosingOrClosed()
             || DataContext is not MainWindowViewModel viewModel)
         {
             return;
         }
 
-        PlaylistImportDialogViewModel session = viewModel.PlaylistWorkspace.CreatePlaylistImportDialogSession();
+        PlaylistImportDialogViewModel session = null;
         var cleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         playlistImportDialogCleanupTask = cleanup.Task;
         try
         {
+            await viewModel.PlaylistWorkspace.WaitForExternalTableCollectionCacheAsync();
+            if (IsShellClosingOrClosed()) { return; }
+
+            session = viewModel.PlaylistWorkspace.CreatePlaylistImportDialogSession();
             UiWindowDialogResult<object> result = await playlistWorkspaceDialogService.ShowWindowAsync(
                 new UiWindowDialogRequest<PlaylistImportDialog, object>(
                     () => activePlaylistImportDialog = new PlaylistImportDialog(session, playlistWorkspaceDialogService),
@@ -5154,7 +5158,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
             }
 
             activePlaylistImportDialog = null;
-            session.Dispose();
+            session?.Dispose();
             cleanup.TrySetResult();
         }
     }

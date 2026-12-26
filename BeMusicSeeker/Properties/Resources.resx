@@ -3904,10 +3904,10 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
     <value>選択: {0} 件 · 実行候補: {1} 件 · 同URL: {2} 件</value>
   </data>
   <data name="Playlist_import_catalog_not_started" xml:space="preserve">
-    <value>難易度表リストは準備中です。</value>
+    <value>難易度表リストの準備が始まる前に画面を開きました。しばらくしてから開き直してください。</value>
   </data>
   <data name="Playlist_import_catalog_loading" xml:space="preserve">
-    <value>難易度表リストを取得中です…</value>
+    <value>画面を開いた時点では難易度表リストを取得中でした。取得後に開き直してください。</value>
   </data>
   <data name="Playlist_import_catalog_failed" xml:space="preserve">
     <value>難易度表リストを取得できませんでした。</value>

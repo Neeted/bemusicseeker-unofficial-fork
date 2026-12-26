@@ -8,6 +8,7 @@ using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.ViewModels;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using Ribbit.Net;
 
 namespace BeMusicSeeker.Tests;
 
@@ -375,9 +376,13 @@ public sealed class PlaylistUrlCompletionTests
 
     /// <summary>保存済みsourceのpath caseだけの変更を実HTTPの別targetへ渡し、新本文を採用します。同一元cacheとTSV優先も保持します。</summary>
     /// <remarks>候補はcase以外も変え、候補比較の不具合と独立して取得前cacheを検出します。設定は専用providerの別readerで再読込みします。</remarks>
+    /// <summary>設定へ保存した同値URIは再取得せず、path/queryの有意な大小差は別取得元として取得・保存します。両取得元で次回取得が失敗しても、それぞれの正常版が復元されます。</summary>
     [TestMethod]
+    [DataRow("/Map.tsv?key=A%2Fb", "/map.tsv?key=A%2Fb")]
+    [DataRow("/Map.tsv?Key=A%2Fb", "/Map.tsv?key=A%2Fb")]
+    [DataRow("/Map.tsv?key=A%252f", "/Map.tsv?key=A%252F")]
     [TestCategory("Playlist")]
-    public async Task BMSPlaylist_UrlCompletionFetchesSourcesOnceAndRefetchesTsvWhenUriChanges()
+    public async Task BMSPlaylist_UrlCompletionFetchesSourcesOnceAndRefetchesTsvWhenUriChanges(string firstTarget, string secondTarget)
     {
         var httpServers = new List<SingleRequestHttpServer>();
         List<Task> httpRequests = ownedHttpTasks;
@@ -388,6 +393,7 @@ public sealed class PlaylistUrlCompletionTests
         httpOperation.CancelAfter(TimeSpan.FromSeconds(30));
         SingleRequestHttpServer? server = null;
 
+        ApplicationPathSnapshot profile = CreateCompletionProfile();
         string tempDbPath = Path.Combine(isolatedSettingsDirectory, "song.db");
         TestBmsPlaylist? playlist = null;
         try
@@ -395,12 +401,16 @@ public sealed class PlaylistUrlCompletionTests
             using (LR2SongDBExtended setup = databaseScope.OpenSongWrite(tempDbPath)) { }
             server = OwnHttpServer(SingleRequestHttpServer.StartFiniteResponses(httpOperation.Token,
             [
-                new("/Map.tsv", Encoding.UTF8.GetBytes("md5\turl_diff\turl\r\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\thttps://example.com/diff-first\thttps://example.com/main-first")),
-                new("/map.tsv", Encoding.UTF8.GetBytes("md5\turl_diff\turl\r\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\thttps://example.com/diff-second\thttps://example.com/main-second"))
+                new(firstTarget, Encoding.UTF8.GetBytes("md5\turl_diff\turl\r\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\thttps://example.com/diff-first\thttps://example.com/main-first")),
+                new(secondTarget, Encoding.UTF8.GetBytes("md5\turl_diff\turl\r\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\thttps://example.com/diff-second\thttps://example.com/main-second"))
             ]));
             int stellaFetchCount = 0;
-            string firstSource = new Uri(server.Address, "Map.tsv").AbsoluteUri;
-            string secondSource = new Uri(server.Address, "map.tsv").AbsoluteUri;
+            var tsvRequests = new List<string>();
+            string firstSource = new Uri(server.Address, firstTarget).AbsoluteUri;
+            string equivalentSource = firstSource.Replace("http://", "HTTP://", StringComparison.Ordinal)
+                .Replace("/Map.tsv", "/%4Dap.tsv", StringComparison.Ordinal)
+                .Replace("%2F", "%2f", StringComparison.Ordinal);
+            string secondSource = new Uri(server.Address, secondTarget).AbsoluteUri;
             testSettings.Commit(
                 (nameof(testSettings.OperationModeLR2DB), false),
                 (nameof(testSettings.EnablePlaylistUrlCompletion), true),
@@ -418,7 +428,12 @@ public sealed class PlaylistUrlCompletionTests
                     "{\"md5\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"url\":\"https://example.com/main-stella-b\",\"url_diff\":\"https://example.com/diff-stella-b\"}" +
                     "]");
             };
-            playlist = new TestBmsPlaylist(databaseScope, tempDbPath, null, null, null, () => PlaylistUrlCompletionOptionsSnapshot.CreateCurrent(testSettings), () => BeatorajaBmtOptionsSnapshot.CreateCurrent(testSettings), () => CustomFolderOutputSettingsSnapshot.CreateCurrent(testSettings), null, null, stellaFetcher, uiScheduler: new TestUiScheduler(() => null));
+            playlist = CreateCompletionPlaylist(tempDbPath, profile, () => PlaylistUrlCompletionOptionsSnapshot.CreateCurrent(testSettings),
+                (uri, token) =>
+                {
+                    tsvRequests.Add(uri.AbsoluteUri);
+                    return AppHttpClient.Shared.GetStringAsync(uri, cancellationToken: token);
+                }, stellaFetcher);
             BMSTable table = CreateTable(5001, "CompletionTable");
             BMSTableEntry tsvEntry = CreateEntry("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "TsvSong");
             BMSTableEntry stellaEntry = CreateEntry("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "StellaSong");
@@ -426,9 +441,10 @@ public sealed class PlaylistUrlCompletionTests
             playlist.BMSTables = new ObservableCollection<BMSTable>(new[] { table });
 
             await SingleRequestHttpServer.AwaitOperationAsync(ScheduleUrlCompletionRefreshAsync(playlist, "first"), httpRequests, httpOperation.Token);
+            testSettings.Commit((nameof(testSettings.PlaylistMd5UrlMappingTsvUri), equivalentSource));
             await SingleRequestHttpServer.AwaitOperationAsync(ScheduleUrlCompletionRefreshAsync(playlist, "reload"), httpRequests, httpOperation.Token);
 
-            CollectionAssert.AreEqual(new[] { "/Map.tsv" }, server.RequestTargets);
+            CollectionAssert.AreEqual(new[] { firstTarget }, server.RequestTargets);
             Assert.AreEqual(1, stellaFetchCount);
             Assert.AreEqual("https://example.com/main-first", tsvEntry.EffectiveUrl.AbsoluteUri);
             Assert.AreEqual("https://example.com/diff-first", tsvEntry.EffectiveUrlDiff.AbsoluteUri);
@@ -438,15 +454,34 @@ public sealed class PlaylistUrlCompletionTests
             testSettings.Commit((nameof(testSettings.PlaylistMd5UrlMappingTsvUri), secondSource));
             testSettings = TestSettingsFactory.OpenSettings(settingsPath);
             Assert.AreEqual(secondSource, testSettings.PlaylistMd5UrlMappingTsvUri);
+            BMSTable imported = CreateTable(5010, "Imported");
+            BMSTableEntry importedEntry = CreateEntry("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "Imported");
+            imported.entries = [importedEntry];
+            playlist.ApplyCachedPlaylistUrlCompletionToTables([imported], "imported_before_refresh");
+            Assert.AreEqual(new Uri("https://example.com/main-stella-a"), importedEntry.EffectiveUrl);
+            Assert.AreEqual(new Uri("https://example.com/diff-stella-a"), importedEntry.EffectiveUrlDiff);
             await SingleRequestHttpServer.AwaitOperationAsync(ScheduleUrlCompletionRefreshAsync(playlist, "settings_changed"), httpRequests, httpOperation.Token);
 
-            CollectionAssert.AreEqual(new[] { "/Map.tsv", "/map.tsv" }, server.RequestTargets);
+            CollectionAssert.AreEqual(new[] { firstTarget, secondTarget }, server.RequestTargets);
             Assert.AreEqual(1, stellaFetchCount);
             Assert.AreEqual("https://example.com/main-second", tsvEntry.RuntimeUrlCompletion.AbsoluteUri);
             Assert.AreEqual("https://example.com/diff-second", tsvEntry.RuntimeUrlDiffCompletion.AbsoluteUri);
             Assert.AreEqual("https://example.com/main-second", tsvEntry.EffectiveUrl.AbsoluteUri);
             Assert.AreEqual("https://example.com/diff-second", tsvEntry.EffectiveUrlDiff.AbsoluteUri);
-            await (server.Completion).WaitAsync(httpOperation.Token);
+            await server.Completion.WaitAsync(httpOperation.Token);
+            Assert.AreEqual(2, Directory.GetFiles(Path.Combine(profile.ExternalCacheDirectoryPath, "md5-url-map"), "*.tsv").Length);
+
+            // Listenerは有限応答で停止済みなので、この先は保存版を読み直してから取得に失敗します。
+            testSettings.Commit((nameof(testSettings.PlaylistMd5UrlMappingTsvUri), equivalentSource));
+            await SingleRequestHttpServer.AwaitOperationAsync(ScheduleUrlCompletionRefreshAsync(playlist, "back_to_first"), httpRequests, httpOperation.Token);
+            Assert.AreEqual("https://example.com/main-first", tsvEntry.EffectiveUrl.AbsoluteUri);
+            Assert.AreEqual("https://example.com/diff-first", tsvEntry.EffectiveUrlDiff.AbsoluteUri);
+            testSettings.Commit((nameof(testSettings.PlaylistMd5UrlMappingTsvUri), secondSource));
+            await SingleRequestHttpServer.AwaitOperationAsync(ScheduleUrlCompletionRefreshAsync(playlist, "back_to_second"), httpRequests, httpOperation.Token);
+            Assert.AreEqual("https://example.com/main-second", tsvEntry.EffectiveUrl.AbsoluteUri);
+            Assert.AreEqual("https://example.com/diff-second", tsvEntry.EffectiveUrlDiff.AbsoluteUri);
+            CollectionAssert.AreEqual(new[] { firstSource, secondSource, new Uri(equivalentSource).AbsoluteUri, secondSource }, tsvRequests);
+            Assert.AreEqual(1, stellaFetchCount);
         }
         catch (Exception httpPrimary) { httpPrimaryFailure = httpPrimary; throw; }
         finally
@@ -475,33 +510,36 @@ public sealed class PlaylistUrlCompletionTests
         }
     }
 
-    /// <summary>TSVの取得元・転送先のホストをDNS名に変換できない場合も、新しい行に既存TSVと今回取得したStellaの候補を適用します。</summary>
+    /// <summary>切替先のホスト・転送先・圧縮本文を処理できなければ元のTSV補完を解除し、元の保存版を保持しながら今回取得したStellaを適用します。</summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
+    [DataRow("host")]
+    [DataRow("redirect")]
+    [DataRow("gzip")]
     [TestCategory("Playlist")]
-    public async Task BMSPlaylist_UnusableTsvHttpHostKeepsCacheAndAppliesStella(bool redirect)
+    public async Task BMSPlaylist_UnusableTsvHttpSourceDropsOtherSourceAndAppliesStella(string failureKind)
     {
         const string invalidHostSource = "https://example.invalid／bms/list.tsv";
         Assert.IsTrue(PlaylistUrlCompletionSupport.TryResolveSourceUri(invalidHostSource, out _));
         string databasePath = CreateEmptySongDbPath(databaseScope);
-        string source = Path.Combine(isolatedSettingsDirectory, "map.tsv");
+        ApplicationPathSnapshot profile = CreateCompletionProfile();
         const string tsvMd5 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         const string stellaMd5 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-        File.WriteAllText(source, $"md5\turl_diff\turl\n{tsvMd5}\thttps://example.com/tsv-diff\thttps://example.com/tsv");
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        operation.CancelAfter(TimeSpan.FromSeconds(30));
+        const string initialBody = $"md5\turl_diff\turl\n{tsvMd5}\thttps://example.com/tsv-diff\thttps://example.com/tsv";
+        var initialServer = new SingleRequestHttpServer(operation.Token, Encoding.UTF8.GetBytes(initialBody));
+        ownedHttpTasks.Add(initialServer.Completion);
+        string source = new Uri(initialServer.Address, "initial.tsv").AbsoluteUri;
         bool enableStella = false;
-        var playlist = new TestBmsPlaylist(databaseScope, databasePath, null, null, null,
+        TestBmsPlaylist playlist = CreateCompletionPlaylist(databasePath, profile,
             () => new PlaylistUrlCompletionOptionsSnapshot
             {
                 EnablePlaylistUrlCompletion = true,
                 PlaylistMd5UrlMappingTsvUri = source,
                 EnableStellaFullPlaylistUrlCompletion = enableStella
-            }, () => new BeatorajaBmtOptionsSnapshot(), () => new CustomFolderOutputSettingsSnapshot(),
-            playlistUrlCompletionStellaContentFetcher: (_, _) => Task.FromResult(
-                $$"""[{"md5":"{{stellaMd5}}","url":"https://example.com/stella","url_diff":"https://example.com/stella-diff"}]"""),
-            uiScheduler: new TestUiScheduler(() => null));
-        using var operation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
-        operation.CancelAfter(TimeSpan.FromSeconds(30));
+            },
+            stellaFetcher: (_, _) => Task.FromResult(
+                $$"""[{"md5":"{{stellaMd5}}","url":"https://example.com/stella","url_diff":"https://example.com/stella-diff"}]"""));
         SingleRequestHttpServer? server = null;
         Exception? primaryFailure = null;
         try
@@ -513,24 +551,30 @@ public sealed class PlaylistUrlCompletionTests
             await SingleRequestHttpServer.AwaitOperationAsync(ScheduleUrlCompletionRefreshAsync(playlist, "initial"), ownedHttpTasks, operation.Token);
             Assert.AreEqual(new Uri("https://example.com/tsv"), initial.EffectiveUrl);
 
-            source = invalidHostSource;
-            if (redirect)
+            server = failureKind switch
             {
-                server = new SingleRequestHttpServer(operation.Token, [], responseStatusCode: System.Net.HttpStatusCode.Redirect,
-                    additionalResponseHeaders: $"Location: {invalidHostSource}\r\n");
+                "redirect" => new SingleRequestHttpServer(operation.Token, [], responseStatusCode: System.Net.HttpStatusCode.Redirect,
+                    additionalResponseHeaders: $"Location: {invalidHostSource}\r\n"),
+                "gzip" => new SingleRequestHttpServer(operation.Token, Encoding.UTF8.GetBytes("not compressed"),
+                    additionalResponseHeaders: "Content-Encoding: gzip\r\n"),
+                _ => null
+            };
+            source = invalidHostSource;
+            if (server != null)
+            {
                 ownedHttpTasks.Add(server.Completion);
                 source = new Uri(server.Address, "map.tsv").AbsoluteUri;
             }
             enableStella = true;
-            BMSTableEntry cached = CreateEntry(tsvMd5, "Cached");
             BMSTableEntry fetched = CreateEntry(stellaMd5, "Fetched");
-            table.entries = [cached, fetched];
+            table.entries = [initial, fetched];
             await SingleRequestHttpServer.AwaitOperationAsync(ScheduleUrlCompletionRefreshAsync(playlist, "source_changed"), ownedHttpTasks, operation.Token);
 
-            Assert.AreEqual(new Uri("https://example.com/tsv"), cached.EffectiveUrl);
-            Assert.AreEqual(new Uri("https://example.com/tsv-diff"), cached.EffectiveUrlDiff);
+            Assert.IsNull(initial.EffectiveUrl);
+            Assert.IsNull(initial.EffectiveUrlDiff);
             Assert.AreEqual(new Uri("https://example.com/stella"), fetched.EffectiveUrl);
             Assert.AreEqual(new Uri("https://example.com/stella-diff"), fetched.EffectiveUrlDiff);
+            Assert.AreEqual(initialBody, File.ReadAllText(GetOnlyCompletionCacheFile(profile, "md5-url-map")));
             if (server != null)
             {
                 await server.Completion.WaitAsync(operation.Token);
@@ -541,13 +585,13 @@ public sealed class PlaylistUrlCompletionTests
         finally
         {
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            playlist.RequestShutdown("tsv-host-cleanup");
+            playlist.RequestShutdown("unusable-tsv-source-cleanup");
             operation.Cancel();
-            await SingleRequestHttpServer.CompleteCleanupAsync(cleanup.Token, primaryFailure, ownedHttpTasks, server == null ? [] : [server]);
+            await SingleRequestHttpServer.CompleteCleanupAsync(cleanup.Token, primaryFailure, ownedHttpTasks, server == null ? [initialServer] : [initialServer, server]);
         }
     }
 
-    /// <summary>通常の取得失敗は旧補完を保持し、内部故障は失敗した作業として返します。次の明示要求では再取得できます。</summary>
+    /// <summary>通常の取得失敗と内部故障で同じHTTP取得元の保存版を保持し、内部故障だけを伝播します。次の明示要求では再取得できます。</summary>
     [TestMethod]
     [DataRow("http")]
     [DataRow("io")]
@@ -558,6 +602,7 @@ public sealed class PlaylistUrlCompletionTests
     public async Task BMSPlaylist_UrlCompletionDistinguishesUnavailableSourceFromInternalFailure(string kind)
     {
         string databasePath = CreateEmptySongDbPath(databaseScope);
+        ApplicationPathSnapshot profile = CreateCompletionProfile();
         TestBmsPlaylist? playlist = null;
         try
         {
@@ -572,35 +617,37 @@ public sealed class PlaylistUrlCompletionTests
             };
             bool shouldFail = false;
             int fetchCount = 0;
-            PlaylistUrlCompletionOptionsSnapshot options = new()
+            var options = new PlaylistUrlCompletionOptionsSnapshot
             {
                 EnablePlaylistUrlCompletion = true,
                 PlaylistMd5UrlMappingTsvUri = "https://譜面.invalid/first.tsv",
                 OverwritePlaylistUrlsWithCompletion = true
             };
-            playlist = new TestBmsPlaylist(databaseScope, databasePath, null, null, null, () => options, () => new BeatorajaBmtOptionsSnapshot(), () => new CustomFolderOutputSettingsSnapshot(), null, (uri, _) =>
+            string response = "https://example.invalid/first";
+            Func<Uri, CancellationToken, Task<string>> fetch = (_, _) =>
                 {
                     fetchCount++;
                     if (shouldFail) { throw failure; }
-                    return Task.FromResult("md5\turl_diff\turl\r\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\t\t" + uri.AbsoluteUri);
-                }, null, uiScheduler: new TestUiScheduler(() => null));
+                    return Task.FromResult("md5\turl_diff\turl\r\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\t\t" + response);
+                };
+            playlist = CreateCompletionPlaylist(databasePath, profile, () => options, tsvFetcher: fetch);
             BMSTable table = CreateTable(5004, "SourceFailureTable");
             BMSTableEntry entry = CreateEntry("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "SourceFailureSong");
             table.entries = [entry];
             playlist.BMSTables = new ObservableCollection<BMSTable>([table]);
             await ScheduleUrlCompletionRefreshAsync(playlist, "initial");
-            Uri? previous = entry.RuntimeUrlCompletion;
-            Assert.AreEqual(new Uri("https://譜面.invalid/first.tsv"), previous);
-
-            options = new PlaylistUrlCompletionOptionsSnapshot
-            {
-                EnablePlaylistUrlCompletion = true,
-                PlaylistMd5UrlMappingTsvUri = "https://example.invalid/next.tsv",
-                OverwritePlaylistUrlsWithCompletion = true
-            };
+            var previous = new Uri(response);
+            Assert.AreEqual(previous, entry.RuntimeUrlCompletion);
+            playlist.RequestShutdown("reopen-profile");
+            playlist = CreateCompletionPlaylist(databasePath, profile, () => options, tsvFetcher: fetch);
+            table = CreateTable(5004, "ReopenedSourceFailureTable");
+            entry = CreateEntry("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "ReopenedSourceFailureSong");
+            table.entries = [entry];
+            playlist.BMSTables = new ObservableCollection<BMSTable>([table]);
+            Assert.IsNull(entry.RuntimeUrlCompletion);
             shouldFail = true;
             Exception? observed = null;
-            try { await ScheduleUrlCompletionRefreshAsync(playlist, "source_changed"); }
+            try { await ScheduleUrlCompletionRefreshAsync(playlist, "reopen_same_source"); }
             catch (Exception exception) { observed = exception; }
             if (kind is "internal" or "internalUri" or "resource") { Assert.AreSame(failure, observed); }
             else { Assert.IsNull(observed); }
@@ -608,15 +655,215 @@ public sealed class PlaylistUrlCompletionTests
             Assert.AreEqual(2, fetchCount);
 
             shouldFail = false;
+            response = "https://example.invalid/next";
             await ScheduleUrlCompletionRefreshAsync(playlist, "next_explicit_request");
             Assert.AreEqual(3, fetchCount);
-            Assert.AreEqual(new Uri("https://example.invalid/next.tsv"), entry.RuntimeUrlCompletion);
+            Assert.AreEqual(new Uri(response), entry.RuntimeUrlCompletion);
         }
         finally
         {
             playlist?.RequestShutdown("source-failure-fixture");
             DeleteTempSongDbDirectory(databasePath);
         }
+    }
+
+    /// <summary>片方だけの保存版でも新しい構成で先に使えます。両通信の並列開始を確認し、新版の適用と実ファイルへの置換まで回収します。</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    [TestCategory("Playlist")]
+    public async Task BMSPlaylist_UrlCompletionAppliesOneSavedSourceBeforeParallelHttpFinishes(bool saveTsv)
+    {
+        const string tsvA = "md5\turl_diff\turl\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\t\thttps://example.com/tsv-a";
+        const string tsvB = "md5\turl_diff\turl\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\t\thttps://example.com/tsv-b";
+        const string stellaA = """[{"md5":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","url":"https://example.com/stella-a"}]""";
+        const string stellaB = """[{"md5":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","url":"https://example.com/stella-b"}]""";
+        ApplicationPathSnapshot profile = CreateCompletionProfile();
+        string databasePath = CreateEmptySongDbPath(databaseScope);
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        operation.CancelAfter(TimeSpan.FromSeconds(30));
+        var seedServer = new SingleRequestHttpServer(operation.Token, Encoding.UTF8.GetBytes(saveTsv ? tsvA : stellaA));
+        var tsvServer = new SingleRequestHttpServer(operation.Token, Encoding.UTF8.GetBytes(tsvB), holdBody: true);
+        var stellaServer = new SingleRequestHttpServer(operation.Token, Encoding.UTF8.GetBytes(stellaB), holdBody: true);
+        ownedHttpTasks.AddRange([seedServer.Completion, tsvServer.Completion, stellaServer.Completion]);
+        var source = new Uri(tsvServer.Address, "map.tsv");
+        Task<string> fetchSeed(Uri _, CancellationToken token) =>
+            AppHttpClient.Shared.GetStringAsync(seedServer.Address, cancellationToken: token);
+        TestBmsPlaylist? playlist = null;
+        Exception? primaryFailure = null;
+        try
+        {
+            playlist = CreateCompletionPlaylist(databasePath, profile, () => new PlaylistUrlCompletionOptionsSnapshot
+            {
+                EnablePlaylistUrlCompletion = true,
+                PlaylistMd5UrlMappingTsvUri = saveTsv ? source.AbsoluteUri : string.Empty,
+                EnableStellaFullPlaylistUrlCompletion = !saveTsv
+            }, tsvFetcher: fetchSeed, stellaFetcher: fetchSeed);
+            (BMSTableEntry seedTsv, BMSTableEntry seedStella) = SetCompletionEntries(playlist);
+            await SingleRequestHttpServer.AwaitOperationAsync(ScheduleUrlCompletionRefreshAsync(playlist, "first_process"), ownedHttpTasks, operation.Token);
+            Assert.AreEqual(saveTsv ? new Uri("https://example.com/tsv-a") : null, seedTsv.EffectiveUrl);
+            Assert.AreEqual(saveTsv ? null : new Uri("https://example.com/stella-a"), seedStella.EffectiveUrl);
+            playlist.RequestShutdown("reopen-profile");
+
+            playlist = CreateCompletionPlaylist(databasePath, profile, () => new PlaylistUrlCompletionOptionsSnapshot
+            {
+                EnablePlaylistUrlCompletion = true,
+                PlaylistMd5UrlMappingTsvUri = source.AbsoluteUri,
+                EnableStellaFullPlaylistUrlCompletion = true
+            }, stellaFetcher: (_, token) => AppHttpClient.Shared.GetStringAsync(stellaServer.Address, cancellationToken: token));
+            (BMSTableEntry tsv, BMSTableEntry stella) = SetCompletionEntries(playlist);
+            Assert.IsNull(tsv.EffectiveUrl);
+            Assert.IsNull(stella.EffectiveUrl);
+            Task refresh = ScheduleUrlCompletionRefreshAsync(playlist, "reopen_profile");
+            ownedHttpTasks.Add(refresh);
+            await Task.WhenAll(
+                tsvServer.WaitForPhaseAsync(tsvServer.BodyPrefixSent.Task, "TSV response held", refresh),
+                stellaServer.WaitForPhaseAsync(stellaServer.BodyPrefixSent.Task, "Stella response held", refresh));
+            Assert.IsFalse(refresh.IsCompleted);
+            Assert.AreEqual(saveTsv ? new Uri("https://example.com/tsv-a") : null, tsv.EffectiveUrl);
+            Assert.AreEqual(saveTsv ? null : new Uri("https://example.com/stella-a"), stella.EffectiveUrl);
+
+            tsvServer.ReleaseBody.TrySetResult();
+            stellaServer.ReleaseBody.TrySetResult();
+            await refresh.WaitAsync(operation.Token);
+            Assert.AreEqual(new Uri("https://example.com/tsv-b"), tsv.EffectiveUrl);
+            Assert.AreEqual(new Uri("https://example.com/stella-b"), stella.EffectiveUrl);
+            Assert.AreEqual(tsvB, File.ReadAllText(GetOnlyCompletionCacheFile(profile, "md5-url-map")));
+            Assert.AreEqual(stellaB, File.ReadAllText(GetOnlyCompletionCacheFile(profile, "stella-upload-full")));
+        }
+        catch (Exception failure) { primaryFailure = failure; throw; }
+        finally
+        {
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            tsvServer.ReleaseBody.TrySetResult();
+            stellaServer.ReleaseBody.TrySetResult();
+            playlist?.RequestShutdown("completion-http-cleanup");
+            operation.Cancel();
+            await SingleRequestHttpServer.CompleteCleanupAsync(cleanup.Token, primaryFailure, ownedHttpTasks, seedServer, tsvServer, stellaServer);
+        }
+    }
+
+    /// <summary>不正な受信と保存破損を採用せず、同一本文は再保存しません。整形だけ異なるJSON、配布見出しや独自見出しだけのTSV、空のJSON配列を新しい本文として保存します。</summary>
+    [TestMethod]
+    [TestCategory("Playlist")]
+    public async Task BMSPlaylist_UrlCompletionDistinguishesUnchangedInvalidAndEmptyBodies()
+    {
+        const string tsvA = "custom\tURL2\tURL1\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\t\thttps://example.com/tsv-a";
+        const string stellaA = """[{"md5":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","url":"https://example.com/stella-a"}]""";
+        const string invalidTsv = "<html>unavailable</html>";
+        const string invalidStella = "{}";
+        const string emptyTsv = "md5\turl_diff\turl";
+        const string emptyCustomTsv = "custom\tURL2\tURL1";
+        const string emptyStella = "[]";
+        string formattedStella = "[\n  " + stellaA[1..^1] + "\n]";
+        ApplicationPathSnapshot profile = CreateCompletionProfile();
+        string databasePath = CreateEmptySongDbPath(databaseScope);
+        var options = new PlaylistUrlCompletionOptionsSnapshot
+        {
+            EnablePlaylistUrlCompletion = true,
+            EnableStellaFullPlaylistUrlCompletion = true,
+            PlaylistMd5UrlMappingTsvUri = "https://example.invalid/map.tsv"
+        };
+
+        async Task refreshAndVerify(string? tsvBody, string? stellaBody, Uri? expectedTsv, Uri? expectedStella)
+        {
+            int fetches = 0;
+            Task<string> fetch(string? body)
+            {
+                Interlocked.Increment(ref fetches);
+                return body == null ? Task.FromException<string>(new HttpRequestException("offline")) : Task.FromResult(body);
+            }
+            TestBmsPlaylist playlist = CreateCompletionPlaylist(databasePath, profile, () => options,
+                (_, _) => fetch(tsvBody), (_, _) => fetch(stellaBody));
+            try
+            {
+                (BMSTableEntry tsv, BMSTableEntry stella) = SetCompletionEntries(playlist);
+                await ScheduleUrlCompletionRefreshAsync(playlist, "refresh_from_profile");
+                Assert.AreEqual(2, fetches);
+                Assert.AreEqual(expectedTsv, tsv.EffectiveUrl);
+                Assert.AreEqual(expectedStella, stella.EffectiveUrl);
+            }
+            finally { playlist.RequestShutdown("reopen-profile"); }
+        }
+
+        var tsvUrl = new Uri("https://example.com/tsv-a");
+        var stellaUrl = new Uri("https://example.com/stella-a");
+        await refreshAndVerify(tsvA, stellaA, tsvUrl, stellaUrl);
+        string tsvPath = GetOnlyCompletionCacheFile(profile, "md5-url-map");
+        string stellaPath = GetOnlyCompletionCacheFile(profile, "stella-upload-full");
+        DateTime oldWriteTime = new(2020, 6, 1, 2, 3, 4, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(tsvPath, oldWriteTime);
+        File.SetLastWriteTimeUtc(stellaPath, oldWriteTime);
+        Assert.AreEqual(oldWriteTime, File.GetLastWriteTimeUtc(tsvPath));
+        Assert.AreEqual(oldWriteTime, File.GetLastWriteTimeUtc(stellaPath));
+
+        await refreshAndVerify(tsvA, stellaA, tsvUrl, stellaUrl);
+        Assert.AreEqual(oldWriteTime, File.GetLastWriteTimeUtc(tsvPath));
+        Assert.AreEqual(oldWriteTime, File.GetLastWriteTimeUtc(stellaPath));
+        await refreshAndVerify(invalidTsv, invalidStella, tsvUrl, stellaUrl);
+        Assert.AreEqual(tsvA, File.ReadAllText(tsvPath));
+        Assert.AreEqual(stellaA, File.ReadAllText(stellaPath));
+
+        await refreshAndVerify(tsvA, formattedStella, tsvUrl, stellaUrl);
+        Assert.AreEqual(formattedStella, File.ReadAllText(stellaPath));
+        await refreshAndVerify(emptyTsv, emptyStella, null, null);
+        Assert.AreEqual(emptyTsv, File.ReadAllText(tsvPath));
+        Assert.AreEqual(emptyStella, File.ReadAllText(stellaPath));
+
+        File.WriteAllText(tsvPath, invalidTsv);
+        File.WriteAllBytes(stellaPath, [0xFF, 0xFF]);
+        await refreshAndVerify(tsvA, stellaA, tsvUrl, stellaUrl);
+        Assert.AreEqual(tsvA, File.ReadAllText(tsvPath));
+        Assert.AreEqual(stellaA, File.ReadAllText(stellaPath));
+
+        await refreshAndVerify(emptyCustomTsv, null, null, stellaUrl);
+        Assert.AreEqual(emptyCustomTsv, File.ReadAllText(tsvPath));
+    }
+
+    /// <summary>正常版の置換をファイル共有で失敗させても、新しいTSV候補を使用でき、旧正常版とStellaの保存は維持します。</summary>
+    [TestMethod]
+    [TestCategory("Playlist")]
+    public async Task BMSPlaylist_UrlCompletionKeepsNewMemoryVersionWhenCacheWriteFails()
+    {
+        const string tsvA = "md5\turl_diff\turl\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\t\thttps://example.com/tsv-a";
+        const string tsvB = "md5\turl_diff\turl\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\t\thttps://example.com/tsv-b";
+        const string stella = """[{"md5":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","url":"https://example.com/stella"}]""";
+        ApplicationPathSnapshot profile = CreateCompletionProfile();
+        string databasePath = CreateEmptySongDbPath(databaseScope);
+        var options = new PlaylistUrlCompletionOptionsSnapshot
+        {
+            EnablePlaylistUrlCompletion = true,
+            PlaylistMd5UrlMappingTsvUri = "https://example.invalid/map.tsv"
+        };
+        TestBmsPlaylist playlist = CreateCompletionPlaylist(databasePath, profile, () => options, tsvFetcher: (_, _) => Task.FromResult(tsvA));
+        try
+        {
+            (BMSTableEntry initial, _) = SetCompletionEntries(playlist);
+            await ScheduleUrlCompletionRefreshAsync(playlist, "save_initial_tsv");
+            Assert.AreEqual(new Uri("https://example.com/tsv-a"), initial.EffectiveUrl);
+            playlist.RequestShutdown("reopen-profile");
+
+            options = new PlaylistUrlCompletionOptionsSnapshot
+            {
+                EnablePlaylistUrlCompletion = true,
+                PlaylistMd5UrlMappingTsvUri = options.PlaylistMd5UrlMappingTsvUri,
+                EnableStellaFullPlaylistUrlCompletion = true
+            };
+            string tsvPath = GetOnlyCompletionCacheFile(profile, "md5-url-map");
+            Assert.AreEqual(tsvA, File.ReadAllText(tsvPath));
+            using (File.Open(tsvPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                playlist = CreateCompletionPlaylist(databasePath, profile, () => options,
+                    (_, _) => Task.FromResult(tsvB), (_, _) => Task.FromResult(stella));
+                (BMSTableEntry newTsv, BMSTableEntry newStella) = SetCompletionEntries(playlist);
+                await ScheduleUrlCompletionRefreshAsync(playlist, "reject_tsv_cache_replacement");
+                Assert.AreEqual(new Uri("https://example.com/tsv-b"), newTsv.EffectiveUrl);
+                Assert.AreEqual(new Uri("https://example.com/stella"), newStella.EffectiveUrl);
+            }
+            Assert.AreEqual(tsvA, File.ReadAllText(tsvPath));
+            Assert.AreEqual(stella, File.ReadAllText(GetOnlyCompletionCacheFile(profile, "stella-upload-full")));
+        }
+        finally { playlist.RequestShutdown("completion-fixture"); }
     }
 
     /// <summary>Stella無効時は取得せず、有効化で適用後に再無効化すると補完を消し、不要な再取得もしません。</summary>
@@ -691,87 +938,105 @@ public sealed class PlaylistUrlCompletionTests
         }
     }
 
-    /// <summary>独立した設定入力で実TSVの適用を確認し、通信中の退役ではモデルtokenを取り消して旧行へ適用しません。</summary>
+    /// <summary>注入した設定で通信を開始し、退役・新規要求で置き換えられた応答を旧行や保存先へ反映しません。</summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
     [TestCategory("Playlist")]
-    public async Task BMSPlaylist_UrlCompletionUsesInjectedOptionsAndRetiredResultDoesNotApply(bool retire)
+    public async Task BMSPlaylist_UrlCompletionUsesInjectedOptionsAndRetiredResultDoesNotApply(bool retire, bool replaceRequest)
     {
         string tempDbPath = CreateEmptySongDbPath(databaseScope);
+        ApplicationPathSnapshot profile = CreateCompletionProfile();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task refresh = Task.CompletedTask;
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        operation.CancelAfter(TimeSpan.FromSeconds(20));
+        const string firstSource = "https://example.invalid/injected.tsv";
+        const string replacementSource = "https://example.invalid/replacement.tsv";
+        const string firstBody = "md5\turl_diff\turl\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\t\thttps://example.com/injected";
+        const string replacementBody = "md5\turl_diff\turl\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\t\thttps://example.com/replacement";
         CancellationToken capturedToken = default;
+        var options = new PlaylistUrlCompletionOptionsSnapshot
+        {
+            PlaylistMd5UrlMappingTsvUri = firstSource,
+            OverwritePlaylistUrlsWithCompletion = true
+        };
+        int fetchCount = 0;
+        Func<Uri, CancellationToken, Task<string>> tsvFetcher = async (uri, cancellationToken) =>
+        {
+            fetchCount++;
+            if (uri.AbsoluteUri == replacementSource) { return replacementBody; }
+            capturedToken = cancellationToken;
+            entered.TrySetResult();
+            await release.Task;
+            return firstBody;
+        };
+        TestBmsPlaylist playlist = CreateCompletionPlaylist(tempDbPath, profile, () => options, tsvFetcher: tsvFetcher);
+        Exception? primaryFailure = null;
         try
         {
-            PlaylistUrlCompletionOptionsSnapshot options = new()
-            {
-                EnablePlaylistUrlCompletion = false,
-                PlaylistMd5UrlMappingTsvUri = "https://example.com/injected.tsv",
-                OverwritePlaylistUrlsWithCompletion = true
-            };
-            int fetchCount = 0;
-            Func<Uri, CancellationToken, Task<string>> tsvFetcher = async (uri, cancellationToken) =>
-            {
-                fetchCount++;
-                capturedToken = cancellationToken;
-                entered.TrySetResult();
-                await release.Task;
-                return "md5\turl_diff\turl\r\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\t\thttps://example.com/injected";
-            };
-            var playlist = new TestBmsPlaylist(databaseScope, tempDbPath, null, null, null, () => options, () => new BeatorajaBmtOptionsSnapshot(), () => new CustomFolderOutputSettingsSnapshot(), null, tsvFetcher, null, uiScheduler: new TestUiScheduler(() => null));
-            BMSTable table = CreateTable(5003, "InjectedOptionsTable");
-            BMSTableEntry entry = CreateEntry("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "InjectedOptionsSong");
-            table.entries = [entry];
-            playlist.BMSTables = new ObservableCollection<BMSTable>(new[] { table });
-
+            (BMSTableEntry entry, _) = SetCompletionEntries(playlist);
             await ScheduleUrlCompletionRefreshAsync(playlist, "disabled");
-
             Assert.AreEqual(0, fetchCount);
             Assert.IsNull(entry.RuntimeUrlCompletion);
 
             options = new PlaylistUrlCompletionOptionsSnapshot
             {
                 EnablePlaylistUrlCompletion = true,
-                PlaylistMd5UrlMappingTsvUri = "https://example.com/injected.tsv",
+                PlaylistMd5UrlMappingTsvUri = firstSource,
                 OverwritePlaylistUrlsWithCompletion = true
             };
-            refresh = ScheduleUrlCompletionRefreshAsync(playlist, "enabled");
-            await Task.WhenAny(entered.Task, refresh);
-            if (!entered.Task.IsCompleted) { await refresh; Assert.Fail("実TSV通信へ到達しませんでした。"); }
+            Task refresh = ScheduleUrlCompletionRefreshAsync(playlist, "enabled");
+            ownedHttpTasks.Add(refresh);
+            await Task.WhenAny(entered.Task, refresh).WaitAsync(operation.Token);
+            Assert.IsTrue(entered.Task.IsCompletedSuccessfully, "TSV通信へ到達しませんでした。");
             Assert.IsFalse(refresh.IsCompleted);
-            if (retire) { playlist.RequestStop("test_replaced_pair"); Assert.IsTrue(capturedToken.IsCancellationRequested); }
+            Task replacement = Task.CompletedTask;
+            if (retire)
+            {
+                playlist.RequestStop("test_replaced_pair");
+                Assert.IsTrue(capturedToken.IsCancellationRequested);
+            }
+            if (replaceRequest)
+            {
+                options = new PlaylistUrlCompletionOptionsSnapshot
+                {
+                    EnablePlaylistUrlCompletion = true,
+                    PlaylistMd5UrlMappingTsvUri = replacementSource,
+                    OverwritePlaylistUrlsWithCompletion = true
+                };
+                replacement = ScheduleUrlCompletionRefreshAsync(playlist, "replace_request");
+                ownedHttpTasks.Add(replacement);
+            }
             release.TrySetResult();
             if (retire)
             {
                 OperationCanceledException? canceled = null;
-                try { await refresh; }
+                try { await refresh.WaitAsync(operation.Token); }
                 catch (OperationCanceledException failure) { canceled = failure; }
                 Assert.IsNotNull(canceled);
                 Assert.AreEqual(capturedToken, canceled.CancellationToken);
                 Assert.IsTrue(refresh.IsCanceled);
+                Assert.IsNull(entry.RuntimeUrlCompletion);
+                Assert.IsFalse(Directory.Exists(profile.ExternalCacheDirectoryPath));
             }
-            else { await refresh; }
-
-            Assert.AreEqual(1, fetchCount);
-            if (retire) { Assert.IsNull(entry.RuntimeUrlCompletion); }
-            else { Assert.AreEqual(new Uri("https://example.com/injected"), entry.RuntimeUrlCompletion); }
+            else
+            {
+                await Task.WhenAll(refresh, replacement).WaitAsync(operation.Token);
+                Assert.AreEqual(new Uri(replaceRequest ? "https://example.com/replacement" : "https://example.com/injected"), entry.RuntimeUrlCompletion);
+                Assert.AreEqual(replaceRequest ? replacementBody : firstBody, File.ReadAllText(GetOnlyCompletionCacheFile(profile, "md5-url-map")));
+                Assert.AreEqual(1, playlist.DrainPlaylistEntryCommits().Count(), "後着した旧応答で一時的な補完差分も作らないこと。");
+            }
+            Assert.AreEqual(replaceRequest ? 2 : 1, fetchCount);
         }
+        catch (Exception failure) { primaryFailure = failure; throw; }
         finally
         {
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             release.TrySetResult();
-            if (retire)
-            {
-                OperationCanceledException? canceled = null;
-                try { await refresh; }
-                catch (OperationCanceledException failure) { canceled = failure; }
-                Assert.IsNotNull(canceled);
-                Assert.AreEqual(capturedToken, canceled.CancellationToken);
-                Assert.IsTrue(refresh.IsCanceled);
-            }
-            else { await refresh; }
-            DeleteTempSongDbDirectory(tempDbPath);
+            playlist.RequestShutdown("completion-request-cleanup");
+            await SingleRequestHttpServer.CompleteCleanupAsync(cleanup.Token, primaryFailure, ownedHttpTasks);
         }
     }
 
@@ -1702,6 +1967,35 @@ public sealed class PlaylistUrlCompletionTests
             playlist?.RequestShutdown("property_save_completion_fixture"); library?.RequestShutdown("property_save_completion_fixture");
             DeleteTempSongDbDirectory(path);
         }
+    }
+
+    private ApplicationPathSnapshot CreateCompletionProfile() =>
+        ApplicationPathSnapshot.FromExecutablePath(CaseWorkspace.GetPath("completion-profile/BeMusicSeeker.exe"));
+
+    private static string GetOnlyCompletionCacheFile(ApplicationPathSnapshot profile, string kindDirectory) =>
+        Directory.GetFiles(Path.Combine(profile.ExternalCacheDirectoryPath, kindDirectory)).Single();
+
+    private TestBmsPlaylist CreateCompletionPlaylist(string databasePath, ApplicationPathSnapshot profile,
+        Func<PlaylistUrlCompletionOptionsSnapshot> getOptions,
+        Func<Uri, CancellationToken, Task<string>>? tsvFetcher = null,
+        Func<Uri, CancellationToken, Task<string>>? stellaFetcher = null)
+    {
+        return new TestBmsPlaylist(databaseScope, databasePath, null, null, null, getOptions,
+            () => new BeatorajaBmtOptionsSnapshot(), () => new CustomFolderOutputSettingsSnapshot(),
+            playlistUrlCompletionTsvContentFetcher: tsvFetcher,
+            playlistUrlCompletionStellaContentFetcher: stellaFetcher,
+            uiScheduler: new TestUiScheduler(() => null),
+            externalDataCache: new ExternalDataCache(profile.ExternalCacheDirectoryPath));
+    }
+
+    private static (BMSTableEntry Tsv, BMSTableEntry Stella) SetCompletionEntries(TestBmsPlaylist playlist)
+    {
+        BMSTable table = CreateTable(5003, "CompletionSourceTable");
+        BMSTableEntry tsv = CreateEntry("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "TsvSong");
+        BMSTableEntry stella = CreateEntry("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "StellaSong");
+        table.entries = [tsv, stella];
+        playlist.BMSTables = new ObservableCollection<BMSTable>([table]);
+        return (tsv, stella);
     }
 
     private static async Task ScheduleUrlCompletionRefreshAsync(BMSPlaylist playlist, string reason)

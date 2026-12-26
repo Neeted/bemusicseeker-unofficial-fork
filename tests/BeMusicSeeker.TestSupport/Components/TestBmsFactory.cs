@@ -481,6 +481,7 @@ internal sealed class TestBmsPlaylist : BMSPlaylist
     }
 
     /// <summary>明示設定と読取り・UI反映の境界を接続し、実保存経路を持つプレイリストを作成します。</summary>
+    /// <param name="externalDataCache">ケースが専有するプロファイルの外部データ保存先。</param>
     internal TestBmsPlaylist(
         ApplicationDatabaseScope databaseScope,
         string songDbPath,
@@ -496,7 +497,8 @@ internal sealed class TestBmsPlaylist : BMSPlaylist
         ChartFileOperationSynchronizer mutationAdmission = null,
         Func<CancellationToken, Task<WalkureScoreInput>> recommendationScoreReader = null,
         IUiScheduler uiScheduler = null,
-        Settings settings = null)
+        Settings settings = null,
+        ExternalDataCache externalDataCache = null)
         : base(
             databaseScope,
             songDbPath,
@@ -513,7 +515,8 @@ internal sealed class TestBmsPlaylist : BMSPlaylist
             playlistUrlCompletionTsvContentFetcher,
             playlistUrlCompletionStellaContentFetcher,
             recommendationScoreReader,
-            externalNetworkOptionsProvider: CreateExternalNetworkOptions(settings))
+            externalNetworkOptionsProvider: CreateExternalNetworkOptions(settings),
+            externalDataCache: externalDataCache)
     {
     }
 }

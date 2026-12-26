@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using BeMusicSeeker.Models;
@@ -9,46 +11,26 @@ namespace BeMusicSeeker.ViewModels;
 
 public sealed partial class PlaylistWorkspaceViewModel
 {
-    private BMSTableSimpleCategorized externalTableListCatalog;
-
-    private PlaylistImportCatalogState externalTableListState;
-
     private readonly object externalTableListLoadSyncRoot = new();
 
-    private CancellationTokenSource externalTableListLoadCancellation;
+    private readonly ExternalDataCache externalDataCache;
 
-    private long externalTableListLoadVersion;
+    private ExternalTableListRequest externalTableListRequest;
 
     private bool externalTableListLoadShutdownRequested;
 
-    /// <summary>
-    /// インポート画面の候補に使う外部カタログを取得します。
-    /// </summary>
-    public BMSTableSimpleCategorized BMSExternalTableListExt
+    private sealed record ExternalTableListSnapshot(
+        BMSTableSimpleCategorized Catalog, PlaylistImportCatalogState State, string BodyHash = null)
     {
-        get => externalTableListCatalog;
-        private set
-        {
-            if (!ReferenceEquals(externalTableListCatalog, value))
-            {
-                externalTableListCatalog = value;
-                RaisePropertyChanged(nameof(BMSExternalTableListExt));
-            }
-        }
+        internal static readonly ExternalTableListSnapshot NotStarted = new(null, PlaylistImportCatalogState.NotStarted);
     }
 
-    /// <summary>外部カタログの準備・取得・成功・失敗を区別する状態です。</summary>
-    internal PlaylistImportCatalogState ExternalTableListState
+    private sealed class ExternalTableListRequest(Uri source, ExternalTableListSnapshot snapshot)
     {
-        get => externalTableListState;
-        private set
-        {
-            if (externalTableListState != value)
-            {
-                externalTableListState = value;
-                RaisePropertyChanged(nameof(ExternalTableListState));
-            }
-        }
+        internal Uri Source { get; } = source;
+        internal ExternalTableListSnapshot Snapshot { get; set; } = snapshot;
+        internal Task CacheLoad { get; set; }
+        internal CancellationTokenSource FetchCancellation { get; set; }
     }
 
     /// <summary>新規プレイリストを作成できるかを、既存の書込み状態から取得します。</summary>
@@ -56,87 +38,120 @@ public sealed partial class PlaylistWorkspaceViewModel
         && !IsWriteLockHeldBMSTables && !IsWriteLockHeldAnyBMSTable;
 
     /// <summary>
-    /// 起動後の任意カタログを取得し、成功・空・失敗を画面へ通知します。終了受付の閉鎖後は通信・表示を開始しません。
+    /// 操作解禁前に通常起動の取得元を捕捉します。先に開いた画面はこの取得元の保存版を待てます。
+    /// </summary>
+    internal void PrepareExternalTableCollection(Uri tableListUrl)
+    {
+        lock (externalTableListLoadSyncRoot)
+        {
+            if (!externalTableListLoadShutdownRequested && tableListUrl != null)
+            {
+                externalTableListRequest ??= new(tableListUrl, ExternalTableListSnapshot.NotStarted);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 起動後の取得と共有する保存版の読込み・公開だけを待ちます。
+    /// </summary>
+    internal Task WaitForExternalTableCollectionCacheAsync()
+    {
+        lock (externalTableListLoadSyncRoot)
+        {
+            return externalTableListRequest == null ? Task.CompletedTask : StartExternalTableListCacheLoad(externalTableListRequest);
+        }
+    }
+
+    /// <summary>
+    /// 保存版を先に公開し、取得した本文に変更があれば公開・保存します。終了受付の閉鎖後は取得しません。
     /// </summary>
     /// <param name="tableListUrl">取得先として捕捉したカタログURI。</param>
-    /// <param name="fetchTableInfoAsync">非同期カタログ取得の境界。</param>
+    /// <param name="fetchTableListBodyAsync">一覧本文の非同期取得の境界。</param>
     internal async Task LoadExternalTableCollectionAsync(
-        Uri tableListUrl,
-        Func<Uri, CancellationToken, Task<IReadOnlyList<BMSTableSimple>>> fetchTableInfoAsync)
+        Uri tableListUrl, Func<Uri, CancellationToken, Task<string>> fetchTableListBodyAsync)
     {
-        if (tableListUrl == null)
-        {
-            throw new ArgumentNullException(nameof(tableListUrl));
-        }
-        if (fetchTableInfoAsync == null)
-        {
-            throw new ArgumentNullException(nameof(fetchTableInfoAsync));
-        }
+        ArgumentNullException.ThrowIfNull(tableListUrl);
+        ArgumentNullException.ThrowIfNull(fetchTableListBodyAsync);
 
-        CancellationTokenSource previousCancellation;
+        ExternalTableListRequest request;
+        CancellationTokenSource previousCancellation = null;
         CancellationTokenSource currentCancellation;
-        CancellationToken currentToken;
-        long requestVersion;
+        Task cacheLoad;
         lock (externalTableListLoadSyncRoot)
         {
             if (externalTableListLoadShutdownRequested) { return; }
+            ExternalTableListRequest previous = externalTableListRequest;
+            bool sameSource = previous != null && (
+                previous.Source.IsAbsoluteUri && tableListUrl.IsAbsoluteUri
+                    ? PlaylistUrlCompletionSupport.UriEquals(previous.Source, tableListUrl)
+                    : previous.Source.Equals(tableListUrl));
+            if (!sameSource || previous.FetchCancellation != null)
+            {
+                previousCancellation = previous?.FetchCancellation;
+                ExternalTableListSnapshot snapshot = sameSource && previous.Snapshot.State == PlaylistImportCatalogState.Loaded
+                    ? previous.Snapshot : ExternalTableListSnapshot.NotStarted;
+                externalTableListRequest = new(tableListUrl, snapshot);
+            }
+            request = externalTableListRequest;
             currentCancellation = new();
-            currentToken = currentCancellation.Token;
-            previousCancellation = externalTableListLoadCancellation;
-            externalTableListLoadCancellation = currentCancellation;
-            requestVersion = ++externalTableListLoadVersion;
+            request.FetchCancellation = currentCancellation;
+            cacheLoad = StartExternalTableListCacheLoad(request);
         }
-        CancelExternalTableListLoad(previousCancellation);
 
+        CancellationToken token = currentCancellation.Token;
         try
         {
-            await ApplyExternalTableListLoadingStateAsync(
-                requestVersion,
-                currentCancellation,
-                PlaylistImportCatalogState.Loading).ConfigureAwait(false);
-            currentToken.ThrowIfCancellationRequested();
-            IReadOnlyList<BMSTableSimple> tableInfo = await fetchTableInfoAsync(
-                tableListUrl,
-                currentToken).ConfigureAwait(false);
-            currentToken.ThrowIfCancellationRequested();
-            BMSTableSimpleCategorized catalog = BuildExternalTableListCatalog(tableInfo);
-            await ApplyExternalTableListCatalogAsync(
-                requestVersion,
-                currentCancellation,
-                catalog).ConfigureAwait(false);
+            CancelExternalTableListLoad(previousCancellation);
+            await cacheLoad.ConfigureAwait(false);
+            if (!IsCurrentExternalTableListRequest(request)) { return; }
+
+            ExternalTableListSnapshot previousSnapshot = request.Snapshot;
+            if (previousSnapshot.State != PlaylistImportCatalogState.Loaded)
+            {
+                await ApplyExternalTableListSnapshotAsync(request, new(null, PlaylistImportCatalogState.Loading)).ConfigureAwait(false);
+            }
+            if (!IsCurrentExternalTableListRequest(request)) { return; }
+
+            string body;
+            ExternalTableListSnapshot snapshot;
+            try
+            {
+                body = await fetchTableListBodyAsync(tableListUrl, token).ConfigureAwait(false);
+                if (!IsCurrentExternalTableListRequest(request)) { return; }
+                string hash = ExternalDataCache.Hash(body);
+                if (previousSnapshot.BodyHash == hash) { return; }
+                snapshot = ParseExternalTableListSnapshot(body, hash);
+            }
+            // 本文の期限切れは HTTP の期限用トークンによる取消として届きます。
+            catch (Exception failure) when (failure is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException
+                or FormatException or NotSupportedException
+                || (failure is OperationCanceledException && !token.IsCancellationRequested))
+            {
+                externalPlaylistImportWarningLog(failure, "External table-list catalog load failed.");
+                await ApplyExternalTableListSnapshotAsync(request, new(null, PlaylistImportCatalogState.Failed)).ConfigureAwait(false);
+                return;
+            }
+
+            await ApplyExternalTableListSnapshotAsync(request, snapshot).ConfigureAwait(false);
+            externalDataCache?.Write(ExternalDataKind.TableList, tableListUrl, body,
+                () => IsCurrentExternalTableListRequest(request));
         }
-        catch (OperationCanceledException) when (currentToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            await ApplyExternalTableListLoadingStateAsync(
-                requestVersion,
-                currentCancellation,
-                PlaylistImportCatalogState.NotStarted).ConfigureAwait(false);
-        }
-        catch (Exception exception)
-        {
-            externalPlaylistImportWarningLog(
-                exception,
-                "External table-list catalog load failed.");
-            await ApplyExternalTableListLoadingStateAsync(
-                requestVersion,
-                currentCancellation,
-                PlaylistImportCatalogState.Failed).ConfigureAwait(false);
+            // 終了・置換では既に要求が退役しています。
         }
         finally
         {
             lock (externalTableListLoadSyncRoot)
             {
-                if (ReferenceEquals(externalTableListLoadCancellation, currentCancellation))
-                {
-                    externalTableListLoadCancellation = null;
-                }
+                request.FetchCancellation = null;
             }
             currentCancellation.Dispose();
         }
     }
 
     /// <summary>
-    /// 協調終了時に同じ画面寿命での取得受付を不可逆に閉じ、登録済み取得へ取消を届けます。未開始仕事の後着登録も拒否します。
+    /// 協調終了時に同じ画面寿命での取得受付を不可逆に閉じ、実行中の取得へ取消を届けます。
     /// </summary>
     internal void CancelExternalTableCollectionLoadForShutdown()
     {
@@ -144,62 +159,73 @@ public sealed partial class PlaylistWorkspaceViewModel
         lock (externalTableListLoadSyncRoot)
         {
             externalTableListLoadShutdownRequested = true;
-            cancellation = externalTableListLoadCancellation;
-            externalTableListLoadCancellation = null;
-            externalTableListLoadVersion++;
+            cancellation = externalTableListRequest?.FetchCancellation;
+            externalTableListRequest = null;
         }
         CancelExternalTableListLoad(cancellation);
-        dispatchPresentation(() => ExternalTableListState = PlaylistImportCatalogState.NotStarted);
     }
 
-    private async Task ApplyExternalTableListCatalogAsync(
-        long requestVersion,
-        CancellationTokenSource requestCancellation,
-        BMSTableSimpleCategorized catalog)
+    // 呼出し側は一覧のロックを保持します。画面の入口からも同じ読込みを起動でき、I/O は UI スレッド外で行います。
+    private Task StartExternalTableListCacheLoad(ExternalTableListRequest request)
     {
-        await playlistRestoreUiApplyScheduler(() =>
-        {
-            if (!IsCurrentExternalTableListLoad(requestVersion, requestCancellation))
-            {
-                return;
-            }
-            BMSExternalTableListExt = catalog;
-            ExternalTableListState = PlaylistImportCatalogState.Loaded;
-        }).ConfigureAwait(false);
+        return request.CacheLoad ??= externalDataCache == null
+            || request.Source is not { IsAbsoluteUri: true, Scheme: "http" or "https" }
+            || request.Snapshot.State == PlaylistImportCatalogState.Loaded
+            ? Task.CompletedTask : Task.Run(() => LoadExternalTableListCacheAsync(request));
     }
 
-    private async Task ApplyExternalTableListLoadingStateAsync(
-        long requestVersion,
-        CancellationTokenSource requestCancellation,
-        PlaylistImportCatalogState state)
+    private async Task LoadExternalTableListCacheAsync(ExternalTableListRequest request)
     {
-        await playlistRestoreUiApplyScheduler(() =>
+        string body = externalDataCache.Read(ExternalDataKind.TableList, request.Source);
+        if (body == null) { return; }
+
+        ExternalTableListSnapshot snapshot;
+        try
         {
-            if (IsCurrentExternalTableListLoad(requestVersion, requestCancellation))
-            {
-                ExternalTableListState = state;
-            }
-        }).ConfigureAwait(false);
+            snapshot = ParseExternalTableListSnapshot(body, ExternalDataCache.Hash(body));
+        }
+        catch (FormatException failure)
+        {
+            externalPlaylistImportWarningLog(failure, "External table-list cache could not be parsed.");
+            return;
+        }
+        await ApplyExternalTableListSnapshotAsync(request, snapshot).ConfigureAwait(false);
     }
 
-    private bool IsCurrentExternalTableListLoad(
-        long requestVersion,
-        CancellationTokenSource requestCancellation)
+    private Task ApplyExternalTableListSnapshotAsync(ExternalTableListRequest request, ExternalTableListSnapshot snapshot)
+    {
+        return playlistRestoreUiApplyScheduler(() =>
+        {
+            lock (externalTableListLoadSyncRoot)
+            {
+                if (ReferenceEquals(externalTableListRequest, request)
+                    && (snapshot.State == PlaylistImportCatalogState.Loaded || request.Snapshot.State != PlaylistImportCatalogState.Loaded))
+                {
+                    request.Snapshot = snapshot;
+                }
+            }
+        });
+    }
+
+    private ExternalTableListSnapshot CaptureExternalTableListSnapshot()
     {
         lock (externalTableListLoadSyncRoot)
         {
-            return requestVersion == externalTableListLoadVersion
-                && ReferenceEquals(externalTableListLoadCancellation, requestCancellation)
-                && !requestCancellation.IsCancellationRequested;
+            return externalTableListRequest?.Snapshot ?? ExternalTableListSnapshot.NotStarted;
+        }
+    }
+
+    private bool IsCurrentExternalTableListRequest(ExternalTableListRequest request)
+    {
+        lock (externalTableListLoadSyncRoot)
+        {
+            return ReferenceEquals(externalTableListRequest, request);
         }
     }
 
     private static void CancelExternalTableListLoad(CancellationTokenSource cancellation)
     {
-        if (cancellation == null)
-        {
-            return;
-        }
+        if (cancellation == null) { return; }
         try
         {
             cancellation.Cancel();
@@ -207,6 +233,12 @@ public sealed partial class PlaylistWorkspaceViewModel
         catch (ObjectDisposedException)
         {
         }
+    }
+
+    private static ExternalTableListSnapshot ParseExternalTableListSnapshot(string body, string hash)
+    {
+        BMSTableSimpleCategorized catalog = BuildExternalTableListCatalog(BMSPlaylist.ParseTableInfoJson(body));
+        return new(catalog, PlaylistImportCatalogState.Loaded, hash);
     }
 
     /// <summary>

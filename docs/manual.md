@@ -1246,6 +1246,8 @@ Register multiple playlists together from the table list, URLs, local HTML pages
 | Built-in tables | Check the [built-in difficulty estimates and recommendations](#built-in-difficulty-estimates-and-recommendations) to import. |
 | URL / file | Enter one table URL or file path per line, then press `Add to selection`. Use `Open difficulty table file` to append the path of a table page (`.html` or `.htm`) or a header (`.json`). |
 
+At startup, BeMusicSeeker makes the last saved table list available while it checks for updates. Reopen the import window to see any updates received while it was open.
+
 The table’s update time comes from `last_update`. If that field is missing or invalid, BeMusicSeeker reads `update`. Both the update time and the date a chart was added (`adddate`) accept eight-digit dates such as `20250102` and Unix timestamps of `883580400` seconds or more. Unix timestamps are converted to local time.
 
 Missing or invalid dates do not prevent import. New tables and charts use the import time when no valid date is available. Syncing preserves the dates added for existing charts.
@@ -1404,6 +1406,8 @@ In the `Playlist` category in the settings dialog, you can configure the followi
 - Also overwrite non-empty URL1/URL2 using the completion feature
 - MD5-URL mapping TSV retrieval URI
 - Complete URL1/URL2 using Stella Uploader (Full) data
+
+At startup, BeMusicSeeker uses the last saved TSV and Stella Uploader data for URL completion while it checks for updates. If the connection fails, it keeps using saved data from the same source. Local TSV files are read directly.
 
 The TSV URI can specify either HTTP/HTTPS or a local TSV file path. If the same MD5 has multiple completion sources, the TSV takes priority. Priority is judged per MD5, so if the TSV has a row for the same MD5, values from Stella Uploader (Full) are not used to fill in missing values even if URL1 or URL2 is empty on the TSV side.
 

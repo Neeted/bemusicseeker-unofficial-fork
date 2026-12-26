@@ -14,6 +14,7 @@ internal static class SharedPlaylistWorkspaceFixture
 
     /// <summary>専用workspaceへ既存の配送/適用Taskと集約診断を接続し、各ケースが実終端と局所仕事量を観測できるようにします。</summary>
     /// <param name="playlistStoreProvider">未接続時に null を返す通常の store 取得契約も受け入れます。</param>
+    /// <param name="externalDataCache">ケースが所有するプロファイルへ外部一覧を永続化するときに渡します。</param>
     internal static PlaylistWorkspaceViewModel CreateDetailWorkspace(
         out FakePlaylistDetailDataSource dataSource,
         Func<string, Func<Task>, bool>? prewarmScheduler = null,
@@ -38,7 +39,8 @@ internal static class SharedPlaylistWorkspaceFixture
         PlaylistPropertySaveService? propertySaveService = null,
         IUiDialogService? playlistWorkspaceDialogService = null,
         Action<string>? detailRetentionLog = null,
-        Action<Exception, string>? beatorajaTableUrlImportWarningLog = null)
+        Action<Exception, string>? beatorajaTableUrlImportWarningLog = null,
+        ExternalDataCache? externalDataCache = null)
     {
         var workspace = new PlaylistWorkspaceViewModel(
             dispatchPresentation ?? (action => action()),
@@ -79,7 +81,8 @@ internal static class SharedPlaylistWorkspaceFixture
             referenceApplyScheduler ?? ((_, _) => false),
              restoreUiApplyScheduler ?? PlaylistWorkspaceFixturePorts.PlaylistRestoreUiApplyScheduler,
              restoreUiThreadCheck ?? PlaylistWorkspaceFixturePorts.PlaylistRestoreUiThreadCheck,
-             playlistWorkspaceDialogService ?? UndeclaredDialogs.Create());
+             playlistWorkspaceDialogService ?? UndeclaredDialogs.Create(),
+             externalDataCache: externalDataCache);
         workspace.ConfigureCatalogNotificationQueue(
             catalogNotificationQueue ?? dispatchPresentation ?? (action => action()));
         workspace.PlaylistPresentationRefreshRequested += (_, request) =>

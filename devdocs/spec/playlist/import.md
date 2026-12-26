@@ -28,7 +28,9 @@ beatorajaの設定に保存されたURLを取り込む操作は、[beatorajaのT
 | 内蔵表 | EASY / NORMAL / HARD / FC の難度推定と、標準・未プレイをFAILED扱い・FAILEDを未プレイ扱いの三種類のリコメンドを選びます。生成規則は[内蔵表の仕様](local-recommendations.md)に従います。 |
 | URL・ファイル | URIを複数行で入力します。HTML・ヘッダーJSONファイルの選択結果も入力欄へ追記し、利用者が「選択に追加」を押して確定します。 |
 
-カタログの未開始・取得中・取得成功・取得失敗を区別して表示します。空のカタログは取得失敗に読み替えません。他の入力元はカタログ取得の成否によらず使えます。画面を開く操作による再取得や、閉じる操作によるカタログ取得取消は行いません。
+[起動時の追加処理](../runtime/startup.md#追加処理の登録と開始)で、起動時点の設定URLに対応する保存版を先に公開します。画面を開く操作が先行したときは、保存版の公開または利用できないことの確定まで非同期で待ちます。通信やURL補完の完了は待ちません。保存版があれば更新中も通信失敗時も利用できます。
+
+画面を開いた時点の候補と取得状態を固定します。未開始・取得中・取得成功・取得失敗を区別し、未取得なら画面を開き直すよう案内します。空のカタログは取得失敗に読み替えません。他の入力元はカタログ取得の成否によらず使えます。画面を開く操作による再取得や、閉じる操作によるカタログ取得取消は行いません。
 
 左右の項目は名前と短い注意ラベルを一行で表示し、注意は名前領域の右端に揃えます。選択一覧には入力元ラベルを表示しません。長い名前は省略表示にし、全文をツールチップで示します。候補ツリーは入力欄や選択一覧と同じ背景・枠・角丸を使い、チェック済みの行は右端まで選択一覧と同じ選択色で表示します。文字、矢印、チェックの中間状態、背景、枠、ホバー、選択、フォーカスは既存テーマ資源に従い、表示中のLight/Dark切替も反映します。
 
@@ -42,11 +44,11 @@ beatorajaの設定に保存されたURLを取り込む操作は、[beatorajaのT
 
 初期表示はフィルター適用前の分類で決めます。外部は子分類があれば直下の表の有無に関係なく展開し、表だけの分類は折りたたみます。内蔵はすべて展開します。
 
-分類名・行の余白・矢印は単一クリックで開閉し、チェック操作では開閉しません。通常時の開閉状態は画面セッション内で保持し、フィルターによる一時的な非表示やカタログ・言語更新を経ても同じ分類へ戻します。内蔵分類は翻訳後の表示名で識別しません。検索中は検索と非表示条件の両方に一致する表と祖先分類を表示して展開し、検索解除後は検索前の通常開閉状態に戻します。外部検索は内蔵の表示・開閉へ影響しません。
+分類名・行の余白・矢印は単一クリックで開閉し、チェック操作では開閉しません。通常時の開閉状態は画面セッション内で保持し、フィルターによる一時的な非表示や言語更新を経ても同じ分類へ戻します。内蔵分類は翻訳後の表示名で識別しません。検索中は検索と非表示条件の両方に一致する表と祖先分類を表示して展開し、検索解除後は検索前の通常開閉状態に戻します。外部検索は内蔵の表示・開閉へ影響しません。
 
 「同URLの登録済みを非表示」は初期ON、「同名候補を非表示」は初期OFFです。外部・内蔵の共通位置に置き、両方の見え方に作用させます。URL・ファイル入力や選択一覧には作用しません。
 
-外部の候補階層はカタログ更新時、内蔵の候補階層は画面セッション作成時に構築します。検索・非表示条件・登録済み表・言語の変更では階層を作り直さず、既存行の表示だけを更新します。条件外の葉と、条件一致する子孫を持たない分類は行全体を非表示にします。条件一致と展開状態は別に扱い、折りたたまれた子孫も選択集約の対象にします。
+外部と内蔵の候補階層は画面セッション作成時に構築します。検索・非表示条件・登録済み表・言語の変更では階層を作り直さず、既存行の表示だけを更新します。条件外の葉と、条件一致する子孫を持たない分類は行全体を非表示にします。条件一致と展開状態は別に扱い、折りたたまれた子孫も選択集約の対象にします。
 
 分類左のチェックは表示条件に一致する全子孫のURIを重複なく集計し、条件外の選択を保ちます。「すべて」は外部全体に同じ規則を適用し、無関係の内蔵表には作用しません。内蔵の一括操作には分類チェックを使います。
 
@@ -56,7 +58,7 @@ beatorajaの設定に保存されたURLを取り込む操作は、[beatorajaのT
 | 全選択 | チェック | 対象を解除 |
 | 対象なし | 未選択 | 操作不可 |
 
-同じURIが複数の分類や入力元に現れても、選択は一つです。選択解除はすべての出現箇所へ反映します。解除した後の再選択は末尾へ追加します。タブ切替、検索、表示フィルター、カタログの更新で選択を消しません。
+同じURIが複数の分類や入力元に現れても、選択は一つです。選択解除はすべての出現箇所へ反映します。解除した後の再選択は末尾へ追加します。タブ切替、検索、表示フィルターの変更で選択を消しません。
 
 選択一覧は一件解除と全解除を提供します。直接URIの表名は取得前に推測しません。既存表のページURL・絶対ヘッダーURLとの一致は「同URL」、候補名の一致は「同名候補」と表示し、両方に該当する場合は「同URL」を優先します。正常な候補と名前未取得の直接URIには状態ラベルを表示しません。「同URL」は実行時の除外予定、「同名候補」は取得後の確認に先立つ注意表示です。同名候補は実行候補数に含め、選択件数は実行候補数と同URL件数の和です。
 
@@ -96,7 +98,7 @@ P取得後に最新の既存表を短い読取り区間で捕捉し、ページU
 
 画面の検索・フィルター・通常の分類開閉・URI入力・選択は一時状態で、再表示時に初期状態へ戻します。取消、Esc、閉じる操作は未開始の選択を破棄します。開始済みインポートのTaskと取消は画面へ移管しません。
 
-開いている間はカタログ、登録済み表、言語の変更を反映し、閉じる際に購読を解除します。メインウィンドウの終了処理は子画面を閉じ、その後片付けを待ちます。受理済みインポートの終了は既存のアプリケーション終了経路が待ちます。
+外部カタログの更新は次に開いた画面で使います。開いている間は登録済み表と言語の変更を反映し、閉じる際に購読を解除します。メインウィンドウの終了処理は子画面を閉じ、その後片付けを待ちます。受理済みインポートの終了は既存のアプリケーション終了経路が待ちます。
 
 ## 実装とテストの対応
 
@@ -105,7 +107,7 @@ P取得後に最新の既存表を短い読取り区間で捕捉し、ページU
 | URI単位の共通選択、検索、階層、フィルター、入力検証 | [PlaylistImportDialogViewModel](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistImportDialogViewModel.cs) | [PlaylistImportDialogViewModelTests（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistImportDialogViewModelTests.cs) / [PlaylistImportDialogViewModelTests（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistImportDialogViewModelTests.cs)。入力元をまたぐ重複・順序、URLを含む部分一致検索、三状態集約と条件一致対象だけの一括選択・解除、外部/内蔵の共通フィルターのURI集合、元構造に従う初期展開、開閉保持と検索後復帰、混在入力の有効行追加・原文と無効行案内の保持、修正再追加の順序・重複除去、全無効・空入力、絶対URI形式の受理、開始時だけの受付を確認。 |
 | 三入力元、受付結果と画面の開閉、非同期ファイル選択、配置とテーマ | [PlaylistImportDialog](../../../BeMusicSeeker/Views/Playlist/PlaylistImportDialog.xaml)、[コード](../../../BeMusicSeeker/Views/Playlist/PlaylistImportDialog.cs) | [PlaylistImportDialogTests](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistImportDialogTests.cs)。実コントロールからの混在入力追加と原文・案内のBinding、開始時だけの受付、開閉とチェックの分離、葉と空分類の表示・非表示、遅延検索、ホイールとスクロールバーの画素移動・範囲とつまみの安定性、行の配置と全幅選択、ライブテーマ切替、受付拒否時の保持、pickerの結果・取消・失敗を確認。`Presentation_UsesSingleLineRowsAndLiveThemeAcrossBothCatalogs` はタブ列と選択一覧の横並びと、各タブでの検索欄・フィルターの表示を、`CompiledCategoryRows_SeparateExpansionFromAggregateToggle` は各タブで見えるフィルターの共有を、`CompiledTabs_SwitchingAwayAndBackKeepsTreeSearchInputAndSelection` はタブ切替後の開閉・スクロール位置・反映前の検索語・URI入力・選択一覧の保持とタブの選択契約を確認。 |
 | 共通チェックの中間表示と既存操作 | [CanonicalControls](../../../BeMusicSeeker/Themes/CanonicalControls.xaml) | [PlaylistSummaryBulkEditTests](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistSummaryBulkEditTests.cs) の `PlaylistSummaryBulkEditDialog_BindsAllCustomFolderOptionsTwoWayAndLocalized` が全出力種別の双方向接続に加え、中間表示・標準三状態循環・二状態の実Toggleを確認。インポート専用の集約操作は共通の循環へ移さない。 |
-| カタログの取得状態・世代、表示中の変更と購読解除 | [ExternalTableList](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.ExternalTableList.cs)、[ImportDialog接続](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.ImportDialog.cs) | [PlaylistWorkspaceExternalSourceTests（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspaceExternalSourceTests.cs) / [PlaylistWorkspaceExternalSourceTests（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistWorkspaceExternalSourceTests.cs) の `ExternalTableListCatalog_*` が低速取得、空の成功と取得失敗、終了取消、旧応答の非反映を確認。画面の反映・解除は `PlaylistImportDialogTests` が分担。 |
+| カタログの保存・取得状態・世代、画面ごとの候補固定と購読解除 | [ExternalTableList](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.ExternalTableList.cs)、[ImportDialog接続](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.ImportDialog.cs) | [PlaylistWorkspaceExternalSourceTests（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspaceExternalSourceTests.cs) / [PlaylistWorkspaceExternalSourceTests（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistWorkspaceExternalSourceTests.cs) の `ExternalTableListCatalog_*` が保存版の先行利用、本文による更新判定、保存失敗、空の成功と取得失敗、終了取消、旧応答の非反映を確認。表示中の候補固定と再表示時の更新は `MainWindowPlaylistWorkspaceWpfTests.PlaylistImportDialog_FreezesCatalogUntilReopenedWhileStartupRefreshContinues` が分担。 |
 | 最新URL再照合、型付き受付、一括処理、通信・必要出力中のP | [ExternalPlaylistImport](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistWorkspaceViewModel.ExternalPlaylistImport.cs)、[受付契約](../../../BeMusicSeeker/ViewModels/Playlist/PlaylistImportContracts.cs) | `PlaylistWorkspaceExternalSourceTests.TryStartPlaylistImport_*` が全除外、混在結果、Busy後の次明示要求、HTTP・BMT出力の実終端を確認。 |
 | 成功・同URL・同名・失敗の集計、内蔵推薦の三方針 | [ExternalPlaylistImportQueueSummary](../../../BeMusicSeeker/ViewModels/Playlist/ExternalPlaylistImportQueue.cs) | [ExternalPlaylistImportQueueTests](../../../tests/BeMusicSeeker.Core.Tests/Playlist/ExternalPlaylistImportQueueTests.cs) が件数・対象URI、[PlaylistWorkspaceActionWorkflowTests（Core）](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistWorkspaceActionWorkflowTests.cs) / [PlaylistWorkspaceActionWorkflowTests（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Playlist/PlaylistWorkspaceActionWorkflowTests.cs) の `PlaylistWorkspaceRecommendedImport*` が実スコアからの三方針と準備前拒否を確認。 |
 | ルートの右クリック入口、所有モーダル、終了時の閉鎖と後片付け | [MainWindow](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs)、[XAML](../../../BeMusicSeeker/Views/MainWindow/MainWindow.xaml) | [MainWindowPlaylistWorkspaceWpfTests](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPlaylistWorkspaceWpfTests.cs)。実ルートへのメニュー接続とそこからの所有者設定、独立ボタン撤去、閉鎖後の再表示と終了時の寿命を確認。`PlaylistImportDialog_StartedClosesBeforeWorkspaceImportFinishes` は開始後のHTTP・登録・出力の継続と、結果画面の応答前にPを解放することを確認。`PlaylistImport_Lr2OutputFailurePreservesCommittedDatabaseAndReleasesAdmissionBeforeWarningResponse` は実LR2出力失敗時の保存済みDBと非空の警告・集計を維持し、警告への応答前にPを解放することを確認。 |

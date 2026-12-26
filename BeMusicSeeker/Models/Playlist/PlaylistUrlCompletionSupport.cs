@@ -46,15 +46,64 @@ internal static class PlaylistUrlCompletionSupport
             right.GetComponents(UriComponents.PathAndQuery, UriFormat.SafeUnescaped));
     }
 
+    /// <summary>
+    /// HTTP(S) の保存先に使う取得元の同一性を、補完元と同じ URI 比較条件で表します。
+    /// </summary>
+    /// <param name="source">設定から解決された論理取得元。</param>
+    /// <returns>正規化済みキー。HTTP(S) の絶対 URI 以外は null。</returns>
+    internal static string GetHttpSourceKey(Uri source)
+    {
+        if (source == null || !source.IsAbsoluteUri || (source.Scheme != Uri.UriSchemeHttp && source.Scheme != Uri.UriSchemeHttps))
+        {
+            return null;
+        }
+        string absolute = source.GetComponents(UriComponents.AbsoluteUri, UriFormat.SafeUnescaped);
+        string normalizedAbsolute = absolute.ToUpperInvariant();
+        // OrdinalIgnoreCase は非ASCIIの文字をASCIIと同一視しません（例: ſ と S）。
+        if (!string.Equals(absolute, normalizedAbsolute, StringComparison.OrdinalIgnoreCase))
+        {
+            normalizedAbsolute = string.Create(absolute.Length, (absolute, normalizedAbsolute), static (destination, value) =>
+            {
+                value.normalizedAbsolute.AsSpan().CopyTo(destination);
+                for (int index = 0; index < destination.Length; index++)
+                {
+                    if (value.absolute[index] > 0x7F && destination[index] <= 0x7F)
+                    {
+                        destination[index] = value.absolute[index];
+                    }
+                }
+            });
+        }
+        string pathAndQuery = source.GetComponents(UriComponents.PathAndQuery, UriFormat.SafeUnescaped);
+        string normalizedPathAndQuery = string.Create(pathAndQuery.Length, pathAndQuery, static (destination, value) =>
+        {
+            value.AsSpan().CopyTo(destination);
+            for (int index = 0; index < value.Length; index++)
+            {
+                if (IsPercentEscape(value, index))
+                {
+                    destination[index + 1] = char.ToUpperInvariant(value[index + 1]);
+                    destination[index + 2] = char.ToUpperInvariant(value[index + 2]);
+                    index += 2;
+                }
+            }
+        });
+        return normalizedAbsolute + "\n" + normalizedPathAndQuery;
+    }
+
+    private static bool IsPercentEscape(string value, int index)
+    {
+        return value[index] == '%' && index + 2 < value.Length
+            && Uri.IsHexDigit(value[index + 1]) && Uri.IsHexDigit(value[index + 2]);
+    }
+
     private static bool PathAndQueryEquals(string left, string right)
     {
         if (left.Length != right.Length) { return false; }
         for (int index = 0; index < left.Length; index++)
         {
             // SafeUnescaped が保持する実際の %hh だけを比較し、%25 の後続文字は通常文字として扱います。
-            if (left[index] == '%' && right[index] == '%' && index + 2 < left.Length
-                && Uri.IsHexDigit(left[index + 1]) && Uri.IsHexDigit(left[index + 2])
-                && Uri.IsHexDigit(right[index + 1]) && Uri.IsHexDigit(right[index + 2]))
+            if (IsPercentEscape(left, index) && IsPercentEscape(right, index))
             {
                 if (string.Compare(left, index, right, index, 3, StringComparison.OrdinalIgnoreCase) != 0) { return false; }
                 index += 2;
@@ -111,14 +160,17 @@ internal static class PlaylistUrlCompletionSupport
     /// 同一 MD5 は先勝ちにし、不正 MD5 や絶対 URI にならない列は無視します。
     /// </summary>
     /// <param name="content">TSV の全文字列。</param>
+    /// <param name="requireTsvStructure">HTTP本文では候補がない場合もタブ区切りの見出しを要求します。ローカル原本の受理条件は変えません。</param>
     /// <returns>適用用のスナップショット。</returns>
-    internal static PlaylistUrlCompletionSourceSnapshot ParseMd5UrlMappingTsv(string content)
+    /// <exception cref="FormatException">HTTP本文を TSV と判別できない場合。</exception>
+    internal static PlaylistUrlCompletionSourceSnapshot ParseMd5UrlMappingTsv(string content, bool requireTsvStructure = false)
     {
         var candidates = new Dictionary<string, PlaylistUrlCompletionCandidate>(StringComparer.OrdinalIgnoreCase);
         int duplicateCount = 0;
         int ignoredRowCount = 0;
         using var reader = new StringReader(content ?? string.Empty);
-        string line = reader.ReadLine();
+        string header = reader.ReadLine();
+        string line;
         while ((line = reader.ReadLine()) != null)
         {
             if (string.IsNullOrWhiteSpace(line))
@@ -151,6 +203,10 @@ internal static class PlaylistUrlCompletionSupport
                 continue;
             }
             candidates.Add(normalizedMd5, new PlaylistUrlCompletionCandidate(url, urlDiff));
+        }
+        if (requireTsvStructure && candidates.Count == 0 && header?.Contains('\t') != true)
+        {
+            throw new FormatException("HTTP response does not contain a TSV header or any usable rows.");
         }
         return new PlaylistUrlCompletionSourceSnapshot(candidates, duplicateCount, ignoredRowCount);
     }

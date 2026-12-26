@@ -6,50 +6,39 @@ namespace BeMusicSeeker.ViewModels;
 
 public sealed partial class PlaylistWorkspaceViewModel
 {
-    /// <summary>Workspaceの値と更新通知を画面寿命だけ接続する一時セッションを作成します。</summary>
+    /// <summary>公開済みの外部一覧を固定し、登録済み表と言語の通知を画面寿命だけ接続します。</summary>
     internal PlaylistImportDialogViewModel CreatePlaylistImportDialogSession()
     {
-        var session = new PlaylistImportDialogViewModel(TryStartPlaylistImport);
-        void UpdateCatalog()
+        ExternalTableListSnapshot snapshot = CaptureExternalTableListSnapshot();
+        List<PlaylistImportCandidate> candidates = [];
+        void Visit(BMSTableSimpleCategorized node)
         {
-            List<PlaylistImportCandidate> values = [];
-            void Visit(BMSTableSimpleCategorized node)
+            if (node.url?.IsAbsoluteUri == true)
             {
-                if (node.url?.IsAbsoluteUri == true)
-                {
-                    values.Add(new(node.url, node.name, node.symbol ?? "", node.tag1 ?? "", node.tag2 ?? ""));
-                }
-
-                if (node.Children != null)
-                {
-                    foreach (BMSTableSimpleCategorized child in node.Children)
-                    {
-                        Visit(child);
-                    }
-                }
-            }
-            if (BMSExternalTableListExt != null)
-            {
-                Visit(BMSExternalTableListExt);
+                candidates.Add(new(node.url, node.name, node.symbol ?? "", node.tag1 ?? "", node.tag2 ?? ""));
             }
 
-            session.UpdateCatalog(values, ExternalTableListState);
-        }
-        void Changed(object sender, PropertyChangedEventArgs e)
-        {
-            if (e.PropertyName is nameof(BMSExternalTableListExt) or nameof(ExternalTableListState))
+            if (node.Children != null)
             {
-                UpdateCatalog();
+                foreach (BMSTableSimpleCategorized child in node.Children)
+                {
+                    Visit(child);
+                }
             }
         }
+        if (snapshot.Catalog != null) { Visit(snapshot.Catalog); }
+
+        var session = new PlaylistImportDialogViewModel(TryStartPlaylistImport, candidates, snapshot.State);
         void CatalogChanged(object sender, PlaylistCatalogChangedEventArgs e) => session.UpdateExisting(CapturePlaylistImportExistingTables());
         void CultureChanged(object sender, PropertyChangedEventArgs e) => session.RefreshCulture();
-        UpdateCatalog();
         session.UpdateExisting(CapturePlaylistImportExistingTables());
         ResourceService.Current.PropertyChanged += CultureChanged;
-        PropertyChanged += Changed;
         PlaylistCatalogChanged += CatalogChanged;
-        session.SetUnsubscribe(() => { PropertyChanged -= Changed; PlaylistCatalogChanged -= CatalogChanged; ResourceService.Current.PropertyChanged -= CultureChanged; });
+        session.SetUnsubscribe(() =>
+        {
+            PlaylistCatalogChanged -= CatalogChanged;
+            ResourceService.Current.PropertyChanged -= CultureChanged;
+        });
         return session;
     }
 }

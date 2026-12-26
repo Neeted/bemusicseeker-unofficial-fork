@@ -98,6 +98,7 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
     private readonly ICultureCatalog cultureCatalog;
 
     private readonly ApplicationPathSnapshot applicationPathSnapshot;
+    private readonly ExternalDataCache externalDataCache;
 
     private readonly IRootFileEnumerator rootFileEnumerator;
 
@@ -188,6 +189,7 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
         this.rootFileEnumerator = rootFileEnumerator;
         this.chartFileScanner = chartFileScanner;
         applicationPathSnapshot = runtimeOptions.Paths;
+        externalDataCache = new ExternalDataCache(applicationPathSnapshot.ExternalCacheDirectoryPath);
         this.externalShellGateway = externalShellGateway ?? ExternalShellGatewayPolicy.Current;
         this.externalProgramLaunchGateway = externalProgramLaunchGateway ?? ExternalProgramLaunchGatewayPolicy.Current;
         this.updaterProcessGateway = updaterProcessGateway ?? UpdaterProcessGatewayPolicy.Current;
@@ -380,7 +382,8 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
             PlaylistOperationAdmission,
             playlistUrlInstallCompletionProvider,
             playlistCollectionAdmission,
-            playlistManualInstallSessionFactory);
+            playlistManualInstallSessionFactory,
+            externalDataCache: externalDataCache);
         return playlistWorkspace;
     }
 
@@ -639,7 +642,8 @@ internal sealed class ApplicationComposition : ISettingsDialogPlayerFactoryPort,
             customFolderOutputSettingsProvider,
             RuntimeOptions.EverythingClient,
             uiScheduler,
-            externalNetworkOptionsProvider: () => PlaylistExternalNetworkOptionsSnapshot.CreateCurrent(settingsEditSession.Values));
+            externalNetworkOptionsProvider: () => PlaylistExternalNetworkOptionsSnapshot.CreateCurrent(settingsEditSession.Values),
+            externalDataCache: externalDataCache);
     }
 
     BMSLibrary IStartupLibraryFactory.CreateBmsLibrary(LibraryProfile libraryProfile)

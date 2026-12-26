@@ -179,7 +179,7 @@ public sealed class MainWindowViewModelStartupProgressTests
         public void SaveEnvironmentForRestart(EnvironmentSettingsChange environment, string identity) => throw new AssertFailedException("Unexpected mode restart.");
     }
 
-    /// <summary>実起動の必須UI前はHTTP未開始で実設定Windowの開始を無効にし、成功公開後は元の起動TaskとWindowが存続したまま開始表示を閉じます。通知とHTTP本文を保持しても両索引準備が始まり、catalog登録・受付識別・実親終端を標準接続で確認します。</summary>
+    /// <summary>実起動の必須UI前はHTTP未開始で実設定Windowの開始を無効にし、成功公開後は元の起動TaskとWindowが存続したまま開始表示を閉じます。通知とHTTP本文を保持しても保存一覧の採用と両索引準備が進み、catalog登録・受付識別・実親終端を標準接続で確認します。</summary>
     [TestMethod]
     [DoNotParallelize]
     public void StartupRequiredUi_ActualTaskOwnsCompletionBeforeOptionalWorkStarts()
@@ -222,6 +222,10 @@ public sealed class MainWindowViewModelStartupProgressTests
             {
                 server = new SingleRequestHttpServer(httpOperation.Token, System.Text.Encoding.UTF8.GetBytes("[]"), holdBody: true);
                 fixture.Settings.TableListURL = server.Address;
+                const string savedBody = """[{"name":"Saved startup table","url":"https://example.test/startup","tag1":"Saved startup category"}]""";
+                var cache = new ExternalDataCache(fixture.Composition.ApplicationPathSnapshot.ExternalCacheDirectoryPath);
+                cache.Write(ExternalDataKind.TableList, server.Address, savedBody, () => true);
+                Assert.AreEqual(savedBody, cache.Read(ExternalDataKind.TableList, server.Address));
                 Task<bool> initialization = fixture.Start();
                 AwaitHttpArrival(fixture.Ui.Entered.Task, initialization, "startup-required-ui");
                 fixture.AssertBeforeUiCompletion();
@@ -253,6 +257,11 @@ public sealed class MainWindowViewModelStartupProgressTests
                 AwaitHttpTask(server.WaitForPhaseAsync(server.HeadersSent.Task, "catalog HTTP before notice completion", catalogTerminal.Task, initialization), "catalog-http-arrival");
                 Assert.IsFalse(initialization.IsCompleted, "InitializeAsyncは実通知Taskを引き続き待ちます。");
                 Assert.IsTrue(fixture.Owner.IsInitializationCompleted);
+                using (PlaylistImportDialogViewModel fromCache = fixture.Owner.PlaylistWorkspace.CreatePlaylistImportDialogSession())
+                {
+                    Assert.AreEqual("Saved startup table", fromCache.ExternalGroups.Single().Children.Single().Name);
+                    Assert.AreEqual("", fromCache.CatalogStatus);
+                }
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsTrue(settingsWindow.IsVisible, "通常起動成功は開いている設定Windowを閉じません。");
                 Assert.AreEqual(Visibility.Collapsed, start.Visibility, "成功公開の実通知で同じ開始buttonの表示を更新します。");
@@ -291,6 +300,10 @@ public sealed class MainWindowViewModelStartupProgressTests
                 fixture.OptionalRelease.TrySetResult();
                 AwaitHttpTask(backgroundTerminal, "startup-own-parent-terminal");
                 Assert.IsFalse(fixture.Owner.ProgressHub.IsStartupBackgroundInitializationActive);
+                Assert.AreEqual("[]", cache.Read(ExternalDataKind.TableList, server.Address));
+                using PlaylistImportDialogViewModel fromResponse = fixture.Owner.PlaylistWorkspace.CreatePlaylistImportDialogSession();
+                Assert.AreEqual(0, fromResponse.ExternalGroups.Count);
+                Assert.AreEqual(Resources.Playlist_import_catalog_empty, fromResponse.CatalogStatus);
             }
             catch (Exception httpPrimary) { httpPrimaryFailure = httpPrimary; throw; }
             finally
@@ -306,6 +319,7 @@ public sealed class MainWindowViewModelStartupProgressTests
                 try { shutdown = fixture.Owner.ShellShutdownWorkflow.RequestWindowCloseAsync(); }
                 catch (Exception failure) { httpCleanupFailures.Add(failure); }
                 httpOperation.Cancel();
+                server?.ReleaseBody.TrySetResult();
                 Task[] ownedHttpTasks = httpTasks.Concat(new Task?[] { shutdown, server?.Completion }.OfType<Task>()).ToArray();
                 try
                 {

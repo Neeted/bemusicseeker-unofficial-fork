@@ -18,6 +18,7 @@ internal sealed class ApplicationPathSnapshot
         ConfigDirectoryPath = Path.Combine(profileDirectory, "config");
         UserConfigPath = Path.Combine(ConfigDirectoryPath, "user.config");
         DataDirectoryPath = Path.Combine(profileDirectory, "data");
+        ExternalCacheDirectoryPath = Path.Combine(DataDirectoryPath, "external-cache");
         StandaloneSongDbPath = Path.Combine(DataDirectoryPath, "song.db");
         ScoreViewerExclusionsPath = Path.Combine(DataDirectoryPath, "score-viewer-exclusions.tsv");
         LanguageDirectory = languageDirectory;
@@ -47,6 +48,9 @@ internal sealed class ApplicationPathSnapshot
 
     /// <summary>アプリデータのディレクトリを取得します。</summary>
     internal string DataDirectoryPath { get; }
+
+    /// <summary>起動時に先行利用する外部データの保存先です。</summary>
+    internal string ExternalCacheDirectoryPath { get; }
 
     /// <summary>単独モードの譜面DBのパスを取得します。</summary>
     internal string StandaloneSongDbPath { get; }

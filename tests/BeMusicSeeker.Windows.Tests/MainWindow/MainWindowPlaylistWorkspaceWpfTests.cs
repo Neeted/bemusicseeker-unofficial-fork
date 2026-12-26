@@ -9,6 +9,7 @@ using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
@@ -6084,11 +6085,14 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                 var oldSession = (PlaylistImportDialogViewModel)observation.DataContext;
                 int oldNotifications = 0;
                 oldSession.PropertyChanged += (_, _) => oldNotifications++;
-                Task catalog = fixture.ViewModel.PlaylistWorkspace.LoadExternalTableCollectionAsync(new Uri("https://example.test/catalog"), (_, _) => Task.FromResult<IReadOnlyList<BMSTableSimple>>([]));
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(catalog, "import-closed-catalog-update");
+                if (closeKind != "owner")
+                {
+                    fixture.Table.Page_url = new Uri("https://example.test/selected");
+                    fixture.ViewModel.PlaylistWorkspace.RefreshPlaylistTreeTables(fixture.Playlist);
+                }
                 ResourceService.Current.ChangeCulture(Resources.Culture?.Name ?? "en-US");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
-                Assert.AreEqual(0, oldNotifications, "閉鎖セッションへカタログ・言語通知を配送しない。");
+                Assert.AreEqual(0, oldNotifications, "閉鎖セッションへ登録済み集合・言語の通知を配送しない。");
                 if (closeKind == "owner")
                 {
                     TestUiDispatcherHost.AwaitPresentationOnDispatcher(fixture.Window.CloseCompletion, "import-owner-close");
@@ -6110,6 +6114,179 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                 }
             }
             finally { fixture.Close(); }
+        });
+    }
+
+    /// <summary>ローカル読込み前の実メニュー操作で通信を待たずに開き、保存版の有無に応じた初期表示を使います。応答採用後も表示中の候補・検索・選択・スクロールを保持し、再表示で新版だけを使います。</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void PlaylistImportDialog_FreezesCatalogUntilReopenedWhileStartupRefreshContinues(bool hasSavedCatalog)
+    {
+        const string savedCategory = "Saved category";
+        const string refreshedCategory = "Refreshed category";
+        const string refreshedName = "Refreshed table";
+        const string refreshedBody = """[{"name":"Refreshed table","url":"https://example.test/refreshed","tag1":"Refreshed category"}]""";
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            ActualMainWindowFixture fixture = CreateActualMainWindowFixture(scope);
+            PlaylistWorkspaceViewModel workspace = fixture.ViewModel.PlaylistWorkspace;
+            using var operation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            SingleRequestHttpServer? server = null;
+            Task? refresh = null;
+            Exception? primaryFailure = null;
+            try
+            {
+                var response = new SingleRequestHttpServer(operation.Token, Encoding.UTF8.GetBytes(refreshedBody), holdBody: true);
+                server = response;
+                var path = ApplicationPathSnapshot.FromExecutablePath(Path.Combine(fixture.Root, "BeMusicSeeker.exe"));
+                var cache = new ExternalDataCache(path.ExternalCacheDirectoryPath);
+                var savedTables = Enumerable.Range(1, 60).Reverse().Select(index => new
+                {
+                    name = $"Saved table {index:D2}",
+                    url = $"https://example.test/saved/{index}",
+                    tag1 = savedCategory
+                }).ToArray();
+                if (hasSavedCatalog)
+                {
+                    string savedBody = JsonSerializer.Serialize(savedTables);
+                    cache.Write(ExternalDataKind.TableList, response.Address, savedBody, () => true);
+                    Assert.AreEqual(savedBody, cache.Read(ExternalDataKind.TableList, response.Address));
+                }
+                else
+                {
+                    Assert.IsNull(cache.Read(ExternalDataKind.TableList, response.Address));
+                }
+
+                OpenImportDialog(fixture, "import-frozen-catalog", (dialog, _) =>
+                {
+                    Task pending = refresh ?? throw new AssertFailedException("一覧更新を開始してからメニューを操作します。");
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(response.WaitForPhaseAsync(response.HeadersSent.Task,
+                        "import-catalog-headers", pending), "import-catalog-headers");
+                    Assert.AreEqual("GET", response.RequestMethod);
+                    Assert.IsFalse(pending.IsCompleted, "新版の本文を保留したまま画面を操作する。");
+                    var vm = (PlaylistImportDialogViewModel)dialog.DataContext;
+                    var tree = (TreeView)dialog.FindName("externalCandidates");
+                    var search = (TextBox)dialog.FindName("searchInput");
+                    var status = (TextBlock)dialog.FindName("catalogStatus");
+                    var selected = (ListBox)dialog.FindName("selectedCandidates");
+                    var candidateUri = new Uri(savedTables[0].url);
+                    double scrollOffset = 0;
+                    string initialStatus = status.Text;
+                    if (hasSavedCatalog)
+                    {
+                        AssertSavedOrder(tree);
+                        Assert.AreEqual("", initialStatus, "正常な保存版があれば未取得や失敗の案内を表示しない。");
+                        var group = (PlaylistImportItem)tree.Items[0];
+                        group.IsExpanded = true;
+                        search.SetCurrentValue(TextBox.TextProperty, "Saved table");
+                        search.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+                        TestUiDispatcherHost.ProcessQueuedPresentation();
+                        dialog.UpdateLayout();
+                        ToggleImportCandidate(tree, candidateUri);
+                        ScrollViewer scroller = FindDescendants<ScrollViewer>(tree).Single();
+                        scroller.ScrollToVerticalOffset(scroller.ScrollableHeight / 2);
+                        TestUiDispatcherHost.ProcessQueuedPresentation();
+                        dialog.UpdateLayout();
+                        scrollOffset = scroller.VerticalOffset;
+                        Assert.IsTrue(scrollOffset > 0d, "通信解放前に候補ツリーをスクロールしておく。");
+                        Assert.AreEqual(candidateUri, ((PlaylistImportItem)selected.Items[0]).Candidate?.Uri);
+                    }
+                    else
+                    {
+                        Assert.AreEqual(0, tree.Items.Count);
+                        Assert.IsTrue(initialStatus == Resources.Playlist_import_catalog_not_started
+                            || initialStatus == Resources.Playlist_import_catalog_loading, "未取得の状態で外部候補タブを開く。");
+                        var navigation = (TabControl)dialog.FindName("importNavigation");
+                        navigation.SelectedIndex = 1;
+                        TestUiDispatcherHost.ProcessQueuedPresentation();
+                        dialog.UpdateLayout();
+                        var builtIn = (TreeView)dialog.FindName("builtInCandidates");
+                        Assert.IsTrue(builtIn.IsVisible);
+                        candidateUri = new Uri("bmseeker:table.estimation?type=easy");
+                        ToggleImportCandidate(builtIn, candidateUri);
+                        navigation.SelectedIndex = 2;
+                        TestUiDispatcherHost.ProcessQueuedPresentation();
+                        var uri = (TextBox)dialog.FindName("textBoxURIInput");
+                        Assert.IsTrue(uri.IsVisible);
+                        uri.SetCurrentValue(TextBox.TextProperty, "https://example.test/draft");
+                        uri.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+                        Assert.AreEqual("https://example.test/draft", vm.UriInput);
+                        navigation.SelectedIndex = 0;
+                        TestUiDispatcherHost.ProcessQueuedPresentation();
+                        Assert.AreEqual(candidateUri, ((PlaylistImportItem)selected.Items[0]).Candidate?.Uri);
+                    }
+
+                    Assert.IsFalse(response.ReleaseBody.Task.IsCompleted);
+                    response.ReleaseBody.TrySetResult();
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(pending.WaitAsync(operation.Token), "import-catalog-refresh-terminal");
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.AreEqual(refreshedBody, cache.Read(ExternalDataKind.TableList, response.Address));
+                    Assert.AreEqual(initialStatus, status.Text);
+                    Assert.AreEqual(1, selected.Items.Count);
+                    Assert.AreEqual(candidateUri, ((PlaylistImportItem)selected.Items[0]).Candidate?.Uri);
+                    if (hasSavedCatalog)
+                    {
+                        AssertSavedOrder(tree);
+                        Assert.AreEqual("Saved table", search.Text);
+                        Assert.AreEqual("Saved table", vm.SearchText);
+                        Assert.IsTrue(((PlaylistImportItem)tree.Items[0]).IsExpanded);
+                        Assert.AreEqual(scrollOffset, FindDescendants<ScrollViewer>(tree).Single().VerticalOffset, 0.5d);
+                        fixture.Table.Page_url = candidateUri;
+                        workspace.RefreshPlaylistTreeTables(fixture.Playlist);
+                        TestUiDispatcherHost.ProcessQueuedPresentation();
+                        Assert.AreEqual(1, vm.SkippedUrlCount, "表示中も登録済み集合の変更を照合する。");
+                    }
+                    else
+                    {
+                        Assert.AreEqual(0, tree.Items.Count, "未取得で開いた画面へ取得結果を途中追加しない。");
+                    }
+                    dialog.Close();
+                }, click =>
+                {
+                    // 保存版の採用をDispatcherへ配送する前に、同じターンで実メニューを操作する。
+                    refresh = workspace.LoadExternalTableCollectionAsync(response.Address, BMSPlaylist.GetBMSTableInfoJsonAsync);
+                    if (hasSavedCatalog)
+                    {
+                        Assert.IsFalse(workspace.WaitForExternalTableCollectionCacheAsync().IsCompleted, "保存版の公開前にメニューから開く。");
+                    }
+                    click();
+                });
+
+                OpenImportDialog(fixture, "import-refreshed-catalog", (dialog, _) =>
+                {
+                    var tree = (TreeView)dialog.FindName("externalCandidates");
+                    Assert.AreEqual(1, tree.Items.Count);
+                    var group = (PlaylistImportItem)tree.Items[0];
+                    Assert.AreEqual(refreshedCategory, group.Name);
+                    Assert.AreEqual(refreshedName, group.Children.Single().Name);
+                    Assert.AreEqual(0, ((ListBox)dialog.FindName("selectedCandidates")).Items.Count);
+                    Assert.AreEqual("", ((TextBox)dialog.FindName("searchInput")).Text);
+                    dialog.Close();
+                });
+                CollectionAssert.AreEqual(new[] { "/" }, response.RequestTargets);
+
+                void AssertSavedOrder(TreeView tree)
+                {
+                    Assert.AreEqual(1, tree.Items.Count);
+                    var group = (PlaylistImportItem)tree.Items[0];
+                    Assert.AreEqual(savedCategory, group.Name);
+                    CollectionAssert.AreEqual(savedTables.Select(table => table.name).ToArray(), group.Children.Select(leaf => leaf.Name).ToArray());
+                }
+            }
+            catch (Exception failure) { primaryFailure = failure; throw; }
+            finally
+            {
+                try
+                {
+                    server?.ReleaseBody.TrySetResult();
+                    if (primaryFailure != null) { workspace.CancelExternalTableCollectionLoadForShutdown(); }
+                    using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(SingleRequestHttpServer.CompleteCleanupAsync(cleanup.Token,
+                        primaryFailure, refresh == null ? [] : [refresh], server == null ? [] : [server]), "import-catalog-http-cleanup");
+                }
+                finally { fixture.Close(); }
+            }
         });
     }
 
@@ -8382,7 +8559,8 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
 
     private static ModalObservation<PlaylistImportDialog> OpenImportDialog(
         ActualMainWindowFixture fixture, string operation,
-        Action<PlaylistImportDialog, ModalObservation<PlaylistImportDialog>> drive)
+        Action<PlaylistImportDialog, ModalObservation<PlaylistImportDialog>> drive,
+        Action<Action>? invokeClick = null)
     {
         ModalObservation<PlaylistImportDialog> observation = OpenDialog(
             fixture.Window,
@@ -8399,12 +8577,25 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                 OpenContextMenu(menu);
                 MenuItem import = FindMenuItemByHeaderBindingPath(menu, "Resources.Playlist_import_title");
                 Assert.IsTrue(import.IsEnabled);
-                Assert.IsTrue(RaiseMenuClick(import).Handled);
+                void Click() => Assert.IsTrue(RaiseMenuClick(import).Handled);
+                if (invokeClick != null) { invokeClick(Click); }
+                else { Click(); }
             });
         Task cleanup = typeof(MainWindow).GetField("playlistImportDialogCleanupTask", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(fixture.Window) as Task
             ?? throw new AssertFailedException("インポート画面の表示回収Taskがありません。");
         TestUiDispatcherHost.AwaitPresentationOnDispatcher(cleanup, operation + ".modal-cleanup");
         return observation;
+    }
+
+    private static void ToggleImportCandidate(TreeView tree, Uri uri)
+    {
+        CheckBox check = FindDescendants<CheckBox>(tree).Single(candidate =>
+            candidate.DataContext is PlaylistImportItem { Candidate: { } value } && value.Uri == uri);
+        AutomationPeer peer = UIElementAutomationPeer.CreatePeerForElement(check)
+            ?? throw new AssertFailedException("候補行のチェック操作が必要です。");
+        var toggle = (IToggleProvider)peer.GetPattern(PatternInterface.Toggle);
+        toggle.Toggle();
+        TestUiDispatcherHost.ProcessQueuedPresentation();
     }
 
     private static ModalObservation<PlaylistPropertyDialog> OpenPropertyDialog(

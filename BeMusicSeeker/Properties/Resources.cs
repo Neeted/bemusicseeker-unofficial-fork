@@ -3202,10 +3202,10 @@ public class Resources
     /// <summary>プレイリストインポート画面の表示文言です。</summary>
     public static string Playlist_import_counts_format => ResourceManager.GetString("Playlist_import_counts_format", resourceCulture);
 
-    /// <summary>プレイリストインポート画面の表示文言です。</summary>
+    /// <summary>画面を開いた時点の取得状況と再表示の案内です。</summary>
     public static string Playlist_import_catalog_not_started => ResourceManager.GetString("Playlist_import_catalog_not_started", resourceCulture);
 
-    /// <summary>プレイリストインポート画面の表示文言です。</summary>
+    /// <summary>画面を開いた時点の取得状況と再表示の案内です。</summary>
     public static string Playlist_import_catalog_loading => ResourceManager.GetString("Playlist_import_catalog_loading", resourceCulture);
 
     /// <summary>プレイリストインポート画面の表示文言です。</summary>

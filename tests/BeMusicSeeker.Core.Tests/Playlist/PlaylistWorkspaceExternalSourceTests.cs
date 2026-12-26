@@ -1963,264 +1963,406 @@ public sealed class PlaylistWorkspaceExternalSourceTests
     }
 
 
-    /// <summary>catalog取得gate中は非同期Taskを保留し、取得完了後にtag分類と表名を公開して未完了の結果を先に表示しません。</summary>
+    /// <summary>保存版がない画面は保留した本文を待たず、応答後の候補は次の画面だけに表示します。</summary>
     [TestMethod]
-    public async Task ExternalTableListCatalog_SlowFetchDoesNotBlockCallerAndPublishesAfterCompletion()
+    public async Task ExternalTableListCatalog_SlowFetchPublishesOnlyToNextSession()
     {
         PlaylistWorkspaceViewModel workspace = CreateDetailWorkspace(out _);
-        Assert.AreEqual(PlaylistImportCatalogState.NotStarted, workspace.ExternalTableListState);
-        var fetchGate = new TaskCompletionSource<IReadOnlyList<BMSTableSimple>>(
-            TaskCreationOptions.RunContinuationsAsynchronously);
-        var table = new BMSTableSimple
+        var fetchEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fetchGate = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var source = new Uri("https://example.test/catalog");
+        workspace.PrepareExternalTableCollection(source);
+        using PlaylistImportDialogViewModel before = workspace.CreatePlaylistImportDialogSession();
+        Assert.AreEqual(Resources.Playlist_import_catalog_not_started, before.CatalogStatus);
+        const string body = """[{"tag1":"Deferred","name":"Loaded","url":"https://example.test/table"}]""";
+
+        Task loadTask = workspace.LoadExternalTableCollectionAsync(source, (_, _) =>
         {
-            tag1 = "Deferred",
-            name = "Loaded",
-            url = new Uri("https://example.test/table")
-        };
-
-        Task loadTask = workspace.LoadExternalTableCollectionAsync(
-            new Uri("https://example.test/catalog"),
-            (_, _) => fetchGate.Task);
-
+            fetchEntered.TrySetResult();
+            return fetchGate.Task;
+        });
         try
         {
+            await TestUiDispatcherHost.AwaitNotificationAsync(fetchEntered.Task, loadTask, "external catalog fetch");
+            await workspace.WaitForExternalTableCollectionCacheAsync();
+            using PlaylistImportDialogViewModel during = workspace.CreatePlaylistImportDialogSession();
             Assert.IsFalse(loadTask.IsCompleted);
-            Assert.AreEqual(PlaylistImportCatalogState.Loading, workspace.ExternalTableListState);
-            fetchGate.TrySetResult([table]);
-            await loadTask.ConfigureAwait(false);
+            Assert.AreEqual(Resources.Playlist_import_catalog_loading, during.CatalogStatus);
+            Assert.AreEqual(0, during.ExternalGroups.Count);
+            Assert.IsTrue(during.BuiltInGroups.Count > 0);
 
-            Assert.AreEqual(PlaylistImportCatalogState.Loaded, workspace.ExternalTableListState);
-            Assert.IsNotNull(workspace.BMSExternalTableListExt);
-            Assert.AreEqual("Deferred", workspace.BMSExternalTableListExt.Children[0].name);
-            Assert.AreEqual("Loaded", workspace.BMSExternalTableListExt.Children[0].Children[0].name);
+            fetchGate.TrySetResult(body);
+            await loadTask;
+            using PlaylistImportDialogViewModel after = workspace.CreatePlaylistImportDialogSession();
+            Assert.AreEqual("Deferred", after.ExternalGroups.Single().Name);
+            Assert.AreEqual("Loaded", after.ExternalGroups.Single().Children.Single().Name);
+            Assert.AreEqual(0, during.ExternalGroups.Count);
+            Assert.AreEqual(Resources.Playlist_import_catalog_loading, during.CatalogStatus);
         }
         finally
         {
-            fetchGate.TrySetResult([table]);
-            await loadTask.ConfigureAwait(false);
+            fetchGate.TrySetResult(body);
+            await loadTask;
         }
     }
 
-    /// <summary>空の正常応答と取得失敗を別の状態にし、取得失敗を空の成功として公開しません。</summary>
+    /// <summary>空配列と、通信失敗・本文の期限切れ・壊れた圧縮・不正本文を区別する案内を表示し、既存の不正URL拒否を維持します。</summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task ExternalTableListCatalog_DistinguishesEmptySuccessFromFailure(bool fails)
+    [DataRow("[]", false, false)]
+    [DataRow(null, false, false)]
+    [DataRow(null, true, false)]
+    [DataRow("<html>error</html>", false, false)]
+    [DataRow("[] []", false, false)]
+    [DataRow("""[{"url":"relative.json"}]""", false, false)]
+    [DataRow("""[{"name":"Valid JSON","url":"https://example.test/table"}]""", false, true)]
+    public async Task ExternalTableListCatalog_DistinguishesEmptySuccessFromFailure(string? body, bool bodyDeadlineExpired, bool invalidGzip)
     {
         PlaylistWorkspaceViewModel workspace = CreateDetailWorkspace(out _);
-        await workspace.LoadExternalTableCollectionAsync(new Uri("https://example.test/catalog"),
-            (_, _) => fails
-                ? Task.FromException<IReadOnlyList<BMSTableSimple>>(new IOException("catalog unavailable"))
-                : Task.FromResult<IReadOnlyList<BMSTableSimple>>([]));
+        if (invalidGzip)
+        {
+            using var operation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+            operation.CancelAfter(TimeSpan.FromSeconds(30));
+            var server = new SingleRequestHttpServer(operation.Token, Encoding.UTF8.GetBytes(body ?? throw new ArgumentNullException(nameof(body))),
+                additionalResponseHeaders: "Content-Encoding: gzip\r\n");
+            List<Task> clientTasks = [];
+            Exception? primary = null;
+            try
+            {
+                await SingleRequestHttpServer.AwaitOperationAsync(
+                    workspace.LoadExternalTableCollectionAsync(server.Address, BMSPlaylist.GetBMSTableInfoJsonAsync),
+                    clientTasks, operation.Token);
+                Assert.AreEqual("GET", server.RequestMethod);
+                using PlaylistImportDialogViewModel failed = workspace.CreatePlaylistImportDialogSession();
+                Assert.AreEqual(Resources.Playlist_import_catalog_failed, failed.CatalogStatus);
+                Assert.AreEqual(0, failed.ExternalGroups.Count);
+            }
+            catch (Exception failure)
+            {
+                primary = failure;
+                throw;
+            }
+            finally
+            {
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                workspace.CancelExternalTableCollectionLoadForShutdown();
+                operation.Cancel();
+                await SingleRequestHttpServer.CompleteCleanupAsync(cleanup.Token, primary, clientTasks, server);
+            }
+            return;
+        }
+        await workspace.LoadExternalTableCollectionAsync(new Uri("https://example.test/catalog"), (_, requestToken) =>
+        {
+            if (bodyDeadlineExpired)
+            {
+                Assert.IsFalse(requestToken.IsCancellationRequested);
+                return Task.FromCanceled<string>(new CancellationToken(canceled: true));
+            }
+            return body == null ? Task.FromException<string>(new IOException("catalog unavailable")) : Task.FromResult(body);
+        });
 
-        Assert.AreEqual(fails ? PlaylistImportCatalogState.Failed : PlaylistImportCatalogState.Loaded,
-            workspace.ExternalTableListState);
-        if (fails)
-        {
-            Assert.IsNull(workspace.BMSExternalTableListExt);
-        }
-        else
-        {
-            Assert.IsNotNull(workspace.BMSExternalTableListExt);
-            Assert.AreEqual(0, workspace.BMSExternalTableListExt.Children.Count);
-        }
+        using PlaylistImportDialogViewModel session = workspace.CreatePlaylistImportDialogSession();
+        Assert.AreEqual(body == "[]" ? Resources.Playlist_import_catalog_empty : Resources.Playlist_import_catalog_failed, session.CatalogStatus);
+        Assert.AreEqual(0, session.ExternalGroups.Count);
     }
 
-    /// <summary>終了が受付前なら後着fetchを開始せず、登録後のUI待機中ならfetch前に終端し、実fetch中ならtokenへ取消を届けます。どの順序も実Taskを回収し、終了後の後発要求と表示更新を拒否します。</summary>
+    /// <summary>終了受付前後・通信前・通信中のどこで閉じても、後着応答を公開・保存せず、開始した要求の取消と実終端を確認します。</summary>
     [TestMethod]
     [DataRow("before_registration")]
     [DataRow("before_fetch")]
     [DataRow("during_fetch")]
     public async Task ExternalTableListCatalog_ShutdownCancelsAndDoesNotPublishStaleCatalog(string shutdownPhase)
     {
+        using var profile = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var cache = new ExternalDataCache(CaptureTableListPaths(profile).ExternalCacheDirectoryPath);
         var uiEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var uiRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        int uiApplications = 0;
+        var fetchEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancellationObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fetchRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int fetchCount = 0;
         PlaylistWorkspaceViewModel workspace = CreateDetailWorkspace(out _, restoreUiApplyScheduler: async action =>
         {
-            if (Interlocked.Increment(ref uiApplications) == 1 && shutdownPhase == "before_fetch")
+            if (shutdownPhase == "before_fetch")
             {
                 uiEntered.TrySetResult();
                 await uiRelease.Task.ConfigureAwait(false);
             }
             action();
-        });
-        bool shutdownIssued = false;
-        int fetchCount = 0;
-        var statesAfterShutdown = new ConcurrentQueue<PlaylistImportCatalogState>();
-        workspace.PropertyChanged += (_, args) =>
-        {
-            if (shutdownIssued && args.PropertyName == nameof(workspace.ExternalTableListState))
-            {
-                statesAfterShutdown.Enqueue(workspace.ExternalTableListState);
-            }
-        };
-        void Shutdown()
-        {
-            shutdownIssued = true;
-            workspace.CancelExternalTableCollectionLoadForShutdown();
-        }
-        var cancellationObserved = new TaskCompletionSource<bool>(
-            TaskCreationOptions.RunContinuationsAsynchronously);
-        BMSTableSimple[] staleCatalog = new[]
-        {
-            new BMSTableSimple
-            {
-                tag1 = "Stale",
-                name = "Must not publish",
-                url = new Uri("https://example.test/stale")
-            }
-        };
+        }, externalDataCache: cache);
+        var source = new Uri("https://example.test/catalog");
+        const string body = """[{"tag1":"Stale","name":"Must not publish","url":"https://example.test/stale"}]""";
 
-        if (shutdownPhase == "before_registration") { Shutdown(); }
-        Task loadTask = workspace.LoadExternalTableCollectionAsync(
-            new Uri("https://example.test/catalog"),
-            async (_, cancellationToken) =>
-            {
-                Interlocked.Increment(ref fetchCount);
-                using CancellationTokenRegistration registration = cancellationToken.Register(
-                    () => cancellationObserved.TrySetResult(true));
-                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
-                return staleCatalog;
-            });
+        if (shutdownPhase == "before_registration") { workspace.CancelExternalTableCollectionLoadForShutdown(); }
+        Task loadTask = workspace.LoadExternalTableCollectionAsync(source, async (_, cancellationToken) =>
+        {
+            Interlocked.Increment(ref fetchCount);
+            using CancellationTokenRegistration registration = cancellationToken.Register(() => cancellationObserved.TrySetResult());
+            fetchEntered.TrySetResult();
+            await fetchRelease.Task.ConfigureAwait(false);
+            return body;
+        });
 
         try
         {
-            Assert.AreEqual(shutdownPhase == "during_fetch" ? 1 : 0, Volatile.Read(ref fetchCount));
             if (shutdownPhase == "before_fetch")
             {
                 await TestUiDispatcherHost.AwaitNotificationAsync(uiEntered.Task, loadTask, "external catalog UI before fetch");
             }
-            if (shutdownPhase != "before_registration")
-            {
-                Assert.IsFalse(loadTask.IsCompleted);
-                Shutdown();
-            }
-            uiRelease.TrySetResult();
             if (shutdownPhase == "during_fetch")
             {
-                // 取消の伝播を通知で確認する。workerの割当て時間は取消契約に含めない。
+                await TestUiDispatcherHost.AwaitNotificationAsync(fetchEntered.Task, loadTask, "external catalog fetch");
+            }
+            workspace.CancelExternalTableCollectionLoadForShutdown();
+            if (shutdownPhase == "during_fetch")
+            {
                 await TestUiDispatcherHost.AwaitNotificationAsync(cancellationObserved.Task, loadTask, "external catalog shutdown cancellation");
             }
-            await loadTask.ConfigureAwait(false);
-            await workspace.LoadExternalTableCollectionAsync(new Uri("https://example.test/after-shutdown"), (_, _) =>
+            uiRelease.TrySetResult();
+            fetchRelease.TrySetResult();
+            await loadTask;
+            await workspace.LoadExternalTableCollectionAsync(source, (_, _) =>
             {
                 Interlocked.Increment(ref fetchCount);
-                return Task.FromResult<IReadOnlyList<BMSTableSimple>>(staleCatalog);
+                return Task.FromResult(body);
             });
 
             Assert.AreEqual(shutdownPhase == "during_fetch" ? 1 : 0, Volatile.Read(ref fetchCount));
             Assert.IsTrue(loadTask.IsCompletedSuccessfully);
-            Assert.AreEqual(PlaylistImportCatalogState.NotStarted, workspace.ExternalTableListState);
-            Assert.IsTrue(statesAfterShutdown.All(state => state == PlaylistImportCatalogState.NotStarted));
-            Assert.IsNull(workspace.BMSExternalTableListExt);
+            using PlaylistImportDialogViewModel session = workspace.CreatePlaylistImportDialogSession();
+            Assert.AreEqual(Resources.Playlist_import_catalog_not_started, session.CatalogStatus);
+            Assert.AreEqual(0, session.ExternalGroups.Count);
+            Assert.IsNull(cache.Read(ExternalDataKind.TableList, source));
         }
         finally
         {
-            Shutdown();
+            workspace.CancelExternalTableCollectionLoadForShutdown();
             uiRelease.TrySetResult();
-            await loadTask.ConfigureAwait(false);
+            fetchRelease.TrySetResult();
+            await loadTask;
         }
     }
 
-    /// <summary>後発catalogを先に適用してから前発の遅い応答を返しても最新分類・表名を保ち、古い応答で上書きしません。</summary>
+    /// <summary>同じ取得元で後発の一覧を公開・保存してから前発の応答を返しても、最新の分類・表名・保存本文を保ちます。</summary>
     [TestMethod]
     public async Task ExternalTableListCatalog_NewRequestKeepsLatestCatalogAfterLateCompletion()
     {
-        PlaylistWorkspaceViewModel workspace = CreateDetailWorkspace(out _);
-        var firstGate = new TaskCompletionSource<IReadOnlyList<BMSTableSimple>>(
-            TaskCreationOptions.RunContinuationsAsynchronously);
-        var secondGate = new TaskCompletionSource<IReadOnlyList<BMSTableSimple>>(
-            TaskCreationOptions.RunContinuationsAsynchronously);
+        using var profile = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var cache = new ExternalDataCache(CaptureTableListPaths(profile).ExternalCacheDirectoryPath);
+        PlaylistWorkspaceViewModel workspace = CreateDetailWorkspace(out _, externalDataCache: cache);
+        var firstEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstGate = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var source = new Uri("https://example.test/catalog");
+        const string stale = """[{"tag1":"Stale","name":"First","url":"https://example.test/stale"}]""";
+        const string current = """[{"tag1":"Current","name":"Second","url":"https://example.test/current"}]""";
 
-        Task firstLoad = workspace.LoadExternalTableCollectionAsync(
-            new Uri("https://example.test/first"),
-            (_, _) => firstGate.Task);
-        Task secondLoad = workspace.LoadExternalTableCollectionAsync(
-            new Uri("https://example.test/second"),
-            (_, _) => secondGate.Task);
-
+        Task firstLoad = workspace.LoadExternalTableCollectionAsync(source, (_, _) =>
+        {
+            firstEntered.TrySetResult();
+            return firstGate.Task;
+        });
         try
         {
-            secondGate.TrySetResult(
-            [
-                new BMSTableSimple
-                {
-                    tag1 = "Current",
-                    name = "Second",
-                    url = new Uri("https://example.test/current")
-                }
-            ]);
-            await secondLoad.ConfigureAwait(false);
-            firstGate.TrySetResult(
-            [
-                new BMSTableSimple
-                {
-                    tag1 = "Stale",
-                    name = "First",
-                    url = new Uri("https://example.test/stale")
-                }
-            ]);
-            await firstLoad.ConfigureAwait(false);
+            await TestUiDispatcherHost.AwaitNotificationAsync(firstEntered.Task, firstLoad, "first external catalog fetch");
+            await workspace.LoadExternalTableCollectionAsync(source, (_, _) => Task.FromResult(current));
+            firstGate.TrySetResult(stale);
+            await firstLoad;
 
-            Assert.AreEqual("Current", workspace.BMSExternalTableListExt.Children[0].name);
-            Assert.AreEqual("Second", workspace.BMSExternalTableListExt.Children[0].Children[0].name);
-            Assert.IsNotNull(workspace.BMSExternalTableListExt);
+            using PlaylistImportDialogViewModel session = workspace.CreatePlaylistImportDialogSession();
+            Assert.AreEqual("Current", session.ExternalGroups.Single().Name);
+            Assert.AreEqual("Second", session.ExternalGroups.Single().Children.Single().Name);
+            Assert.AreEqual(current, cache.Read(ExternalDataKind.TableList, source));
         }
         finally
         {
-            firstGate.TrySetResult([]);
-            secondGate.TrySetResult([]);
-            await Task.WhenAll(firstLoad, secondLoad).ConfigureAwait(false);
+            firstGate.TrySetResult(stale);
+            await firstLoad;
         }
     }
 
     /// <summary>入力の第一分類順と第二分類の名前順を保ち、分類のない表を第一分類直下へ配置します。</summary>
     [TestMethod]
-    public void ExternalTableListCatalog_PreservesCategoryAndLeafOrder()
+    public async Task ExternalTableListCatalog_PreservesCategoryAndLeafOrder()
     {
-        var firstLeaf = new BMSTableSimple
-        {
-            tag1 = "First",
-            name = "direct",
-            url = new Uri("https://example.test/direct")
-        };
-        var secondLeaf = new BMSTableSimple
-        {
-            tag1 = "Second",
-            name = "second",
-            url = new Uri("https://example.test/second")
-        };
-        var nestedZ = new BMSTableSimple
-        {
-            tag1 = "First",
-            tag2 = "Zeta",
-            name = "z-name",
-            url = new Uri("https://example.test/z")
-        };
-        var nestedA = new BMSTableSimple
-        {
-            tag1 = "First",
-            tag2 = "Alpha",
-            name = "a-name",
-            url = new Uri("https://example.test/a")
-        };
+        PlaylistWorkspaceViewModel workspace = CreateDetailWorkspace(out _);
+        const string body = """
+            [
+                {"tag1":"First","name":"direct","url":"https://example.test/direct"},
+                {"tag1":"First","tag2":"Zeta","name":"z-name","url":"https://example.test/z"},
+                {"tag1":"First","tag2":"Alpha","name":"b-name","url":"https://example.test/b"},
+                {"tag1":"First","tag2":"Alpha","name":"a-name","url":"https://example.test/a"},
+                {"tag1":"Second","name":"second","url":"https://example.test/second"}
+            ]
+            """;
+        await workspace.LoadExternalTableCollectionAsync(new Uri("https://example.test/catalog"), (_, _) => Task.FromResult(body));
 
-        BMSTableSimpleCategorized catalog = PlaylistWorkspaceViewModel.BuildExternalTableListCatalog(
-            [firstLeaf, nestedZ, nestedA, secondLeaf]);
-
-        Assert.AreEqual(2, catalog.Children.Count);
-        Assert.AreEqual("First", catalog.Children[0].name);
-        Assert.AreEqual("Second", catalog.Children[1].name);
-        Assert.AreEqual(3, catalog.Children[0].Children.Count);
-        Assert.AreEqual("direct", catalog.Children[0].Children[0].name);
-        Assert.IsNotNull(catalog.Children[0].Children[1].Children);
-        Assert.AreEqual("Alpha", catalog.Children[0].Children[1].name);
-        Assert.AreEqual("Zeta", catalog.Children[0].Children[2].name);
-        Assert.IsNotNull(catalog.Children[0].Children[1].Children[0].url);
-        Assert.IsNotNull(catalog.Children[0].Children[2].Children[0].url);
-        Assert.IsNull(catalog.Children[0].Children[0].Children);
+        using PlaylistImportDialogViewModel session = workspace.CreatePlaylistImportDialogSession();
+        CollectionAssert.AreEqual(new[] { "First", "Second" }, session.ExternalGroups.Select(group => group.Name).ToArray());
+        IReadOnlyList<PlaylistImportItem> children = session.ExternalGroups[0].Children;
+        CollectionAssert.AreEqual(new[] { "direct", "Alpha", "Zeta" }, children.Select(item => item.Name).ToArray());
+        Assert.AreEqual(new Uri("https://example.test/direct"), children[0].Candidate?.Uri);
+        CollectionAssert.AreEqual(new[] { "a-name", "b-name" }, children[1].Children.Select(item => item.Name).ToArray());
+        Assert.AreEqual(new Uri("https://example.test/z"), children[2].Children.Single().Candidate?.Uri);
     }
+
+    /// <summary>実HTTPで初回受信を保存し、同じプロファイルの新しい構成では通信本文を保留中も保存版を利用します。更新後は新しい候補と保存本文へ置換します。</summary>
+    [TestMethod]
+    public async Task ExternalTableListCatalog_UsesSavedBodyBeforeNextHttpResult()
+    {
+        var profile = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string cacheRoot = CaptureTableListPaths(profile).ExternalCacheDirectoryPath;
+        const string original = """[{"name":"Saved","url":"https://example.test/saved"}]""";
+        const string updated = """[{"name":"Updated","url":"https://example.test/updated"}]""";
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        operation.CancelAfter(TimeSpan.FromSeconds(30));
+        List<SingleRequestHttpServer> servers = [];
+        List<Task> clientTasks = [];
+        PlaylistWorkspaceViewModel? first = null;
+        PlaylistWorkspaceViewModel? restart = null;
+        Exception? primary = null;
+        try
+        {
+            var initialResponse = new SingleRequestHttpServer(operation.Token, Encoding.UTF8.GetBytes(original));
+            servers.Add(initialResponse);
+            Uri source = initialResponse.Address;
+            var initialCache = new ExternalDataCache(cacheRoot);
+            first = CreateDetailWorkspace(out _, externalDataCache: initialCache);
+            Assert.IsNull(initialCache.Read(ExternalDataKind.TableList, source));
+
+            await SingleRequestHttpServer.AwaitOperationAsync(
+                first.LoadExternalTableCollectionAsync(source, BMSPlaylist.GetBMSTableInfoJsonAsync), clientTasks, operation.Token);
+            Assert.AreEqual("GET", initialResponse.RequestMethod);
+            Assert.AreEqual(original, initialCache.Read(ExternalDataKind.TableList, source));
+
+            var nextResponse = new SingleRequestHttpServer(operation.Token, Encoding.UTF8.GetBytes(updated), holdBody: true);
+            servers.Add(nextResponse);
+            var nextCache = new ExternalDataCache(cacheRoot);
+            restart = CreateDetailWorkspace(out _, externalDataCache: nextCache);
+            restart.PrepareExternalTableCollection(source);
+            await SingleRequestHttpServer.AwaitOperationAsync(restart.WaitForExternalTableCollectionCacheAsync(), clientTasks, operation.Token);
+            using (PlaylistImportDialogViewModel early = restart.CreatePlaylistImportDialogSession())
+            {
+                Assert.AreEqual("Saved", early.ExternalGroups.Single().Children.Single().Name);
+            }
+
+            // 取得元を固定したまま、同じURIの次回応答を別のループバック接続で返します。
+            Task nextLoad = restart.LoadExternalTableCollectionAsync(source, (uri, token) =>
+            {
+                Assert.AreEqual(source, uri);
+                return BMSPlaylist.GetBMSTableInfoJsonAsync(nextResponse.Address, token);
+            });
+            clientTasks.Add(nextLoad);
+            await nextResponse.WaitForPhaseAsync(nextResponse.BodyPrefixSent.Task, "external catalog second HTTP body", nextLoad);
+            Assert.IsFalse(nextLoad.IsCompleted);
+            using (PlaylistImportDialogViewModel waiting = restart.CreatePlaylistImportDialogSession())
+            {
+                Assert.AreEqual("Saved", waiting.ExternalGroups.Single().Children.Single().Name);
+            }
+            Assert.AreEqual(original, nextCache.Read(ExternalDataKind.TableList, source));
+
+            nextResponse.ReleaseBody.TrySetResult();
+            await nextLoad.WaitAsync(operation.Token);
+            using PlaylistImportDialogViewModel after = restart.CreatePlaylistImportDialogSession();
+            Assert.AreEqual("Updated", after.ExternalGroups.Single().Children.Single().Name);
+            Assert.AreEqual(updated, nextCache.Read(ExternalDataKind.TableList, source));
+        }
+        catch (Exception failure)
+        {
+            primary = failure;
+            throw;
+        }
+        finally
+        {
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            first?.CancelExternalTableCollectionLoadForShutdown();
+            restart?.CancelExternalTableCollectionLoadForShutdown();
+            operation.Cancel();
+            await SingleRequestHttpServer.CompleteCleanupAsync(cleanup.Token, primary, clientTasks, servers.ToArray());
+            profile.Dispose();
+        }
+    }
+
+    /// <summary>同一本文は保存先を触らず、整形差は置換します。不正本文と本文の期限切れでは正常版を維持し、空配列は候補を解除して保存します。</summary>
+    [TestMethod]
+    public async Task ExternalTableListCatalog_UsesBodyHashAndPreservesLastValidResponse()
+    {
+        using var profile = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string cacheRoot = CaptureTableListPaths(profile).ExternalCacheDirectoryPath;
+        var cache = new ExternalDataCache(cacheRoot);
+        var source = new Uri("https://example.test/catalog");
+        const string original = """[{"name":"Saved","url":"https://example.test/saved"}]""";
+        const string formatted = """
+            [
+              {"name": "Saved", "url": "https://example.test/saved"}
+            ]
+            """;
+
+        async Task<PlaylistImportDialogViewModel> OpenAfterLoadAsync(string? body)
+        {
+            PlaylistWorkspaceViewModel workspace = CreateDetailWorkspace(out _, externalDataCache: new ExternalDataCache(cacheRoot));
+            await workspace.LoadExternalTableCollectionAsync(source, (_, _) =>
+                body == null ? Task.FromCanceled<string>(new CancellationToken(canceled: true)) : Task.FromResult(body));
+            return workspace.CreatePlaylistImportDialogSession();
+        }
+
+        using PlaylistImportDialogViewModel initial = await OpenAfterLoadAsync(original);
+        Assert.AreEqual("Saved", initial.ExternalGroups.Single().Children.Single().Name);
+        string path = Directory.GetFiles(Path.Combine(cacheRoot, "table-list"), "*.json").Single();
+        File.SetLastWriteTimeUtc(path, new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        DateTime savedWriteTime = File.GetLastWriteTimeUtc(path);
+
+        using PlaylistImportDialogViewModel same = await OpenAfterLoadAsync(original);
+        Assert.AreEqual(savedWriteTime, File.GetLastWriteTimeUtc(path));
+        Assert.AreEqual("Saved", same.ExternalGroups.Single().Children.Single().Name);
+        using PlaylistImportDialogViewModel reformatted = await OpenAfterLoadAsync(formatted);
+        Assert.AreEqual(formatted, cache.Read(ExternalDataKind.TableList, source));
+        Assert.AreEqual("Saved", reformatted.ExternalGroups.Single().Children.Single().Name);
+
+        using PlaylistImportDialogViewModel malformed = await OpenAfterLoadAsync("<html>error</html>");
+        Assert.AreEqual("Saved", malformed.ExternalGroups.Single().Children.Single().Name);
+        Assert.AreEqual(formatted, cache.Read(ExternalDataKind.TableList, source));
+        using PlaylistImportDialogViewModel timedOut = await OpenAfterLoadAsync(null);
+        Assert.AreEqual("Saved", timedOut.ExternalGroups.Single().Children.Single().Name);
+        Assert.AreEqual(formatted, cache.Read(ExternalDataKind.TableList, source));
+        using PlaylistImportDialogViewModel empty = await OpenAfterLoadAsync("[]");
+        Assert.AreEqual(0, empty.ExternalGroups.Count);
+        Assert.AreEqual(Resources.Playlist_import_catalog_empty, empty.CatalogStatus);
+        Assert.AreEqual("[]", cache.Read(ExternalDataKind.TableList, source));
+
+        File.WriteAllText(path, "[broken");
+        using PlaylistImportDialogViewModel repaired = await OpenAfterLoadAsync(original);
+        Assert.AreEqual("Saved", repaired.ExternalGroups.Single().Children.Single().Name);
+        Assert.AreEqual(original, cache.Read(ExternalDataKind.TableList, source));
+    }
+
+    /// <summary>保存不能でも有効な取得結果を公開し、内部故障は通常の取得失敗に変換しません。</summary>
+    [TestMethod]
+    public async Task ExternalTableListCatalog_UsesValidResponseEvenWhenSavingFails()
+    {
+        using var profile = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string cacheRoot = CaptureTableListPaths(profile).ExternalCacheDirectoryPath;
+        Directory.CreateDirectory(cacheRoot);
+        string blockedDirectory = Path.Combine(cacheRoot, "table-list");
+        File.WriteAllText(blockedDirectory, "collision");
+        var cache = new ExternalDataCache(cacheRoot);
+        PlaylistWorkspaceViewModel workspace = CreateDetailWorkspace(out _, externalDataCache: cache);
+        var source = new Uri("https://example.test/catalog");
+        const string body = """[{"name":"Usable","url":"https://example.test/usable"}]""";
+
+        await workspace.LoadExternalTableCollectionAsync(source, (_, _) => Task.FromResult(body));
+        using PlaylistImportDialogViewModel session = workspace.CreatePlaylistImportDialogSession();
+        Assert.AreEqual("Usable", session.ExternalGroups.Single().Children.Single().Name);
+        Assert.AreEqual("collision", File.ReadAllText(blockedDirectory));
+
+        var internalFailure = new InvalidOperationException("internal fault");
+        InvalidOperationException actual = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => workspace.LoadExternalTableCollectionAsync(source, (_, _) => Task.FromException<string>(internalFailure)));
+        Assert.AreSame(internalFailure, actual);
+        using PlaylistImportDialogViewModel afterFault = workspace.CreatePlaylistImportDialogSession();
+        Assert.AreEqual("Usable", afterFault.ExternalGroups.Single().Children.Single().Name);
+    }
+
+    private static ApplicationPathSnapshot CaptureTableListPaths(TestWorkspace profile) =>
+        ApplicationPathSnapshot.FromExecutablePath(Path.Combine(profile.RootDirectory, "BeMusicSeeker.exe"));
 
     /// <summary>URL転送・ローカルJSON・HTMLからHTTPデータを読み、Unix秒と無効日付の扱いが実DBまで揃うことを確認します。
     /// 予約済みバックグラウンド処理の内部故障と、終了要求なしの取消しを検出します。</summary>
