@@ -158,7 +158,12 @@ internal sealed class DropInstallQueueProcessor(Func<DroppedInstallBatchRequest,
         }
     }
 
-    public void CancelAll()
+    public void CancelAll() => ReserveCancellation()?.Invoke();
+
+    /// <summary>一括取消を確定し、ロック解放後に取消・通知・回収を行う処理を返します。</summary>
+    /// <param name="displayedBatchId">照合する表示上のバッチです。既存の一括取消では指定しません。</param>
+    /// <returns>受理した取消を配送する処理。受理しなかったときは null。</returns>
+    internal Action ReserveCancellation(Guid? displayedBatchId = null)
     {
         DroppedInstallBatchRequest[] abandonedBatches;
         CancellationTokenSource cancellationTokenSource;
@@ -166,11 +171,12 @@ internal sealed class DropInstallQueueProcessor(Func<DroppedInstallBatchRequest,
         lock (syncRoot)
         {
             if (cancelRequested
+                || (displayedBatchId.HasValue && (activeBatch ?? pendingBatch)?.BatchId != displayedBatchId)
                 || (activeBatch == null
                     && pendingBatch == null
                     && !workerRunning))
             {
-                return;
+                return null;
             }
 
             cancelRequested = true;
@@ -182,19 +188,24 @@ internal sealed class DropInstallQueueProcessor(Func<DroppedInstallBatchRequest,
             activeBatch?.TryReserveAbandonmentBeforeInstallerHandoff();
         }
 
-        TryCancel(cancellationTokenSource);
-        try
+        return CompleteCancellation;
+
+        void CompleteCancellation()
         {
-            if (snapshot.IsActive)
+            TryCancel(cancellationTokenSource);
+            try
             {
-                statusChanged(snapshot);
+                if (snapshot.IsActive)
+                {
+                    statusChanged(snapshot);
+                }
             }
-        }
-        finally
-        {
-            if (abandonedBatches.Length > 0)
+            finally
             {
-                StartBackgroundCleanup(abandonedBatches);
+                if (abandonedBatches.Length > 0)
+                {
+                    StartBackgroundCleanup(abandonedBatches);
+                }
             }
         }
     }
@@ -415,14 +426,11 @@ internal sealed class DropInstallQueueProcessor(Func<DroppedInstallBatchRequest,
 
     private DropInstallQueueStatusSnapshot CaptureStatusSnapshotUnsafe()
     {
-        DroppedInstallBatchRequest displayedBatch = activeBatch;
-        if (displayedBatch == null && pendingBatch != null)
-        {
-            displayedBatch = pendingBatch;
-        }
+        DroppedInstallBatchRequest displayedBatch = activeBatch ?? pendingBatch;
         return new DropInstallQueueStatusSnapshot
         {
             Sequence = ++statusSequence,
+            BatchId = displayedBatch?.BatchId ?? Guid.Empty,
             IsActive = displayedBatch != null,
             CanCancel = displayedBatch != null && !cancelRequested,
             IsCancellationRequested = cancelRequested,

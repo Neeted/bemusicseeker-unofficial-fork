@@ -784,10 +784,14 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
         }, result.Items.Select(item => item.Status).ToArray());
         CollectionAssert.AreEqual(candidates.Select(candidate => candidate.Path).ToArray(), result.Items.Select(item => item.Target.Path).ToArray());
         CollectionAssert.AreEqual(new[] { "譜面.bms", "譜面.bms" }, sentNames);
-        Assert.AreEqual(new ScoreViewerRegistrationProgress(ScoreViewerRegistrationPhase.Query, 0, 6, true), phases[0]);
-        Assert.AreEqual(new ScoreViewerRegistrationProgress(ScoreViewerRegistrationPhase.Upload, 0, 6, true), phases[1]);
-        Assert.AreEqual(new ScoreViewerRegistrationProgress(ScoreViewerRegistrationPhase.Query, 1, 6, true), phases[2]);
-        Assert.AreEqual(new ScoreViewerRegistrationProgress(ScoreViewerRegistrationPhase.Upload, 5, 6, true), phases[^1]);
+        ScoreViewerRegistrationProgress? firstPhase = phases[0];
+        Assert.IsNotNull(firstPhase);
+        long executionId = firstPhase.ExecutionId;
+        Assert.AreNotEqual(0L, executionId);
+        Assert.AreEqual(new ScoreViewerRegistrationProgress(ScoreViewerRegistrationPhase.Query, 0, 6, true, executionId), phases[0]);
+        Assert.AreEqual(new ScoreViewerRegistrationProgress(ScoreViewerRegistrationPhase.Upload, 0, 6, true, executionId), phases[1]);
+        Assert.AreEqual(new ScoreViewerRegistrationProgress(ScoreViewerRegistrationPhase.Query, 1, 6, true, executionId), phases[2]);
+        Assert.AreEqual(new ScoreViewerRegistrationProgress(ScoreViewerRegistrationPhase.Upload, 5, 6, true, executionId), phases[^1]);
         Assert.AreEqual(0, harness.Shell.Requests.Count);
         AssertUploadCopiesReclaimed(harness.Gateway.UploadPaths);
     }
@@ -894,17 +898,36 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
         Assert.AreEqual(0, harness.Shell.Requests.Count);
     }
 
-    /// <summary>送信が開始された後の中断では応答が結果に残り、後続の候補は照会されず確定結果にも含まれません。</summary>
+    /// <summary>前回の登録からの中断を拒否し、実行中の送信で現在の中断を受けた場合はその応答を結果に残し、後続の候補を照会しないことを確認します。</summary>
     [TestMethod]
     public async Task DisplayedRegistration_CancelDuringUploadPreservesTheStartedResultAndStopsBeforeTheNextQuery()
     {
         using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
         ScoreViewerCandidate first = CreateOwned(workspace, "First");
         ScoreViewerCandidate second = CreateOwned(workspace, "Second");
+        ScoreViewerCandidate previous = CreateOwned(workspace, "Previous");
         var harness = new Harness(workspace);
+        long retired = 0;
         harness.Gateway.UploadResult = _ =>
         {
-            harness.Owner.Cancel();
+            ScoreViewerRegistrationProgress? running = harness.Owner.Progress;
+            Assert.IsNotNull(running);
+            retired = running.ExecutionId;
+            return ScoreViewerUploadResponse.Success(previous.Md5);
+        };
+        Assert.IsNotNull(await harness.Owner.RunDisplayedAsync([previous.ToTarget()]));
+        Assert.AreNotEqual(0L, retired);
+        Assert.IsNull(harness.Owner.Progress);
+        harness.Gateway.UploadResult = _ =>
+        {
+            ScoreViewerRegistrationProgress? running = harness.Owner.Progress;
+            Assert.IsNotNull(running);
+            Assert.IsTrue(running.CanCancel);
+            Assert.AreNotEqual(retired, running.ExecutionId);
+            harness.Owner.Cancel(retired);
+            Assert.IsTrue(harness.Owner.Progress?.CanCancel);
+            harness.Owner.Cancel(running.ExecutionId);
+            Assert.IsFalse(harness.Owner.Progress?.CanCancel);
             return ScoreViewerUploadResponse.Success(first.Md5);
         };
 
@@ -915,8 +938,8 @@ public sealed partial class ScoreViewerRegistrationWorkflowOwnerTests
         ScoreViewerRegistrationItem item = result.Items.Single();
         Assert.AreEqual(first.Path, item.Target.Path);
         Assert.AreEqual(ScoreViewerRegistrationItemStatus.Uploaded, item.Status);
-        CollectionAssert.AreEqual(new[] { first.Md5 }, harness.Gateway.StatusHashes);
-        Assert.AreEqual(1, harness.Gateway.UploadPaths.Count);
+        CollectionAssert.AreEqual(new[] { previous.Md5, first.Md5 }, harness.Gateway.StatusHashes);
+        Assert.AreEqual(2, harness.Gateway.UploadPaths.Count);
         AssertUploadCopiesReclaimed(harness.Gateway.UploadPaths);
     }
 

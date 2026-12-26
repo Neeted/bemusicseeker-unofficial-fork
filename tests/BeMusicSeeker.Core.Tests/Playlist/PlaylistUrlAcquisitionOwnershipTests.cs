@@ -1352,10 +1352,11 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             acquisition = workspace.RunPlaylistUrlBatchAsync([new Uri("https://example.invalid/running.zip")], isDiffUrl: false);
             await TestUiDispatcherHost.AwaitNotificationAsync(gateway.ReadStarted.Task, acquisition, "url-acquisition.read-started");
 
-            Assert.IsTrue(hub.Rows.Any(row => row.Key == "url"));
-            Assert.IsTrue(hub.Rows.Single(row => row.Key == "url").CanCancel);
-            Assert.AreEqual(expectedLabel, hub.Rows.Single(row => row.Key == "url").Label);
-            workspace.CancelPlaylistUrlDownload();
+            OperationProgressRow row = hub.Rows.Single(row => row.Key == "url");
+            Assert.IsTrue(row.CanCancel);
+            Assert.AreNotEqual(0L, row.ExecutionId);
+            Assert.AreEqual(expectedLabel, row.Label);
+            workspace.CancelPlaylistUrlDownload(row.ExecutionId);
             Assert.IsFalse(hub.Rows.Single(row => row.Key == "url").CanCancel);
             Assert.AreEqual(expectedLabel, hub.Rows.Single(row => row.Key == "url").Label, "取消後の再送も同じ種別の書式を保ちます。");
 

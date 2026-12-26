@@ -295,7 +295,7 @@ public sealed class OperationProgressHubViewModelTests
         }
     }
 
-    /// <summary>見積中に導入・URL取得を開始すると各進捗と取消先を同時に表示し、URL終端後も稼働中の導入行を維持します。</summary>
+    /// <summary>見積中に導入・URL取得を開始すると各進捗と取消先を同時に表示し、URL終端後も稼働中の導入行を維持してそのバッチへの取消を届けます。</summary>
     [TestMethod]
     public void InstallPipelinePresentation_ShowsAcquisitionInstallAndEstimateTogether()
     {
@@ -378,6 +378,12 @@ public sealed class OperationProgressHubViewModelTests
                 Assert.IsTrue((GetPipelineRow(hub) != null));
                 Assert.AreEqual(1, (GetPipelineRow(hub)?.Value ?? 0d));
                 StringAssert.Contains((GetRow(hub, "install")?.Detail ?? string.Empty), "drop.zip");
+                OperationProgressRow installRow = hub.Rows.Single(row => row.Key == "install");
+                Assert.AreNotEqual(Guid.Empty, installRow.InstallBatchId);
+                fixture.Package.CancelDisplayedBatch(Guid.NewGuid());
+                Assert.IsTrue(GetRow(hub, "install")?.CanCancel);
+                fixture.Package.CancelDisplayedBatch(installRow.InstallBatchId);
+                Assert.IsFalse(GetRow(hub, "install")?.CanCancel);
             }
             finally
             {
@@ -531,7 +537,7 @@ public sealed class OperationProgressHubViewModelTests
 
     /// <summary>
     /// 文字コード操作は、再スキャンと同じ操作の進捗の一行（同じ行名・件数・最大値・取消の操作）を一つだけ、文字コード操作の表示名の書式（再スキャンの書式と異なる文字列）で表示する。
-    /// 取消の要求後は取消の操作を外し、終端で行を消す。続けて選択の再スキャンを開始すると、表示名は再スキャンの書式へ戻る。
+    /// 取消の要求後は取消の操作を外し、終端で行を消す。続けて選択の再スキャンを開始すると、表示名は再スキャンの書式へ戻り、新しい世代の取消だけを受け付ける。
     /// 再スキャンの表示名の流用、文字コード操作の後に表示名が残る誤り、取消の操作の欠落・残留、終端後の行の残留を検出する。
     /// </summary>
     [TestMethod]
@@ -549,7 +555,8 @@ public sealed class OperationProgressHubViewModelTests
         Assert.AreEqual(1.0, row.Value);
         Assert.AreEqual(OperationProgressAction.CancelMaintenance, row.Action, "取消の操作がある。");
 
-        fixture.Maintenance.Cancel();
+        Assert.AreNotEqual(0L, row.ExecutionId);
+        fixture.Maintenance.Cancel(row.ExecutionId);
         Assert.AreEqual(OperationProgressAction.None, GetRow(hub, "maintenance")!.Action, "取消の要求後は取消の操作を外す。");
 
         using var progressCleared = new ManualResetEventSlim(false);
@@ -571,10 +578,19 @@ public sealed class OperationProgressHubViewModelTests
         fixture.ResetMaintenanceProgressStart();
         Task<SelectedChartResourceHealthWorkflowResult> selected = fixture.StartSelectedMaintenanceProgress();
         fixture.MaintenanceProgressStarted.Wait();
-        Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Maintenance_rescan_progress_label_format, 1, 1), GetRow(hub, "maintenance")!.Label);
+        OperationProgressRow next = hub.Rows.Single(candidate => candidate.Key == "maintenance");
+        Assert.AreEqual(string.Format(BeMusicSeeker.Properties.Resources.Maintenance_rescan_progress_label_format, 1, 1), next.Label);
+        Assert.IsTrue(next.CanCancel);
+        Assert.AreNotEqual(row.ExecutionId, next.ExecutionId);
+        fixture.Maintenance.Cancel(row.ExecutionId);
+        Assert.IsTrue(GetRow(hub, "maintenance")?.CanCancel);
+        fixture.Maintenance.Cancel(next.ExecutionId);
+        Assert.IsFalse(GetRow(hub, "maintenance")?.CanCancel);
         fixture.ReleaseMaintenanceProgress();
-        await selected;
+        Assert.IsTrue((await selected).Canceled);
         await fixture.Maintenance.WaitForIdleAsync();
+        fixture.Maintenance.Cancel(next.ExecutionId);
+        Assert.IsNull(GetRow(hub, "maintenance"));
     }
 
     /// <summary>同じHubへ導入・再走査・フォルダ変更の通知源を二度接続すると拒否し、重複通知購読を防ぎます。</summary>

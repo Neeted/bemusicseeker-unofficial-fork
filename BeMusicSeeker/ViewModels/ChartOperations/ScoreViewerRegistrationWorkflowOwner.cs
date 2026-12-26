@@ -29,7 +29,8 @@ internal enum ScoreViewerRegistrationPhase
 /// <param name="Processed">処理済み件数。</param>
 /// <param name="Total">現在の作業段階の対象件数。</param>
 /// <param name="CanCancel">利用者が後続処理を中断できるかどうか。</param>
-internal sealed record ScoreViewerRegistrationProgress(ScoreViewerRegistrationPhase Phase, int Processed, int Total, bool CanCancel);
+/// <param name="ExecutionId">進捗を生んだ登録操作の識別。</param>
+internal sealed record ScoreViewerRegistrationProgress(ScoreViewerRegistrationPhase Phase, int Processed, int Total, bool CanCancel, long ExecutionId);
 
 /// <summary>既存の除外を読み込めず、公開一覧の準備を完了できなかったことを伝えます。</summary>
 internal sealed class ScoreViewerExclusionStorageException(Exception innerException)
@@ -48,6 +49,7 @@ internal sealed class ScoreViewerRegistrationWorkflowOwner
     private readonly CancellationTokenSource shutdown = new();
     private volatile bool admissionClosed;
     private RegistrationOperation? active;
+    private long executionId;
     private Task<ScoreViewerRegistrationCatalogueSnapshot>? cataloguePreparation;
     private ScoreViewerRegistrationProgress? progress;
 
@@ -128,10 +130,19 @@ internal sealed class ScoreViewerRegistrationWorkflowOwner
     }
 
     /// <summary>実行中の登録に後続処理の中断を求めます。開始済みの要求の結果は回収します。</summary>
-    internal void Cancel()
+    internal void Cancel() => CancelCore(null);
+
+    /// <summary>表示した登録操作がまだ中断可能な場合に、後続処理の中断を求めます。</summary>
+    internal void Cancel(long expectedExecutionId) => CancelCore(expectedExecutionId);
+
+    private void CancelCore(long? expectedExecutionId)
     {
         bool changed;
-        lock (syncRoot) { changed = CancelUnsafe(); }
+        lock (syncRoot)
+        {
+            if (expectedExecutionId.HasValue && (active?.ExecutionId != expectedExecutionId || progress?.CanCancel != true)) { return; }
+            changed = CancelUnsafe();
+        }
         if (changed) { PublishProgressChanged(); }
     }
 
@@ -647,7 +658,7 @@ internal sealed class ScoreViewerRegistrationWorkflowOwner
         lock (syncRoot)
         {
             if (admissionClosed || active != null) { return null; }
-            return active = new RegistrationOperation();
+            return active = new RegistrationOperation(++executionId);
         }
     }
 
@@ -681,7 +692,7 @@ internal sealed class ScoreViewerRegistrationWorkflowOwner
     {
         lock (syncRoot)
         {
-            progress = new ScoreViewerRegistrationProgress(phase, processed, total, !operation.IsCancelled);
+            progress = new ScoreViewerRegistrationProgress(phase, processed, total, !operation.IsCancelled, operation.ExecutionId);
         }
         PublishProgressChanged();
     }
@@ -712,8 +723,9 @@ internal sealed class ScoreViewerRegistrationWorkflowOwner
         }
     }
 
-    private sealed class RegistrationOperation
+    private sealed class RegistrationOperation(long executionId)
     {
+        internal long ExecutionId { get; } = executionId;
         internal TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal bool AcceptsCancellation { get; set; } = true;
         internal volatile bool IsCancelled;

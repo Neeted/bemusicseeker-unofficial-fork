@@ -7589,9 +7589,9 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
 
     private void progressRowActionClick(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: OperationProgressRow row })
+        if (!IsShellClosingOrClosed() && sender is Button button && progressRows.GetCancellationRow(button) is { } row)
         {
-            progressStatusBarTerminals.Invoke(row.Action);
+            progressStatusBarTerminals.Invoke(row);
         }
     }
 

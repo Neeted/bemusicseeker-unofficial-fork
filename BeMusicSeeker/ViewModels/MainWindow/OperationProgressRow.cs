@@ -1,3 +1,5 @@
+using System;
+
 namespace BeMusicSeeker.ViewModels;
 
 /// <summary>処理ごとの表示値と、その行にだけ適用する末尾操作を保持します。</summary>
@@ -34,6 +36,15 @@ public sealed record OperationProgressRow(
         or OperationProgressAction.CancelUrlDownload or OperationProgressAction.CancelMaintenance
         or OperationProgressAction.CancelStartupUpdate or OperationProgressAction.CancelScoreViewerRegistration;
 
+    /// <summary>導入行に表示したバッチの識別です。</summary>
+    internal Guid InstallBatchId { get; init; }
+
+    /// <summary>URL取得、保守または登録の表示を生んだ実行の識別です。</summary>
+    internal long ExecutionId { get; init; }
+
+    /// <summary>同じ表示行で同じ操作を継続できるかを判定します。</summary>
+    internal bool HasSameInteraction(OperationProgressRow other) => Key == other.Key && Action == other.Action
+        && InstallBatchId == other.InstallBatchId && ExecutionId == other.ExecutionId;
 }
 
 /// <summary>表示行から既存の管理主体へ渡す操作を識別します。</summary>

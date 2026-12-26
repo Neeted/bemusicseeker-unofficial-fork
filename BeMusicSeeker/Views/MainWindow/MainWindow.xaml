@@ -699,10 +699,9 @@
                       <Run Text="{Binding Label, Mode=OneWay}" /><Run Text=" " /><Run Text="{Binding Detail, Mode=OneWay}" />
                     </TextBlock>
                     <StackPanel Grid.Column="2" Orientation="Horizontal">
-                      <Button MinWidth="70" Margin="8,0,0,0" Padding="8,1" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Cancel, Mode=OneWay}" Click="progressRowActionClick">
+                      <Button MinWidth="70" MinHeight="0" Margin="8,0,0,0" Padding="8,1" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Cancel, Mode=OneWay}" ClickMode="Release" Click="progressRowActionClick">
                         <Button.Style>
-                          <Style TargetType="Button">
-                            <Setter Property="FocusVisualStyle" Value="{DynamicResource App.FocusVisualStyle}" />
+                          <Style TargetType="Button" BasedOn="{StaticResource App.Canonical.CompactButtonStyle}">
                             <Setter Property="Visibility" Value="Collapsed" />
                             <Style.Triggers><DataTrigger Binding="{Binding CanCancel}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers>
                           </Style>
@@ -712,7 +711,7 @@
                   </Grid>
                 </DataTemplate>
               </StackPanel.Resources>
-              <ItemsControl x:Name="progressRows" ItemsSource="{Binding Rows}" HorizontalContentAlignment="Stretch" ItemTemplate="{StaticResource ProgressRowTemplate}" />
+              <v:ProgressRowsItemsControl x:Name="progressRows" Rows="{Binding Rows}" HorizontalContentAlignment="Stretch" ItemTemplate="{StaticResource ProgressRowTemplate}" />
               <ScrollViewer MaxHeight="132" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                             Visibility="{Binding HasItems, ElementName=collectionActivityRows, Converter={StaticResource booleanToVisibilityCollapsedConverter}}">
                 <ItemsControl x:Name="collectionActivityRows" ItemsSource="{Binding PlaylistCollectionRows}" HorizontalContentAlignment="Stretch" ItemTemplate="{StaticResource ProgressRowTemplate}" />

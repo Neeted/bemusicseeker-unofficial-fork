@@ -29,12 +29,14 @@ namespace BeMusicSeeker.Tests;
 [DoNotParallelize]
 public sealed class MainWindowProgressStatusBarWpfTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
     /// <summary>16件の並行取得を実テンプレートで描画し、子領域だけを末尾までスクロールしても全体取消・他作業・表示高さを保つことを確認します。</summary>
     [TestMethod]
     public void PlaylistCollectionRows_ScrollSixteenActivitiesWithoutHidingParentOrOtherWork()
     {
         int cancelRequests = 0;
-        var terminals = new MainWindowProgressStatusBarTerminals(() => { }, () => { }, () => cancelRequests++, () => { }, () => { });
+        var terminals = new MainWindowProgressStatusBarTerminals(_ => { }, _ => { }, _ => cancelRequests++, () => { }, _ => { });
         RunConstructorOnlyWithStatusBarTerminals(terminals, (viewModel, window, host) =>
         {
             OperationProgressHubViewModel hub = viewModel.ProgressHub;
@@ -73,6 +75,146 @@ public sealed class MainWindowProgressStatusBarWpfTests
         });
     }
 
+    /// <summary>共通のテンプレートと実効色が同じボタンで明暗往復に追従し、従来の取消付き一行の高さを保つことを確認します。</summary>
+    [TestMethod]
+    public void ProgressCancelButton_FollowsCanonicalThemeAndKeepsLegacyOneRowHeight()
+    {
+        var terminals = new MainWindowProgressStatusBarTerminals(_ => { }, _ => { }, _ => { }, () => { }, _ => { });
+        RunConstructorOnlyWithStatusBarTerminals(terminals, (viewModel, window, host) =>
+        {
+            string previousTheme = Settings.Default.AppearanceTheme;
+            try
+            {
+                AppThemeService.ApplyTheme(AppThemeService.Light);
+                Assert.IsEmpty(viewModel.ProgressHub.Rows);
+                viewModel.ProgressHub.UpdatePlaylistUrlDownloadStatus(new(true, 2, 1, "first.zip", true,
+                    PlaylistUrlAcquisitionKind.UrlDownload, executionId: 1));
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                StatusBar status = GetNamedElement<StatusBar>(window, "progressStatusBar");
+                Button FindCancel() => FindVisualChildren<Button>(status).Single(button => button.IsVisible);
+                Button cancel = FindCancel();
+                var compact = (Style)cancel.FindResource("App.Canonical.CompactButtonStyle");
+                Assert.AreSame(compact, cancel.Style.BasedOn);
+                Assert.AreEqual(0d, cancel.MinHeight);
+                Assert.AreEqual(70d, cancel.MinWidth);
+                Assert.AreEqual(new Thickness(8, 0, 0, 0), cancel.Margin);
+                Assert.AreEqual(new Thickness(8, 1, 8, 1), cancel.Padding);
+                Assert.AreEqual(ClickMode.Release, cancel.ClickMode);
+
+                (Color Background, Color Foreground, Color Border) ReadColors()
+                {
+                    Assert.AreSame(cancel, FindCancel());
+                    Assert.AreSame(cancel.FindResource("App.Canonical.ButtonTemplate"), cancel.Template);
+                    var chrome = (Border)cancel.Template.FindName("ButtonChrome", cancel);
+                    Color background = ((SolidColorBrush)chrome.Background).Color;
+                    Color foreground = ((SolidColorBrush)cancel.Foreground).Color;
+                    Color border = ((SolidColorBrush)chrome.BorderBrush).Color;
+                    string backgroundKey = cancel.IsMouseOver ? "App.ControlHoverBrush" : "App.ControlBackgroundBrush";
+                    Assert.AreEqual(((SolidColorBrush)cancel.FindResource(backgroundKey)).Color, background);
+                    Assert.AreEqual(((SolidColorBrush)cancel.FindResource("App.TextBrush")).Color, foreground);
+                    Assert.AreEqual(((SolidColorBrush)cancel.FindResource("App.BorderBrush")).Color, border);
+                    return (background, foreground, border);
+                }
+
+                (Color Background, Color Foreground, Color Border) light = ReadColors();
+                double canonicalHeight = status.ActualHeight;
+                Assert.IsGreaterThan(0d, canonicalHeight);
+                Style canonicalStyle = cancel.Style;
+                // 変更前の取消が可視の行と同じ実体・幅・文言で、従来のButtonの測定値を得ます。
+                var legacyStyle = new Style(typeof(Button));
+                legacyStyle.Setters.Add(new Setter(FrameworkElement.FocusVisualStyleProperty, new DynamicResourceExtension("App.FocusVisualStyle")));
+                cancel.Style = legacyStyle;
+                host.UpdateLayout();
+                Assert.AreEqual(canonicalHeight, status.ActualHeight, "取消がある一行の実測高を保ちます。");
+                cancel.Style = canonicalStyle;
+
+                AppThemeService.ApplyTheme(AppThemeService.Dark);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                (Color Background, Color Foreground, Color Border) dark = ReadColors();
+                Assert.AreNotEqual(light.Background, dark.Background);
+                Assert.AreNotEqual(light.Foreground, dark.Foreground);
+                AppThemeService.ApplyTheme(AppThemeService.Light);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.AreEqual(light, ReadColors());
+                Assert.AreEqual(canonicalHeight, status.ActualHeight);
+            }
+            finally { AppThemeService.ApplyTheme(previousTheme); }
+        });
+    }
+
+    /// <summary>Hubの同一実行・別行の通知で取消ボタンを保持し、取消不可・終端・直接交代で退役したボタンの操作を拒否します。</summary>
+    [TestMethod]
+    public void ProgressCancelButton_KeepsSameExecutionAndRetiresUnavailableOrReplacedRows()
+    {
+        var cancellations = new List<long>();
+        var terminals = new MainWindowProgressStatusBarTerminals(_ => { }, _ => { }, cancellations.Add, () => { }, _ => { });
+        RunConstructorOnlyWithStatusBarTerminals(terminals, (viewModel, window, _) =>
+        {
+            OperationProgressHubViewModel hub = viewModel.ProgressHub;
+            ItemsControl rows = GetNamedElement<ItemsControl>(window, "progressRows");
+            Button? FindCancel() => FindVisualChildren<Button>(rows).SingleOrDefault(button => button.IsVisible);
+            void UpdateUrl(long executionId, int completed, bool canCancel = true)
+            {
+                hub.UpdatePlaylistUrlDownloadStatus(new(true, 9, completed, $"file-{completed}.zip", canCancel,
+                    PlaylistUrlAcquisitionKind.UrlDownload, executionId: executionId));
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+            }
+            static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, button));
+
+            Assert.IsNull(FindCancel());
+            UpdateUrl(10, 1);
+            Button? first = FindCancel();
+            Assert.IsNotNull(first);
+            Point position = first.TranslatePoint(new Point(), rows);
+            Assert.AreEqual(1d, FindVisualChildren<ProgressBar>(rows).Single(bar => bar.IsVisible).Value);
+            UpdateUrl(10, 2);
+            Assert.AreSame(first, FindCancel());
+            Assert.AreEqual(position, first.TranslatePoint(new Point(), rows));
+            TextBlock label = FindVisualChildren<TextBlock>(rows).Single(text => text.Inlines.Count != 0 && text.DataContext is OperationProgressRow);
+            StringAssert.Contains(label.Text, "file-2.zip");
+            StringAssert.Contains((string)((Grid)VisualTreeHelper.GetParent(label)).ToolTip, "file-2.zip");
+            Assert.AreEqual(2d, FindVisualChildren<ProgressBar>(rows).Single(bar => bar.IsVisible).Value);
+            hub.UpdateInstallEstimationProgress(new() { IsActive = true, TotalWorkCount = 4, CurrentDisplayName = "first.bms" });
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+            ProgressBar estimate = FindVisualChildren<ProgressBar>(rows).Single(bar => ((OperationProgressRow)bar.DataContext).Key == "estimate");
+            Assert.AreSame(first, FindCancel());
+            position = first.TranslatePoint(new Point(), rows);
+            hub.UpdateInstallEstimationProgress(new() { IsActive = true, TotalWorkCount = 4, CompletedWorkCount = 3, CurrentDisplayName = "other.bms" });
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+            Assert.AreSame(first, FindCancel());
+            Assert.AreEqual(position, first.TranslatePoint(new Point(), rows));
+            Assert.AreSame(estimate, FindVisualChildren<ProgressBar>(rows).Single(bar => ((OperationProgressRow)bar.DataContext).Key == "estimate"));
+            Assert.AreEqual(3d, estimate.Value);
+            Assert.IsEmpty(cancellations);
+            Click(first);
+            CollectionAssert.AreEqual(new[] { 10L }, cancellations);
+
+            UpdateUrl(10, 2, canCancel: false);
+            Assert.IsNull(FindCancel());
+            Click(first);
+            UpdateUrl(20, 2);
+            Button? second = FindCancel();
+            Assert.IsNotNull(second);
+            Assert.AreNotSame(first, second);
+            hub.UpdatePlaylistUrlDownloadStatus(PlaylistUrlDownloadStatusSnapshot.Inactive);
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+            Assert.IsNull(FindCancel());
+            Click(second);
+
+            UpdateUrl(30, 2);
+            Button? beforeExchange = FindCancel();
+            Assert.IsNotNull(beforeExchange);
+            UpdateUrl(40, 2);
+            Button? afterExchange = FindCancel();
+            Assert.IsNotNull(afterExchange);
+            Assert.AreNotSame(beforeExchange, afterExchange);
+            Click(beforeExchange);
+            CollectionAssert.AreEqual(new[] { 10L }, cancellations);
+            Click(afterExchange);
+            CollectionAssert.AreEqual(new[] { 10L, 40L }, cancellations);
+        });
+    }
+
     /// <summary>実起動の最後のGCを保持し、追加親の確定ゲージと子の文言・字下げを実表示で確認して、Bindingの接続漏れと実終端後の行残りを検出します。</summary>
     [TestMethod]
     public void StartupPostInitialization_ActualWorkReflectsThroughCompiledStatusBarBinding()
@@ -83,7 +225,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
             using var fixture = new StartupCompletionTestFixture.CompletionFixture(lifetime: lifetime) { HoldPostInitializeGc = true };
             fixture.Owner.StartupUpdateWorkflow.NotifyClosing();
             using var ownership = new MainWindowTestLifetime(fixture.Owner, lifetime.ShutdownRequested.Task);
-            var terminals = new MainWindowProgressStatusBarTerminals(() => { }, () => { }, () => { }, () => { }, () => { });
+            var terminals = new MainWindowProgressStatusBarTerminals(_ => { }, _ => { }, _ => { }, () => { }, _ => { });
             MainWindow window = ownership.CreateWindow(() => new MainWindow(fixture.Owner, settingsWindowCreated: null, libraryReloadMenuTerminal: null,
                 regularLibraryTreeTerminal: null, maintenanceTreeTerminal: null, installTreeTerminal: null,
                 zeroNoteRecheckTerminal: null,
@@ -112,15 +254,15 @@ public sealed class MainWindowProgressStatusBarWpfTests
                 Assert.AreEqual(scheduler.CurrentGeneration, active.Generation);
                 Assert.IsGreaterThan(active.Terminated, active.Total);
                 StatusBar statusBar = GetNamedElement<StatusBar>(window, "progressStatusBar");
-                ItemsControl rows = GetNamedElement<ItemsControl>(window, "progressRows");
+                ProgressRowsItemsControl rows = GetNamedElement<ProgressRowsItemsControl>(window, "progressRows");
                 const string parentKey = "startup_background";
                 const string gcKeyPrefix = "background:post_initialize_gc:";
                 static bool IsGcRow(OperationProgressRow row) => row.Key.StartsWith(gcKeyPrefix, StringComparison.Ordinal);
                 void AwaitBoundRows(Func<IEnumerable<OperationProgressRow>, bool> matches, string phase)
                 {
-                    bool MatchesCurrentRows() => rows.ItemsSource is IEnumerable<OperationProgressRow> current && matches(current);
+                    bool MatchesCurrentRows() => rows.Rows is { } current && matches(current);
                     var bound = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                    var source = DependencyPropertyDescriptor.FromProperty(ItemsControl.ItemsSourceProperty, typeof(ItemsControl));
+                    var source = DependencyPropertyDescriptor.FromProperty(ProgressRowsItemsControl.RowsProperty, typeof(ProgressRowsItemsControl));
                     EventHandler changed = (_, _) => { if (MatchesCurrentRows()) { bound.TrySetResult(); } };
                     source.AddValueChanged(rows, changed);
                     try
@@ -139,7 +281,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
                 {
                     TextBlock[] labels = [.. FindVisualChildren<TextBlock>(rows).Where(text =>
                         text.Inlines.Count > 0 && text.DataContext is OperationProgressRow row && match(row))];
-                    Assert.HasCount(1, labels, $"{name}の表示行。ItemsSource: {string.Join(", ", rows.Items.OfType<OperationProgressRow>().Select(row => row.Key))}");
+                    Assert.HasCount(1, labels, $"{name}の表示行。Rows: {string.Join(", ", rows.Rows.Select(row => row.Key))}");
                     var grid = (Grid)VisualTreeHelper.GetParent(labels[0]);
                     return (labels[0], grid, grid.Children.OfType<ProgressBar>().Single());
                 }
@@ -185,7 +327,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
     [TestMethod]
     public void ProgressStatusBar_RendersConcurrentRowsWithFlexibleLabelWidthAndMeasuredHeight()
     {
-        var terminals = new MainWindowProgressStatusBarTerminals(() => { }, () => { }, () => { }, () => { }, () => { });
+        var terminals = new MainWindowProgressStatusBarTerminals(_ => { }, _ => { }, _ => { }, () => { }, _ => { });
         RunConstructorOnlyWithStatusBarTerminals(terminals, (viewModel, window, host) =>
         {
             OperationProgressHubViewModel hub = viewModel.ProgressHub;
@@ -242,7 +384,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
         CultureInfo? previous = Resources.Culture;
         try
         {
-            var terminals = new MainWindowProgressStatusBarTerminals(() => { }, () => { }, () => { }, () => { }, () => { });
+            var terminals = new MainWindowProgressStatusBarTerminals(_ => { }, _ => { }, _ => { }, () => { }, _ => { });
             RunConstructorOnlyWithStatusBarTerminals(terminals, (viewModel, window, host) =>
             {
                 ResourceService.Current.ChangeCulture("ja-JP");
@@ -347,20 +489,21 @@ public sealed class MainWindowProgressStatusBarWpfTests
     {
         var calls = new List<string>();
         var terminals = new MainWindowProgressStatusBarTerminals(
-            () => calls.Add("install"), () => calls.Add("maintenance"),
-            () => calls.Add("url"), () => calls.Add("update"), () => calls.Add("score_viewer"));
+            id => calls.Add($"install:{id}"), id => calls.Add($"maintenance:{id}"),
+            id => calls.Add($"url:{id}"), () => calls.Add("update"), id => calls.Add($"score_viewer:{id}"));
+        var batchId = Guid.NewGuid();
         RunConstructorOnlyWithStatusBarTerminals(terminals, (viewModel, window, host) =>
         {
             viewModel.ProgressHub.StartupProgress.ApplyPresentation(true, "startup", "", 1, 13);
-            ItemsControl rows = GetNamedElement<ItemsControl>(window, "progressRows");
-            rows.ItemsSource = new[]
-            {
-                new OperationProgressRow("install", "install", "", Action: OperationProgressAction.CancelInstall),
-                new OperationProgressRow("url", "url", "", Action: OperationProgressAction.CancelUrlDownload),
-                new OperationProgressRow("maintenance", "maintenance", "", Action: OperationProgressAction.CancelMaintenance),
-                new OperationProgressRow("update", "update", "", Action: OperationProgressAction.CancelStartupUpdate),
-                new OperationProgressRow("score_viewer", "score_viewer", "", Action: OperationProgressAction.CancelScoreViewerRegistration)
-            };
+            ProgressRowsItemsControl rows = GetNamedElement<ProgressRowsItemsControl>(window, "progressRows");
+            rows.Rows =
+            [
+                new("install", "install", "", Action: OperationProgressAction.CancelInstall) { InstallBatchId = batchId },
+                new("url", "url", "", Action: OperationProgressAction.CancelUrlDownload) { ExecutionId = 11 },
+                new("maintenance", "maintenance", "", Action: OperationProgressAction.CancelMaintenance) { ExecutionId = 23 },
+                new("update", "update", "", Action: OperationProgressAction.CancelStartupUpdate),
+                new("score_viewer", "score_viewer", "", Action: OperationProgressAction.CancelScoreViewerRegistration) { ExecutionId = 37 }
+            ];
             rows.ApplyTemplate();
             host.UpdateLayout();
             foreach (Button button in FindVisualChildren<Button>(rows).Where(button => button.Visibility == Visibility.Visible))
@@ -368,7 +511,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
                 button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, button));
             }
         });
-        CollectionAssert.AreEqual(new[] { "install", "url", "maintenance", "update", "score_viewer" }, calls);
+        CollectionAssert.AreEqual(new[] { $"install:{batchId}", "url:11", "maintenance:23", "update", "score_viewer:37" }, calls);
     }
 
     /// <summary>
@@ -387,7 +530,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
             fixture.Run(scope, (viewModel, window, _) =>
             {
                 const string registrationKey = "score_viewer_registration";
-                ItemsControl progressRows = GetNamedElement<ItemsControl>(window, "progressRows");
+                ProgressRowsItemsControl progressRows = GetNamedElement<ProgressRowsItemsControl>(window, "progressRows");
                 var copyEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var copyRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 ScoreViewerRegistrationWorkflowOwner registration = viewModel.ScoreViewerRegistration;
@@ -462,7 +605,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
                         fixture.Dialogs.MessageRequests.Select(request => request.MessageBoxText).ToArray());
                     Assert.IsEmpty(fixture.ShellRequests);
                     Assert.IsFalse(File.Exists(fixture.UploadedPaths[0]));
-                    Assert.IsFalse(progressRows.Items.OfType<OperationProgressRow>().Any(row => row.Key == registrationKey));
+                    Assert.IsFalse(progressRows.Rows.Any(row => row.Key == registrationKey));
                     Assert.IsTrue(FindVisualChildren<ProgressBar>(progressRows).Any(bar =>
                         bar.IsVisible && bar.DataContext is OperationProgressRow { Key: "estimate" }));
                     Assert.AreEqual(0, unrelatedCancelRequests);
@@ -482,10 +625,10 @@ public sealed class MainWindowProgressStatusBarWpfTests
                 {
                     TestUiDispatcherHost.ProcessQueuedBackground();
                     TestUiDispatcherHost.ProcessQueuedPresentation();
-                    OperationProgressRow row = progressRows.Items.OfType<OperationProgressRow>().Single(row => row.Key == registrationKey);
-                    ProgressBar bar = FindVisualChildren<ProgressBar>(progressRows).Single(bar => ReferenceEquals(bar.DataContext, row));
+                    OperationProgressRow row = progressRows.Rows.Single(row => row.Key == registrationKey);
+                    ProgressBar bar = FindVisualChildren<ProgressBar>(progressRows).Single(bar => Equals(bar.DataContext, row));
                     TextBlock label = FindVisualChildren<TextBlock>(progressRows)
-                        .Single(text => ReferenceEquals(text.DataContext, row) && text.Inlines.Count > 0);
+                        .Single(text => Equals(text.DataContext, row) && text.Inlines.Count > 0);
                     var rowGrid = (Grid)VisualTreeHelper.GetParent(label);
                     Button button = FindVisualChildren<Button>(rowGrid).Single();
                     Assert.IsTrue(bar.IsVisible && label.IsVisible);
@@ -520,87 +663,166 @@ public sealed class MainWindowProgressStatusBarWpfTests
         });
     }
 
-    /// <summary>実URL取得を保持した間でも導入取消とURL取消を別主体へ届け、それぞれの終端通知を一回保つことを確認し、構成標準の取消接続が別作業を巻き込む誤りを検出します。</summary>
+    /// <summary>標準構成で実行中の導入の取消を一回だけ受け付け、併存するURL取得には影響しないことを確認します。URL取得を交代させ、古い行の取消を拒否し、現在の行の取消だけで実通信を切断します。</summary>
     [TestMethod]
-    public async Task DefaultFactory_MapsEveryOwnerRouteAndKeepsCancellationIndependent()
+    public async Task DefaultFactory_RejectsRetiredUrlExecutionAndKeepsCancellationIndependent()
     {
-        Settings settings = TestSettingsFactory.CreateIsolatedSettings(values =>
-            {
-                values.OperationModeLR2DB = false;
-            });
-        var composition = new ApplicationComposition(
-            runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(),
-            settingsEditSession: new NoOpSettingsEditSession(settings),
-            playlistWorkspaceDialogService: new AcceptedStatusBarTestDialogService(),
-            uiScheduler: new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
-            applicationLifetime: TestApplicationContext.CreateLifetime(),
-            cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
-            dialogService: UndeclaredDialogs.Create());
-        using PlaylistWorkspaceTestPorts.OwnedPlaylistStore ownedPlaylistStore =
-            PlaylistWorkspaceTestPorts.CreateOwnedPlaylistStore(composition.DatabaseScope);
-        MainWindowViewModel viewModel = composition.CreateMainWindowViewModelForTest();
-        TestBmsLibrary library = MainWindowViewModelTestFactory.CreateLibrary(composition.DatabaseScope,
-            ownedPlaylistStore.SongDbPath,
-            settings,
-            viewModel);
-        IStartupLibraryApplicationPort applicationPort = viewModel;
-        applicationPort.AttachStartupLibrary(library);
-        applicationPort.AttachStartupServices(
-            new StartupLibraryServices(
-                StartupLibraryConstructionTestSupport.CreateProfile(
-                    Path.GetDirectoryName(ownedPlaylistStore.SongDbPath)!,
-                    ownedPlaylistStore.SongDbPath),
-                library,
-                ownedPlaylistStore.Store));
-        var terminals = MainWindowProgressStatusBarTerminals.Create(viewModel);
-        int packageCancelRequests = 0;
-        int maintenanceCancelRequests = 0;
-        int playlistCancelableSnapshots = 0;
-        int playlistCanceledSnapshots = 0;
-        viewModel.PackageInstallWorkflow.CancelAllRequested += () => packageCancelRequests++;
-        viewModel.MaintenanceRescanWorkflow.CancellationRequested += () => maintenanceCancelRequests++;
-        viewModel.PlaylistWorkspace.PlaylistUrlDownloadStatusChanged += (_, snapshot) =>
-        {
-            if (snapshot.IsActive && snapshot.CanCancel)
-            {
-                Interlocked.Increment(ref playlistCancelableSnapshots);
-            }
-            else if (snapshot.IsActive)
-            {
-                Interlocked.Increment(ref playlistCanceledSnapshots);
-            }
-        };
-
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        operation.CancelAfter(TimeSpan.FromSeconds(30));
+        var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var servers = new List<SingleRequestHttpServer>();
+        var startedTasks = new List<Task>();
+        var installStarted = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseInstall = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        MainWindowViewModel? owner = null;
+        PlaylistWorkspaceTestPorts.OwnedPlaylistStore? store = null;
+        Exception? primaryFailure = null;
         try
         {
-            Assert.IsFalse(viewModel.PlaylistWorkspace.IsPlaylistUrlDownloadRunning);
-            terminals.CancelInstallPipeline();
-            Assert.AreEqual(1, packageCancelRequests);
+            Settings settings = TestSettingsFactory.OpenSettings(Path.Combine(files.RootDirectory, "user.config"));
+            settings.OperationModeLR2DB = false;
+            var composition = new ApplicationComposition(
+                runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(),
+                settingsEditSession: new NoOpSettingsEditSession(settings),
+                playlistWorkspaceDialogService: new AcceptedStatusBarTestDialogService(),
+                uiScheduler: new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
+                applicationLifetime: TestApplicationContext.CreateLifetime(),
+                cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
+                packageInstallMutationPort: new DelegatePackageInstallMutationPort((_, _, token, _) =>
+                {
+                    installStarted.TrySetResult(token);
+                    releaseInstall.Task.GetAwaiter().GetResult();
+                    token.ThrowIfCancellationRequested();
+                    return new PackageInstallCommandResult([], null);
+                }),
+                dialogService: UndeclaredDialogs.Create());
+            store = PlaylistWorkspaceTestPorts.CreateOwnedPlaylistStore(composition.DatabaseScope);
+            MainWindowViewModel viewModel = composition.CreateMainWindowViewModelForTest();
+            owner = viewModel;
+            TestBmsLibrary library = MainWindowViewModelTestFactory.CreateLibrary(composition.DatabaseScope, store.SongDbPath, settings, viewModel);
+            IStartupLibraryApplicationPort applicationPort = viewModel;
+            applicationPort.AttachStartupLibrary(library);
+            applicationPort.AttachStartupServices(new StartupLibraryServices(
+                StartupLibraryConstructionTestSupport.CreateProfile(Path.GetDirectoryName(store.SongDbPath)!, store.SongDbPath), library, store.Store));
+            var terminals = MainWindowProgressStatusBarTerminals.Create(viewModel);
+            OperationProgressHubViewModel hub = viewModel.ProgressHub;
+            PlaylistWorkspaceViewModel workspace = viewModel.PlaylistWorkspace;
+            int packageCancelRequests = 0;
+            int maintenanceCancelRequests = 0;
+            int playlistCanceledSnapshots = 0;
+            viewModel.PackageInstallWorkflow.CancelAllRequested += () => Interlocked.Increment(ref packageCancelRequests);
+            viewModel.MaintenanceRescanWorkflow.CancellationRequested += () => Interlocked.Increment(ref maintenanceCancelRequests);
+            workspace.PlaylistUrlDownloadStatusChanged += (_, snapshot) =>
+            {
+                if (snapshot.IsActive && !snapshot.CanCancel) { Interlocked.Increment(ref playlistCanceledSnapshots); }
+            };
+            void InvokeCancellation(OperationProgressRow row) => TestUiDispatcherHost.Invoke(() => terminals.Invoke(row));
 
-            terminals.CancelMaintenanceRescan();
-            Assert.AreEqual(1, maintenanceCancelRequests);
+            Assert.IsFalse(workspace.IsPlaylistUrlDownloadRunning);
+            OperationProgressRow? retired = null;
+            for (int count = 1; count <= 2; count++)
+            {
+                var server = new SingleRequestHttpServer(operation.Token, [1, 2], holdBody: true,
+                    additionalResponseHeaders: "Content-Disposition: attachment; filename=status-bar-owner.zip\r\n");
+                servers.Add(server);
+                var url = new Uri(server.Address, "status-bar-owner.zip");
+                var urlRowPublished = new TaskCompletionSource<OperationProgressRow>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var installRowPublished = new TaskCompletionSource<OperationProgressRow>(TaskCreationOptions.RunContinuationsAsynchronously);
+                void ObserveRows(object? sender, PropertyChangedEventArgs args)
+                {
+                    if (args.PropertyName != nameof(OperationProgressHubViewModel.Rows)) { return; }
+                    foreach (OperationProgressRow row in hub.Rows)
+                    {
+                        if (row is { Key: "url", CanCancel: true } && row.Detail == url.AbsoluteUri) { urlRowPublished.TrySetResult(row); }
+                        if (row is { Key: "install", CanCancel: true }) { installRowPublished.TrySetResult(row); }
+                    }
+                }
+                hub.PropertyChanged += ObserveRows;
+                try
+                {
+                    Task download = workspace.RunPlaylistUrlBatchAsync([url], isDiffUrl: false);
+                    startedTasks.Add(download);
+                    await server.WaitForPhaseAsync(server.BodyPrefixSent.Task, "URL取得の本文待機", download);
+                    await server.WaitForPhaseAsync(urlRowPublished.Task, "URL取得行の反映", download);
+                    OperationProgressRow row = await urlRowPublished.Task;
+                    Assert.AreNotEqual(0L, row.ExecutionId);
+                    Assert.IsTrue(workspace.IsPlaylistUrlDownloadRunning);
+                    Assert.IsFalse(download.IsCompleted);
+                    if (retired != null)
+                    {
+                        Assert.AreNotEqual(retired.ExecutionId, row.ExecutionId);
+                        InvokeCancellation(retired);
+                    }
 
-            await using var server = new BlockingLoopbackHttpServer();
-            Task download = viewModel.PlaylistWorkspace.RunPlaylistUrlBatchAsync(
-                [server.DownloadUri],
-                isDiffUrl: false);
-            await server.RequestAccepted.Task;
-            Assert.IsTrue(viewModel.PlaylistWorkspace.IsPlaylistUrlDownloadRunning);
-            Assert.AreEqual(1, Volatile.Read(ref playlistCancelableSnapshots));
+                    if (count == 1)
+                    {
+                        string input = Path.Combine(files.RootDirectory, "install.zip");
+                        File.WriteAllBytes(input, [1]);
+                        var batch = new DroppedInstallBatchRequest([input]);
+                        Assert.IsTrue(viewModel.PackageInstallWorkflow.TryEnqueue(batch));
+                        Task installIdle = viewModel.PackageInstallWorkflow.WaitForIdleAsync();
+                        startedTasks.Add(installIdle);
+                        await server.WaitForPhaseAsync(installStarted.Task, "導入処理の開始", installIdle, download);
+                        await server.WaitForPhaseAsync(installRowPublished.Task, "導入行の反映", installIdle, download);
+                        OperationProgressRow installRow = await installRowPublished.Task;
+                        Assert.AreEqual(batch.BatchId, installRow.InstallBatchId);
+                        CancellationToken installToken = await installStarted.Task;
+                        Assert.IsFalse(installIdle.IsCompleted);
+                        Assert.IsFalse(installToken.IsCancellationRequested);
+                        InvokeCancellation(installRow with { InstallBatchId = Guid.NewGuid() });
+                        Assert.AreEqual(0, Volatile.Read(ref packageCancelRequests));
+                        Assert.IsFalse(installToken.IsCancellationRequested);
+                        InvokeCancellation(installRow);
+                        InvokeCancellation(installRow);
+                        Assert.AreEqual(1, Volatile.Read(ref packageCancelRequests));
+                        Assert.IsTrue(installToken.IsCancellationRequested);
+                        releaseInstall.TrySetResult();
+                        await installIdle.WaitAsync(operation.Token);
+                    }
+                    InvokeCancellation(new("maintenance", "", "", Action: OperationProgressAction.CancelMaintenance) { ExecutionId = row.ExecutionId });
+                    Assert.AreEqual(1, Volatile.Read(ref packageCancelRequests));
+                    Assert.AreEqual(0, Volatile.Read(ref maintenanceCancelRequests));
+                    Assert.AreEqual(count - 1, Volatile.Read(ref playlistCanceledSnapshots));
+                    Assert.IsFalse(download.IsCompleted);
+                    Assert.IsFalse(server.ClientDisconnected.Task.IsCompleted);
 
-            terminals.Invoke(OperationProgressAction.CancelInstall);
-            Assert.AreEqual(2, packageCancelRequests);
-            Assert.IsTrue(viewModel.PlaylistWorkspace.IsPlaylistUrlDownloadRunning);
-            terminals.Invoke(OperationProgressAction.CancelUrlDownload);
-
-            await download;
-            Assert.IsFalse(viewModel.PlaylistWorkspace.IsPlaylistUrlDownloadRunning);
-            Assert.AreEqual(2, packageCancelRequests);
-            Assert.AreEqual(1, Volatile.Read(ref playlistCanceledSnapshots));
+                    InvokeCancellation(row);
+                    await server.WaitForPhaseAsync(server.ClientDisconnected.Task, "URL取消による相手側の切断", download);
+                    await download.WaitAsync(operation.Token);
+                    await server.Completion.WaitAsync(operation.Token);
+                    InvokeCancellation(row);
+                    Assert.IsFalse(workspace.IsPlaylistUrlDownloadRunning);
+                    Assert.AreEqual(count, Volatile.Read(ref playlistCanceledSnapshots));
+                    retired = row;
+                }
+                finally { hub.PropertyChanged -= ObserveRows; }
+            }
         }
+        catch (Exception failure) { primaryFailure = failure; throw; }
         finally
         {
-            viewModel.SettingDialog.Dispose();
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var cleanupFailures = new List<Exception>();
+            try { owner?.PlaylistWorkspace.RequestPlaylistUrlShutdown(); }
+            catch (Exception failure) { cleanupFailures.Add(failure); }
+            operation.Cancel();
+            releaseInstall.TrySetResult();
+            try { await SingleRequestHttpServer.CompleteCleanupAsync(cleanup.Token, null, startedTasks, [.. servers]); }
+            catch (Exception failure) { cleanupFailures.Add(failure); }
+            if (startedTasks.All(task => task.IsCompleted) && servers.All(server => server.Completion.IsCompleted))
+            {
+                try { owner?.SettingDialog.Dispose(); }
+                catch (Exception failure) { cleanupFailures.Add(failure); }
+                try { store?.Dispose(); }
+                catch (Exception failure) { cleanupFailures.Add(failure); }
+                try { files.Dispose(); }
+                catch (Exception failure) { cleanupFailures.Add(failure); }
+            }
+            if (cleanupFailures.Count != 0)
+            {
+                if (primaryFailure != null) { cleanupFailures.Insert(0, primaryFailure); }
+                throw new AggregateException(cleanupFailures);
+            }
         }
     }
 
@@ -656,7 +878,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
                 cancelRequested = true;
                 total = progress.TotalCount;
                 runningRow = viewModel.ProgressHub.Rows.SingleOrDefault(row => row.Key == "maintenance");
-                statusBar.Invoke(runningRow?.Action ?? OperationProgressAction.None);
+                if (runningRow != null) { statusBar.Invoke(runningRow); }
 
             };
 
@@ -749,7 +971,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
                 cancelRequested = true;
                 total = progress.TotalCount;
                 runningRow = viewModel.ProgressHub.Rows.SingleOrDefault(row => row.Key == "maintenance");
-                statusBar.Invoke(runningRow?.Action ?? OperationProgressAction.None);
+                if (runningRow != null) { statusBar.Invoke(runningRow); }
 
             };
 
@@ -862,7 +1084,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
                     Assert.IsTrue(row.CanCancel);
                     Assert.IsFalse(terminal.Task.IsCompleted, "取得を保持している間に終端してはいけません。");
 
-                    MainWindowProgressStatusBarTerminals.Create(viewModel).Invoke(row.Action);
+                    MainWindowProgressStatusBarTerminals.Create(viewModel).Invoke(row);
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(terminal.Task, "update-cancelled-terminal");
                     TestUiDispatcherHost.ProcessQueuedPresentation();
 
@@ -1213,98 +1435,6 @@ public sealed class MainWindowProgressStatusBarWpfTests
             UiProgressRequest request,
             Func<UiProgressContext, Task> operation,
             CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    }
-
-    private sealed class BlockingLoopbackHttpServer : IAsyncDisposable
-    {
-        private readonly TcpListener listener = new(IPAddress.Loopback, 0);
-        private readonly CancellationTokenSource lifetime = new();
-        private readonly Task serverTask;
-
-        internal BlockingLoopbackHttpServer()
-        {
-            listener.Start();
-            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-            DownloadUri = new Uri($"http://127.0.0.1:{port}/status-bar-owner.zip");
-            serverTask = HoldAcceptedRequestAsync();
-        }
-
-        internal Uri DownloadUri { get; }
-
-        internal TaskCompletionSource<object?> RequestAccepted { get; } =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public async ValueTask DisposeAsync()
-        {
-            lifetime.Cancel();
-            listener.Stop();
-            try
-            {
-                await serverTask.ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
-            {
-            }
-            catch (ObjectDisposedException) when (lifetime.IsCancellationRequested)
-            {
-            }
-            catch (SocketException) when (lifetime.IsCancellationRequested)
-            {
-            }
-            finally
-            {
-                lifetime.Dispose();
-            }
-        }
-
-        private async Task HoldAcceptedRequestAsync()
-        {
-            using TcpClient client = await listener.AcceptTcpClientAsync(lifetime.Token).ConfigureAwait(false);
-            NetworkStream stream = client.GetStream();
-            byte[] requestBuffer = new byte[4096];
-            int requestLength = 0;
-            while (!ContainsHeaderTerminator(requestBuffer, requestLength))
-            {
-                int read = await stream.ReadAsync(
-                    requestBuffer.AsMemory(requestLength, requestBuffer.Length - requestLength),
-                    lifetime.Token).ConfigureAwait(false);
-                if (read == 0)
-                {
-                    throw new IOException("The playlist download client closed before sending an HTTP request.");
-                }
-                requestLength += read;
-                if (requestLength == requestBuffer.Length && !ContainsHeaderTerminator(requestBuffer, requestLength))
-                {
-                    throw new IOException("The playlist download request headers exceeded the test server limit.");
-                }
-            }
-
-            byte[] responseHeaders = Encoding.ASCII.GetBytes(
-                "HTTP/1.1 200 OK\r\n"
-                + "Content-Type: application/zip\r\n"
-                + "Content-Disposition: attachment; filename=status-bar-owner.zip\r\n"
-                + "Content-Length: 1048576\r\n"
-                + "Connection: close\r\n\r\n");
-            await stream.WriteAsync(responseHeaders, lifetime.Token).ConfigureAwait(false);
-            await stream.FlushAsync(lifetime.Token).ConfigureAwait(false);
-            RequestAccepted.TrySetResult(null);
-            await Task.Delay(Timeout.InfiniteTimeSpan, lifetime.Token).ConfigureAwait(false);
-        }
-
-        private static bool ContainsHeaderTerminator(byte[] buffer, int length)
-        {
-            for (int index = 3; index < length; index++)
-            {
-                if (buffer[index - 3] == '\r'
-                    && buffer[index - 2] == '\n'
-                    && buffer[index - 1] == '\r'
-                    && buffer[index] == '\n')
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
     }
 
 }

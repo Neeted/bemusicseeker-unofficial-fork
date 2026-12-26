@@ -510,7 +510,8 @@ public sealed class OperationProgressHubViewModel : ViewModel
                     : BeMusicSeeker.Properties.Resources.Playlist_url_download_progress_label_format,
                     Math.Max(0, status.CompletedCount), Math.Max(0, status.TotalCount)), status.CurrentDisplayName,
                     Math.Max(0, status.CompletedCount), Math.Max(1, status.TotalCount), status.TotalCount <= 0,
-                    status.CanCancel ? OperationProgressAction.CancelUrlDownload : OperationProgressAction.None));
+                    status.CanCancel ? OperationProgressAction.CancelUrlDownload : OperationProgressAction.None)
+                { ExecutionId = status.ExecutionId });
             }
             if (dropInstallQueueStatus.IsActive)
             {
@@ -523,7 +524,8 @@ public sealed class OperationProgressHubViewModel : ViewModel
                 rows.Add(new("install", string.Format(BeMusicSeeker.Properties.Resources.Drop_install_queue_label_format,
                     Math.Max(0, status.CompletedPathCount), Math.Max(0, status.TotalPathCount)),
                     GetDropInstallQueueSubLabel(status), completed, Math.Max(1, total), total <= 0,
-                    status.CanCancel ? OperationProgressAction.CancelInstall : OperationProgressAction.None));
+                    status.CanCancel ? OperationProgressAction.CancelInstall : OperationProgressAction.None)
+                { InstallBatchId = status.BatchId });
             }
             if (installEstimationProgress.IsActive)
             {
@@ -558,7 +560,8 @@ public sealed class OperationProgressHubViewModel : ViewModel
                     : BeMusicSeeker.Properties.Resources.Maintenance_rescan_progress_label_format;
                 rows.Add(new("maintenance", string.Format(maintenanceLabelFormat,
                     processed, total), maintenance.CurrentPath ?? string.Empty, processed, Math.Max(1, total), total <= 0,
-                    maintenance.IsCanceled ? OperationProgressAction.None : OperationProgressAction.CancelMaintenance));
+                    maintenance.IsCanceled ? OperationProgressAction.None : OperationProgressAction.CancelMaintenance)
+                { ExecutionId = maintenance.ExecutionGeneration });
             }
             if (renameProgress is { IsCompleted: false } rename)
             {
@@ -648,7 +651,8 @@ public sealed class OperationProgressHubViewModel : ViewModel
         };
         return new("score_viewer_registration", string.Format(format, progress.Processed, progress.Total), string.Empty,
             progress.Processed, Math.Max(1, progress.Total),
-            Action: progress.CanCancel ? OperationProgressAction.CancelScoreViewerRegistration : OperationProgressAction.None);
+            Action: progress.CanCancel ? OperationProgressAction.CancelScoreViewerRegistration : OperationProgressAction.None)
+        { ExecutionId = progress.ExecutionId };
     }
 
     /// <summary>操作種別から、件数ありの書式と件数なしの作業名を現在の資源で作ります。</summary>
