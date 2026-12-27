@@ -4,6 +4,7 @@ using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Wpf;
 using BeMusicSeeker.ViewModels;
 using BeMusicSeeker.Views.Dialogs;
+using static BeMusicSeeker.TestSupport.Components.Lr2SongDbSyncTestSupport;
 
 namespace BeMusicSeeker.Tests;
 
@@ -11,6 +12,114 @@ namespace BeMusicSeeker.Tests;
 public sealed partial class StartupLibraryInitializationWorkflowOwnerTests
 {
     private readonly ApplicationDatabaseScope databaseScope = new();
+
+    /// <summary>読取りの両方を開始し、片側を保持したまま親が戻らないこと、譜面情報の失敗・取消を所属行の失敗で置換しないことを確認します。</summary>
+    [TestMethod]
+    [DataRow(false, false, false)]
+    [DataRow(false, true, false)]
+    [DataRow(true, false, false)]
+    [DataRow(true, true, false)]
+    [DataRow(true, true, true)]
+    public async Task RequiredData_DrainsBothAndPreservesChartFailure(bool chartFailure, bool rowFailure, bool cancel)
+    {
+        var rows = new TaskCompletionSource<PlaylistEntriesHydrationLoadResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var charts = new TaskCompletionSource<RequiredChartInfoHydrationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var read = new PlaylistEntriesHydrationOwner.StartupRead(7, 0, rows.Task, () => false);
+        var rowError = new IOException("rows");
+        var chartError = new IOException("charts");
+        var prepared = new RequiredChartInfoHydrationResult(true, 3, 1, new(1, 1, "chart_info_hydration", 1));
+        bool rowsStarted = false, chartsStarted = false;
+        // 譜面側の失敗を同期的に確定させ、親のfinallyが所属行を待たない誤りを継続の実行順によらず検出する。
+        if (chartFailure)
+        {
+            if (cancel) { charts.SetCanceled(); }
+            else { charts.SetException(chartError); }
+        }
+        Task<(RequiredChartInfoHydrationResult ChartInfo, PlaylistEntriesHydrationOwner.StartupRead Entries)> operation = StartupLibraryInitializationWorkflowOwner.PrepareRequiredDataAsync(true,
+            () => { rowsStarted = true; return read; }, () => { chartsStarted = true; return charts.Task; });
+        try
+        {
+            Assert.IsTrue(rowsStarted && chartsStarted);
+            Assert.IsFalse(operation.IsCompleted);
+            if (rowFailure) { rows.SetException(rowError); }
+            else { rows.SetResult(new()); }
+            if (!chartFailure)
+            {
+                Assert.IsFalse(operation.IsCompleted);
+                charts.SetResult(prepared);
+                (RequiredChartInfoHydrationResult ChartInfo, PlaylistEntriesHydrationOwner.StartupRead Entries) result = await operation;
+                Assert.AreSame(prepared, result.ChartInfo);
+                Assert.AreSame(read, result.Entries);
+                if (rowFailure)
+                {
+                    // 前段の成功を経て、初めて所属行の反映位置で読取り失敗になる。
+                    var table = new BMSTable { playlist_id = 1 };
+                    table.MarkEntriesNotLoaded();
+                    using var scope = TestDatabaseScope.Create();
+                    var hydration = new PlaylistEntriesHydrationOwner(new PlaylistPersistenceRepository(scope.DatabaseScope, scope.SongDbPath),
+                        () => new(7, [table]), () => false, _ => { });
+                    Assert.AreEqual(PlaylistEntriesLoadState.NotLoaded, table.PlaylistEntriesLoadState);
+                    Assert.AreSame(rowError, await Assert.ThrowsExactlyAsync<IOException>(
+                        () => hydration.HydrateAsync("Initialize", startupRead: result.Entries)));
+                    Assert.AreEqual(PlaylistEntriesLoadState.Failed, table.PlaylistEntriesLoadState);
+                    Assert.IsFalse(hydration.PlaylistEntriesHydrationRunning);
+                    Assert.AreEqual(0, hydration.PlaylistEntriesHydrationCompletedVersion);
+                }
+            }
+            else if (cancel) { await Assert.ThrowsAsync<OperationCanceledException>(() => operation); }
+            else { Assert.AreSame(chartError, await Assert.ThrowsExactlyAsync<IOException>(() => operation)); }
+        }
+        finally
+        {
+            charts.TrySetResult(prepared);
+            rows.TrySetResult(new());
+            await ((Task)operation).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    /// <summary>通常起動以外は先読みを呼ばず、空・既読込表も準備対象にしません。未読込表の世代交代と終了では旧結果を代入せず進捗を解放します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task StartupEntries_RejectsStaleReadAndReleasesProgress(bool shutdown)
+    {
+        (RequiredChartInfoHydrationResult ChartInfo, PlaylistEntriesHydrationOwner.StartupRead Entries) sequential = await StartupLibraryInitializationWorkflowOwner.PrepareRequiredDataAsync(false,
+            () => throw new AssertFailedException("明示開始で先読みしました。"),
+            () => Task.FromResult(new RequiredChartInfoHydrationResult(true, 0, 0, new(1, 1, "chart_info_hydration", 1))));
+        Assert.IsNull(sequential.Entries);
+        using var scope = TestDatabaseScope.Create();
+        PlaylistPersistenceRepository.EnsureSchema(scope.DatabaseScope, scope.SongDbPath);
+        var repository = new PlaylistPersistenceRepository(scope.DatabaseScope, scope.SongDbPath);
+        var table = new BMSTable { playlist_id = 10 };
+        long generation = 7;
+        bool stopping = false;
+        List<BMSTable> tables = [];
+        List<bool> progress = [];
+        var owner = new PlaylistEntriesHydrationOwner(repository, () => new(generation, tables), () => false, _ => { })
+        {
+            RequestProgressReporter = (_, running) => progress.Add(running)
+        };
+        Assert.IsNull(owner.BeginStartupRead(() => stopping));
+        tables.Add(table);
+        Assert.IsTrue(table.ArePlaylistEntriesLoaded);
+        Assert.IsNull(owner.BeginStartupRead(() => stopping));
+        table.MarkEntriesNotLoaded();
+        PlaylistEntriesHydrationOwner.StartupRead read = owner.BeginStartupRead(() => stopping);
+        Assert.IsNotNull(read);
+        await read.Rows;
+        Assert.IsFalse(table.ArePlaylistEntriesLoaded);
+        Assert.AreEqual(0, owner.PlaylistEntriesHydrationRequestedVersion);
+        if (shutdown) { stopping = true; }
+        else { generation++; }
+        Task operation = owner.HydrateAsync("Initialize", startupRead: read);
+        if (shutdown) { await Assert.ThrowsExactlyAsync<OperationCanceledException>(() => operation); }
+        else { await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => operation); }
+        Assert.AreEqual(PlaylistEntriesLoadState.NotLoaded, table.PlaylistEntriesLoadState);
+        Assert.IsFalse(owner.PlaylistEntriesHydrationRunning);
+        Assert.AreEqual(0, owner.PlaylistEntriesHydrationCompletedVersion);
+        CollectionAssert.AreEqual(new[] { true, false }, progress);
+        Assert.AreEqual(0, scope.DatabaseScope.ActiveConnectionCount);
+    }
 
     /// <summary>バックアップ・修復・完了案内の独立した通知を全て試み、表示のIO失敗と所有していない取消しを初期化へ再送出しません。</summary>
     /// <remarks>Windowを作らず、実通知管理主体と表示依存だけを用います。失敗位置と例外種類を変えて後続通知の欠落も検査します。</remarks>

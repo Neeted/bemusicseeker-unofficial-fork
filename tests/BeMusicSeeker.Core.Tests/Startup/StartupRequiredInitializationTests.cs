@@ -16,6 +16,113 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed class StartupRequiredInitializationTests
 {
+    /// <summary>譜面情報の成功時または所属行の反映直前に終了しても、保存済みMD5の読取り失敗を取消に変えず、表や出力を公開しません。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task RequiredInitialization_ShutdownPreservesEntryReadFailure(bool stopBeforeAssignment)
+    {
+        using var fixture = new Fixture();
+        using var semaphore = new SemaphoreSlim(1, 1);
+        var owner = new StartupLibraryInitializationWorkflowOwner(fixture.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), semaphore);
+        const string invalid = "invalid-startup-entry";
+        using (LR2SongDBExtended db = fixture.DatabaseScope.OpenSongWrite(fixture.SongDbPath))
+        {
+            Assert.AreEqual(1, db.Execute("UPDATE playlist_entry SET md5 = ? WHERE playlist_id = 9901", invalid));
+        }
+        var runtime = new GatedRuntime(fixture.Library, fixture.Playlist);
+        runtime.Release.TrySetResult();
+        bool stopping = false;
+        bool chartsCompleted = false;
+        fixture.Library.StartupRequestProgressReporter = (request, running) =>
+        {
+            if (request.Source != "chart_info_hydration" || running) { return; }
+            chartsCompleted = true;
+            stopping = !stopBeforeAssignment;
+        };
+        fixture.Library.AttachStartupRequestProgressSources();
+        var progress = new List<bool>();
+        fixture.Playlist.RequestProgressReporter = (_, running) => progress.Add(running);
+        fixture.Playlist.PlaylistEntriesHydrationRequested += (_, _) => stopping = true;
+        var outputs = new ConcurrentQueue<PlaylistSyncProgressSnapshot>();
+        fixture.Playlist.CustomFolderOutputRepairProgressReporter = outputs.Enqueue;
+        fixture.Playlist.BmtOutput.ExportProgressReporter = outputs.Enqueue;
+        using (StartupRequiredOperationLease accepted = owner.AcquireRequiredOperation(fixture.Library.OperationAdmission,
+            fixture.Library.Lr2Synchronization.PlaylistOperationAdmission))
+        {
+            FormatException error = await Assert.ThrowsExactlyAsync<FormatException>(() => owner.InitializeRequiredAsync(fixture.Library, fixture.Playlist,
+                new Lr2SongDbSyncWorkflowOwner(runtime), PerformanceInteraction.Start("test_entry_failure"), accepted.Capability,
+                new StartupCompletionTestFixture.CompletionDialogs(), leapYearRepairApproval: new(fixture.SongDbPath),
+                repairNotificationObserver: _ => { }, scoreNotificationObserver: fixture.CaptureScoreNotification, isShutdownRequested: () => stopping));
+            StringAssert.Contains(error.Message, invalid);
+        }
+        Assert.IsTrue(chartsCompleted && stopping);
+        Assert.IsTrue(fixture.Library.ChartInfoHydrationCompletedVersion > 0);
+        CollectionAssert.AreEqual(stopBeforeAssignment ? new[] { true, false } : Array.Empty<bool>(), progress);
+        Assert.IsFalse(fixture.Playlist.PlaylistEntriesHydrationRunning);
+        Assert.AreEqual(0, fixture.Playlist.PlaylistEntriesHydrationCompletedVersion);
+        Assert.AreEqual(PlaylistEntriesLoadState.NotLoaded, fixture.Playlist.BMSTables.Single().PlaylistEntriesLoadState);
+        Assert.IsTrue(outputs.IsEmpty);
+        Assert.IsFalse(runtime.Entered.Task.IsCompleted);
+        Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
+        Assert.IsFalse(fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.IsActive);
+        Assert.AreEqual(0, fixture.DatabaseScope.ActiveConnectionCount);
+    }
+
+    /// <summary>通常起動で表代入直前にDBを変更しても、先に読んだ二表の所属と削除済みを含む順序を一度の結果から反映します。明示開始はその時点で読みます。</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task RequiredInitialization_UsesPreparedRowsOnlyAtNormalStartup(bool normalStartup)
+    {
+        using var fixture = new Fixture(lr2Enabled: false);
+        using var semaphore = new SemaphoreSlim(1, 1);
+        var owner = new StartupLibraryInitializationWorkflowOwner(fixture.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), semaphore);
+        using (LR2SongDBExtended db = fixture.DatabaseScope.OpenSongWrite(fixture.SongDbPath))
+        {
+            var other = new BMSTable { playlist_id = 9902, name = "Other", symbol = "O", Folder_order = ["Folder"] };
+            db.InsertOrReplace(other, typeof(LR2SongDBExtended.playlist));
+            foreach ((int id, char key, bool removed) in new[] { (9902, 'a', false), (9901, 'b', true), (9902, 'c', true), (9901, 'd', false) })
+            {
+                BMSTableEntry entry = PlaylistTestFixture.CreateEntry(new string(key, 32), "Folder");
+                entry.playlist_id = id;
+                entry.is_removed = removed;
+                db.InsertOrReplace(entry, typeof(LR2SongDBExtended.playlist_entry));
+            }
+        }
+        int requests = 0;
+        fixture.Playlist.PlaylistEntriesHydrationRequested += (_, _) =>
+        {
+            requests++;
+            Assert.IsTrue(fixture.Library.ChartInfoHydrationCompletedVersion > 0);
+            Assert.AreEqual(2, fixture.Playlist.BMSTables.Count);
+            Assert.IsTrue(fixture.Playlist.BMSTables.All(table => !table.ArePlaylistEntriesLoaded));
+            using LR2SongDBExtended db = fixture.DatabaseScope.OpenSongWrite(fixture.SongDbPath);
+            Assert.AreEqual(2, db.Execute("DELETE FROM playlist_entry WHERE is_removed = 1"));
+        };
+        var runtime = new GatedRuntime(fixture.Library, fixture.Playlist);
+        runtime.Release.TrySetResult();
+        using (StartupRequiredOperationLease accepted = owner.AcquireRequiredOperation(fixture.Library.OperationAdmission,
+            fixture.Library.Lr2Synchronization.PlaylistOperationAdmission))
+        {
+            await owner.InitializeRequiredAsync(fixture.Library, fixture.Playlist,
+                new Lr2SongDbSyncWorkflowOwner(runtime), PerformanceInteraction.Start("test_startup_entries"), accepted.Capability,
+                new StartupCompletionTestFixture.CompletionDialogs(), leapYearRepairApproval: new(fixture.SongDbPath),
+                repairNotificationObserver: _ => { }, scoreNotificationObserver: fixture.CaptureScoreNotification, isNormalStartup: normalStartup);
+        }
+        Assert.AreEqual(1, requests);
+        string saved = ChartFileContentReader.ReadSnapshot(fixture.ChartPath).Md5;
+        BMSTable first = fixture.Playlist.BMSTables.Single(table => table.playlist_id == 9901);
+        BMSTable second = fixture.Playlist.BMSTables.Single(table => table.playlist_id == 9902);
+        CollectionAssert.AreEqual(normalStartup ? new[] { (saved, false), (new string('b', 32), true), (new string('d', 32), false) }
+            : new[] { (saved, false), (new string('d', 32), false) }, first.entries.Select(entry => (entry.md5, entry.is_removed)).ToArray());
+        CollectionAssert.AreEqual(normalStartup ? new[] { (new string('a', 32), false), (new string('c', 32), true) }
+            : new[] { (new string('a', 32), false) }, second.entries.Select(entry => (entry.md5, entry.is_removed)).ToArray());
+        Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
+        Assert.IsFalse(fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.IsActive);
+        Assert.AreEqual(0, fixture.DatabaseScope.ActiveConnectionCount);
+    }
+
     /// <summary>実score採用・保存済み表・BMTを接続し、必要LR2終端までL/Pを保持して純通知は親解放後に実行します。</summary>
     /// <remarks>実DB・保存playlist・BMT出力とLR2同期を接続し、出力後も同期の終端まで受付が閉じることを確認する。</remarks>
     [TestMethod]

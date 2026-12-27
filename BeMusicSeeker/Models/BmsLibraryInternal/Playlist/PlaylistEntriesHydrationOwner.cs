@@ -204,8 +204,19 @@ internal sealed class PlaylistEntriesHydrationOwner
         Interlocked.Increment(ref shutdownEpoch);
     }
 
+    /// <summary>通常起動の同じ親操作だけで使用する、表世代と未公開行の読取り。DB接続は読取りTask内で解放します。</summary>
+    internal sealed record StartupRead(long Generation, int ShutdownEpoch, Task<PlaylistEntriesHydrationLoadResult> Rows, Func<bool> Stopping);
+
+    /// <summary>親Pで固定された表に未読込があれば、既存の読取り専用接続で所属行を生成します。表・進捗・参照はまだ変更しません。</summary>
+    internal StartupRead BeginStartupRead(Func<bool> stopping)
+    {
+        PlaylistHydrationTableSnapshot snapshot = GetTablesSnapshot();
+        if (snapshot.Tables.All(table => table.ArePlaylistEntriesLoaded)) { return null; }
+        return new(snapshot.Generation, Volatile.Read(ref shutdownEpoch), Task.Run(repository.LoadStartupPlaylistEntries), stopping);
+    }
+
     /// <summary>親操作内でエントリ読込みを直接待ち、確定した参照公開用の受領を返します。予約と自動再試行を行いません。</summary>
-    internal async Task<PlaylistEntriesHydrationReceipt> HydrateAsync(string reason, OperationProgressRequest originatingRequest = null)
+    internal async Task<PlaylistEntriesHydrationReceipt> HydrateAsync(string reason, OperationProgressRequest originatingRequest = null, StartupRead startupRead = null)
     {
         int version = Interlocked.Increment(ref requestedVersion);
         OperationProgressRequest request = originatingRequest == null ? ProgressRequestFactory?.Invoke("playlist_entries_hydration", version) ?? new(0, 0, "playlist_entries_hydration", version)
@@ -213,11 +224,11 @@ internal sealed class PlaylistEntriesHydrationOwner
         requestedProgressRequest = request;
         Action<OperationProgressRequest, bool> reporter = RequestProgressReporter;
         HydrationRequested?.Invoke(version, request);
-        reporter?.Invoke(request, true);
         try
         {
-            PlaylistHydrationResult result = await EnsureAllPlaylistEntriesLoadedAsync(reason).ConfigureAwait(false);
-            return CreateHydrationReceipt(result.Generation, Volatile.Read(ref shutdownEpoch), version, reason, request)
+            reporter?.Invoke(request, true);
+            PlaylistHydrationResult result = await EnsureAllPlaylistEntriesLoadedAsync(reason, startupRead).ConfigureAwait(false);
+            return CreateHydrationReceipt(result.Generation, startupRead?.ShutdownEpoch ?? Volatile.Read(ref shutdownEpoch), version, reason, request)
                 ?? throw new InvalidOperationException("Playlist hydration snapshot could not be published.");
         }
         finally
@@ -233,10 +244,10 @@ internal sealed class PlaylistEntriesHydrationOwner
     }
 
     /// <summary>項目の読取り準備を待ちます。必要出力・参照公開を含む親操作の完了版は更新しません。</summary>
-    internal async Task<PlaylistHydrationResult> EnsureAllPlaylistEntriesLoadedAsync(string reason)
+    internal async Task<PlaylistHydrationResult> EnsureAllPlaylistEntriesLoadedAsync(string reason, StartupRead startupRead = null)
     {
         string requestReason = reason ?? string.Empty;
-        if (isShutdownRequested())
+        if (startupRead == null && isShutdownRequested())
         {
             logPerformance("playlist_entries_hydration ensure_all_skipped reason=shutdown_requested requestReason=" + requestReason);
             return new PlaylistHydrationResult(GetTablesSnapshot().Generation);
@@ -248,15 +259,17 @@ internal sealed class PlaylistEntriesHydrationOwner
             while (true)
             {
                 PlaylistHydrationTableSnapshot tablesSnapshot = GetTablesSnapshot();
-                if (tablesSnapshot.Tables.Count > 0
-                    && tablesSnapshot.Tables.All(table => table.ArePlaylistEntriesLoaded))
+                if (startupRead == null && tablesSnapshot.Tables.Count > 0 && tablesSnapshot.Tables.All(table => table.ArePlaylistEntriesLoaded))
                 {
                     return new PlaylistHydrationResult(tablesSnapshot.Generation);
                 }
 
                 SetRunning(true);
                 var stopwatchTotal = Stopwatch.StartNew();
-                PlaylistEntriesHydrationLoadResult loadResult = repository.LoadStartupPlaylistEntries();
+                PlaylistEntriesHydrationLoadResult loadResult = startupRead == null
+                    ? repository.LoadStartupPlaylistEntries()
+                    : await startupRead.Rows.ConfigureAwait(false);
+                if (startupRead != null) { ValidateStartupRead(startupRead, tablesSnapshot); }
                 List<BMSTableEntry> source = loadResult.Entries;
                 var stopwatchGroup = Stopwatch.StartNew();
                 Dictionary<int, List<BMSTableEntry>> entriesByPlaylistId = [];
@@ -277,6 +290,7 @@ internal sealed class PlaylistEntriesHydrationOwner
                 stopwatchGroup.Stop();
                 int removedEntryCount = source.Count(entry => entry != null && entry.is_removed);
                 int activeEntryCount = source.Count - removedEntryCount;
+                if (startupRead != null) { ValidateStartupRead(startupRead, GetTablesSnapshot()); }
                 var stopwatchAssign = Stopwatch.StartNew();
                 int assignedTableCount = 0;
                 foreach (BMSTable table in tablesSnapshot.Tables)
@@ -322,10 +336,11 @@ internal sealed class PlaylistEntriesHydrationOwner
                     + " materializeMs=" + loadResult.MaterializeMs
                     + " groupMs=" + stopwatchGroup.ElapsedMilliseconds
                     + " assignMs=" + stopwatchAssign.ElapsedMilliseconds
-                    + " totalMs=" + stopwatchTotal.ElapsedMilliseconds
+                    + " totalMs=" + (stopwatchTotal.ElapsedMilliseconds + (startupRead == null ? 0 : loadResult.DbReadMs))
                     + " entryLoadRowsPerMs=" + entryLoadRowsPerMs);
 
                 PlaylistHydrationTableSnapshot currentSnapshot = GetTablesSnapshot();
+                if (startupRead != null) { ValidateStartupRead(startupRead, currentSnapshot); }
                 if (currentSnapshot.Generation != tablesSnapshot.Generation)
                 {
                     continue;
@@ -337,7 +352,7 @@ internal sealed class PlaylistEntriesHydrationOwner
                 return new PlaylistHydrationResult(currentSnapshot.Generation);
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (startupRead == null || (!IsStopping(startupRead) && IsCurrentGeneration(startupRead.Generation)))
         {
             var tablesToMarkFailed = GetTablesSnapshot().Tables
                 .Where(table => table != null && !table.ArePlaylistEntriesLoaded)
@@ -357,8 +372,20 @@ internal sealed class PlaylistEntriesHydrationOwner
         }
         finally
         {
-            SetRunning(false);
-            hydrationSemaphore.Release();
+            try { SetRunning(false); }
+            finally { hydrationSemaphore.Release(); }
+        }
+    }
+
+    private bool IsStopping(StartupRead read) =>
+        isShutdownRequested() || read.Stopping() || Volatile.Read(ref shutdownEpoch) != read.ShutdownEpoch;
+
+    private void ValidateStartupRead(StartupRead read, PlaylistHydrationTableSnapshot snapshot)
+    {
+        if (IsStopping(read)) { throw new OperationCanceledException(); }
+        if (snapshot.Generation != read.Generation)
+        {
+            throw new InvalidOperationException("Playlist hydration snapshot could not be published.");
         }
     }
 

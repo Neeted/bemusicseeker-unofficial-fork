@@ -1714,11 +1714,6 @@ internal sealed class StartupBackgroundTaskSchedulerOwner
             return 16;
         }
 
-        if (string.Equals(name, "playlist_virtual_order_prewarm", StringComparison.OrdinalIgnoreCase))
-        {
-            return int.MaxValue;
-        }
-
         if (string.Equals(name, "playlist_url_completion", StringComparison.OrdinalIgnoreCase))
         {
             return 20;
@@ -1747,6 +1742,11 @@ internal sealed class StartupBackgroundTaskSchedulerOwner
         if (string.Equals(name, "installable_maintenance", StringComparison.OrdinalIgnoreCase))
         {
             return 60;
+        }
+
+        if (string.Equals(name, "playlist_virtual_order_prewarm", StringComparison.OrdinalIgnoreCase))
+        {
+            return 61;
         }
 
         if (string.Equals(name, "playlist_custom_folder_output_repair", StringComparison.OrdinalIgnoreCase))

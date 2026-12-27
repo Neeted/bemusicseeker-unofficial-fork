@@ -3508,7 +3508,7 @@ public partial class MainWindowViewModel : ViewModel,
                     settings => initializedSettings = settings, capability, exception => constructionFailure = exception, leapYearRepairApproval,
                     notification => { repairNotification = notification; repairNotificationObserver?.Invoke(notification); },
                     warning => scanWarnings.TryAdd(warning.Kind, warning), notification => scoreNotification = notification, forceBeatorajaBmtProjection,
-                    initializationCommitted);
+                    isNormalStartup, initializationCommitted);
                 outcome = initializationResult.Outcome;
             }
         }
@@ -3599,7 +3599,7 @@ public partial class MainWindowViewModel : ViewModel,
         Action<StartupSettingsSnapshot> recordStartupSettings, LibraryFileMutationCapability capability,
         Action<Exception> recordLibraryConstructionFailure, LeapYearFolderRepairApproval leapYearRepairApproval,
         Action<LeapYearFolderRepairNotification> repairNotificationObserver, Action<LibraryScanWarning> warningObserver, Action<ScoreAdoptionNotification> scoreNotificationObserver, bool forceBeatorajaBmtProjection,
-        Action initializationCommitted = null)
+        bool isNormalStartup, Action initializationCommitted = null)
     {
         if (IsRequiredInitializationShutdownRequested) { throw new OperationCanceledException(); }
         if (capability == null && (!chartFileOperations.CanEnter || !applicationComposition.PlaylistOperationAdmission.CanEnter))
@@ -3818,7 +3818,7 @@ public partial class MainWindowViewModel : ViewModel,
                 () => startupLibraryInitializationWorkflowOwner.InitializeRequiredAsync(
                     files, tables, Lr2SongDbSyncWorkflow, startupPerformanceInteraction, capability, FileDbMutationDialogs,
                     new(startupBackgroundTaskScheduler.CurrentGeneration, operationToken, "required_initialization", operationToken),
-                    startupCustomFolderSettings, leapYearRepairApproval, repairNotificationObserver, warningObserver, scoreNotificationObserver, forceBeatorajaBmtProjection, () => IsRequiredInitializationShutdownRequested));
+                    startupCustomFolderSettings, leapYearRepairApproval, repairNotificationObserver, warningObserver, scoreNotificationObserver, forceBeatorajaBmtProjection, () => IsRequiredInitializationShutdownRequested, isNormalStartup));
         }
         catch (Exception failure)
         {

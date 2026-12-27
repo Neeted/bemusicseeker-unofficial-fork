@@ -1009,13 +1009,21 @@ public partial class BMSPlaylist : ObservableObject
         return Task.Run(() => InitializeHeaders(synchronizeOutputRoots: false, scheduleUrlCompletion: false));
     }
 
+    /// <summary>通常起動の親Pで、現在の表に必要な未公開の所属行だけを読み始めます。</summary>
+    internal PlaylistEntriesHydrationOwner.StartupRead BeginStartupEntriesRead(LibraryFileMutationCapability capability, Func<bool> stopping)
+    {
+        capability.Validate(playlistMutationAdmission);
+        return playlistEntriesHydrationOwner.BeginStartupRead(stopping);
+    }
+
     /// <summary>ローカルライブラリ準備後に項目・必要修復・BMTを確定し、全体同期に必要な完全な生成面を返します。</summary>
     /// <param name="forceBeatorajaBmtProjection">今回の必要BMT出力で署名一致による生成省略を迂回するか。</param>
     /// <param name="normalOutputBasePathChange">全体生成が不要な場合に、hydration後の必須出力へ渡す今回確認済みの旧・新基点。</param>
+    /// <param name="startupRead">同じ親操作で開始・回収した未公開の所属行。先読みしない場合はnull。</param>
     /// <returns>全体同期に必要な生成面と、必須出力が止めた表（衝突、未登録の追加基点）の不変の事実。受付を保持したまま通知せず、呼出元が受付の解放後に一件ずつ通知します。</returns>
     internal async Task<PlaylistStartupOutputsResult> CompleteStartupOutputsAsync(bool verifyRows, bool prepareAllCustomFolders,
         LibraryFileMutationCapability capability, OperationProgressRequest originatingRequest = null, CustomFolderOutputSettingsSnapshot settings = null, bool forceBeatorajaBmtProjection = false,
-        (string Previous, string Current)? normalOutputBasePathChange = null)
+        (string Previous, string Current)? normalOutputBasePathChange = null, PlaylistEntriesHydrationOwner.StartupRead startupRead = null)
     {
         capability.Validate(playlistMutationAdmission);
         settings ??= GetCustomFolderOutputSettings();
@@ -1025,7 +1033,7 @@ public partial class BMSPlaylist : ObservableObject
         bool rootsChanged = await Task.Run(() => SyncCustomFolderOutputSearchRootsAfterSettingsChangeWithSettings(
             settings.LR2CustomFolderOutputBaseDirRootType, settings)).ConfigureAwait(false);
         Lr2SongDbSyncPreparedDataSurface surface = await HydrateRequiredAsync("Initialize", true, verifyRows || rootsChanged, capability, prepareAllCustomFolders, originatingRequest, settings, forceBeatorajaBmtProjection,
-            normalOutputBasePathChange: normalOutputBasePathChange).ConfigureAwait(false);
+            normalOutputBasePathChange: normalOutputBasePathChange, startupRead: startupRead).ConfigureAwait(false);
         return new PlaylistStartupOutputsResult(surface, stopped.TakeStoppedOutputs());
     }
 
@@ -1295,14 +1303,14 @@ public partial class BMSPlaylist : ObservableObject
 
     private async Task<Lr2SongDbSyncPreparedDataSurface> HydrateRequiredAsync(string reason, bool exportBeatorajaBmt, bool verifyRootOutputDirectoryRows, LibraryFileMutationCapability capability, bool prepareAllCustomFolders = false, OperationProgressRequest originatingRequest = null, CustomFolderOutputSettingsSnapshot settings = null, bool forceBeatorajaBmtProjection = false, bool forceCustomFolderOutput = false,
         IReadOnlyList<PlaylistCustomFolderOutputMaintenanceOwner.PreviousOutputLocation> previousOutputLocations = null,
-        (string Previous, string Current)? normalOutputBasePathChange = null)
+        (string Previous, string Current)? normalOutputBasePathChange = null, PlaylistEntriesHydrationOwner.StartupRead startupRead = null)
     {
         OperationProgressRequest progressRequest = null;
         ExceptionDispatchInfo referenceFailure = null;
         try
         {
             PlaylistEntriesHydrationOwner.PlaylistEntriesHydrationReceipt receipt =
-                await playlistEntriesHydrationOwner.HydrateAsync(reason, originatingRequest).ConfigureAwait(false);
+                await playlistEntriesHydrationOwner.HydrateAsync(reason, originatingRequest, startupRead).ConfigureAwait(false);
             if (libraryBindings != null)
             {
                 try { await ApplyRequiredLibraryReferencesAsync().ConfigureAwait(false); }

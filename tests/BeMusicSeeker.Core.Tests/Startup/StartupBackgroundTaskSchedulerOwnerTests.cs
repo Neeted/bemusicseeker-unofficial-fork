@@ -11,6 +11,71 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed class StartupBackgroundTaskSchedulerOwnerTests
 {
+    /// <summary>追加枠を一つずつ空け、保守・一覧・補完の選択、導入保守の依存、索引とGC自身の実終端までの追跡を確認します。</summary>
+    [TestMethod]
+    public async Task AdditionalProgress_ChoosesListAfterMaintenanceBeforeBackfillAndAwaitsGc()
+    {
+        StartupBackgroundTaskSchedulerOwner owner = CreateOwner();
+        owner.Reset(false);
+        long generation = owner.CurrentGeneration;
+        owner.BeginAdditionalProgress(19, generation);
+        const string list = StartupPostInitializationWarmupOwner.SchedulerTaskName;
+        string[] names = ["post_initialize_gc", "chart_info_backfill", list, "installable_maintenance",
+            "maintenance_hydration", "playlist_url_completion", "library_folder_tree_refresh", "playlist_library_index_prewarm", "external_table_catalog"];
+        Dictionary<string, TaskCompletionSource> releases = names.ToDictionary(name => name, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        var starts = System.Threading.Channels.Channel.CreateUnbounded<string>();
+        using (owner.BeginAdmissionScope(19, generation))
+        {
+            owner.RegisterAdditionalWarmup(19, generation);
+            foreach (string name in names)
+            {
+                string? dependency = name == "installable_maintenance" ? "chart_info_backfill,maintenance_hydration" : null;
+                owner.Queue(name, "startup", dependency, async () =>
+                {
+                    starts.Writer.TryWrite(name);
+                    await releases[name].Task;
+                    if (name == list) { owner.CompleteAdditionalWarmup(19, generation); }
+                });
+            }
+        }
+        owner.MarkRequiredInitializationSchedulingComplete();
+        owner.MarkPostInitializationSchedulingComplete();
+        owner.Start();
+        Task idle = owner.WaitForFullyIdleAsync();
+        async Task<string> NextAsync()
+        {
+            Task<string> arrival = starts.Reader.ReadAsync().AsTask();
+            await TestUiDispatcherHost.AwaitNotificationAsync(arrival, idle, "追加処理の次の実行枠");
+            return await arrival;
+        }
+        try
+        {
+            CollectionAssert.AreEquivalent(new[] { "external_table_catalog", "playlist_library_index_prewarm", "library_folder_tree_refresh" },
+                new[] { await NextAsync(), await NextAsync(), await NextAsync() });
+            releases["library_folder_tree_refresh"].SetResult();
+            foreach (string expected in new[] { "playlist_url_completion", "maintenance_hydration", list, "chart_info_backfill", "installable_maintenance" })
+            {
+                Assert.AreEqual(expected, await NextAsync());
+                releases[expected].SetResult();
+            }
+            releases["external_table_catalog"].SetResult();
+            await WaitUntilAsync(owner, () => owner.CaptureAdditionalProgressSnapshot().Terminated == names.Length - 2);
+            Assert.IsFalse(starts.Reader.TryPeek(out _));
+            releases["playlist_library_index_prewarm"].SetResult();
+            Assert.AreEqual("post_initialize_gc", await NextAsync());
+            Assert.IsFalse(owner.CaptureAdditionalProgressSnapshot().IsComplete);
+            Assert.IsFalse(idle.IsCompleted);
+            releases["post_initialize_gc"].SetResult();
+            await idle;
+            Assert.IsTrue(owner.CaptureAdditionalProgressSnapshot().IsComplete);
+        }
+        finally
+        {
+            foreach (TaskCompletionSource? release in releases.Values) { release.TrySetResult(); }
+            await idle;
+        }
+    }
+
     /// <summary>実受付の置換を一件に集約し、失敗・破棄・同じ起動からの派生を実終端で数えます。受付scope外の手動仕事は集計せず、独立仕事が残っていても追加親は終端します。</summary>
     [TestMethod]
     public async Task AdditionalProgress_CountsLogicalWorkAndTerminalStatesWithoutLeakingScope()
