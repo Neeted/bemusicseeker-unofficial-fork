@@ -1456,7 +1456,8 @@ public sealed class PlaylistWorkspaceDetailRefreshTests
         }
     }
 
-    /// <summary>実workspaceのcold初回prewarmで索引を準備し、二譜面の実削除後は新しいresolve索引を全source再列挙なしで再利用します。</summary>
+    /// <summary>実接続の初回事前構築を止めても保守書込みが完了し、再構築なしで最新の版・健全性を取得できます。
+    /// 同期取得への誤接続や版だけによる再構築を検出し、二譜面の実削除後も再列挙しないことを確認します。</summary>
     [TestMethod]
     public async Task PlaylistLibraryIndexPrewarm_RealDataSourceReusesWarmResolveIndexAfterTwoRemovals()
     {
@@ -1528,16 +1529,53 @@ public sealed class PlaylistWorkspaceDetailRefreshTests
                 playlist,
                 new MainChartRowProjectionOwner()));
 
+            CatalogOwnedCollectionOwner owner = OwnedChartCollectionTestSupport.GetOwnedCollectionOwner(library);
+            ChartFile original = owner.BmsRows.Single(chart => chart.Path == firstPath);
+            Assert.AreNotEqual(0, original.WAVHealth);
             Assert.IsFalse(library.GetPlaylistLibraryResolveIndexRuntimeState().IsCached);
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            int captures = 0, builds = 0;
+            library.PlaylistLibraryResolveIndexStoreWorkObserver = phase =>
+            {
+                if (phase == "playlist_resolve_source_enumeration") { Interlocked.Increment(ref captures); }
+                if (phase == "playlist_resolve_full_root_enumeration" && Interlocked.Increment(ref builds) == 1)
+                {
+                    entered.Set();
+                    release.Wait();
+                }
+            };
             workspace.SchedulePlaylistLibraryIndexPrewarm("initialize_completed");
             Assert.AreEqual(1, queuedWork.Count);
-            await queuedWork[0]().ConfigureAwait(false);
+            Task preparation = queuedWork[0]();
+            Task writer = Task.CompletedTask;
+            int previousRevision = owner.CatalogRevision;
+            try
+            {
+                ConcurrencyProbe.WaitForSignal(entered, preparation, "参照解決索引の構築");
+                writer = ConcurrencyProbe.StartDedicated(() =>
+                    owner.CommitCurrentValues([original], (current, _) => current with { WAVHealth = 0 }));
+                await ConcurrencyProbe.AssertCompletesWhileHeldAsync(writer, "保守書込み", preparation);
+                Assert.AreEqual(previousRevision + 1, owner.CatalogRevision);
+            }
+            finally
+            {
+                release.Set();
+                await Task.WhenAll(preparation, writer);
+            }
+            Assert.AreEqual(1, captures);
+            Assert.AreEqual(1, builds);
             PlaylistLibraryResolveIndexSnapshot initialResolve = library.GetPlaylistLibraryResolveIndexSnapshot(
                 CancellationToken.None,
                 out bool initialCacheHit,
                 out int initialStaleRetries);
             Assert.IsTrue(initialCacheHit);
             Assert.AreEqual(0, initialStaleRetries);
+            Assert.AreEqual(owner.CatalogRevision, initialResolve.CatalogRevision);
+            var key = new PlaylistEntryLookupKey(PlaylistEntryLookupKeyKind.Md5, original.Md5);
+            CatalogReadSnapshot read = library.CapturePlaylistCatalogReadSnapshot([key]);
+            Assert.AreEqual(owner.CatalogRevision, read.CatalogRevision);
+            Assert.AreEqual(0, read.Resolve(key).WAVHealth);
 
             List<string> playlistWork = [];
             library.PlaylistLibraryResolveIndexStoreWorkObserver = playlistWork.Add;

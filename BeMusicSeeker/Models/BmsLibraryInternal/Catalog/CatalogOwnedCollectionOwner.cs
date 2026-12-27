@@ -168,7 +168,7 @@ internal sealed partial class CatalogOwnedCollectionOwner
             {
                 state.ReplaceKindCharts(ChartFileKind.Bmson, bmsonCharts);
             }
-        }, isFullReplacement: true);
+        }, isFullReplacement: replaceBms || replaceBmson);
     }
     /// <summary>共通現在値を一回置換し、同じ集合から形式別の読取り値を捕捉します。</summary>
     internal CatalogChartCollectionSnapshot ReplaceChartsAndCaptureSnapshot(IEnumerable<ChartFile> bmsCharts, IEnumerable<ChartFile> bmsonCharts)

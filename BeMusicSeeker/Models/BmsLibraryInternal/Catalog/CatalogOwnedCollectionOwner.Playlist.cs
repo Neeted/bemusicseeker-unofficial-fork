@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
@@ -9,6 +10,7 @@ internal sealed partial class CatalogOwnedCollectionOwner
 {
     private readonly object lockPlaylistLibraryResolveIndexSnapshot = new();
     private PlaylistLibraryResolveIndexSnapshot playlistLibraryResolveIndexSnapshot;
+    private object playlistResolvePrewarm;
     private int playlistLibraryResolveIndexSnapshotVersion;
     private int playlistLibraryResolveIndexInvalidationVersion;
     /// <summary>実格納処理を観測します。callback はownerへ再入しません。</summary>
@@ -18,6 +20,7 @@ internal sealed partial class CatalogOwnedCollectionOwner
     {
         lock (lockPlaylistLibraryResolveIndexSnapshot)
         {
+            playlistResolvePrewarm = null;
             playlistLibraryResolveIndexSnapshot = null;
             playlistLibraryResolveIndexInvalidationVersion++;
         }
@@ -34,20 +37,91 @@ internal sealed partial class CatalogOwnedCollectionOwner
                 {
                     staleRetryCount = 0;
                     cacheHit = playlistLibraryResolveIndexSnapshot != null;
-                    if (playlistLibraryResolveIndexSnapshot == null)
-                    {
-                        var watch = System.Diagnostics.Stopwatch.StartNew();
-                        List<PlaylistLibraryResolveChartFact> facts = collection.CreatePlaylistLibraryResolveChartFactSnapshot(
-                    cancellationToken.ThrowIfCancellationRequested, PlaylistLibraryResolveIndexStoreWorkObserver);
-                        playlistLibraryResolveIndexSnapshot = PlaylistLibraryResolveIndexSnapshot.FromLibraryChartFacts(facts,
-                            cancellationToken.ThrowIfCancellationRequested, PlaylistLibraryResolveIndexStoreWorkObserver)
-                            .WithMetadata(++playlistLibraryResolveIndexSnapshotVersion, watch.ElapsedMilliseconds,
-                                playlistLibraryResolveIndexInvalidationVersion, CatalogRevision);
-                    }
-                    return playlistLibraryResolveIndexSnapshot;
+                    if (cacheHit) { return playlistLibraryResolveIndexSnapshot; }
+
+                    var watch = Stopwatch.StartNew();
+                    return InstallPlaylistResolveIndexUnsafe(BuildPlaylistResolveIndexUnsafe(cancellationToken), watch);
                 }
         }
     }
+
+    /// <summary>
+    /// プレイリストの事前準備専用に、候補を捕捉した後の全構築中は保守書込みを妨げません。
+    /// 先に設置された索引は再利用し、候補が変わって未設置の場合だけ同期取得で一度作り直します。
+    /// </summary>
+    internal PlaylistLibraryResolveIndexSnapshot PrewarmPlaylistLibraryResolveIndex(
+        CancellationToken cancellationToken, out bool cacheHit, out int staleRetryCount)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        staleRetryCount = 0;
+        Stopwatch watch;
+        List<PlaylistLibraryResolveChartFact> facts;
+        object attempt;
+        using (WriteGate.GetReaderGuard())
+        {
+            lock (gate)
+                lock (lockPlaylistLibraryResolveIndexSnapshot)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    cacheHit = playlistLibraryResolveIndexSnapshot != null;
+                    if (cacheHit) { return playlistLibraryResolveIndexSnapshot; }
+
+                    watch = Stopwatch.StartNew();
+                    facts = collection.CreatePlaylistLibraryResolveChartFactSnapshot(
+                        cancellationToken.ThrowIfCancellationRequested, PlaylistLibraryResolveIndexStoreWorkObserver);
+                    attempt = playlistResolvePrewarm = new object();
+                }
+        }
+
+        try
+        {
+            var built = PlaylistLibraryResolveIndexSnapshot.FromLibraryChartFacts(facts,
+                cancellationToken.ThrowIfCancellationRequested, PlaylistLibraryResolveIndexStoreWorkObserver);
+            using (WriteGate.GetReaderGuard())
+            {
+                lock (gate)
+                    lock (lockPlaylistLibraryResolveIndexSnapshot)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        cacheHit = playlistLibraryResolveIndexSnapshot != null;
+                        if (cacheHit) { return playlistLibraryResolveIndexSnapshot; }
+
+                        if (playlistResolvePrewarm != attempt)
+                        {
+                            staleRetryCount = 1;
+                            watch.Restart();
+                            built = BuildPlaylistResolveIndexUnsafe(cancellationToken);
+                            cancellationToken.ThrowIfCancellationRequested();
+                        }
+                        return InstallPlaylistResolveIndexUnsafe(built, watch);
+                    }
+            }
+        }
+        finally
+        {
+            lock (lockPlaylistLibraryResolveIndexSnapshot)
+            {
+                if (playlistResolvePrewarm == attempt) { playlistResolvePrewarm = null; }
+            }
+        }
+    }
+
+    private PlaylistLibraryResolveIndexSnapshot BuildPlaylistResolveIndexUnsafe(CancellationToken cancellationToken)
+    {
+        List<PlaylistLibraryResolveChartFact> facts = collection.CreatePlaylistLibraryResolveChartFactSnapshot(
+            cancellationToken.ThrowIfCancellationRequested, PlaylistLibraryResolveIndexStoreWorkObserver);
+        return PlaylistLibraryResolveIndexSnapshot.FromLibraryChartFacts(facts,
+            cancellationToken.ThrowIfCancellationRequested, PlaylistLibraryResolveIndexStoreWorkObserver);
+    }
+
+    private PlaylistLibraryResolveIndexSnapshot InstallPlaylistResolveIndexUnsafe(
+        PlaylistLibraryResolveIndexSnapshot built, Stopwatch watch)
+    {
+        playlistLibraryResolveIndexSnapshot = built.WithMetadata(++playlistLibraryResolveIndexSnapshotVersion,
+            watch.ElapsedMilliseconds, playlistLibraryResolveIndexInvalidationVersion, CatalogRevision);
+        return playlistLibraryResolveIndexSnapshot;
+    }
+
     /// <summary>任意索引を構築せず、その現在の依存版と捕捉カタログ版を返します。</summary>
     internal (bool IsCached, int SnapshotVersion, long BuildElapsedMs, int InvalidationVersion, int CatalogRevision)
         GetPlaylistLibraryResolveIndexRuntimeState()

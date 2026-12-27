@@ -6903,6 +6903,11 @@ public partial class BMSLibrary : ObservableObject
             out staleRetryCount);
     }
 
+    /// <summary>事前準備の候補表をカタログ排他の外で構築し、設置済みなら再利用します。失効による同期再構築だけを再試行に数えます。</summary>
+    internal PlaylistLibraryResolveIndexSnapshot PrewarmPlaylistLibraryResolveIndex(
+        CancellationToken cancellationToken, out bool cacheHit, out int staleRetryCount)
+        => catalogOwnedCollectionOwner.PrewarmPlaylistLibraryResolveIndex(cancellationToken, out cacheHit, out staleRetryCount);
+
     /// <summary>履歴の出所に応じて、取得済みのMD5またはSHA-256を共通のカタログ索引へ照合します。</summary>
     internal PlayHistoryProjectionIndex CreatePlayHistoryProjectionIndex(
         IEnumerable<string> sourceHashes,

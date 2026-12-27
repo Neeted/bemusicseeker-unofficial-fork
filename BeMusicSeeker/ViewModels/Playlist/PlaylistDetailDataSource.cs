@@ -29,7 +29,8 @@ internal interface IPlaylistDetailDataSource
     /// <summary>必要な候補と current を一つのカタログ読取り区間で捕捉します。</summary>
     CatalogReadSnapshot CapturePlaylistReadSnapshot(IEnumerable<PlaylistEntryLookupKey> keys, CancellationToken cancellationToken);
 
-    PlaylistLibraryResolveIndexSnapshot GetResolveIndexSnapshot(
+    /// <summary>事前準備専用に候補表を構築し、設置済みの再利用と失効による再構築回数を返します。</summary>
+    PlaylistLibraryResolveIndexSnapshot PrewarmResolveIndex(
         CancellationToken cancellationToken,
         out bool cacheHit,
         out int staleRetryCount);
@@ -104,12 +105,13 @@ internal sealed class PlaylistDetailDataSource : IPlaylistDetailDataSource
         return library.GetScoreSnapshotForDiagnostics();
     }
 
-    public PlaylistLibraryResolveIndexSnapshot GetResolveIndexSnapshot(
+    /// <inheritdoc/>
+    public PlaylistLibraryResolveIndexSnapshot PrewarmResolveIndex(
         CancellationToken cancellationToken,
         out bool cacheHit,
         out int staleRetryCount)
     {
-        return library.GetPlaylistLibraryResolveIndexSnapshot(
+        return library.PrewarmPlaylistLibraryResolveIndex(
             cancellationToken,
             out cacheHit,
             out staleRetryCount);
