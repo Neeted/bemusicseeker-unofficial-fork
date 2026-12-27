@@ -1506,6 +1506,51 @@ internal sealed class OwnedChartCollectionState
         }
     }
 
+    /// <summary>初回の全件読込みで、順序と所属を保ったまま保守値の変更を一括採用します。</summary>
+    /// <returns>重複行の差分更新または所属の再確認が必要なら、照合・集計前に false を返します。</returns>
+    internal bool TryApplyInitialMaintenance(OwnedChartCollectionView captured,
+        Func<ChartFile, ResourceHealthMaintenanceSnapshot> resolveMaintenance)
+    {
+        if (duplicateChartRowSnapshot != null || captured.Count != chartSequence.Count
+            || (!ReferenceEquals(captured, collectionView)
+                && !captured.BmsCharts.Concat(captured.BmsonCharts).Select(chart => chart.Token)
+                    .SequenceEqual(charts.Select(chart => chart.Token))))
+        {
+            return false;
+        }
+
+        var entries = new List<CatalogStorageSequenceEntry<ChartFile>>(chartSequence.Count);
+        var changes = new List<(ChartFile Before, ChartFile After)>();
+        foreach (CatalogStorageSequenceEntry<ChartFile> entry in chartSequence.EnumerateEntries(0, chartSequence.Count))
+        {
+            ChartFile current = entry.Value;
+            ChartFile next = ChartFileProjection.WithMaintenance(current, resolveMaintenance(current));
+            if (CatalogChartValueEquality.AreEqual(current, next))
+            {
+                entries.Add(entry);
+                continue;
+            }
+            entries.Add(new(next, entry.ExactPath, entry.SortKey, entry.Ordinal));
+            changes.Add((current, next));
+        }
+        if (changes.Count == 0)
+        {
+            return true;
+        }
+
+        // Commit は例外時も記録済みの変更を確定する。列と識別辞書が両方揃うまで記録も始めない。
+        var entriesByToken = entries.ToImmutableDictionary(entry => entry.Value.Token);
+        chartSequence = CatalogStorageIndexedSequence<ChartFile>.FromEntries(entries,
+            sequenceUsesCanonicalComparer ? CompareCanonicalEntries : CompareRawCanonicalEntries, sequenceWorkObserver);
+        chartEntriesByChart = entriesByToken;
+        RefreshCanonicalSequenceView();
+        foreach ((ChartFile before, ChartFile after) in changes)
+        {
+            CurrentValueChanged?.Invoke(before, after);
+        }
+        return true;
+    }
+
     /// <summary>同じ所持識別へ現在値を適用します。捕捉済み読取り値と順序位置は変更しません。</summary>
     /// <returns>対象なし、同値、実変更を区別します。版と差分の確定は呼出し元ownerが行います。</returns>
     internal CatalogCurrentValueApplyResult ApplyCurrentChartValue(ChartFile value)

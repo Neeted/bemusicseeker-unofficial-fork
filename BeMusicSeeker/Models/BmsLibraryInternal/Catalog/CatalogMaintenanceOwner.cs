@@ -505,7 +505,7 @@ internal sealed class CatalogMaintenanceOwner
                 MaintenanceTableHydrationResult result = initializationService.LoadMaintenanceTable(
                     dbGateway,
                     logPerformance);
-                CatalogMaintenanceHydrationReceipt receipt = ApplyHydration(result);
+                CatalogMaintenanceHydrationReceipt receipt = ApplyHydration(result, HydrationCompletedVersion == 0);
                 stopwatch.Stop();
                 result.TotalMs = stopwatch.ElapsedMilliseconds;
                 long resourceHealthIndexMs = publishHydration(receipt);
@@ -533,7 +533,7 @@ internal sealed class CatalogMaintenanceOwner
         }
     }
 
-    private CatalogMaintenanceHydrationReceipt ApplyHydration(MaintenanceTableHydrationResult result)
+    private CatalogMaintenanceHydrationReceipt ApplyHydration(MaintenanceTableHydrationResult result, bool initial)
     {
         if (result == null)
         {
@@ -548,7 +548,7 @@ internal sealed class CatalogMaintenanceOwner
             var attachStopwatch = Stopwatch.StartNew();
             using (resourceHealthOwner.BeginInputMutation())
             {
-                AttachMaintenanceSnapshots(ownerView, result);
+                AttachMaintenanceSnapshots(ownedCollectionOwner, ownerView, result, initial);
             }
             attachStopwatch.Stop();
             result.MaintenanceAttachMs = attachStopwatch.ElapsedMilliseconds;
@@ -643,78 +643,88 @@ internal sealed class CatalogMaintenanceOwner
         }
     }
 
-    private void AttachMaintenanceSnapshots(OwnedChartCollectionView ownerView, MaintenanceTableHydrationResult result)
+    /// <summary>捕捉した所属の現在値に保存済みの保守情報を適用し、実変更だけを一回の確定に渡します。</summary>
+    internal static void AttachMaintenanceSnapshots(CatalogOwnedCollectionOwner owner, OwnedChartCollectionView ownerView,
+        MaintenanceTableHydrationResult result, bool initial)
     {
         if (ownerView == null || result == null)
         {
             return;
         }
-        ownedCollectionOwner.Commit(state =>
+        owner.Commit(state =>
         {
+            if (initial && state.TryApplyInitialMaintenance(ownerView, ResolveMaintenance))
+            {
+                return;
+            }
             foreach (ChartFile captured in ownerView.BmsCharts.Concat(ownerView.BmsonCharts))
             {
-                ChartFile current = ownedCollectionOwner.Collection.ResolveCurrentChart(LibraryChartRef.FromChartFile(captured));
-                if (current == null || !ReferenceEquals(current.Token, captured.Token))
+                ChartFile current = state.ResolveCurrentChart(LibraryChartRef.FromChartFile(captured));
+                if (current != null && ReferenceEquals(current.Token, captured.Token))
                 {
-                    continue;
+                    state.ApplyCurrentChartValue(ChartFileProjection.WithMaintenance(current, ResolveMaintenance(current)));
                 }
-                ResourceHealthMaintenanceSnapshot maintenance = current.ResourceHealthMaintenanceSnapshot;
-                bool matched = result.MaintenanceMap.TryGetValue(current.Path, out ResourceHealthMaintenanceSnapshot stored)
-                    && (string.Equals(stored.Hash, current.Md5, StringComparison.OrdinalIgnoreCase)
-                        || (current.Kind == ChartFileKind.Bms && string.Equals(stored.Hash, maintenance?.Hash, StringComparison.OrdinalIgnoreCase)));
-                if (matched)
+            }
+        });
+
+        ResourceHealthMaintenanceSnapshot ResolveMaintenance(ChartFile current)
+        {
+            ResourceHealthMaintenanceSnapshot maintenance = current.ResourceHealthMaintenanceSnapshot;
+            bool matched = result.MaintenanceMap.TryGetValue(current.Path, out ResourceHealthMaintenanceSnapshot stored)
+                && (string.Equals(stored.Hash, current.Md5, StringComparison.OrdinalIgnoreCase)
+                    || (current.Kind == ChartFileKind.Bms && string.Equals(stored.Hash, maintenance?.Hash, StringComparison.OrdinalIgnoreCase)));
+            if (matched)
+            {
+                if (current.Kind == ChartFileKind.Bmson)
                 {
-                    if (current.Kind == ChartFileKind.Bmson)
+                    stored = stored with
                     {
-                        stored = stored with
-                        {
-                            Path = current.Path,
-                            Hash = current.Md5,
-                            Encoding = "utf-8",
-                            Lr2WarningFlags = null,
-                            Lr2ResourceMaxRelativeCp932Bytes = null,
-                            Lr2ResourceHasParentTraversal = null
-                        };
-                        result.AppliedBmsonCount++;
-                    }
-                    else
-                    {
-                        result.AppliedBmsCount++;
-                    }
-                    maintenance = stored with { Origin = MaintenanceInfoOrigin.DbHydrated };
+                        Path = current.Path,
+                        Hash = current.Md5,
+                        Encoding = "utf-8",
+                        Lr2WarningFlags = null,
+                        Lr2ResourceMaxRelativeCp932Bytes = null,
+                        Lr2ResourceHasParentTraversal = null
+                    };
+                    result.AppliedBmsonCount++;
+                }
+                else
+                {
+                    result.AppliedBmsCount++;
+                }
+                maintenance = stored with { Origin = MaintenanceInfoOrigin.DbHydrated };
+                result.ValidSnapshotCount++;
+            }
+            else
+            {
+                if (current.Kind == ChartFileKind.Bms)
+                {
+                    result.DefaultBmsCount++;
+                }
+                else
+                {
+                    result.DefaultBmsonCount++;
+                }
+                if (maintenance?.Origin is MaintenanceInfoOrigin.DbHydrated or MaintenanceInfoOrigin.Calculated)
+                {
                     result.ValidSnapshotCount++;
                 }
                 else
                 {
-                    if (current.Kind == ChartFileKind.Bms)
+                    maintenance ??= new ResourceHealthMaintenanceSnapshot
                     {
-                        result.DefaultBmsCount++;
-                    }
-                    else
-                    {
-                        result.DefaultBmsonCount++;
-                    }
-                    if (maintenance?.Origin is MaintenanceInfoOrigin.DbHydrated or MaintenanceInfoOrigin.Calculated)
-                    {
-                        result.ValidSnapshotCount++;
-                    }
-                    else
-                    {
-                        maintenance ??= new ResourceHealthMaintenanceSnapshot
-                        {
-                            Path = current.Path,
-                            Hash = current.Md5,
-                            Origin = MaintenanceInfoOrigin.Placeholder,
-                            StagefileDefined = string.IsNullOrWhiteSpace(current.Stagefile) ? null : true,
-                            BannerDefined = string.IsNullOrWhiteSpace(current.Banner) ? null : true,
-                            BackbmpDefined = string.IsNullOrWhiteSpace(current.Backbmp) ? null : true
-                        };
-                        result.PlaceholderCount++;
-                    }
+                        Path = current.Path,
+                        Hash = current.Md5,
+                        Origin = MaintenanceInfoOrigin.Placeholder,
+                        StagefileDefined = string.IsNullOrWhiteSpace(current.Stagefile) ? null : true,
+                        BannerDefined = string.IsNullOrWhiteSpace(current.Banner) ? null : true,
+                        BackbmpDefined = string.IsNullOrWhiteSpace(current.Backbmp) ? null : true
+                    };
+                    result.PlaceholderCount++;
                 }
-                state.ApplyCurrentChartValue(ChartFileProjection.WithMaintenance(current, maintenance));
             }
-        });
+            return maintenance;
+        }
     }
 
     private static void CaptureOwnerPathAndStaleMaintenancePaths(OwnedChartCollectionView ownerView, MaintenanceTableHydrationResult result)
