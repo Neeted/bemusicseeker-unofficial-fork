@@ -1082,13 +1082,17 @@ internal sealed class OwnedChartCollectionState
 
     private void RebuildCurrentIndexes(CancellationToken cancellationToken)
     {
-        chartsByPath = chartsByPath.SetItem(ChartFileKind.Bms, chartsByPath[ChartFileKind.Bms].Clear())
-            .SetItem(ChartFileKind.Bmson, chartsByPath[ChartFileKind.Bmson].Clear());
-        foreach (ChartFile chart in charts.Where(chart => chart != null))
+        // 初回は形式をまたぐ重複も除外済みなので、行ごとの不変辞書の更新を避ける。
+        var bmsPaths = chartsByPath[ChartFileKind.Bms].Clear().ToBuilder();
+        var bmsonPaths = chartsByPath[ChartFileKind.Bmson].Clear().ToBuilder();
+        foreach (ChartFile chart in charts)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            RegisterCurrentChartIndex(chart);
+            ImmutableDictionary<string, OwnedChartToken>.Builder paths = chart.Kind == ChartFileKind.Bms ? bmsPaths : bmsonPaths;
+            paths.Add(chart.Path, chart.Token);
         }
+        chartsByPath = chartsByPath.SetItem(ChartFileKind.Bms, bmsPaths.ToImmutable())
+            .SetItem(ChartFileKind.Bmson, bmsonPaths.ToImmutable());
     }
 
     private void RegisterCurrentChartIndex(ChartFile chart)
