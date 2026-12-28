@@ -1,5 +1,6 @@
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
+using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.ViewModels;
@@ -416,6 +417,53 @@ public sealed class MainWindowViewModelStartupProgressTests
         Assert.AreEqual("task:ui_prepare", owner.DetailRows.Single().Key);
         Mark(owner, StartupProgressPhase.StartupReadyOperable);
         Assert.IsFalse(owner.DetailRows.Any());
+    }
+
+    /// <summary>
+    /// LR2バックアップの段階は、親の段階数を変えずに同じキーの不定の一行へ反映し、終端で消します。
+    /// 新しい操作へ前の行を持ち越さず、古い操作の更新と消去で現在の表示を変えません。
+    /// </summary>
+    [TestMethod]
+    public void StartupProgress_BackupStagesUseOneRowAndRejectOldOperation()
+    {
+        StartupProgressWorkflowOwner owner = Start(StartupProgressOperationKind.Startup);
+        long oldToken = owner.GetActiveStartupProgressOperationToken();
+        Assert.IsFalse(owner.DetailRows.Any());
+        (double Value, double Maximum) parent = (owner.Value, owner.Maximum);
+        static BackupStageNotification Started(BackupStage stage, BackupDatabaseKind kind = BackupDatabaseKind.None, string? name = null) =>
+            new(stage, BackupStageState.Started, DatabaseKind: kind, DatabaseOrdinal: name == null ? 0 : 1, DatabaseName: name);
+        var keys = new HashSet<string>();
+        void AssertRow(BackupStageNotification notification, string label)
+        {
+            owner.UpdateStartupProgressBackupStage(oldToken, notification);
+            owner.UpdateStartupProgressBackupStage(oldToken, notification with { State = BackupStageState.Completed });
+            OperationProgressRow row = owner.DetailRows.Single();
+            keys.Add(row.Key);
+            Assert.AreEqual(label, row.Label);
+            Assert.AreEqual(notification.DatabaseName ?? string.Empty, row.Detail);
+            Assert.IsTrue(row.IsIndeterminate);
+            Assert.AreEqual("startup", row.ParentKey);
+            Assert.AreEqual(parent, (owner.Value, owner.Maximum));
+        }
+
+        AssertRow(Started(BackupStage.Copy), Resources.Statusbar_progress_phase_lr2_backup_save);
+        AssertRow(Started(BackupStage.Vacuum, BackupDatabaseKind.Song, "song.db"), Resources.Statusbar_progress_phase_lr2_backup_vacuum);
+        AssertRow(Started(BackupStage.Reindex, BackupDatabaseKind.Song, "song.db"), Resources.Statusbar_progress_phase_lr2_backup_reindex);
+        AssertRow(Started(BackupStage.Vacuum, BackupDatabaseKind.Score, "score.db"), Resources.Statusbar_progress_phase_lr2_backup_vacuum);
+        Assert.AreEqual(1, keys.Count);
+        owner.UpdateStartupProgressBackupStage(oldToken, null);
+        Assert.IsFalse(owner.DetailRows.Any());
+        Assert.AreEqual(parent, (owner.Value, owner.Maximum));
+
+        owner.UpdateStartupProgressBackupStage(oldToken, Started(BackupStage.Copy));
+        Assert.AreEqual(1, owner.DetailRows.Count);
+        long newToken = owner.StartStartupProgressOperation(StartupProgressOperationKind.Startup);
+        Assert.IsFalse(owner.DetailRows.Any(), "新しい操作へ前の行を持ち越しません。");
+        owner.UpdateStartupProgressBackupStage(oldToken, Started(BackupStage.Copy));
+        Assert.IsFalse(owner.DetailRows.Any());
+        owner.UpdateStartupProgressBackupStage(newToken, Started(BackupStage.Copy));
+        owner.UpdateStartupProgressBackupStage(oldToken, null);
+        Assert.AreEqual(1, owner.DetailRows.Count, "古い操作の終端で現在の行を消しません。");
     }
 
     /// <summary>旧版の譜面情報進捗を無視し、現版の大量件数を保持して親の必須進捗へ任意workを加算しません。</summary>

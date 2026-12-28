@@ -748,6 +748,12 @@ public class Resources
 
     public static string Statusbar_progress_phase_ui_prepare => ResourceManager.GetString("Statusbar_progress_phase_ui_prepare", resourceCulture);
 
+    public static string Statusbar_progress_phase_lr2_backup_save => ResourceManager.GetString("Statusbar_progress_phase_lr2_backup_save", resourceCulture);
+
+    public static string Statusbar_progress_phase_lr2_backup_vacuum => ResourceManager.GetString("Statusbar_progress_phase_lr2_backup_vacuum", resourceCulture);
+
+    public static string Statusbar_progress_phase_lr2_backup_reindex => ResourceManager.GetString("Statusbar_progress_phase_lr2_backup_reindex", resourceCulture);
+
     public static string Statusbar_progress_phase_playlist_ref => ResourceManager.GetString("Statusbar_progress_phase_playlist_ref", resourceCulture);
 
     public static string Statusbar_progress_phase_maintenance => ResourceManager.GetString("Statusbar_progress_phase_maintenance", resourceCulture);

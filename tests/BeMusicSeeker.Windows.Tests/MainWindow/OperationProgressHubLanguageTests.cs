@@ -4,6 +4,7 @@ using System.IO;
 using System.Windows;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
+using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Wpf;
@@ -211,6 +212,8 @@ public sealed class OperationProgressHubLanguageTests
                 new(1, BMSLibrary.LibraryInitializationProgressStage.DatabaseLoad, "", 0, 0, "", token),
                 new(2, BMSLibrary.LibraryInitializationProgressStage.FileEnumeration, "Everything", 0, 12, "", token),
                 new(3, BMSLibrary.LibraryInitializationProgressStage.FileDiff, "Fallback", 8, 3, @"C:\bms\a.bms", token)]);
+            startup.Owner.UpdateStartupProgressBackupStage(token, new(BackupStage.Vacuum, BackupStageState.Started,
+                DatabaseKind: BackupDatabaseKind.Song, DatabaseOrdinal: 1, DatabaseName: "song.db"));
             var chartInfoRequest = new OperationProgressRequest(1, token, "chart_info_hydration", 1);
             startup.Owner.TrackStartupProgressChartInfoHydrationRequested(1, chartInfoRequest);
             startup.Owner.UpdateStartupProgressChartInfoHydrationStatus(new ChartInfoWorkflowProgressSnapshot(1, 20, 5, string.Empty, chartInfoRequest));
@@ -257,6 +260,8 @@ public sealed class OperationProgressHubLanguageTests
                 Assert.AreEqual(StartupLabel(hub), Row("startup").Label, stage);
                 Assert.AreEqual(string.Empty, Row("startup").Detail, stage);
                 Assert.AreEqual(Resources.Statusbar_progress_phase_ui_prepare, Row("task:ui_prepare").Label, stage);
+                Assert.AreEqual(Resources.Statusbar_progress_phase_lr2_backup_vacuum, Row("task:lr2_backup").Label, stage);
+                Assert.AreEqual("song.db", Row("task:lr2_backup").Detail, stage);
                 Assert.AreEqual(Resources.Statusbar_progress_phase_library_db_load, Row("library:DatabaseLoad:").Label, stage);
                 Assert.AreEqual(Resources.Statusbar_progress_phase_file_enumeration + " (Everything)", Row("library:FileEnumeration:Everything").Label, stage);
                 Assert.AreEqual("[3/8] " + Resources.Statusbar_progress_phase_file_diff + " (Fallback)", Row("library:FileDiff:Fallback").Label, stage);

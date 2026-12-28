@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Threading.Tasks;
+using BeMusicSeeker.Diagnostics;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
@@ -203,9 +205,17 @@ internal sealed class StartupLibraryConstructionOwner
     /// <param name="startupSettings">今回の起動で捕捉した設定。</param>
     /// <returns>公開前の保存失敗、世代削除警告、または保存後の最適化未完了を伝える通知。</returns>
     /// <param name="databaseScope">全playerのscore最適化を同じ構成の排他と寿命で所有します。</param>
-    internal static async Task<IReadOnlyList<UiMessageRequest>> PrepareBackupAsync(ApplicationDatabaseScope databaseScope, StartupSettingsSnapshot startupSettings)
+    /// <param name="progress">保存を始めた後の段階の任意の通知先。作業スレッドで呼び、処理の終端では必ずnullを渡します。例外は結果に影響しません。</param>
+    /// <param name="trace">起動前半の性能記録。省略時は記録しません。</param>
+    internal static async Task<IReadOnlyList<UiMessageRequest>> PrepareBackupAsync(ApplicationDatabaseScope databaseScope, StartupSettingsSnapshot startupSettings,
+        Action<BackupStageNotification> progress = null, StartupPreparationTrace trace = null)
     {
+        trace ??= StartupPreparationTrace.Disabled;
         List<UiMessageRequest> notifications = [];
+        if (!startupSettings.OperationModeLR2DB || !startupSettings.IsLR2BackupEnabled)
+        {
+            trace.WriteSkipped("backup", startupSettings.OperationModeLR2DB ? "disabled" : "standalone");
+        }
         if (startupSettings.OperationModeLR2DB && startupSettings.IsLR2BackupEnabled)
         {
             // 実効ルートが決まらない環境ではスコアDBの場所が分からないため、スコアDBだけを対象から外します。
@@ -215,8 +225,19 @@ internal sealed class StartupLibraryConstructionOwner
                 ? startupSettings.LR2BackupTarget : startupSettings.LR2BackupTarget & ~Backup.Target.ScoreDB;
             string scoreDirectoryPath = scoreDirectoryKnown
                 ? Path.Combine(startupSettings.LR2RootPath, "LR2files", "Database", "Score") : null;
+            void ObserveStage(BackupStageNotification notification)
+            {
+                WriteBackupStage(trace, notification);
+                progress?.Invoke(notification);
+            }
+
+            using StartupPreparationTrace.Span span = trace.Begin("backup");
+            long queued = Stopwatch.GetTimestamp();
+            long workStarted = 0L;
+            long workEnded = 0L;
             (Backup.BackupSaveResult backupSaveResult, bool optimizationFailed) = await Task.Run(() =>
             {
+                workStarted = Stopwatch.GetTimestamp();
                 try
                 {
                     Backup.BackupSaveResult result = Backup.SaveSelectedBackupsWithResult(
@@ -226,7 +247,8 @@ internal sealed class StartupLibraryConstructionOwner
                         lR2BackupTarget,
                         startupSettings.LR2ConfigXmlPath,
                         startupSettings.LR2SongDBPath,
-                        scoreDirectoryPath);
+                        scoreDirectoryPath,
+                        ObserveStage);
                     if (!result.Saved)
                     {
                         return (result, false);
@@ -238,10 +260,14 @@ internal sealed class StartupLibraryConstructionOwner
                             && LongPathFileSystem.FileExists(startupSettings.LR2SongDBPath)
                             ? startupSettings.LR2SongDBPath : null;
                         // 列挙途中の失敗で一部のDBだけを最適化しないよう、全件を先に実体化します。
-                        List<string> scoreDBPaths = lR2BackupTarget.HasFlag(Backup.Target.ScoreDB)
-                            && LongPathFileSystem.DirectoryExists(scoreDirectoryPath)
-                            ? [.. LongPathFileSystem.EnumerateFiles(scoreDirectoryPath, "*.db", SearchOption.AllDirectories)] : [];
-                        return (result, !Backup.RebuildDatabase(databaseScope, songDBPath, scoreDBPaths));
+                        List<string> scoreDBPaths = [];
+                        if (lR2BackupTarget.HasFlag(Backup.Target.ScoreDB) && LongPathFileSystem.DirectoryExists(scoreDirectoryPath))
+                        {
+                            using StartupPreparationTrace.Span enumeration = trace.Begin("backup_score_enumeration");
+                            scoreDBPaths = [.. LongPathFileSystem.EnumerateFiles(scoreDirectoryPath, "*.db", SearchOption.AllDirectories)];
+                            enumeration?.Complete(result: "count=" + scoreDBPaths.Count);
+                        }
+                        return (result, !Backup.RebuildDatabase(databaseScope, songDBPath, scoreDBPaths, ObserveStage));
                     }
                     catch (Exception exception)
                     {
@@ -253,7 +279,18 @@ internal sealed class StartupLibraryConstructionOwner
                 {
                     return (Backup.BackupSaveResult.Failure(ex), false);
                 }
+                finally
+                {
+                    workEnded = Stopwatch.GetTimestamp();
+                    EndBackupProgressBestEffort(progress);
+                }
             }).LoggingAndPropagate("Initialize");
+            span?.Complete(
+                DescribeBackupOutcome(backupSaveResult, optimizationFailed),
+                "queueMs=" + (long)Stopwatch.GetElapsedTime(queued, workStarted).TotalMilliseconds
+                    + " workMs=" + (long)Stopwatch.GetElapsedTime(workStarted, workEnded).TotalMilliseconds
+                    + " resumeMs=" + (long)Stopwatch.GetElapsedTime(workEnded).TotalMilliseconds
+                    + " warnings=" + backupSaveResult.Warnings.Count);
             if (optimizationFailed)
             {
                 notifications.Add(new(BeMusicSeeker.Properties.Resources.Warn_LR2BackupOptimizationIncomplete, BeMusicSeeker.Properties.Resources.Warning, UiDialogButton.OK, UiDialogIcon.Exclamation, UiDialogDefaultResult.OK));
@@ -273,6 +310,48 @@ internal sealed class StartupLibraryConstructionOwner
             }
         }
         return Array.AsReadOnly(notifications.ToArray());
+    }
+
+    private static string DescribeBackupOutcome(Backup.BackupSaveResult result, bool optimizationFailed)
+    {
+        if (result.FailureException != null) { return "save_failed"; }
+        if (result.Saved) { return optimizationFailed ? "saved_optimization_failed" : "saved"; }
+        return result.SkipReason == BackupSkipReason.NotDue ? "skipped reason=not_due" : "skipped reason=no_target";
+    }
+
+    /// <summary>段階を性能ログへ記録します。DBは種別と通番だけで識別し、ファイル名を出力しません。</summary>
+    private static void WriteBackupStage(StartupPreparationTrace trace, BackupStageNotification notification)
+    {
+        if (!trace.IsEnabled) { return; }
+        string phase = notification.Stage switch
+        {
+            BackupStage.Copy => "backup_copy",
+            BackupStage.Publish => "backup_publish",
+            BackupStage.Prune => "backup_prune",
+            BackupStage.OpenDatabase => "backup_db_open",
+            BackupStage.Vacuum => "backup_db_vacuum",
+            _ => "backup_db_reindex"
+        };
+        string details = notification.DatabaseKind == BackupDatabaseKind.None ? null
+            : "dbKind=" + (notification.DatabaseKind == BackupDatabaseKind.Song ? "song" : "score") + " dbOrdinal=" + notification.DatabaseOrdinal;
+        if (notification.State == BackupStageState.Started)
+        {
+            trace.WriteStart(phase, details);
+            return;
+        }
+        trace.WriteEnd(phase, notification.State == BackupStageState.Completed ? "completed" : "failed", notification.ElapsedMilliseconds, details);
+    }
+
+    private static void EndBackupProgressBestEffort(Action<BackupStageNotification> progress)
+    {
+        try
+        {
+            progress?.Invoke(null);
+        }
+        catch
+        {
+            // 任意の進捗表示の故障でバックアップ結果を変更しません。
+        }
     }
 
     private static void ReportOptionalBackupFailureBestEffort(Exception exception, string message)

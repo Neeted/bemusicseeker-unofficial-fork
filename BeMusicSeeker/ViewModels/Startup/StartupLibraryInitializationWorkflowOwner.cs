@@ -78,8 +78,11 @@ internal sealed class StartupLibraryInitializationWorkflowOwner
     /// <param name="lr2TableNormalizationRoot">読込み側と同じ基準の補正用ルート。LR2連携モードの実効LR2ルートで、決まらなければ空です。</param>
     /// <param name="dialogs">受付外で利用者判断を待つ既存の画面通知先。</param>
     /// <param name="isShutdownRequested">既存の終了寿命。新しい利用者取消や共有予約は持ちません。</param>
-    internal async Task<LeapYearFolderRepairApproval> PrepareLeapYearFolderRepairAsync(string songDbPath, string lr2TableNormalizationRoot, IUiDialogService dialogs, Func<bool> isShutdownRequested = null)
+    /// <param name="trace">候補の読取りと利用者の入力待ちを分ける性能記録。省略時は記録しません。</param>
+    internal async Task<LeapYearFolderRepairApproval> PrepareLeapYearFolderRepairAsync(string songDbPath, string lr2TableNormalizationRoot, IUiDialogService dialogs, Func<bool> isShutdownRequested = null,
+        StartupPreparationTrace trace = null)
     {
+        trace ??= StartupPreparationTrace.Disabled;
         void ThrowIfShutdownRequested()
         {
             if (isShutdownRequested?.Invoke() == true) { throw new OperationCanceledException(); }
@@ -87,10 +90,16 @@ internal sealed class StartupLibraryInitializationWorkflowOwner
         ThrowIfShutdownRequested();
         var service = new BmsLibraryInitializationService();
         IReadOnlyList<LeapYearFolderRepairCandidate> unreadable = [];
-        IReadOnlyList<LeapYearFolderRepairCandidate> candidates = await Task.Run(() =>
-            service.CaptureLeapYearFolderRepairCandidates(new BmsLibraryDbGateway(databaseScope, databaseLoadOptions, songDbPath), lr2TableNormalizationRoot, out unreadable));
+        IReadOnlyList<LeapYearFolderRepairCandidate> candidates;
+        using (StartupPreparationTrace.Span inspection = trace.Begin("leap_year_inspect"))
+        {
+            candidates = await Task.Run(() =>
+                service.CaptureLeapYearFolderRepairCandidates(new BmsLibraryDbGateway(databaseScope, databaseLoadOptions, songDbPath), lr2TableNormalizationRoot, out unreadable));
+            inspection?.Complete(result: "candidates=" + candidates.Count);
+        }
         ThrowIfShutdownRequested();
         List<LeapYearFolderRepairCandidate> approved = [];
+        using StartupPreparationTrace.Span userInput = candidates.Count > 0 ? trace.Begin("leap_year_user_input") : null;
         foreach (LeapYearFolderRepairCandidate candidate in candidates)
         {
             ThrowIfShutdownRequested();
@@ -101,6 +110,7 @@ internal sealed class StartupLibraryInitializationWorkflowOwner
             ThrowIfShutdownRequested();
             if (result.IsAccepted && result.DefaultResult == UiDialogDefaultResult.Yes) { approved.Add(candidate); }
         }
+        userInput?.Complete();
         return new(songDbPath, candidates.Count > 0, approved, unreadable);
     }
 
@@ -138,20 +148,28 @@ internal sealed class StartupLibraryInitializationWorkflowOwner
 
     private bool schemaRepairApprovedForSession;
 
-    /// <summary>親受付前にschemaの検査と既存の確認を終えます。取消は修復せず終了要求として返し、呼出元が受付解放後の既存Closeへ渡します。終了中は新規確認を開始しません。</summary>
+    /// <summary>親受付前にschemaの検査と既存の確認を終えます。取消は修復せず終了要求として返し、呼出元が受付解放後の既存Closeへ渡します。終了中は新規確認を開始しません。検査と利用者の入力待ちは <paramref name="trace"/> に分けて記録します。</summary>
     internal async Task<(AppSchemaPreflightResult Approval, bool ExitRequested)> PrepareSchemaAsync(StartupSettingsSnapshot settings, IUiDialogService dialogs,
-        Func<bool> isShutdownRequested)
+        Func<bool> isShutdownRequested, StartupPreparationTrace trace = null)
     {
+        trace ??= StartupPreparationTrace.Disabled;
         void CheckShutdown() { if (isShutdownRequested()) { throw new OperationCanceledException(); } }
         CheckShutdown();
         var service = new AppSchemaPreflightService(databaseScope);
-        AppSchemaPreflightResult preflight = await Task.Run(() => service.Inspect(settings.LR2SongDBPath)).ConfigureAwait(false);
+        AppSchemaPreflightResult preflight;
+        using (StartupPreparationTrace.Span inspection = trace.Begin("schema_inspect"))
+        {
+            preflight = await Task.Run(() => service.Inspect(settings.LR2SongDBPath)).ConfigureAwait(false);
+            inspection?.Complete();
+        }
         CheckShutdown();
         if (preflight.WarnRequired && !schemaRepairApprovedForSession)
         {
             CheckShutdown();
+            using StartupPreparationTrace.Span userInput = trace.Begin("schema_user_input");
             UiDialogResult confirmation = await dialogs.ConfirmAsync(new UiConfirmationRequest(BuildAppSchemaRepairWarningMessage(preflight),
                 BeMusicSeeker.Properties.Resources.AppSchemaRepairWarningTitle, UiDialogButton.OKCancel, UiDialogIcon.Exclamation, UiDialogDefaultResult.Cancel)).ConfigureAwait(false);
+            userInput?.Complete();
             if (confirmation?.Status == UiDialogStatus.AppClosing && isShutdownRequested()) { throw new OperationCanceledException(); }
             UiDialogRoute.ThrowIfNotShown(confirmation, "App schema repair startup confirmation");
             CheckShutdown();

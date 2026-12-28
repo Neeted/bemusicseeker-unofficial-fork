@@ -4954,18 +4954,32 @@ public partial class BMSLibrary : ObservableObject
         LeapYearFolderRepairResult leapYearRepairResult = new();
         LeapYearFolderRepairNotification repairNotification = null;
         bool initializationFailed = false;
+        // init_library_enter より前の直列区間だけを、起動時に限って記録します。並行する走査本体は含みません。
+        StartupPreparationTrace preparationTrace = isStartup && installPerformanceLoggingEnabled
+            ? new(LogInstallPerformance, "operationToken=" + (originatingRequest?.OperationToken ?? 0L)) : StartupPreparationTrace.Disabled;
         try
         {
             if (!isScoreOnly)
             {
-                directoryPreflightRequest = CaptureDirectoryPreflightRequest(options);
-                directoryPreflightService.EnsureAvailable(
-                    directoryPreflightRequest);
-                leapYearRepairResult = initializationService.RepairLeapYearFolderTimestamps(dbGateway, leapYearRepairApproval.ApprovedCandidates,
-                    fileMutationService, targetOnlyFileMutationOptions, GetDisplayedExceptionMessage);
+                using (StartupPreparationTrace.Span span = preparationTrace.Begin("library_directory_preflight"))
+                {
+                    directoryPreflightRequest = CaptureDirectoryPreflightRequest(options);
+                    directoryPreflightService.EnsureAvailable(
+                        directoryPreflightRequest);
+                    span?.Complete();
+                }
+                // 承認した候補がなければ修復は行われないため、区間として記録しません。
+                using (StartupPreparationTrace.Span span = leapYearRepairApproval.ApprovedCandidates.Count > 0
+                    ? preparationTrace.Begin("library_leap_year_repair") : null)
+                {
+                    leapYearRepairResult = initializationService.RepairLeapYearFolderTimestamps(dbGateway, leapYearRepairApproval.ApprovedCandidates,
+                        fileMutationService, targetOnlyFileMutationOptions, GetDisplayedExceptionMessage);
+                    span?.Complete();
+                }
             }
             if (songTblFileCheck)
             {
+                using StartupPreparationTrace.Span span = preparationTrace.Begin("library_scan_request");
                 List<string> fileCheckPrefetchDirectories =
                     [.. directoryPreflightRequest.ScanRootDirectories];
                 fileScanGeneration = libraryFileScanPipelineOwner.BeginFileScanRequest(
@@ -4978,10 +4992,16 @@ public partial class BMSLibrary : ObservableObject
                         force: true),
                     directoryPreflightRequest, warningObserver);
                 fileScanLifecycleStarted = true;
+                span?.Complete();
             }
             // 外部DBの取得を局所結果へ集めてから、既存の確定区間で一組を採用します。
-            ScoreTableLoadResult scoreAttempt = isStartup || isScoreOnly
-                ? initializationService.LoadScoreTable(dbGateway, options) : null;
+            ScoreTableLoadResult scoreAttempt = null;
+            if (isStartup || isScoreOnly)
+            {
+                using StartupPreparationTrace.Span span = preparationTrace.Begin("library_score_load");
+                scoreAttempt = initializationService.LoadScoreTable(dbGateway, options);
+                span?.Complete();
+            }
             {
                 LogInstallPerformance("init_library_enter mode=" + mode + " songTblLoad=" + songTblLoad.ToString().ToLowerInvariant() + " songTblFileCheck=" + songTblFileCheck.ToString().ToLowerInvariant() + " installTblCheck=" + flag.ToString().ToLowerInvariant() + " rwlockInitAll currentRead=" + rwlockBMSFilesInitializedAll.CurrentReadCount + " lockingRead=" + rwlockBMSFilesInitializedAll.LockingReadCount + " lockingWrite=" + rwlockBMSFilesInitializedAll.LockingWriteCount + " waitingWrite=" + rwlockBMSFilesInitializedAll.WaitingWriteCount);
                 if (isStartup)

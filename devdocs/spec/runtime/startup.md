@@ -249,6 +249,31 @@ flowchart TB
 | `startup_initialization_complete` | ローカル準備・必要なLR2の終端・操作解禁へ到達した。LR2の単独失敗は独立した結果に残す。 |
 | `startup_post_initialization_maintenance_complete` | スケジューラーが追跡する登録済みの追加処理（順位・XML取得を含む）と、任意の事前計算が実終端した。独立した読取りの表示の収束は含まない。進捗の段階ではない（[進捗](progress.md#表示と後続処理の区別)）。 |
 
+#### 起動前半の処理区間
+
+`init_stage start` から `init_library_enter` までの直列の処理を、性能ログの `startup_preparation` へ記録します。開始を先に残し、途中で停止した場合も最後に入った区間を判別できるようにします。
+
+| 項目 | 内容 |
+| --- | --- |
+| `phase` | 区間の固定名。 |
+| `state` | `start`、`end`、`skipped`。実行しなかった処理に所要時間を付けない。 |
+| `attempt` / `operationToken` | 画面側は起動の試行の通番、ライブラリ側は操作トークン。`model_construction` の終端が両方を持ち、対応付けに使う。 |
+| `offsetMs` | 記録元ごとの起点からの時間。画面側とライブラリ側の値を引き算しない。 |
+| `outcome` / `elapsedMs` | 終端での結果と区間の実時間。例外・早期終了で結果が確定しなかった区間は `aborted`。 |
+
+| 区間 | 対象 |
+| --- | --- |
+| `directory_preflight`、`settings_check` | 登録ディレクトリの検査、設定不備の確認。 |
+| `schema_inspect`、`schema_user_input`、`schema_apply` | DB構造の検査、確認画面での入力待ち、適用。 |
+| `leap_year_inspect`、`leap_year_user_input` | 閏年修復の候補の読取り、確認画面での入力待ち。入力待ちは候補がある場合だけ記録する。 |
+| `model_construction` | プロファイルとモデルの構築・接続。 |
+| `backup` | [LR2バックアップ](../integration/lr2-backup.md)の全体。作業開始までの待ち `queueMs`、作業 `workMs`、復帰の待ち `resumeMs` と結果を持つ。無効・単独動作は `skipped`、期限前・対象なしは `outcome=skipped` と理由で示す。 |
+| `backup_copy`、`backup_publish`、`backup_prune`、`backup_score_enumeration`、`backup_db_open`、`backup_db_vacuum`、`backup_db_reindex` | `backup` の内訳。DBは `dbKind` と `dbOrdinal` で識別する。 |
+| `required_initialization_handoff` | 開始だけを記録する。ログの時刻で `library_directory_preflight` の開始までの差を取り、引渡しの待ちとする。 |
+| `library_directory_preflight`、`library_leap_year_repair`、`library_scan_request`、`library_score_load` | ライブラリ側の再検査、閏年修復（承認した候補がある場合だけ）、走査の要求の開始（走査する場合だけ）、保存済みスコアの読込み。並行する走査本体は含まない。 |
+
+親の `backup` と内訳は合算しません。絶対パス、DBのファイル名、利用者名、SQLの本文は出力しません。INFOを抑制した場合は区間も文字列も作らず、出力の失敗で起動の結果を変えません。
+
 #### 結果の分類
 
 | 状況 | 結果 |
@@ -730,6 +755,7 @@ DB確定前の読取り・DBの失敗は `PendingPackageRestoreException` が元
 | LR2設定の未設定・読取不能・構造不正、その他の必須設定不備 | [`MainWindowViewModel`](../../../BeMusicSeeker/ViewModels/MainWindow/MainWindowViewModel.cs)、[`LR2Config`](../../../BeMusicSeeker/Models/LR2/LR2Config.cs) | [`SettingDialogEditCompletionTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogEditCompletionTests.cs) の `InitializeAsync_InvalidLr2SettingsUseSettingsGuidanceAndPreserveFiles`、`InitializeLibrary_SettingsValidationFailureRoutesGuidanceByCaller`: 初回・通常起動と設定からの明示開始での設定案内の分担、警告の `Msg_init_settings_check` と一覧順の「ページ名: 理由」の行、開いた設定画面の一覧、UI抑止解除、保存パス・XML・DBの保持、保存・初期化の中止。`InvalidLr2Settings_OptionalWarningFailureRetainsSettingsOutcomeAndGuidance`は通常起動・型付き終端・初回明示開始の警告Task失敗と`Failed`結果でも設定修復の分類と案内・元XML/DB・未構築・受付解放を維持することを確認する。 |
 | LR2ディレクトリ未設定時の通常起動警告 | [`MainWindowViewModel`](../../../BeMusicSeeker/ViewModels/MainWindow/MainWindowViewModel.cs) | [`SettingDialogEditCompletionTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogEditCompletionTests.cs) の `InitializeLibrary_Lr2RootPathWarningIsLimitedToEmptyRootOnNormalStartup`: 実効LR2ルートを決められない通常起動の成功後だけ警告し、ルート設定済み・`song.db` と設定XMLから推測できた起動・設定からの初回明示開始では表示しないこと、設定画面を自動で開かず成功結果を維持することを確認する。 |
 | 実効LR2ルートが空の起動時バックアップ | [`StartupLibraryConstructionOwner.PrepareBackupAsync`](../../../BeMusicSeeker/ViewModels/Startup/StartupLibraryConstructionOwner.cs) | [`StartupLibraryFailureContractTests`](../../../tests/BeMusicSeeker.Core.Tests/Startup/StartupLibraryFailureContractTests.cs) が、スコアDBのディレクトリを対象から外して `song.db` の保存を続け、失敗を通知しないことを確認する。 |
+| 起動前半の処理区間の記録 | [`StartupPreparationTrace`](../../../BeMusicSeeker/Diagnostics/StartupPreparationTrace.cs)、[`MainWindowViewModel`](../../../BeMusicSeeker/ViewModels/MainWindow/MainWindowViewModel.cs)、[`BMSLibrary`](../../../BeMusicSeeker/Models/Library/BMSLibrary.cs) | [`StartupLibraryFailureContractTests`](../../../tests/BeMusicSeeker.Core.Tests/Startup/StartupLibraryFailureContractTests.cs) がバックアップの区間の開始・終端・結果・省略理由と、パス・DBファイル名を出さないこと、出力の故障の分離を確認する。バックアップ以外の区間の位置、INFO抑制時の無出力、出力先は静的に確認し、自動テストでは未確認。 |
 | 起動時の検査入口での実効LR2ルートの束縛 | [`StartupLibraryConstructionOwner.PrepareDirectoriesAsync`](../../../BeMusicSeeker/ViewModels/Startup/StartupLibraryConstructionOwner.cs)、[`Lr2ConfigOwner.BindLr2Root`](../../../BeMusicSeeker/Models/LR2/Lr2ConfigOwner.cs) | [`SettingDialogCustomFolderOutputBaseTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Settings/SettingDialogCustomFolderOutputBaseTests.cs) の `StartupPreflight_RebindsAdoptedConfigOwnerToCapturedEffectiveRoot` が、同じ設定XMLのまま実効LR2ルートが変わった次の検査で、同じ所有者がファイルを読み直さずに新しいルートで登録を解釈することを確認する。 |
 | ディレクトリ不通、外側の警告、設定後の再試行 | [`MainWindowViewModel`](../../../BeMusicSeeker/ViewModels/MainWindow/MainWindowViewModel.cs) | [`SettingDialogEditCompletionTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Settings/SettingDialogEditCompletionTests.cs)、[`FileDiffReloadWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Startup/FileDiffReloadWorkflowOwnerTests.cs)、[`LibraryDirectoryWarningFormatterTests`](../../../tests/BeMusicSeeker.Core.Tests/ChartList/LibraryDirectoryWarningFormatterTests.cs)、[`MainWindowTreePresentationWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowTreePresentationWpfTests.cs) 。`FileDiffReloadWorkflowOwnerTests` は保存後Close・解放後警告・次の明示表示での再試行を確認する。警告中の明示操作を確認する専用テストは現在確認できない。 |
 | 手動LR2と受理済み起動保守の非循環 | [`Lr2SongDbSyncRequestCoordinator`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Lr2/Lr2SongDbSyncRequestCoordinator.cs)、[`BMSLibrary.InstallableMaintenance`](../../../BeMusicSeeker/Models/Library/BMSLibrary.InstallableMaintenance.cs) | [`InstallableMaintenanceAdmissionTests`](../../../tests/BeMusicSeeker.Core.Tests/Startup/InstallableMaintenanceAdmissionTests.cs) は実初期化の依存を保ち、準備中のLR2受付を実保守が待っても、実処理の実DB更新、保守更新、全Taskの終端と次の明示要求まで進むことを確認する。 |

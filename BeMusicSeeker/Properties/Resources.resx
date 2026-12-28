@@ -1513,6 +1513,15 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Statusbar_progress_phase_ui_prepare" xml:space="preserve">
     <value>画面準備</value>
   </data>
+  <data name="Statusbar_progress_phase_lr2_backup_save" xml:space="preserve">
+    <value>LR2のバックアップ</value>
+  </data>
+  <data name="Statusbar_progress_phase_lr2_backup_vacuum" xml:space="preserve">
+    <value>LR2データベースの最適化（領域の整理）</value>
+  </data>
+  <data name="Statusbar_progress_phase_lr2_backup_reindex" xml:space="preserve">
+    <value>LR2データベースの最適化（索引の再構築）</value>
+  </data>
   <data name="Statusbar_progress_phase_playlist_ref" xml:space="preserve">
     <value>プレイリスト参照の反映</value>
   </data>

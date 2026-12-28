@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
+using BeMusicSeeker.Models.LR2;
 using Livet;
 
 namespace BeMusicSeeker.ViewModels;
@@ -697,6 +698,17 @@ public sealed class StartupProgressWorkflowOwner : ViewModel
                     return rows;
                 }
 
+                if (state.BackupStage is { } backup)
+                {
+                    string label = backup.Stage switch
+                    {
+                        BackupStage.OpenDatabase or BackupStage.Vacuum => BeMusicSeeker.Properties.Resources.Statusbar_progress_phase_lr2_backup_vacuum,
+                        BackupStage.Reindex => BeMusicSeeker.Properties.Resources.Statusbar_progress_phase_lr2_backup_reindex,
+                        _ => BeMusicSeeker.Properties.Resources.Statusbar_progress_phase_lr2_backup_save
+                    };
+                    AddDetail(rows, "task:lr2_backup", label, 0, 0, backup.DatabaseName);
+                }
+
                 if (state.OperationKind == StartupProgressOperationKind.Startup
                     && (state.CompletedPhases & StartupProgressPhase.StartupReadyData) != 0
                     && (state.CompletedPhases & StartupProgressPhase.StartupReadyOperable) == 0)
@@ -750,6 +762,24 @@ public sealed class StartupProgressWorkflowOwner : ViewModel
         bool indeterminate = total <= 0;
         rows.Add(new(key, indeterminate ? label : FormatStartupProgressCountLabel(label, processed, total, string.Empty),
             path ?? string.Empty, Math.Max(0, processed), Math.Max(1, total), indeterminate, ParentKey: "startup"));
+    }
+
+    /// <summary>起動時のLR2バックアップの実行中の段階を、親の段階数を変えずに子行へ反映します。</summary>
+    /// <param name="operationToken">バックアップを始めた操作の識別。現在の操作と一致しなければ無視します。</param>
+    /// <param name="notification">段階の通知。開始だけを表示へ採用し、nullで行を消します。</param>
+    internal void UpdateStartupProgressBackupStage(long operationToken, BackupStageNotification notification)
+    {
+        if (notification != null && notification.State != BackupStageState.Started) { return; }
+        lock (startupProgressLock)
+        {
+            if (!startupProgressState.IsActive || startupProgressState.OperationToken != operationToken
+                || ReferenceEquals(startupProgressState.BackupStage, notification))
+            {
+                return;
+            }
+            startupProgressState.BackupStage = notification;
+        }
+        RecomputeStartupProgressPresentation(operationToken);
     }
 
     /// <summary>送出時に捕捉された操作識別が一致する処理別最新値だけを反映します。</summary>
@@ -1345,6 +1375,9 @@ internal sealed class StartupProgressState
     internal int ChartInfoHydrationTotalCount;
 
     internal int ChartInfoHydrationAppliedCount;
+
+    /// <summary>実行中のLR2バックアップの段階です。実行していなければnullです。</summary>
+    internal BackupStageNotification BackupStage;
 
     internal bool CompletionHideScheduled;
 }

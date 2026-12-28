@@ -678,6 +678,9 @@ public partial class MainWindowViewModel : ViewModel,
 
     private static readonly bool installPerformanceLoggingEnabled = CommandLineSwitches.IsInfoLoggingEnabled;
 
+    /// <summary>設定修復後の再試行を含め、起動前半の性能記録を試行ごとに識別する通番です。</summary>
+    private static long startupPreparationAttemptSeed;
+
     private int suppressUiUpdateDepth;
 
     private UiRefreshChannel suppressedUiRefreshMask = UiRefreshChannel.None;
@@ -3608,6 +3611,9 @@ public partial class MainWindowViewModel : ViewModel,
         }
         startupProgressWorkflowOwner.SetStartupUiInteractionBlocked(true);
         LogInitStage("start", "Initialize");
+        StartupPreparationTrace preparationTrace = installPerformanceLoggingEnabled
+            ? new(installPerformanceLogger.Info, "attempt=" + Interlocked.Increment(ref startupPreparationAttemptSeed))
+            : StartupPreparationTrace.Disabled;
         initializationCompleted = false;
         startupReadyOperableReached = false;
         RaisePropertyChanged(nameof(IsInitializationCompleted));
@@ -3634,13 +3640,22 @@ public partial class MainWindowViewModel : ViewModel,
                 startupCustomFolderSettings = customFolderOutputSettingsProvider()
                     ?? throw new InvalidOperationException("Custom-folder output settings provider returned null during startup.");
             }
-            (bool configValid, Lr2ConfigOwner config) = await StartupLibraryConstructionOwner.PrepareDirectoriesAsync(
-                startupSettings,
-                startupCustomFolderSettings, applicationComposition.Lr2ConfigSession);
-            startupLr2Config = config;
+            bool configValid;
+            using (StartupPreparationTrace.Span span = preparationTrace.Begin("directory_preflight"))
+            {
+                (configValid, startupLr2Config) = await StartupLibraryConstructionOwner.PrepareDirectoriesAsync(
+                    startupSettings,
+                    startupCustomFolderSettings, applicationComposition.Lr2ConfigSession);
+                span?.Complete();
+            }
             // 起動時検査の一覧をそのまま設定画面へ公開し、警告の行・案内欄・開始ボタンを食い違わせません。
             // 設定XMLを解決できない場合は、一覧が同じ解決を検査できなくても一般／LR2環境の項目を必ず含めます。
-            IReadOnlyList<SettingsDeficiency> deficiencies = SettingDialog.RefreshStartupDeficiencies(configValid);
+            IReadOnlyList<SettingsDeficiency> deficiencies;
+            using (StartupPreparationTrace.Span span = preparationTrace.Begin("settings_check"))
+            {
+                deficiencies = SettingDialog.RefreshStartupDeficiencies(configValid);
+                span?.Complete(result: "deficiencies=" + deficiencies.Count);
+            }
             if (deficiencies.Count > 0)
             {
                 return new(StartupInitializationOutcome.SettingsRequired, startupSettings, Deficiencies: deficiencies);
@@ -3667,7 +3682,7 @@ public partial class MainWindowViewModel : ViewModel,
             if (startupSettings.OperationModeLR2DB)
             {
                 (AppSchemaPreflightResult approval, bool exitRequested) = await startupLibraryInitializationWorkflowOwner.PrepareSchemaAsync(startupSettings, FileDbMutationDialogs,
-                    () => IsRequiredInitializationShutdownRequested);
+                    () => IsRequiredInitializationShutdownRequested, preparationTrace);
                 if (exitRequested) { return new(StartupInitializationOutcome.ExitRequested, startupSettings); }
                 schemaApproval = approval;
             }
@@ -3684,7 +3699,7 @@ public partial class MainWindowViewModel : ViewModel,
             leapYearRepairApproval = await startupLibraryInitializationWorkflowOwner.PrepareLeapYearFolderRepairAsync(
                 startupSettings.OperationModeLR2DB ? startupSettings.LR2SongDBPath : applicationComposition.ApplicationPathSnapshot.StandaloneSongDbPath,
                 BmsLibraryInitializationService.GetLr2TableNormalizationRoot(startupSettings.OperationModeLR2DB, startupSettings.LR2RootPath),
-                FileDbMutationDialogs, () => IsRequiredInitializationShutdownRequested);
+                FileDbMutationDialogs, () => IsRequiredInitializationShutdownRequested, preparationTrace);
         }
         ArgumentNullException.ThrowIfNull(leapYearRepairApproval);
         using StartupRequiredOperationLease requiredOperation = startupLibraryInitializationWorkflowOwner.AcquireRequiredOperation(
@@ -3694,7 +3709,13 @@ public partial class MainWindowViewModel : ViewModel,
         {
             // 読取り専用の準備がすべて終わった位置です。呼出元はここで画面を閉じ、通知が例外なら最初の書込みを始めず構築失敗と同じ経路で返します。
             initializationCommitted?.Invoke();
-            if (schemaApproval != null) { await startupLibraryInitializationWorkflowOwner.ApplyPreparedSchemaAsync(startupSettings, schemaApproval); }
+            if (schemaApproval != null)
+            {
+                using StartupPreparationTrace.Span schemaSpan = preparationTrace.Begin("schema_apply");
+                await startupLibraryInitializationWorkflowOwner.ApplyPreparedSchemaAsync(startupSettings, schemaApproval);
+                schemaSpan?.Complete();
+            }
+            using StartupPreparationTrace.Span modelSpan = preparationTrace.Begin("model_construction");
             StartupLibraryConstructionOwner.RepairCustomFolderSearchRoots(startupSettings, startupLr2Config);
             LibraryProfile libraryProfile = StartupLibraryConstructionOwner.CreateProfile(applicationComposition.DatabaseScope, startupSettings, startupLr2Config, applicationComposition.ApplicationPathSnapshot);
             lr2config = startupLr2Config;
@@ -3717,6 +3738,8 @@ public partial class MainWindowViewModel : ViewModel,
             if (IsRequiredInitializationShutdownRequested) { throw new OperationCanceledException(); }
             operationToken = startupProgressWorkflowOwner.StartStartupProgressOperation(
                 StartupProgressOperationKind.Startup);
+            // 以後のライブラリ側の記録は操作トークンで識別するため、ここで試行と対応付けます。
+            modelSpan?.Complete(result: "operationToken=" + operationToken);
         }
         catch (LibraryDirectoryPreflightException failure)
         {
@@ -3787,7 +3810,13 @@ public partial class MainWindowViewModel : ViewModel,
             UpdateInstallEstimationProgressStatus(files.GetInstallEstimationProgressSnapshot());
         });
         UpdateInstallEstimationProgressStatus(files.GetInstallEstimationProgressSnapshot());
-        IReadOnlyList<UiMessageRequest> backupNotifications = await StartupLibraryConstructionOwner.PrepareBackupAsync(applicationComposition.DatabaseScope, startupSettings);
+        IReadOnlyList<UiMessageRequest> backupNotifications = await StartupLibraryConstructionOwner.PrepareBackupAsync(applicationComposition.DatabaseScope, startupSettings,
+            notification => startupProgressWorkflowOwner.UpdateStartupProgressBackupStage(operationToken, notification), preparationTrace);
+        // 必須初期化の要求から、作業スレッドでの library_directory_preflight 開始までが引渡しの待ちです。
+        if (preparationTrace.IsEnabled)
+        {
+            preparationTrace.WriteStart("required_initialization_handoff", "operationToken=" + operationToken);
+        }
         Thread.Yield();
         startupReadyInstallStopwatch = Stopwatch.StartNew();
         startupReadyOperableStopwatch = Stopwatch.StartNew();

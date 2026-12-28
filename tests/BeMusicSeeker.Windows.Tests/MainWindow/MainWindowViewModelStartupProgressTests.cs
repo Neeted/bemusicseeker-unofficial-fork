@@ -396,6 +396,61 @@ public sealed class MainWindowViewModelStartupProgressTests
         }
     }
 
+    /// <summary>実起動のLR2バックアップ中だけ初期化の子行を表示し、初期化が続いていてもバックアップの終端で消します。</summary>
+    /// <remarks>
+    /// スコアDBの排他をUIスレッドで保持し、最適化がスコアDBを開く位置で止めて行を観測します。引数の受渡し・操作トークン・終端の消去の接続を保証し、段階ごとの文言と失敗時の結果はCoreへ分担します。
+    /// </remarks>
+    [TestMethod]
+    [DoNotParallelize]
+    public void StartupBackup_ShowsChildRowOnlyWhileBackupRuns()
+    {
+        TestUiDispatcherHost.Invoke(() =>
+        {
+            using var fixture = new CompletionFixture(lr2Mode: true);
+            UseOwnedEmptyCatalog(fixture);
+            string root = fixture.Settings.LR2RootPath;
+            string scoreDirectory = Path.Combine(root, "LR2files", "Database", "Score");
+            string backups = Path.Combine(root, "Backups");
+            Directory.CreateDirectory(scoreDirectory);
+            Directory.CreateDirectory(backups);
+            using (LR2ScoreDBExtended db = fixture.Composition.DatabaseScope.OpenScoreWrite(Path.Combine(scoreDirectory, "progress.db")))
+            {
+                db.Execute("CREATE TABLE user_data(value TEXT);");
+            }
+            fixture.Settings.LR2BackupPath = backups;
+            fixture.Settings.LR2BackupTarget = Backup.Target.SongDB | Backup.Target.ScoreDB;
+            fixture.Settings.LR2BackupSpan = 1;
+            fixture.Settings.LR2BackupNum = 1;
+            fixture.Settings.IsLR2BackupEnabled = true;
+            OperationProgressHubViewModel hub = fixture.Owner.ProgressHub;
+            OperationProgressRow[] BackupRows() => [.. hub.Rows.Where(row => row.Key == "task:lr2_backup")];
+            var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            hub.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName == nameof(OperationProgressHubViewModel.Rows) && BackupRows().Length > 0) { shown.TrySetResult(); }
+            };
+            fixture.Ui.Arm();
+            Assert.AreEqual(0, BackupRows().Length);
+            Task<bool> initialization;
+            // 終了処理も同じ排他を取るため、失敗時もfixtureの後片付けより先に解放します。
+            using (fixture.Composition.DatabaseScope.EnterScore())
+            {
+                initialization = fixture.Start();
+                AwaitArrival(shown.Task, initialization, "startup-backup-row");
+                OperationProgressRow row = BackupRows().Single();
+                Assert.IsTrue(row.IsIndeterminate);
+                Assert.AreEqual("startup", row.ParentKey);
+            }
+            AwaitArrival(fixture.Ui.Entered.Task, initialization, "startup-backup-required-ui");
+            Assert.IsTrue(hub.Rows.Any(row => row.Key == "startup"), "初期化の親行が残る間に子行の消去を確認します。");
+            Assert.AreEqual(0, BackupRows().Length);
+            Assert.AreEqual(1, Directory.GetDirectories(backups).Length);
+            fixture.Ui.Release.TrySetResult();
+            TestUiDispatcherHost.AwaitTaskOnDispatcher(initialization, "startup-backup-terminal");
+            Assert.IsTrue(initialization.GetAwaiter().GetResult());
+        });
+    }
+
     /// <summary>実入口のUI失敗を親解放後に通知し、通知失敗でも元原因・cleanupを保持して次の明示初期化を受理します。</summary>
     [TestMethod]
     [DataRow(false)] // 元の必須UI失敗を通常の通知先へ渡します。
