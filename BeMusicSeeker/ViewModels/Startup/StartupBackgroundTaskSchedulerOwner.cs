@@ -267,7 +267,6 @@ internal sealed class StartupBackgroundTaskSchedulerOwner
             additionalTerminated++;
         }
         PublishAdditionalProgress();
-        TryStartWorkers();
     }
 
     /// <summary>診断回数を使わず、受付と実終端から現起動の集計を取得します。</summary>
@@ -1312,16 +1311,6 @@ internal sealed class StartupBackgroundTaskSchedulerOwner
 
     private bool CanStartRequestUnsafe(Request request)
     {
-        // GCは所属する起動後workerとwarmup予約の実終端を待ちます。
-        // 名前依存では未登録仕事や派生要求を正しく扱えません。
-        if (request.Name == "post_initialize_gc"
-            && ((IsAdditionalRequest(request.ProgressRequest) ? additionalOutstanding > 1
-                : runningPostInitializationCount > 0
-                    || queue.Any(candidate => candidate != request && candidate.IsPostInitialization && candidate.Name != "post_initialize_gc"))
-                || (warmupRegistered && !warmupTerminated)))
-        {
-            return false;
-        }
         if (runningCount >= GetTotalConcurrency()
             || !CanStartInLaneUnsafe(request.Lane))
         {
@@ -1677,7 +1666,6 @@ internal sealed class StartupBackgroundTaskSchedulerOwner
             || string.Equals(name, "chart_info_backfill", StringComparison.OrdinalIgnoreCase)
             || string.Equals(name, "maintenance_hydration", StringComparison.OrdinalIgnoreCase)
             || string.Equals(name, "installable_maintenance", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(name, "post_initialize_gc", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("beatoraja_bmt_", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -1691,8 +1679,7 @@ internal sealed class StartupBackgroundTaskSchedulerOwner
 
     private static bool IsPostInitializationIdleOnly(string name)
     {
-        return string.Equals(name, "post_initialize_gc", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(name, "playlist_custom_folder_output_repair", StringComparison.OrdinalIgnoreCase)
+        return string.Equals(name, "playlist_custom_folder_output_repair", StringComparison.OrdinalIgnoreCase)
             || string.Equals(name, "installable_maintenance", StringComparison.OrdinalIgnoreCase);
     }
 

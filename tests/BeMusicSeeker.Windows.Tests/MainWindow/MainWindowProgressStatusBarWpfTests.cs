@@ -215,14 +215,14 @@ public sealed class MainWindowProgressStatusBarWpfTests
         });
     }
 
-    /// <summary>実起動の最後のGCを保持し、追加親の確定ゲージと子の文言・字下げを実表示で確認して、Bindingの接続漏れと実終端後の行残りを検出します。</summary>
+    /// <summary>実起動で導入保守の開始通知後に処理を保持し、追加親の確定ゲージと子の文言・字下げを実表示で確認して、Bindingの接続漏れと実終端後の行残りを検出します。</summary>
     [TestMethod]
     public void StartupPostInitialization_ActualWorkReflectsThroughCompiledStatusBarBinding()
     {
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
             var lifetime = new MainWindowPresentationTestHarness.PresentationApplicationLifetime();
-            using var fixture = new StartupCompletionTestFixture.CompletionFixture(lifetime: lifetime) { HoldPostInitializeGc = true };
+            using var fixture = new StartupCompletionTestFixture.CompletionFixture(lifetime: lifetime);
             fixture.Owner.StartupUpdateWorkflow.NotifyClosing();
             using var ownership = new MainWindowTestLifetime(fixture.Owner, lifetime.ShutdownRequested.Task);
             var terminals = new MainWindowProgressStatusBarTerminals(_ => { }, _ => { }, _ => { }, () => { }, _ => { });
@@ -236,19 +236,27 @@ public sealed class MainWindowProgressStatusBarWpfTests
             object content = window.Content;
             window.Content = null;
             var host = new Window { Width = 1100, Height = 700, Resources = window.Resources, Content = content, DataContext = fixture.Owner };
+            StartupBackgroundTaskSchedulerOwner scheduler = fixture.Scheduler;
+            var maintenanceEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var maintenanceRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void HoldMaintenance(StartupBackgroundTaskProgressSnapshot status)
+            {
+                if (status.Name != "installable_maintenance" || !status.IsRunning) { return; }
+                // 本番の購読先がUIへ開始を配送した後、導入保守のworkerだけを保持する。
+                maintenanceEntered.TrySetResult();
+                maintenanceRelease.Task.GetAwaiter().GetResult();
+            }
+            scheduler.ProgressChanged += HoldMaintenance;
             try
             {
                 scope.ShowAndWaitForContentRendered(host);
+                fixture.OptionalRelease.TrySetResult();
                 Task<bool> initialization = fixture.Start();
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(initialization, "binding-real-startup");
                 Assert.IsTrue(initialization.GetAwaiter().GetResult());
-                StartupBackgroundTaskSchedulerOwner scheduler = fixture.Scheduler;
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(TestUiDispatcherHost.AwaitNotificationAsync(
-                    fixture.OptionalEntered.Task, scheduler.WaitForFullyIdleAsync(), "起動後GCの開始"), "起動後GCの開始");
+                    maintenanceEntered.Task, scheduler.WaitForFullyIdleAsync(), "導入保守の開始"), "導入保守の開始");
                 Assert.IsTrue(fixture.OptionalStartedAfterCompletion);
-                Task gcWork = fixture.OptionalWork;
-                Assert.IsFalse(gcWork.IsCompleted);
-                // 最後のGCを保持している間は、同じ起動の追加処理の集計が変わりません。
                 StartupAdditionalProgressSnapshot active = scheduler.CaptureAdditionalProgressSnapshot();
                 Assert.AreNotEqual(0L, active.OperationToken);
                 Assert.AreEqual(scheduler.CurrentGeneration, active.Generation);
@@ -256,8 +264,8 @@ public sealed class MainWindowProgressStatusBarWpfTests
                 StatusBar statusBar = GetNamedElement<StatusBar>(window, "progressStatusBar");
                 ProgressRowsItemsControl rows = GetNamedElement<ProgressRowsItemsControl>(window, "progressRows");
                 const string parentKey = "startup_background";
-                const string gcKeyPrefix = "background:post_initialize_gc:";
-                static bool IsGcRow(OperationProgressRow row) => row.Key.StartsWith(gcKeyPrefix, StringComparison.Ordinal);
+                const string maintenanceKeyPrefix = "background:installable_maintenance:";
+                static bool IsMaintenanceRow(OperationProgressRow row) => row.Key.StartsWith(maintenanceKeyPrefix, StringComparison.Ordinal);
                 void AwaitBoundRows(Func<IEnumerable<OperationProgressRow>, bool> matches, string phase)
                 {
                     bool MatchesCurrentRows() => rows.Rows is { } current && matches(current);
@@ -271,8 +279,8 @@ public sealed class MainWindowProgressStatusBarWpfTests
                     }
                     finally { source.RemoveValueChanged(rows, changed); }
                 }
-                AwaitBoundRows(current => current.Any(row => row.Key == parentKey && row.Value == active.Terminated && row.Maximum == active.Total)
-                    && current.Any(IsGcRow), "起動後GCと追加処理の集計の画面反映");
+                AwaitBoundRows(current => current.Any(row => row.Key == parentKey && row.Value < row.Maximum)
+                    && current.Any(IsMaintenanceRow), "導入保守と追加処理の集計の画面反映");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsTrue(fixture.Owner.ProgressHub.IsStartupBackgroundInitializationActive);
                 Assert.IsTrue(statusBar.IsVisible);
@@ -288,34 +296,38 @@ public sealed class MainWindowProgressStatusBarWpfTests
                 (TextBlock Label, Grid Grid, ProgressBar Gauge) parent = GetRenderedRow("起動の追加処理", row => row.Key == parentKey);
                 Assert.IsTrue(parent.Label.IsVisible && parent.Gauge.IsVisible);
                 Assert.IsFalse(parent.Gauge.IsIndeterminate);
-                Assert.AreEqual((double)active.Terminated, parent.Gauge.Value);
-                Assert.AreEqual((double)active.Total, parent.Gauge.Maximum);
-                Assert.AreEqual($"[{active.Terminated}/{active.Total}] {Resources.Statusbar_progress_startup_additional}", ReadLabel(parent.Label));
-                (TextBlock Label, Grid Grid, ProgressBar Gauge) child = GetRenderedRow("起動後GC", IsGcRow);
-                var gcRow = (OperationProgressRow)child.Label.DataContext;
-                Assert.AreEqual(parentKey, gcRow.ParentKey);
+                // 他の追加処理は並行して終わるので、実際にバインドされた行と照合する。
+                var parentRow = (OperationProgressRow)parent.Label.DataContext;
+                Assert.IsLessThan(parentRow.Maximum, parentRow.Value);
+                Assert.AreEqual(parentRow.Value, parent.Gauge.Value);
+                Assert.AreEqual(parentRow.Maximum, parent.Gauge.Maximum);
+                Assert.AreEqual($"[{parentRow.Value}/{parentRow.Maximum}] {Resources.Statusbar_progress_startup_additional}", ReadLabel(parent.Label));
+                (TextBlock Label, Grid Grid, ProgressBar Gauge) child = GetRenderedRow("導入保守", IsMaintenanceRow);
+                var maintenanceRow = (OperationProgressRow)child.Label.DataContext;
+                Assert.AreEqual(parentKey, maintenanceRow.ParentKey);
                 Assert.IsTrue(child.Label.IsVisible && child.Gauge.IsVisible);
                 Assert.IsTrue(child.Gauge.IsIndeterminate);
-                Assert.AreEqual(Resources.Statusbar_progress_task_gc, ReadLabel(child.Label));
+                Assert.AreEqual(Resources.Statusbar_progress_phase_installable_maintenance, ReadLabel(child.Label));
                 Assert.AreEqual(20d, child.Grid.Margin.Left);
 
-                fixture.OptionalRelease.TrySetResult();
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(gcWork, "起動後GCの実終端");
+                maintenanceRelease.TrySetResult();
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(scheduler.WaitForFullyIdleAsync(), "起動後のスケジューラーの実終端");
                 StartupAdditionalProgressSnapshot completed = scheduler.CaptureAdditionalProgressSnapshot();
                 Assert.AreEqual(active.OperationToken, completed.OperationToken);
                 Assert.AreEqual(active.Generation, completed.Generation);
                 Assert.IsTrue(completed.IsComplete);
                 // 全体idleの合図は、追加親の終端通知が画面に届くより先に成立し得ます。
-                bool IsObservedRow(OperationProgressRow row) => row.Key == parentKey || row.Key == gcRow.Key;
-                AwaitBoundRows(current => !current.Any(IsObservedRow), "追加親と起動後GCの画面からの消去");
+                bool IsObservedRow(OperationProgressRow row) => row.Key == parentKey || row.Key == maintenanceRow.Key;
+                AwaitBoundRows(current => !current.Any(IsObservedRow), "追加親と導入保守の画面からの消去");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsFalse(fixture.Owner.ProgressHub.IsStartupBackgroundInitializationActive);
                 Assert.IsFalse(FindVisualChildren<ProgressBar>(rows).Any(bar => bar.DataContext is OperationProgressRow row && IsObservedRow(row)),
-                    "実終端後も追加親またはGC子行が残っています。");
+                    "実終端後も追加親または導入保守の子行が残っています。");
             }
             finally
             {
+                maintenanceRelease.TrySetResult();
+                scheduler.ProgressChanged -= HoldMaintenance;
                 fixture.Ui.Release.TrySetResult();
                 fixture.OptionalRelease.TrySetResult();
                 host.Close();

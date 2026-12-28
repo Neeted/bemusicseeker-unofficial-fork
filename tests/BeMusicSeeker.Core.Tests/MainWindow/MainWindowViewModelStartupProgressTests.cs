@@ -173,7 +173,7 @@ public sealed class MainWindowViewModelStartupProgressTests
                 }
             },
             new object());
-        scheduler.Queue("post_initialize_gc", "test", null, () =>
+        scheduler.Queue("installable_maintenance", "test", null, () =>
         {
             postEntered.TrySetResult(true);
             return Task.CompletedTask;

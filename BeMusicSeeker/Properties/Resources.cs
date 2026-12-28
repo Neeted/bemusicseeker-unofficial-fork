@@ -3114,9 +3114,6 @@ public class Resources
     /// <summary>BMTの出力の進捗行を識別する文言を取得します。</summary>
     public static string Statusbar_progress_task_bmt_output => ResourceManager.GetString("Statusbar_progress_task_bmt_output", resourceCulture);
 
-    /// <summary>起動後のメモリ整理の進捗行を識別する文言を取得します。</summary>
-    public static string Statusbar_progress_task_gc => ResourceManager.GetString("Statusbar_progress_task_gc", resourceCulture);
-
     /// <summary>起動に伴う追加処理の親行名を取得します。</summary>
     public static string Statusbar_progress_startup_additional => ResourceManager.GetString("Statusbar_progress_startup_additional", resourceCulture);
 

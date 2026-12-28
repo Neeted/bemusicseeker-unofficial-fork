@@ -94,7 +94,7 @@
 | フォルダツリーの遅延更新 | `LibraryFolderTreeViewModel.WaitForDeferredRefreshIdleAsync` | 更新の成功は示さない。UIへの適用が拒否・中止された場合も完了する。 |
 | プレイ履歴のキーワードと表示対象の更新 | `PlayHistoryWorkflowOwner.WaitForRefreshQueuesIdleAsync` | 呼出し時点でキューが空なら完了済みTaskが返り、その後に入る更新は含まない。 |
 | 設定画面の操作 | `SettingsDialogViewModel.SettingsOperationCompletionTask` | 操作の成功は示さない。失敗・取消でも正常に完了するため、結果は別に表明する。操作の開始後に取得する。操作が受け付けられなかった場合はTaskが置き換わらず、先行する操作のTask（実行中なら未完了）のままになる。 |
-| 起動後の背景処理が落ち着く | `StartupCompletionTestFixture.WaitForStartupBackgroundTerminalAsync` | 必須の起動処理の成功は示さず、背景処理の失敗でも完了する。UIスレッドから呼ぶ。背景処理が始まる前に呼ぶと直ちに完了するため、必須の起動処理の終端を先に待つ。 |
+| 起動後の背景処理が落ち着く | `StartupCompletionTestFixture.WaitForStartupBackgroundTerminalAsync` | 追加処理の表示が非活動で、スケジューラー全体が同時に待機状態になるまで待つ。必須の起動処理の成功は示さず、背景処理の失敗でも完了する。UIスレッドから呼ぶ。背景処理が始まる前に呼ぶと直ちに完了するため、必須の起動処理の終端を先に待つ。 |
 | `MainWindow` の閉鎖 | `MainWindow.CloseCompletion` | 実際に閉鎖されたことは示さない。保存の判断で閉鎖を取り消した場合も完了する。閉鎖を要求した後に取得する。 |
 
 ### 共通補助の早見表

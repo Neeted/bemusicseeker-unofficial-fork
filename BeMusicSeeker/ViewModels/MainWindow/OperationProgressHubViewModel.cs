@@ -799,7 +799,6 @@ public sealed class OperationProgressHubViewModel : ViewModel
         "library_folder_tree_refresh" => BeMusicSeeker.Properties.Resources.Statusbar_progress_task_folder_tree,
         "playlist_bmt_output" => BeMusicSeeker.Properties.Resources.Statusbar_progress_task_bmt_output,
         "playlist_custom_folder_output_repair" => BeMusicSeeker.Properties.Resources.Statusbar_progress_task_custom_folder_repair,
-        "post_initialize_gc" => BeMusicSeeker.Properties.Resources.Statusbar_progress_task_gc,
         _ when name.StartsWith("beatoraja_bmt_", StringComparison.Ordinal) => BeMusicSeeker.Properties.Resources.Statusbar_progress_task_bmt_output,
         _ => BeMusicSeeker.Properties.Resources.Statusbar_progress_phase_background
     };
@@ -885,7 +884,6 @@ public sealed class OperationProgressHubViewModel : ViewModel
             "lr2_song_db_sync" or "lr2" => 240,
             "playlist_library_index_prewarm" => 250,
             "playlist_virtual_order_prewarm" => 260,
-            "post_initialize_gc" => 270,
             _ => 300
         };
     }

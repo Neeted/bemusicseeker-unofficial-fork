@@ -3222,7 +3222,6 @@ public partial class MainWindowViewModel : ViewModel,
         files.StartupProgressRequestFactory = startupBackgroundTaskScheduler.CaptureProgressRequest;
         files.StartupRequestProgressReporter = startupBackgroundTaskScheduler.ReportRequestProgress;
         files.AttachStartupRequestProgressSources();
-        files.StartupBackgroundWorkSnapshotProvider = startupBackgroundTaskScheduler.CaptureWorkSnapshot;
         tables.StartupBackgroundTaskScheduler = (name, reason, dependency, work) => startupBackgroundTaskScheduler.Queue(name, reason, dependency, work);
         tables.ProgressRequestFactory = startupBackgroundTaskScheduler.CaptureProgressRequest;
         tables.RequestProgressReporter = startupBackgroundTaskScheduler.ReportRequestProgress;

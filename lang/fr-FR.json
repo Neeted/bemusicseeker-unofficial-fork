@@ -1337,7 +1337,6 @@
   "Statusbar_progress_task_folder_tree": "Mise à jour de la liste des dossiers",
   "Statusbar_progress_task_custom_folder_repair": "Réparation des dossiers personnalisés LR2 exportés",
   "Statusbar_progress_task_bmt_output": "Export des BMT beatoraja",
-  "Statusbar_progress_task_gc": "Libération de mémoire après le démarrage",
   "Statusbar_progress_startup_additional": "Traitements supplémentaires au démarrage",
   "Statusbar_progress_operation_completed_format": "{0} terminé",
   "Statusbar_progress_operation_failed_format": "Échec de {0}",

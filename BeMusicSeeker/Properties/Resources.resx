@@ -3551,9 +3551,6 @@ BMS ディレクトリ一覧を見直し、親子関係になっている登録�
   <data name="Statusbar_progress_task_bmt_output" xml:space="preserve">
     <value>beatoraja BMTの出力</value>
   </data>
-  <data name="Statusbar_progress_task_gc" xml:space="preserve">
-    <value>起動後のメモリ整理</value>
-  </data>
   <data name="Statusbar_progress_startup_additional" xml:space="preserve">
     <value>起動に伴う追加処理</value>
   </data>

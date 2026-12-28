@@ -1337,7 +1337,6 @@
   "Statusbar_progress_task_folder_tree": "更新文件夹列表",
   "Statusbar_progress_task_custom_folder_repair": "修复 LR2 自定义文件夹输出",
   "Statusbar_progress_task_bmt_output": "输出beatoraja BMT",
-  "Statusbar_progress_task_gc": "启动后清理内存",
   "Statusbar_progress_startup_additional": "启动附加处理",
   "Statusbar_progress_operation_completed_format": "{0}完成",
   "Statusbar_progress_operation_failed_format": "{0}失败",

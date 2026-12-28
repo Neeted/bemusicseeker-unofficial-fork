@@ -1337,7 +1337,6 @@
   "Statusbar_progress_task_folder_tree": "폴더 목록 업데이트",
   "Statusbar_progress_task_custom_folder_repair": "LR2 사용자 지정 폴더 출력 복구",
   "Statusbar_progress_task_bmt_output": "beatoraja BMT 출력",
-  "Statusbar_progress_task_gc": "시작 후 메모리 정리",
   "Statusbar_progress_startup_additional": "시작에 따른 추가 처리",
   "Statusbar_progress_operation_completed_format": "{0} 완료",
   "Statusbar_progress_operation_failed_format": "{0} 실패",

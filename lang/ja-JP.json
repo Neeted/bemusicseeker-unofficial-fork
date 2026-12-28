@@ -1337,7 +1337,6 @@
   "Statusbar_progress_task_folder_tree": "フォルダ一覧の更新",
   "Statusbar_progress_task_custom_folder_repair": "LR2カスタムフォルダ出力の修復",
   "Statusbar_progress_task_bmt_output": "beatoraja BMTの出力",
-  "Statusbar_progress_task_gc": "起動後のメモリ整理",
   "Statusbar_progress_startup_additional": "起動に伴う追加処理",
   "Statusbar_progress_operation_completed_format": "{0} 完了",
   "Statusbar_progress_operation_failed_format": "{0} 失敗",

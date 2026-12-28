@@ -179,8 +179,6 @@ public partial class BMSLibrary : ObservableObject
         }
     }
 
-    internal Func<StartupBackgroundWorkSnapshot> StartupBackgroundWorkSnapshotProvider { get; set; }
-
     /// <summary>
     /// score/ranking要求の受付時に表示先を捕捉します。返るcallbackには各周で捕捉したモデル要求版と実行中かを渡します。
     /// 同じworkerが後続要求を処理しても、worker開始時の表示世代を流用しません。捕捉・通知の失敗は処理結果を変えません。
@@ -4985,7 +4983,6 @@ public partial class BMSLibrary : ObservableObject
             ScoreTableLoadResult scoreAttempt = isStartup || isScoreOnly
                 ? initializationService.LoadScoreTable(dbGateway, options) : null;
             {
-                NLogWrapper.DebuggerLogger?.Trace("hazimari: " + GC.GetTotalMemory(forceFullCollection: false));
                 LogInstallPerformance("init_library_enter mode=" + mode + " songTblLoad=" + songTblLoad.ToString().ToLowerInvariant() + " songTblFileCheck=" + songTblFileCheck.ToString().ToLowerInvariant() + " installTblCheck=" + flag.ToString().ToLowerInvariant() + " rwlockInitAll currentRead=" + rwlockBMSFilesInitializedAll.CurrentReadCount + " lockingRead=" + rwlockBMSFilesInitializedAll.LockingReadCount + " lockingWrite=" + rwlockBMSFilesInitializedAll.LockingWriteCount + " waitingWrite=" + rwlockBMSFilesInitializedAll.WaitingWriteCount);
                 if (isStartup)
                 {
@@ -5239,121 +5236,6 @@ public partial class BMSLibrary : ObservableObject
         {
             QueueDeferredRankingRefresh(followUp.Reason);
         }
-        QueuePostInitializeGarbageCollection(followUp.Reason);
-    }
-
-    private long postInitializeGcGeneration;
-
-    private void QueuePostInitializeGarbageCollection(string reason)
-    {
-        if (TrySkipForShutdown("post_initialize_gc", reason))
-        {
-            return;
-        }
-        long generation = Interlocked.Increment(ref postInitializeGcGeneration);
-        var performanceInteraction =
-            PerformanceInteraction.Existing("post_initialize_gc", generation, generation);
-        if (Net10PerformanceLog.IsEnabled)
-        {
-            Net10PerformanceLog.Write(
-                performanceInteraction,
-                "owner_queued",
-                "reason=" + (reason ?? "unknown")
-                + " owner=required_scheduler_idle"
-                + FormatStartupBackgroundWorkSnapshot());
-        }
-
-        Task Work()
-        {
-            string terminalStage = null;
-            string terminalFields = null;
-            try
-            {
-                if (IsShutdownRequested)
-                {
-                    LogInstallPerformance("post_initialize_gc skipped reason=shutdown_requested requestReason=" + (reason ?? "unknown"));
-                    terminalStage = "terminal_skipped";
-                    terminalFields = "reason=shutdown_requested";
-                    return Task.CompletedTask;
-                }
-                long managedBytesBefore = GC.GetTotalMemory(forceFullCollection: false);
-                int gen0Before = GC.CollectionCount(0);
-                int gen1Before = GC.CollectionCount(1);
-                int gen2Before = GC.CollectionCount(2);
-                if (Net10PerformanceLog.IsEnabled)
-                {
-                    Net10PerformanceLog.Write(
-                        performanceInteraction,
-                        "owner_started",
-                        "owner=required_scheduler_idle"
-                        + FormatStartupBackgroundWorkSnapshot()
-                        + " managedBytesBefore=" + managedBytesBefore
-                        + " gen0Before=" + gen0Before
-                        + " gen1Before=" + gen1Before
-                        + " gen2Before=" + gen2Before);
-                }
-                var stopwatch = Stopwatch.StartNew();
-                GC.Collect();
-                stopwatch.Stop();
-                long managedBytesAfter = GC.GetTotalMemory(forceFullCollection: false);
-                NLogWrapper.DebuggerLogger?.Trace("owari: " + managedBytesAfter);
-                LogInstallPerformance("post_initialize_gc done"
-                    + " reason=" + (reason ?? "unknown")
-                    + " elapsedMs=" + stopwatch.ElapsedMilliseconds
-                    + " managedBytes=" + managedBytesAfter);
-                terminalStage = "terminal_applied";
-                terminalFields = "elapsedMs=" + stopwatch.ElapsedMilliseconds
-                    + " managedBytesBefore=" + managedBytesBefore
-                    + " managedBytesAfter=" + managedBytesAfter
-                    + " reclaimedManagedBytes=" + Math.Max(0L, managedBytesBefore - managedBytesAfter)
-                    + " gen0Delta=" + (GC.CollectionCount(0) - gen0Before)
-                    + " gen1Delta=" + (GC.CollectionCount(1) - gen1Before)
-                    + " gen2Delta=" + (GC.CollectionCount(2) - gen2Before);
-            }
-            catch (Exception ex)
-            {
-                LogInstallPerformanceWarn("post_initialize_gc failed"
-                    + " reason=" + (reason ?? "unknown")
-                    + " message=" + GetDisplayedExceptionMessage(ex).Replace(Environment.NewLine, " | "));
-                terminalStage = "terminal_failed";
-                terminalFields = "exception=" + ex.GetType().Name;
-            }
-            finally
-            {
-                if (Net10PerformanceLog.IsEnabled && terminalStage != null)
-                {
-                    Net10PerformanceLog.Write(
-                        performanceInteraction,
-                        terminalStage,
-                        terminalFields
-                        + FormatStartupBackgroundWorkSnapshot());
-                }
-            }
-            return Task.CompletedTask;
-        }
-
-        if (StartupBackgroundTaskScheduler != null)
-        {
-            if (!StartupBackgroundTaskScheduler("post_initialize_gc", reason ?? "queue", null, Work))
-            {
-                LogInstallPerformance("post_initialize_gc skipped reason=scheduler_rejected requestReason=" + (reason ?? "unknown"));
-            }
-            return;
-        }
-        LogInstallPerformance("post_initialize_gc skipped reason=no_scheduler requestReason=" + (reason ?? "unknown"));
-    }
-
-    private string FormatStartupBackgroundWorkSnapshot()
-    {
-        Func<StartupBackgroundWorkSnapshot> provider = StartupBackgroundWorkSnapshotProvider;
-        if (provider == null)
-        {
-            return " startupBacklogState=unavailable";
-        }
-        StartupBackgroundWorkSnapshot snapshot = provider();
-        return " startupQueued=" + snapshot.QueuedCount
-            + " startupRunning=" + snapshot.RunningCount
-            + " startupBacklog=" + snapshot.BacklogCount;
     }
 
     private void TryImportChartInfoMetadataBundleAtStartup()
