@@ -2391,12 +2391,12 @@ public partial class MainWindowViewModel : ViewModel,
                 lease,
                 reason,
                 cancellationToken,
-                (library, stageReason) => library.WarmInstalledPrimaryHashLookup(stageReason)),
+                (library, stageReason) => library.WarmInstalledPrimaryHashLookup(stageReason, warmOwnedHashIfCold: true, cancellationToken)),
             (lease, reason, cancellationToken) => RunStartupPostInitializationWarmupStage(
                 lease,
                 reason,
                 cancellationToken,
-                (library, stageReason) => library.WarmOwnedChartHashIndexSnapshot(stageReason)),
+                (library, stageReason) => library.WarmOwnedChartHashIndexSnapshot(stageReason, cancellationToken)),
             (lease, reason) =>
             {
                 IReadOnlyList<VirtualNormalLibrarySortDescriptor> descriptors =

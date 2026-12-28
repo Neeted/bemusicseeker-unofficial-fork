@@ -12,7 +12,7 @@ namespace BeMusicSeeker.Tests;
 public sealed class OwnedChartCollectionInlineDigestTests
 {
     /// <summary>
-    /// 実譜面を解析・保存した後、MD5・SHA-256変更を所持集合と導入済み索引へ通知前に公開し、以前の捕捉値を変更しない。
+    /// 実譜面を解析・保存した後、MD5・SHA-256変更を所持集合と導入済み索引へ通知前に公開し、主索引の二重加算と旧値の書換えを検出する。
     /// </summary>
     /// <remarks>実ライブラリの保存・索引・通知を接続し、局所のdigest差分だけでは分からない公開順と失敗時の非公開を確認する。</remarks>
     [TestMethod]
@@ -38,6 +38,9 @@ public sealed class OwnedChartCollectionInlineDigestTests
             ChartFile capturedInstalled = installedEntry.Chart;
             library.ChartPackagesInstalled = new System.Collections.ObjectModel.ObservableCollection<ChartPackage>(
                 [ChartPackage.FromChartEntries([installedEntry])]);
+            IPrimaryHashLookup initialPrimary = InvokeCreateInstalledChartKeySnapshotExcludingCharts(library, []);
+            Assert.AreEqual(1, initialPrimary.GetPrimaryHashCount(bmsFile.Md5));
+            Assert.AreEqual(0, initialPrimary.GetPrimaryHashCount(snapshot.Md5));
             InstalledChartLookupIndexSnapshot initialLookup = InvokeCreateInstalledChartLookupSnapshot(library);
             OwnedChartHashIndexVersionedSnapshot initialSummary = library.GetOwnedChartHashIndexSnapshot();
             EnsureCurrentResourceHealthIndex(library);
@@ -65,6 +68,12 @@ public sealed class OwnedChartCollectionInlineDigestTests
                 "test_inline_digest",
                 [(bmsFile)]);
 
+            Assert.IsTrue(IsInstalledPrimaryHashLookupInitialized(library));
+            IPrimaryHashLookup updatedPrimary = InvokeCreateInstalledChartKeySnapshotExcludingCharts(library, []);
+            Assert.AreEqual(0, updatedPrimary.GetPrimaryHashCount(bmsFile.Md5));
+            Assert.AreEqual(1, updatedPrimary.GetPrimaryHashCount(snapshot.Md5));
+            Assert.AreEqual(1, initialPrimary.GetPrimaryHashCount(bmsFile.Md5));
+            Assert.AreEqual(0, initialPrimary.GetPrimaryHashCount(snapshot.Md5));
             InstalledChartLookupIndexSnapshot updatedLookup = InvokeCreateInstalledChartLookupSnapshot(library);
             OwnedChartHashIndexVersionedSnapshot updatedSummary = library.GetOwnedChartHashIndexSnapshot();
             NormalLibraryRefreshNotificationBatch batch = library.GetNormalLibraryRefreshNotificationsAfter(handledNotificationVersion);

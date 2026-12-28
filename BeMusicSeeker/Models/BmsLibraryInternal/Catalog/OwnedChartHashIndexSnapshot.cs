@@ -145,7 +145,8 @@ internal sealed class OwnedChartHashIndexRoot
         return builder.ToImmutable();
     }
 
-    private static void AddDelta(Dictionary<string, int> deltas, string hash, int amount)
+    /// <summary>主・所持の各索引でハッシュ別の増減を集約し、差引きがゼロのキーを更新対象から除きます。</summary>
+    internal static void AddDelta(Dictionary<string, int> deltas, string hash, int amount)
     {
         if (string.IsNullOrWhiteSpace(hash))
         {

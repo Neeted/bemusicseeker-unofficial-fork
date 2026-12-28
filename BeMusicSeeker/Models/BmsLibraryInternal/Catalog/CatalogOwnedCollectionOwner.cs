@@ -119,40 +119,68 @@ internal sealed partial class CatalogOwnedCollectionOwner
     internal OwnedChartHashIndexVersionedSnapshot GetHashIndexSnapshot(CancellationToken cancellationToken, out bool cacheHit, out int staleRetryCount)
     {
         staleRetryCount = 0;
-        while (true)
+        cancellationToken.ThrowIfCancellationRequested();
+        WaitForDigestMutationWindowIdle(cancellationToken);
+        using (WriteGate.GetReaderGuard())
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            WaitForDigestMutationWindowIdle(cancellationToken);
-            using (WriteGate.GetReaderGuard())
-            {
-                lock (gate)
-                    lock (hashIndexSnapshotGate)
+            lock (gate)
+                lock (hashIndexSnapshotGate)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    cacheHit = hashIndexRoot != null;
+                    if (!cacheHit)
                     {
-                        if (IsHashIndexSnapshotCurrent(hashIndexSnapshot, CatalogRevision)) { cacheHit = true; return hashIndexSnapshot; }
-                        var watch = System.Diagnostics.Stopwatch.StartNew();
-                        cacheHit = hashIndexRoot != null;
-                        if (hashIndexRoot == null)
-                        {
-                            hashIndexRoot = OwnedChartHashIndexRoot.Create(collection.CreateOwnedHashIndexSnapshot(cancellationToken, StoreWorkObserver));
-                            hashIndexSnapshotVersion = Math.Max(1, hashIndexSnapshotVersion + 1);
-                            StoreWorkObserver?.Invoke("owned_hash_root_capture");
-                        }
-                        hashIndexSnapshot = CreateHashIndexVersionedSnapshotUnsafe(watch.ElapsedMilliseconds, CatalogRevision);
-                        return hashIndexSnapshot;
+                        BuildHashIndexUnsafe(cancellationToken, buildPrimary: false, out _, out _);
                     }
-            }
+                    else if (!IsHashIndexSnapshotCurrent(hashIndexSnapshot, CatalogRevision))
+                    {
+                        hashIndexSnapshot = CreateHashIndexVersionedSnapshotUnsafe(0, CatalogRevision);
+                    }
+                    return hashIndexSnapshot;
+                }
         }
     }
+
+    // 読取り権と、主索引を含む集合・所持索引の排他内で呼ぶ。
+    private void BuildHashIndexUnsafe(CancellationToken cancellationToken, bool buildPrimary, out int bmsCount, out int bmsonCount)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        OwnedChartHashIndexSnapshot counts = collection.CreateOwnedHashIndexSnapshot(cancellationToken, StoreWorkObserver, out bmsCount, out bmsonCount);
+        var root = OwnedChartHashIndexRoot.Create(counts);
+        PrimaryHashLookupState primary = buildPrimary ? new PrimaryHashLookupState(root) : null;
+        int version = Math.Max(1, hashIndexSnapshotVersion + 1);
+        var snapshot = OwnedChartHashIndexVersionedSnapshot.CreateFromRoot(
+            root, version, watch.ElapsedMilliseconds, hashIndexInvalidationVersion, CatalogRevision, StoreWorkObserver);
+        StoreWorkObserver?.Invoke("owned_hash_root_capture");
+        cancellationToken.ThrowIfCancellationRequested();
+
+        hashIndexRoot = root;
+        hashIndexSnapshotVersion = version;
+        hashIndexSnapshot = snapshot;
+        if (buildPrimary)
+        {
+            installedPrimaryHashLookup = primary;
+            installedPrimaryHashLookupInitialized = true;
+        }
+    }
+
     private bool IsHashIndexSnapshotCurrent(OwnedChartHashIndexVersionedSnapshot snapshot, int version)
         => snapshot != null && snapshot.CatalogRevision == version && snapshot.InvalidationVersion == hashIndexInvalidationVersion;
     private OwnedChartHashIndexVersionedSnapshot CreateHashIndexVersionedSnapshotUnsafe(long elapsed, int version)
         => OwnedChartHashIndexVersionedSnapshot.CreateFromRoot(hashIndexRoot, hashIndexSnapshotVersion, elapsed, hashIndexInvalidationVersion, version, StoreWorkObserver);
 
     /// <summary>DB読込みまたは確定走査の共通値で集合を置換します。初版の両形式だけを一括構築し、明示的に継承した識別を保持します。</summary>
-    internal void ReplaceCharts(IEnumerable<ChartFile> bmsCharts, IEnumerable<ChartFile> bmsonCharts, bool replaceBms = true, bool replaceBmson = true)
+    /// <remarks>DB全置換では主索引を失効させ、差分走査では構築済みの主索引へ実際の変更を反映します。</remarks>
+    internal void ReplaceCharts(IEnumerable<ChartFile> bmsCharts, IEnumerable<ChartFile> bmsonCharts,
+        bool replaceBms = true, bool replaceBmson = true, bool preservePrimaryHashLookup = false)
     {
         Commit(state =>
         {
+            if (!preservePrimaryHashLookup && installedPrimaryHashLookupInitialized && (replaceBms || replaceBmson))
+            {
+                ClearPrimaryHashLookupUnsafe();
+            }
+
             if (replaceBms && replaceBmson && collectionVersion == 0 && state.CreateCollectionView().Count == 0)
             {
                 state.ReplaceInitialCharts(bmsCharts, bmsonCharts);
@@ -177,7 +205,7 @@ internal sealed partial class CatalogOwnedCollectionOwner
         {
             lock (gate)
             {
-                ReplaceCharts(bmsCharts, bmsonCharts);
+                ReplaceCharts(bmsCharts, bmsonCharts, preservePrimaryHashLookup: true);
                 return CaptureSnapshot();
             }
         }

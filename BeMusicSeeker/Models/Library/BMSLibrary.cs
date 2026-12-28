@@ -406,6 +406,9 @@ public partial class BMSLibrary : ObservableObject
 
         internal long BuildMs { get; set; }
 
+        /// <summary>主索引の準備で所持ハッシュ索引も構築したかを示します。</summary>
+        internal bool BuiltOwnedHash { get; set; }
+
         internal int PrimaryHashCount { get; set; }
 
         internal int BmsCount { get; set; }
@@ -6849,11 +6852,12 @@ public partial class BMSLibrary : ObservableObject
         set => catalogOwnedCollectionOwner.InstalledChartLookupStoreWorkObserver = value;
     }
 
-    internal OwnedHashIndexWarmupResult WarmOwnedChartHashIndexSnapshot(string reason)
+    /// <summary>先行する主索引の準備後に失効した場合も含め、現在の所持ハッシュ索引を取得して利用状況を記録します。</summary>
+    internal OwnedHashIndexWarmupResult WarmOwnedChartHashIndexSnapshot(string reason, CancellationToken cancellationToken = default)
     {
         var stopwatch = Stopwatch.StartNew();
         OwnedChartHashIndexVersionedSnapshot snapshot = catalogOwnedCollectionOwner.GetHashIndexSnapshot(
-            CancellationToken.None,
+            cancellationToken,
             out bool cacheHit,
             out int staleRetryCount);
         stopwatch.Stop();
@@ -7152,37 +7156,32 @@ public partial class BMSLibrary : ObservableObject
         return result;
     }
 
-    /// <summary>
-    /// duplicate merge / install state 判定用の primary md5 lookup を readiness 外で温めます。
-    /// full directory lookup は構築しません。
-    /// </summary>
-    /// <param name="reason">warmup を要求した理由。</param>
-    /// <returns>warmup 結果。</returns>
-    internal InstalledPrimaryHashWarmupResult WarmInstalledPrimaryHashLookup(string reason)
+    /// <summary>主索引を準備し、通常一覧の起動準備でのみ未構築の所持索引との初期集計を共用します。</summary>
+    internal InstalledPrimaryHashWarmupResult WarmInstalledPrimaryHashLookup(
+        string reason, bool warmOwnedHashIfCold = false, CancellationToken cancellationToken = default)
     {
         var stopwatch = Stopwatch.StartNew();
-        bool built = EnsureInstalledPrimaryHashLookupBuiltUnsafe(
-            out long buildMs,
-            out int bmsCount,
-            out int bmsonCount);
-        int primaryHashCount = catalogOwnedCollectionOwner.GetInstalledPrimaryHashCount();
+        CatalogOwnedCollectionOwner.PrimaryHashBuildResult build = catalogOwnedCollectionOwner.EnsureInstalledPrimaryHashLookupBuilt(
+            LogInstallPerformance, warmOwnedHashIfCold, cancellationToken);
         bool fullDirectoryLookupInitialized = libraryMutationOwner.IsInstalledChartLookupIndexInitializedForDiagnostics();
         stopwatch.Stop();
         var result = new InstalledPrimaryHashWarmupResult
         {
             IndexName = "installed_primary_hash",
-            Status = built ? "built" : "cached",
+            Status = build.Built ? "built" : "cached",
             ElapsedMs = stopwatch.ElapsedMilliseconds,
-            BuildMs = buildMs,
-            PrimaryHashCount = primaryHashCount,
-            BmsCount = bmsCount,
-            BmsonCount = bmsonCount,
+            BuildMs = build.BuildMs,
+            BuiltOwnedHash = build.BuiltOwnedHash,
+            PrimaryHashCount = build.PrimaryHashCount,
+            BmsCount = build.BmsCount,
+            BmsonCount = build.BmsonCount,
             FullDirectoryLookupInitialized = fullDirectoryLookupInitialized
         };
         LogInstallPerformance("owned_adjacent_index_warmup index=" + result.IndexName
             + " reason=" + (reason ?? string.Empty)
             + " status=" + result.Status
             + " elapsedMs=" + result.ElapsedMs
+            + " builtOwnedHash=" + result.BuiltOwnedHash
             + " buildMs=" + result.BuildMs
             + " primaryHashes=" + result.PrimaryHashCount
             + " files=" + result.BmsCount
@@ -7311,20 +7310,6 @@ public partial class BMSLibrary : ObservableObject
                 libraryMutationOwner.DispatchWarningPresentationChanged(ownerEvent.Reason, ownerEvent.ChangedMd5s, ownerEvent.ChangedSha256s, ownerEvent.ChangedCharts, basicValuesChanged: ownerEvent.ChangedCharts.Count > 0);
                 break;
         }
-    }
-
-    private bool EnsureInstalledPrimaryHashLookupBuiltUnsafe(
-        out long buildMs,
-        out int bmsCount,
-        out int bmsonCount,
-        Action<string> logOverride = null)
-    {
-        return catalogOwnedCollectionOwner.EnsureInstalledPrimaryHashLookupBuilt(
-            catalogOwnedCollectionOwner,
-            out buildMs,
-            out bmsCount,
-            out bmsonCount,
-            logOverride ?? LogInstallPerformance);
     }
 
     /// <summary>

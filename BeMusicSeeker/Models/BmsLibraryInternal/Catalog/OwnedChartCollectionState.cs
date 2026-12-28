@@ -1216,29 +1216,21 @@ internal sealed class OwnedChartCollectionState
         return collectionView;
     }
 
+    /// <summary>現在の所持譜面からハッシュごとの所有件数を集計します。</summary>
     internal OwnedChartHashIndexSnapshot CreateOwnedHashIndexSnapshot()
-    {
-        return CreateOwnedHashIndexSnapshot(CancellationToken.None);
-    }
+        => CreateOwnedHashIndexSnapshot(CancellationToken.None, null, out _, out _);
 
-    internal OwnedChartHashIndexSnapshot CreateOwnedHashIndexSnapshot(CancellationToken cancellationToken)
-    {
-        return CreateOwnedHashIndexSnapshot(cancellationToken, null);
-    }
-
-    /// <summary>
-    /// 現在の owned chart を一度だけ走査して hash build projection を作成します。
-    /// </summary>
-    /// <param name="cancellationToken">構築を中断する token。</param>
-    /// <param name="storeWorkObserver">実際の source 列挙を記録する任意の内部 observer。</param>
-    /// <returns>MD5/SHA-256 owner count を含む build projection。</returns>
+    /// <summary>主索引と所持索引の初期構築で二重に走査しないように、同じ採用行から種別件数も取得します。</summary>
     internal OwnedChartHashIndexSnapshot CreateOwnedHashIndexSnapshot(
         CancellationToken cancellationToken,
-        Action<string> storeWorkObserver)
+        Action<string> storeWorkObserver,
+        out int bmsCount,
+        out int bmsonCount)
     {
         var snapshot = new OwnedChartHashIndexSnapshot();
+        bmsCount = bmsonCount = 0;
         storeWorkObserver?.Invoke("owned_hash_source_enumeration");
-        foreach (ChartFile chart in charts.Where(chart => chart != null))
+        foreach (ChartFile chart in charts)
         {
             cancellationToken.ThrowIfCancellationRequested();
             storeWorkObserver?.Invoke("owned_hash_source_entry_visited");
@@ -1247,7 +1239,16 @@ internal sealed class OwnedChartCollectionState
                 continue;
             }
 
-            AddHashes(snapshot, chart.Md5, chart.Sha256);
+            snapshot.AddMd5(chart.Md5);
+            snapshot.AddSha256(chart.Sha256);
+            if (chart.Kind == ChartFileKind.Bmson)
+            {
+                bmsonCount++;
+            }
+            else
+            {
+                bmsCount++;
+            }
         }
         return snapshot;
     }
@@ -1258,20 +1259,22 @@ internal sealed class OwnedChartCollectionState
     /// </summary>
     /// <param name="bmsCount">BMS owner の件数。</param>
     /// <param name="bmsonCount">bmson owner の件数。</param>
+    /// <param name="cancellationToken">単独構築中の取消を確認するトークン。</param>
     /// <returns>primary md5 lookup state。</returns>
-    internal PrimaryHashLookupState CreatePrimaryHashLookupState(out int bmsCount, out int bmsonCount)
+    internal PrimaryHashLookupState CreatePrimaryHashLookupState(out int bmsCount, out int bmsonCount, CancellationToken cancellationToken)
     {
         var state = new PrimaryHashLookupState();
         bmsCount = 0;
         bmsonCount = 0;
         foreach (ChartFile chart in charts.Where(chart => chart != null))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!HasCurrentOwnedIdentity(chart))
             {
                 continue;
             }
 
-            state.AddPrimaryHash(chart.Md5);
+            state.ApplyPrimaryHashDelta(chart.Md5, 1);
             if (chart.Kind == ChartFileKind.Bmson)
             {
                 bmsonCount++;
@@ -1933,18 +1936,6 @@ internal sealed class OwnedChartCollectionState
         if (!string.IsNullOrWhiteSpace(pathKey) && !string.Equals(pathKey, primaryKey, System.StringComparison.Ordinal))
         {
             keys.Add(pathKey);
-        }
-    }
-
-    private static void AddHashes(OwnedChartHashIndexSnapshot snapshot, string md5, string sha256)
-    {
-        if (!string.IsNullOrWhiteSpace(md5))
-        {
-            snapshot.AddMd5(md5);
-        }
-        if (!string.IsNullOrWhiteSpace(sha256))
-        {
-            snapshot.AddSha256(sha256);
         }
     }
 }

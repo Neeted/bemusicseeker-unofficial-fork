@@ -2253,7 +2253,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
         });
     }
     /// <summary>
-    /// 主ハッシュだけを温めた状態から強制導入し、実FS・DB・現在索引へ新譜面を反映して過去索引は保ち、遅延索引の更新漏れを検出する。
+    /// 主ハッシュだけを温めた状態から強制導入し、実FS・DB・現在索引へ新譜面を一度反映して過去索引は保ち、更新漏れと二重加算を検出する。
     /// </summary>
     /// <remarks>実ライブラリの保存・排他・通知経路に接続するため独立したSQLite DBと実フォルダを用いる。</remarks>
     [TestMethod]
@@ -2337,7 +2337,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
                 OwnedChartCollectionTestSupport.InvokeCreateInstalledChartKeySnapshotExcludingCharts(library, []);
             Assert.AreEqual(2, updatedPrimary.PrimaryHashCount);
             Assert.IsTrue(currentPrimary.ContainsPrimaryHash(existing.Md5));
-            Assert.IsTrue(currentPrimary.ContainsPrimaryHash(source.Md5));
+            Assert.AreEqual(1, currentPrimary.GetPrimaryHashCount(source.Md5));
             Assert.IsTrue(oldPrimary.ContainsPrimaryHash(existing.Md5));
             Assert.IsFalse(oldPrimary.ContainsPrimaryHash(source.Md5));
             using (LR2SongDBExtended verifySongDbBeforeFull = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath).OpenSongDbReadOnly())

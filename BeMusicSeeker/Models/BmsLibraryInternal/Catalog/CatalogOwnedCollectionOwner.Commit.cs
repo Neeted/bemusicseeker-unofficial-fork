@@ -255,6 +255,26 @@ internal sealed partial class CatalogOwnedCollectionOwner
 
     private void ApplyCommitIndexes(CatalogChartChange[] candidates, IReadOnlyList<ChartFile> candidateOrderKeyCharts, bool isFullReplacement, int revision)
     {
+        // 差分走査も集合全体を置換する。既知の主索引には実際に変わったMD5だけをその場で反映する。
+        if (installedPrimaryHashLookupInitialized && candidates.Length > 0)
+        {
+            var md5Deltas = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (CatalogChartChange candidate in candidates)
+            {
+                string before = candidate.Before?.Md5;
+                string after = candidate.After?.Md5;
+                if (!string.Equals(before, after, StringComparison.OrdinalIgnoreCase))
+                {
+                    // 別の所持識別への置換は削除と追加の二件になるため、同じ確定内で相殺する。
+                    OwnedChartHashIndexRoot.AddDelta(md5Deltas, before, -1);
+                    OwnedChartHashIndexRoot.AddDelta(md5Deltas, after, 1);
+                }
+            }
+            foreach ((string md5, int delta) in md5Deltas)
+            {
+                installedPrimaryHashLookup.ApplyPrimaryHashDelta(md5, delta);
+            }
+        }
         if (isFullReplacement)
         {
             ClearHashIndexUnsafe();

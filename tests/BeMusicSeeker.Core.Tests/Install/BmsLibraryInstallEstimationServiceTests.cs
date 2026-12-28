@@ -3124,9 +3124,9 @@ public sealed class BmsLibraryInstallEstimationServiceTests
         const string sharedHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         const string otherHash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
         var state = new PrimaryHashLookupState();
-        state.AddPrimaryHash(sharedHash);
-        state.AddPrimaryHash(sharedHash);
-        state.AddPrimaryHash(otherHash);
+        state.ApplyPrimaryHashDelta(sharedHash, 1);
+        state.ApplyPrimaryHashDelta(sharedHash, 1);
+        state.ApplyPrimaryHashDelta(otherHash, 1);
 
         PrimaryHashLookupSnapshot initial = state.CreateSnapshot();
         PrimaryHashLookupSnapshot cached = state.CreateSnapshot();
@@ -3135,14 +3135,14 @@ public sealed class BmsLibraryInstallEstimationServiceTests
         Assert.AreEqual(1, initial.GetPrimaryHashCount(otherHash));
         Assert.AreEqual(2, initial.PrimaryHashCounts[sharedHash]);
 
-        state.RemovePrimaryHash(sharedHash);
+        state.ApplyPrimaryHashDelta(sharedHash, -1);
         PrimaryHashLookupSnapshot oneOwner = state.CreateSnapshot();
         Assert.AreEqual(1, oneOwner.GetPrimaryHashCount(sharedHash));
         Assert.AreEqual(1, oneOwner.GetPrimaryHashCount(otherHash));
         Assert.AreEqual(2, initial.GetPrimaryHashCount(sharedHash));
         Assert.AreEqual(2, initial.PrimaryHashCounts[sharedHash]);
 
-        state.RemovePrimaryHash(sharedHash);
+        state.ApplyPrimaryHashDelta(sharedHash, -1);
         PrimaryHashLookupSnapshot empty = state.CreateSnapshot();
         Assert.AreEqual(0, empty.GetPrimaryHashCount(sharedHash));
         Assert.IsFalse(empty.ContainsPrimaryHash(sharedHash));

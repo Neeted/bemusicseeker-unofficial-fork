@@ -1129,21 +1129,27 @@ public sealed class CatalogMutationOwnerTests
     }
 
     /// <summary>
-    /// 走査によるBMS・bmson置換は両種別の追加・削除factsと一回の集合世代変更を受領結果へ含める。
+    /// 走査によるBMS・bmson置換は両種別の追加・削除と一回の集合世代変更を返す。
+    /// 新しい所属でも同じMD5なら主索引を再利用し、別のMD5なら新旧の件数を正しく更新する。
     /// </summary>
     [TestMethod]
-    public void Apply_EmitsCanonicalReceiptForBmsAndBmsonReplacement()
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Apply_EmitsCanonicalReceiptForBmsAndBmsonReplacement(bool sameMd5)
     {
         ChartFile oldBms = CreateBms("old.bms", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
         ChartFile oldBmson = CreateBmson("old.bmson", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
-        ChartFile nextBms = CreateBms("next.bms", "cccccccccccccccccccccccccccccccc");
-        ChartFile nextBmson = CreateBmson("next.bmson", "dddddddddddddddddddddddddddddddd");
+        ChartFile nextBms = CreateBms("next.bms", sameMd5 ? oldBms.Md5.ToUpperInvariant() : "cccccccccccccccccccccccccccccccc");
+        ChartFile nextBmson = CreateBmson("next.bmson", sameMd5 ? oldBmson.Md5.ToUpperInvariant() : "dddddddddddddddddddddddddddddddd");
         var storageRowsOwner = new CatalogOwnedCollectionOwner();
         CatalogChartCollectionSnapshot initialRows = storageRowsOwner.ReplaceChartsAndCaptureSnapshot([oldBms], [oldBmson]);
         CatalogOwnedCollectionOwner ownedCollectionOwner = storageRowsOwner;
         ownedCollectionOwner.ApplyBuiltCollection(OwnedChartCollectionState.FromCharts(ChartTestValues.Combine([oldBms], [oldBmson])));
         int initialCatalogRevision = ownedCollectionOwner.CatalogRevision;
         var owner = new CatalogMutationOwner(storageRowsOwner, null);
+        IPrimaryHashLookup initial = storageRowsOwner.CreateInstalledChartKeySnapshotExcludingCharts([], storageRowsOwner);
+        Assert.AreEqual(1, initial.GetPrimaryHashCount(oldBms.Md5));
+        Assert.AreEqual(1, initial.GetPrimaryHashCount(oldBmson.Md5));
 
         CatalogFileScanStorageReplacementRequest request = owner.CreateFileScanStorageReplacementRequest(
             hasDbDiff: true,
@@ -1169,6 +1175,23 @@ public sealed class CatalogMutationOwnerTests
         Assert.AreEqual(oldBmson.Path, receipt.RemovedCharts[1].Path);
         Assert.AreEqual(initialCatalogRevision + 1, receipt.CatalogRevision);
         Assert.AreEqual(ownedCollectionOwner.CatalogRevision, receipt.CatalogRevision);
+        Assert.AreEqual(nextBms.Path, storageRowsOwner.BmsRows.Single().Path);
+        Assert.AreEqual(nextBmson.Path, storageRowsOwner.BmsonRows.Single().Path);
+        Assert.IsTrue(storageRowsOwner.IsInstalledPrimaryHashLookupInitialized());
+        IPrimaryHashLookup current = storageRowsOwner.CreateInstalledChartKeySnapshotExcludingCharts([], storageRowsOwner);
+        Assert.AreEqual(1, current.GetPrimaryHashCount(nextBms.Md5));
+        Assert.AreEqual(1, current.GetPrimaryHashCount(nextBmson.Md5));
+        Assert.AreEqual(1, initial.GetPrimaryHashCount(oldBms.Md5));
+        Assert.AreEqual(1, initial.GetPrimaryHashCount(oldBmson.Md5));
+        if (sameMd5)
+        {
+            Assert.AreSame(initial, current);
+        }
+        else
+        {
+            Assert.AreEqual(0, current.GetPrimaryHashCount(oldBms.Md5));
+            Assert.AreEqual(0, current.GetPrimaryHashCount(oldBmson.Md5));
+        }
     }
 
     /// <summary>
@@ -1711,7 +1734,7 @@ public sealed class CatalogMutationOwnerTests
     }
 
     /// <summary>
-    /// SHA-256だけの変更は差分として受理する一方、主重複hashに用いるMD5を変更しない。
+    /// SHA-256だけを更新しても重複検索のMD5と主索引の件数を保ち、不要なスナップショットの失効を検出する。
     /// </summary>
     [TestMethod]
     public void ApplyDigestMutation_ShaOnlyChangeKeepsDuplicateLookupHash()
@@ -1723,6 +1746,8 @@ public sealed class CatalogMutationOwnerTests
         CatalogOwnedCollectionOwner ownedCollectionOwner = storageRowsOwner;
         Assert.IsTrue(ownedCollectionOwner.ApplyBuiltCollection(OwnedChartCollectionState.FromCharts(ChartTestValues.Combine([bms], []))));
         ownedCollectionOwner.Collection.CreateDuplicateChartRowSnapshot();
+        IPrimaryHashLookup primary = storageRowsOwner.CreateInstalledChartKeySnapshotExcludingCharts([], storageRowsOwner);
+        Assert.AreEqual(1, primary.GetPrimaryHashCount(bms.Md5));
         var owner = new CatalogMutationOwner(storageRowsOwner, null);
         var change = new LibraryChartDigestChange(
             ChartFileKind.Bms,
@@ -1738,6 +1763,9 @@ public sealed class CatalogMutationOwnerTests
         Assert.IsTrue(receipt.Applied);
         Assert.AreEqual(1, receipt.DigestChanges.Count);
         Assert.AreEqual(bms.Md5, ownedCollectionOwner.Collection.CreateDuplicateChartRowSnapshot().Rows.Single().LookupHash);
+        Assert.AreEqual(new string('c', 64), storageRowsOwner.BmsRows.Single().Sha256);
+        Assert.AreSame(primary, storageRowsOwner.CreateInstalledChartKeySnapshotExcludingCharts([], storageRowsOwner));
+        Assert.AreEqual(1, primary.GetPrimaryHashCount(bms.Md5));
     }
 
     /// <summary>
