@@ -2222,14 +2222,14 @@ internal static class Lr2SongDbSyncService
             return false;
         }
 
-        Lr2ChartPathEvaluation pathEvaluation = Lr2CompatibilityEvaluator.EvaluateChartPath(row.Path);
+        Lr2CompatibilityWarningFlags pathFlags = Lr2CompatibilityEvaluator.EvaluateChartPathWarnings(row.Path);
         Lr2ResourceReferenceEvaluation resourceEvaluation = Lr2CompatibilityEvaluator.EvaluateResourceReferences(row);
         info = new ResourceHealthMaintenanceSnapshot
         {
             Path = row.Path,
             Hash = row.Md5,
             Origin = MaintenanceInfoOrigin.Calculated,
-            Lr2WarningFlags = (int)(pathEvaluation.WarningFlags | resourceEvaluation.WarningFlags),
+            Lr2WarningFlags = (int)(pathFlags | resourceEvaluation.WarningFlags),
             Lr2ResourceMaxRelativeCp932Bytes = resourceEvaluation.MaxRelativeCp932Bytes,
             Lr2ResourceHasParentTraversal = resourceEvaluation.HasParentTraversal
         };

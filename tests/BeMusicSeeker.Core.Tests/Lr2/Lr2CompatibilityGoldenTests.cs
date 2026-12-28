@@ -106,50 +106,29 @@ public sealed class Lr2CompatibilityGoldenTests
         Assert.IsTrue(changed);
         Assert.IsNull(row.folder);
         Assert.IsNull(row.parent);
-        Assert.IsTrue(Lr2CompatibilityEvaluator.EvaluateChartPath(file.Path).WarningFlags.HasFlag(Lr2CompatibilityWarningFlags.PathEncodingUnsupported));
+        Assert.IsTrue(Lr2CompatibilityEvaluator.EvaluateChartPathWarnings(file.Path).HasFlag(Lr2CompatibilityWarningFlags.PathEncodingUnsupported));
     }
 
-    /// <summary>
-    /// 通常パスを警告なしと判定し既知フォルダ・親CRCを返して、評価窓口での互換値の取り違えを検出する。
-    /// </summary>
+    /// <summary>ディレクトリとファイル名のどちらに表現不能な文字があっても、譜面パスの符号化警告を返します。</summary>
     [TestMethod]
-    public void EvaluatorMatchesExistingFolderParentHashes()
+    [DataRow(@"D:\BMS\emoji_😀\chart.bms")]
+    [DataRow(@"D:\BMS\Song\chart_😀.bms")]
+    public void EvaluatorFlagsCp932UnsupportedPath(string path)
     {
-        const string chartPath = @"D:\BMS\Pack\Song\chart.bms";
-
-        Lr2ChartPathEvaluation evaluation = Lr2CompatibilityEvaluator.EvaluateChartPath(chartPath);
-
-        Assert.AreEqual(Lr2CompatibilityWarningFlags.None, evaluation.WarningFlags);
-        Assert.IsTrue(evaluation.CanComputeFolderParent);
-        Assert.AreEqual("f002e300", evaluation.FolderHash);
-        Assert.AreEqual("a777506c", evaluation.ParentHash);
+        Assert.AreEqual(Lr2CompatibilityWarningFlags.PathEncodingUnsupported, Lr2CompatibilityEvaluator.EvaluateChartPathWarnings(path));
     }
 
-    /// <summary>
-    /// 絵文字を含むパスを未対応と通知し、計算可能なCRCがあると誤報することを防ぐ。
-    /// </summary>
-    [TestMethod]
-    public void EvaluatorFlagsCp932UnsupportedPath()
-    {
-        Lr2ChartPathEvaluation evaluation = Lr2CompatibilityEvaluator.EvaluateChartPath(@"D:\BMS\emoji_😀\chart.bms");
-
-        Assert.IsTrue(evaluation.WarningFlags.HasFlag(Lr2CompatibilityWarningFlags.PathEncodingUnsupported));
-        Assert.IsFalse(evaluation.CanComputeFolderParent);
-        Assert.IsNull(evaluation.FolderHash);
-        Assert.IsNull(evaluation.ParentHash);
-    }
-
-    /// <summary>
-    /// 譜面パスの259バイトを許容し260バイトを警告して、LR2の長さ境界のずれを検出する。
-    /// </summary>
+    /// <summary>単バイトと多バイトの両方で、文字数ではなくCP932の259・260バイト境界を確認します。</summary>
     [TestMethod]
     public void EvaluatorFlagsChartPathByteBoundary()
     {
-        Lr2ChartPathEvaluation max = Lr2CompatibilityEvaluator.EvaluateChartPath(BuildAsciiChartPath(259));
-        Lr2ChartPathEvaluation tooLong = Lr2CompatibilityEvaluator.EvaluateChartPath(BuildAsciiChartPath(260));
+        Assert.AreEqual(Lr2CompatibilityWarningFlags.None, Lr2CompatibilityEvaluator.EvaluateChartPathWarnings(BuildAsciiChartPath(259)));
+        Assert.AreEqual(Lr2CompatibilityWarningFlags.PathTooLong, Lr2CompatibilityEvaluator.EvaluateChartPathWarnings(BuildAsciiChartPath(260)));
 
-        Assert.IsFalse(max.WarningFlags.HasFlag(Lr2CompatibilityWarningFlags.PathTooLong));
-        Assert.IsTrue(tooLong.WarningFlags.HasFlag(Lr2CompatibilityWarningFlags.PathTooLong));
+        // ドライブと区切り3バイト、全角126文字で252バイト、拡張子4バイト。
+        string prefix = @"D:\" + new string('曲', 126);
+        Assert.AreEqual(Lr2CompatibilityWarningFlags.None, Lr2CompatibilityEvaluator.EvaluateChartPathWarnings(prefix + ".bms"));
+        Assert.AreEqual(Lr2CompatibilityWarningFlags.PathTooLong, Lr2CompatibilityEvaluator.EvaluateChartPathWarnings(prefix + "a.bms"));
     }
 
     /// <summary>

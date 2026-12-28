@@ -22,7 +22,7 @@ internal static class ChartSongStorageMapping
             row.genre, GetDisplayFolder(row.path), row.StoredTag, row.level?.ToString(CultureInfo.InvariantCulture), row.level, row.mode, null, row.subtitle)
         {
             Warnings = Lr2CompatibilityWarningProjection.BuildWarnings(new ResourceHealthMaintenanceSnapshot
-            { Lr2WarningFlags = (int)Lr2CompatibilityEvaluator.EvaluateChartPath(row.path).WarningFlags }),
+            { Lr2WarningFlags = (int)Lr2CompatibilityEvaluator.EvaluateChartPathWarnings(row.path) }),
             Stagefile = row.stagefile,
             Banner = row.banner,
             Backbmp = row.backbmp,

@@ -16,24 +16,6 @@ internal enum Lr2CompatibilityWarningFlags
     ResourcePathTooLong = 8
 }
 
-internal readonly struct Lr2ChartPathEvaluation(
-    Lr2CompatibilityWarningFlags warningFlags,
-    string folderHash,
-    string parentHash)
-{
-    public Lr2CompatibilityWarningFlags WarningFlags { get; } = warningFlags;
-
-    public string FolderHash { get; } = folderHash;
-
-    public string ParentHash { get; } = parentHash;
-
-    public bool HasWarning => WarningFlags != Lr2CompatibilityWarningFlags.None;
-
-    public bool CanComputeFolderParent => !string.IsNullOrWhiteSpace(FolderHash)
-        && !string.IsNullOrWhiteSpace(ParentHash)
-        && !WarningFlags.HasFlag(Lr2CompatibilityWarningFlags.PathEncodingUnsupported);
-}
-
 internal readonly struct Lr2ResourceReferenceEvaluation(
     Lr2CompatibilityWarningFlags warningFlags,
     int? maxRelativeCp932Bytes,
@@ -68,34 +50,24 @@ internal static class Lr2CompatibilityEvaluator
 
     private static readonly char[] InvalidPathChars = Path.GetInvalidPathChars();
 
-    internal static Lr2ChartPathEvaluation EvaluateChartPath(string chartPath)
+    /// <summary>
+    /// ファイル名を含む譜面パスのCP932表現可否とバイト長だけを判定します。
+    /// 全譜面の読込みで保存用のフォルダ・親CRCを再計算しないよう、警告を独立して求めます。
+    /// </summary>
+    internal static Lr2CompatibilityWarningFlags EvaluateChartPathWarnings(string chartPath)
     {
-        Lr2CompatibilityWarningFlags flags = Lr2CompatibilityWarningFlags.None;
-        int? chartPathBytes = TryGetCp932ByteCount(chartPath, out int pathBytes)
-            ? pathBytes
-            : null;
-        if (chartPathBytes == null)
+        if (!TryGetCp932ByteCount(chartPath, out int pathBytes))
         {
-            flags |= Lr2CompatibilityWarningFlags.PathEncodingUnsupported;
+            return Lr2CompatibilityWarningFlags.PathEncodingUnsupported;
         }
-        else if (chartPathBytes.Value > MaxLegacyPathBytes)
-        {
-            flags |= Lr2CompatibilityWarningFlags.PathTooLong;
-        }
-
-        string folder = null;
-        string parent = null;
-        if (!flags.HasFlag(Lr2CompatibilityWarningFlags.PathEncodingUnsupported))
-        {
-            TryComputeExpectedHashes(chartPath, out folder, out parent);
-        }
-
-        return new Lr2ChartPathEvaluation(flags, folder, parent);
+        return pathBytes > MaxLegacyPathBytes
+            ? Lr2CompatibilityWarningFlags.PathTooLong
+            : Lr2CompatibilityWarningFlags.None;
     }
 
     internal static bool IsLegacyChartPathCompatible(string chartPath)
     {
-        return EvaluateChartPath(chartPath).WarningFlags == Lr2CompatibilityWarningFlags.None;
+        return EvaluateChartPathWarnings(chartPath) == Lr2CompatibilityWarningFlags.None;
     }
 
     internal static bool IsLegacyRootPathCompatible(string rootPath)
@@ -157,7 +129,7 @@ internal static class Lr2CompatibilityEvaluator
             return value;
         }
 
-        Lr2ChartPathEvaluation pathEvaluation = EvaluateChartPath(path);
+        Lr2CompatibilityWarningFlags pathFlags = EvaluateChartPathWarnings(path);
         var previousFlags = (Lr2CompatibilityWarningFlags)(value.Lr2WarningFlags ?? 0);
         Lr2ResourceReferenceEvaluation resourceEvaluation = value.Lr2ResourceHasParentTraversal == true
             ? new Lr2ResourceReferenceEvaluation(previousFlags & (Lr2CompatibilityWarningFlags.ResourcePathEncodingUnsupported | Lr2CompatibilityWarningFlags.ResourcePathTooLong), value.Lr2ResourceMaxRelativeCp932Bytes, hasParentTraversal: true)
@@ -165,7 +137,7 @@ internal static class Lr2CompatibilityEvaluator
         return value with
         {
             Path = path,
-            Lr2WarningFlags = (int)(pathEvaluation.WarningFlags | resourceEvaluation.WarningFlags),
+            Lr2WarningFlags = (int)(pathFlags | resourceEvaluation.WarningFlags),
             Lr2ResourceMaxRelativeCp932Bytes = resourceEvaluation.MaxRelativeCp932Bytes,
             Lr2ResourceHasParentTraversal = value.Lr2ResourceHasParentTraversal,
             Origin = MaintenanceInfoOrigin.Calculated
@@ -352,19 +324,4 @@ internal static class Lr2CompatibilityEvaluator
         relativePath = string.Join(Path.DirectorySeparatorChar.ToString(), segments);
         return true;
     }
-
-    private static bool TryComputeExpectedHashes(string chartPath, out string folder, out string parent)
-    {
-        try
-        {
-            return Lr2SongFolderParentNormalizer.TryComputeExpectedHashes(chartPath, out folder, out parent);
-        }
-        catch (PathTooLongException)
-        {
-            folder = null;
-            parent = null;
-            return false;
-        }
-    }
-
 }

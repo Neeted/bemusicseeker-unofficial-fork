@@ -7145,7 +7145,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
             string unsupportedChartPath = Path.Combine(unsupportedDirectory, "unsupported.bms");
             ChartFile normalFile = CreateReadableSyncChart(normalChartPath, "normal sibling");
             ChartFile unsupportedFile = CreateReadableSyncChart(unsupportedChartPath, "unsupported path");
-            Assert.IsTrue(Lr2CompatibilityEvaluator.EvaluateChartPath(unsupportedChartPath).WarningFlags
+            Assert.IsTrue(Lr2CompatibilityEvaluator.EvaluateChartPathWarnings(unsupportedChartPath)
                 .HasFlag(Lr2CompatibilityWarningFlags.PathEncodingUnsupported));
 
             (TestBmsLibrary library, LibraryFileInitializationResult initializationInput) = CreateFolderProjectionSyncLibrary(
@@ -7244,7 +7244,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
             string unsupportedFolderFilePath = Path.Combine(normalDirectory, "custom_ê.lr2folder");
             File.WriteAllText(normalFolderFilePath, "#TITLE Normal", Encoding.ASCII);
             File.WriteAllText(unsupportedFolderFilePath, "#TITLE Unsupported filename", Encoding.ASCII);
-            Assert.IsTrue(Lr2CompatibilityEvaluator.EvaluateChartPath(unsupportedFolderFilePath).WarningFlags
+            Assert.IsTrue(Lr2CompatibilityEvaluator.EvaluateChartPathWarnings(unsupportedFolderFilePath)
                 .HasFlag(Lr2CompatibilityWarningFlags.PathEncodingUnsupported));
 
             (TestBmsLibrary library, LibraryFileInitializationResult initializationInput) = CreateFolderProjectionSyncLibrary(
@@ -7294,7 +7294,7 @@ public sealed class BmsLibraryLr2SongDbSyncTests
             string unsupportedFolderFilePath = Path.Combine(unsupportedDirectory, "custom.lr2folder");
             File.WriteAllText(normalFolderFilePath, "#TITLE Normal", Encoding.ASCII);
             File.WriteAllText(unsupportedFolderFilePath, "#TITLE Unsupported parent", Encoding.ASCII);
-            Assert.IsTrue(Lr2CompatibilityEvaluator.EvaluateChartPath(unsupportedFolderFilePath).WarningFlags
+            Assert.IsTrue(Lr2CompatibilityEvaluator.EvaluateChartPathWarnings(unsupportedFolderFilePath)
                 .HasFlag(Lr2CompatibilityWarningFlags.PathEncodingUnsupported));
 
             (TestBmsLibrary library, LibraryFileInitializationResult initializationInput) = CreateFolderProjectionSyncLibrary(

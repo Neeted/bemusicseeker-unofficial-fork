@@ -84,12 +84,12 @@ internal static class BmsChartFileParser
             details.AlternativeCp932Definitions.AddRange(cp932Details.AlternativeCp932Definitions);
             details.AlternativeCp932Definitions.AddRange(cp932Details.Definitions.Where(item => item.Cp932DecodeUnsupported));
         }
-        Lr2ChartPathEvaluation path = Lr2CompatibilityEvaluator.EvaluateChartPath(snapshot.Path);
+        Lr2CompatibilityWarningFlags pathFlags = Lr2CompatibilityEvaluator.EvaluateChartPathWarnings(snapshot.Path);
         var facts = new ResourceHealthMaintenanceSnapshot
         {
             Path = snapshot.Path,
             Hash = snapshot.Md5,
-            Lr2WarningFlags = (int)(path.WarningFlags | lr2.WarningFlags),
+            Lr2WarningFlags = (int)(pathFlags | lr2.WarningFlags),
             Lr2ResourceMaxRelativeCp932Bytes = lr2.MaxRelativeCp932Bytes,
             Lr2ResourceHasParentTraversal = lr2.HasParentTraversal
         };
