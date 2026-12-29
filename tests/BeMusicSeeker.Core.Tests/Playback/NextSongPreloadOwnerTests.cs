@@ -42,7 +42,7 @@ public sealed class NextSongPreloadOwnerTests
             Interlocked.Increment(ref preparations);
             entered.SetResult();
             release.Wait();
-            return PreparedBmsSong.Prepare(PlaybackChart.Load(input.Path), 1f, token);
+            return PreparedBmsSong.Prepare(PlaybackChart.Load(input.Path), 1f, AudioCandidateOrder.Default, token);
         });
         var input = NextSongPreloadInput.Capture(path);
         Task<PreparedBmsSong> work = owner.Request(input);
@@ -69,7 +69,8 @@ public sealed class NextSongPreloadOwnerTests
     }
 
     /// <summary>
-    /// 保証：新旧bmsonは時計設定が変わっても実効方式を標準に保ち、先読み結果を一度だけ採用する。
+    /// 保証：新旧bmsonは時計設定が変わっても実効方式を標準に保ち、準備開始時に加えた照合順と、開始時に別々に解釈した同じ照合順を一致とみなして、先読み結果を一度だけ採用する。
+    /// 準備側へ照合順を渡し忘れ、既定以外の順序で先読みが毎回無駄になる誤りも検出する。
     /// 不正入力の失敗は採用まで保持し、再解析や別入力への読み替えをしない。
     /// </summary>
     [TestMethod]
@@ -82,11 +83,13 @@ public sealed class NextSongPreloadOwnerTests
         File.WriteAllText(path, legacy ? "{\"version\":\"0.21\",\"info\":{\"initBPM\":120},\"soundChannel\":[]}"
             : "{\"info\":{\"init_bpm\":120},\"sound_channels\":[]}");
         var owner = new NextSongPreloadOwner((input, token) =>
-            PreparedBmsSong.Prepare(PlaybackChart.Load(input.Path, input.TimingMode), 0.4f, token));
-        var input = NextSongPreloadInput.Capture(path, BmsPlaybackTimingMode.Lr2);
+            PreparedBmsSong.Prepare(PlaybackChart.Load(input.Path, input.TimingMode), 0.4f, AudioCandidateOrder.Default, token));
+        const string order = "Mp3,Wav,Written,Ogg,Flac";
+        NextSongPreloadInput input = NextSongPreloadInput.Capture(path).WithPlaybackSettings(BmsPlaybackTimingMode.Lr2, AudioCandidateOrder.Parse(order));
         Assert.AreEqual(BmsPlaybackTimingMode.Standard, input.TimingMode);
         PreparedBmsSong prepared = await owner.Request(input);
-        Assert.AreSame(prepared, await owner.TakeAsync(NextSongPreloadInput.Capture(path, BmsPlaybackTimingMode.Standard)));
+        Assert.AreSame(prepared, await owner.TakeAsync(
+            NextSongPreloadInput.Capture(path, BmsPlaybackTimingMode.Lr2, AudioCandidateOrder.Parse(order))));
         Assert.IsNull(prepared.Chart.Bms);
         File.WriteAllText(path, "{\"info\":{\"init_bpm\":0}}");
         input = NextSongPreloadInput.Capture(path);
@@ -114,7 +117,7 @@ public sealed class NextSongPreloadOwnerTests
             using CancellationTokenRegistration registration = token.Register(() => cancelled = true);
             entered.SetResult();
             release.Wait();
-            return PreparedBmsSong.Prepare(new Ribbit.BMS.BMSFile(input.Path), 0.4f, token);
+            return PreparedBmsSong.Prepare(new Ribbit.BMS.BMSFile(input.Path), 0.4f, AudioCandidateOrder.Default, token);
         });
         NextSongPreloadInput input = fixture.Input("next.bms");
         Task<PreparedBmsSong?>? adoption = null;
@@ -150,7 +153,7 @@ public sealed class NextSongPreloadOwnerTests
         var owner = new NextSongPreloadOwner((input, token) =>
         {
             preparations++;
-            return PreparedBmsSong.Prepare(new Ribbit.BMS.BMSFile(input.Path), 0.4f, token);
+            return PreparedBmsSong.Prepare(new Ribbit.BMS.BMSFile(input.Path), 0.4f, AudioCandidateOrder.Default, token);
         });
         NextSongPreloadInput input = fixture.Input("next.bms");
         PreparedBmsSong prepared = await owner.Request(input);
@@ -176,7 +179,7 @@ public sealed class NextSongPreloadOwnerTests
             entered.SetResult();
             cleanup.Wait();
             token.ThrowIfCancellationRequested();
-            return PreparedBmsSong.Prepare(new Ribbit.BMS.BMSFile(input.Path), 0.4f, token);
+            return PreparedBmsSong.Prepare(new Ribbit.BMS.BMSFile(input.Path), 0.4f, AudioCandidateOrder.Default, token);
         });
         Task<PreparedBmsSong> preparation = owner.Request(fixture.Input("next.bms"));
         Task<PreparedBmsSong?>? discard = null;
@@ -209,7 +212,7 @@ public sealed class NextSongPreloadOwnerTests
         var owner = new NextSongPreloadOwner((input, token) =>
         {
             preparations++;
-            return PreparedBmsSong.Prepare(new Ribbit.BMS.BMSFile(input.Path), 0.4f, token);
+            return PreparedBmsSong.Prepare(new Ribbit.BMS.BMSFile(input.Path), 0.4f, AudioCandidateOrder.Default, token);
         });
         NextSongPreloadInput input = fixture.Input("next.bms");
         Task<PreparedBmsSong> preparation = owner.Request(input);
@@ -228,7 +231,7 @@ public sealed class NextSongPreloadOwnerTests
         using var fixture = new ChartFixture();
         File.WriteAllText(fixture.Input("input.bms").Path, "#BPM 120\n#RANDOM 2147483647\n");
         var inputOwner = new NextSongPreloadOwner((input, token) =>
-            PreparedBmsSong.Prepare(new Ribbit.BMS.BMSFile(input.Path), 0.4f, token));
+            PreparedBmsSong.Prepare(new Ribbit.BMS.BMSFile(input.Path), 0.4f, AudioCandidateOrder.Default, token));
         Task<PreparedBmsSong> inputTask = inputOwner.Request(fixture.Input("input.bms"));
         await Assert.ThrowsExactlyAsync<Ribbit.BMS.BMSFile.InvalidBmsFileException>(() => inputTask);
         await inputOwner.InvalidateAsync();
@@ -248,18 +251,19 @@ public sealed class NextSongPreloadOwnerTests
     {
         using var fixture = new ChartFixture();
         var owner = new NextSongPreloadOwner((input, token) =>
-            PreparedBmsSong.Prepare(new Ribbit.BMS.BMSFile(input.Path), 0.4f, token));
+            PreparedBmsSong.Prepare(new Ribbit.BMS.BMSFile(input.Path), 0.4f, AudioCandidateOrder.Default, token));
         NextSongPreloadInput original = fixture.Input("next.bms");
         await owner.Request(original);
         File.AppendAllText(original.Path, "#TITLE changed\n");
         Assert.IsNull(await owner.TakeAsync(NextSongPreloadInput.Capture(original.Path)));
     }
 
-    /// <summary>同じBMSのファイル属性でも時計方式が異なれば、完了済み・準備中の先読みを採用しません。</summary>
+    /// <summary>同じ譜面のファイル属性でも時計方式が異なれば、完了済み・準備中の先読みを採用しません。時計方式が固定のbmsonでも、音源の照合順だけの違いで採用しません。</summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task ChangedTimingMode_DiscardsCompletedOrPendingPreparation(bool pending)
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    public async Task ChangedPlaybackSetting_DiscardsCompletedOrPendingPreparation(bool pending, bool bmsonOrder)
     {
         using var fixture = new ChartFixture();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -270,10 +274,17 @@ public sealed class NextSongPreloadOwnerTests
             using CancellationTokenRegistration registration = token.Register(() => cancelled.TrySetResult());
             entered.SetResult();
             release.Wait();
-            return PreparedBmsSong.Prepare(PlaybackChart.Load(input.Path, input.TimingMode), 0.4f, token);
+            return PreparedBmsSong.Prepare(PlaybackChart.Load(input.Path, input.TimingMode), 0.4f, AudioCandidateOrder.Default, token);
         });
-        NextSongPreloadInput original = fixture.Input("next.bms");
-        var next = NextSongPreloadInput.Capture(original.Path, BmsPlaybackTimingMode.Lr2);
+        NextSongPreloadInput original = fixture.Input(bmsonOrder ? "next.bmson" : "next.bms");
+        if (bmsonOrder)
+        {
+            File.WriteAllText(original.Path, "{\"info\":{\"init_bpm\":120},\"sound_channels\":[]}");
+            original = NextSongPreloadInput.Capture(original.Path);
+        }
+        NextSongPreloadInput next = bmsonOrder
+            ? NextSongPreloadInput.Capture(original.Path, candidateOrder: AudioCandidateOrder.Parse("Mp3,Wav,Written,Ogg,Flac"))
+            : NextSongPreloadInput.Capture(original.Path, BmsPlaybackTimingMode.Lr2);
         Task<PreparedBmsSong> preparation = owner.Request(original);
         Task<PreparedBmsSong?>? discard = null;
         try

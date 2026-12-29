@@ -960,6 +960,8 @@ public sealed class SettingDialogOutputConfirmationTests
 
     private sealed class ActiveSettingsDialogStatePort : ISettingsDialogStatePort
     {
+        public Task CleanUpTemporaryFilesAsync() => Task.CompletedTask;
+
         public bool HasActiveLibraryProfile => true;
 
         public bool IsLibraryOperationInProgress => false;

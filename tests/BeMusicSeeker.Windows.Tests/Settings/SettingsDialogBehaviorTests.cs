@@ -3,8 +3,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows;
-using System.Windows.Automation.Peers;
-using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
@@ -631,6 +629,111 @@ public sealed class SettingsDialogBehaviorTests
         }, nameof(BeatorajaRootConfirmation_BmtFailureStillAwaitsScoresAndRequiredUi));
     }
 
+    /// <summary>条件：確定済みのBMSディレクトリ自身・配下・その子を登録し、同じフォルダを再び追加してから解除する。確定ボタンなしで都度保存し、親子の登録を許し、大小文字だけ違う再追加は重複しません。別スレッドの追従も一覧へ通知します。</summary>
+    [TestMethod]
+    public void SoundSetDirectories_AddRemoveAndRelocateSaveImmediately()
+    {
+        RunOnUiDispatcher(async () =>
+        {
+            using var directory = new TemporaryDirectory(CaseWorkspace, "sound-set-success");
+            Settings values = OpenPersistedSettings(directory.Path);
+            string root = Path.Combine(directory.Path, "library");
+            string parent = Path.Combine(root, "Music Box");
+            string child = Directory.CreateDirectory(Path.Combine(parent, "Child")).FullName;
+            ApplicationComposition composition = CreateSoundSetComposition(values, UndeclaredDialogs.Create(), []);
+            using var harness = SettingsDialogHarness.Create(values, composition: composition);
+            string[] Saved() => [.. StandaloneBmsRootPathSettings.Deserialize(TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config")).SoundSetDirectories)];
+
+            await harness.Dialog.AddSoundSetDirectoriesCoreAsync([root, parent, child]);
+            await harness.Dialog.AddSoundSetDirectoriesCoreAsync([parent.ToUpperInvariant()]);
+            CollectionAssert.AreEqual(new[] { root, parent, child }, harness.Dialog.SoundSetDirectories.ToArray());
+            CollectionAssert.AreEqual(new[] { root, parent, child }, Saved());
+            Assert.AreEqual(parent, harness.Dialog.SelectedSoundSetDirectory);
+
+            await harness.Dialog.RemoveSoundSetDirectoryCoreAsync(root);
+            CollectionAssert.AreEqual(new[] { parent, child }, Saved());
+            Assert.IsTrue(Directory.Exists(root));
+
+            int notifications = 0;
+            harness.Dialog.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(SettingsDialogViewModel.SoundSetDirectories)) { Interlocked.Increment(ref notifications); } };
+            string renamed = Path.Combine(root, "Renamed");
+            await Task.Run(() => composition.BmsRootRegistrations.RelocateSoundSetDirectories([new() { SourceFolderPath = parent, DestinationFolderPath = renamed }]));
+            Assert.AreEqual(1, notifications);
+            CollectionAssert.AreEqual(new[] { renamed, Path.Combine(renamed, "Child") }, harness.Dialog.SoundSetDirectories.ToArray());
+        }, nameof(SoundSetDirectories_AddRemoveAndRelocateSaveImmediately));
+    }
+
+    /// <summary>条件：受け付けられるフォルダと一緒に、ルート外・存在しない配下・同名で始まる兄弟・未確定で追加しただけのルートの配下を選ぶ。全件を保存せず、外れたパスだけをエラーに示します。</summary>
+    [TestMethod]
+    [DataRow("outside")]
+    [DataRow("missing")]
+    [DataRow("sibling")]
+    [DataRow("staged")]
+    public void SoundSetDirectories_OneInvalidFolderRejectsWholeSelection(string invalidKind)
+    {
+        RunOnUiDispatcher(async () =>
+        {
+            using var directory = new TemporaryDirectory(CaseWorkspace, "sound-set-reject");
+            Settings values = OpenPersistedSettings(directory.Path);
+            string valid = Directory.CreateDirectory(Path.Combine(directory.Path, "library", "Valid")).FullName;
+            string staged = Directory.CreateDirectory(Path.Combine(directory.Path, "staged")).FullName;
+            string invalid = invalidKind switch
+            {
+                "missing" => Path.Combine(directory.Path, "library", "Missing"),
+                "sibling" => Path.Combine(directory.Path, "library2"),
+                "staged" => Path.Combine(staged, "Child"),
+                _ => Path.Combine(directory.Path, "outside")
+            };
+            if (invalidKind != "missing") { Directory.CreateDirectory(invalid); }
+            var dialogs = new SettingsDialogHarness.RecordingDialogService { MessageResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.OK) };
+            using var harness = SettingsDialogHarness.Create(values, composition: CreateSoundSetComposition(values, dialogs, []));
+            if (invalidKind == "staged")
+            {
+                await harness.Dialog.AddBmsSearchRootPathsAsync([staged]);
+                CollectionAssert.Contains(harness.Dialog.AvailableBMSDirectories, staged);
+            }
+            byte[] saved = File.ReadAllBytes(Path.Combine(directory.Path, "user.config"));
+
+            await harness.Dialog.AddSoundSetDirectoriesCoreAsync([valid, invalid]);
+
+            Assert.AreEqual(1, dialogs.MessageCount);
+            Assert.AreEqual(Resources.Error_SoundSetDirectoryNotInBmsDirectories + Environment.NewLine + invalid, dialogs.LastMessageText);
+            Assert.AreEqual(0, harness.Dialog.SoundSetDirectories.Count);
+            CollectionAssert.AreEqual(saved, File.ReadAllBytes(Path.Combine(directory.Path, "user.config")));
+        }, nameof(SoundSetDirectories_OneInvalidFolderRejectsWholeSelection));
+    }
+
+    /// <summary>条件：設定ファイルを保存できない状態で追加・解除する。設定の保存失敗として一回ずつ報告し、一覧は変更前の値を保ちます。</summary>
+    [TestMethod]
+    public void SoundSetDirectories_SaveFailureReportsAndKeepsList()
+    {
+        RunOnUiDispatcher(async () =>
+        {
+            using var directory = new TemporaryDirectory(CaseWorkspace, "sound-set-save-failure");
+            Settings values = OpenPersistedSettings(directory.Path);
+            string root = Path.Combine(directory.Path, "library");
+            string added = Directory.CreateDirectory(Path.Combine(root, "Added")).FullName;
+            values.SoundSetDirectories = root;
+            values.Save();
+            var failures = new List<Exception>();
+            using var harness = SettingsDialogHarness.Create(values, composition: CreateSoundSetComposition(values, UndeclaredDialogs.Create(), failures));
+            using (File.Open(Path.Combine(directory.Path, "user.config"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                await harness.Dialog.AddSoundSetDirectoriesCoreAsync([added]);
+                await harness.Dialog.RemoveSoundSetDirectoryCoreAsync(root);
+            }
+            Assert.AreEqual(2, failures.Count);
+            Assert.IsTrue(failures.All(failure => failure is PortableSettingsException));
+            CollectionAssert.AreEqual(new[] { root }, harness.Dialog.SoundSetDirectories.ToArray());
+        }, nameof(SoundSetDirectories_SaveFailureReportsAndKeepsList));
+    }
+
+    private static ApplicationComposition CreateSoundSetComposition(Settings values, IUiDialogService dialogs, List<Exception> failures)
+        => new(runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(), settingsEditSession: new SettingsEditSession(values),
+            reportSettingsApplyFailure: failures.Add, uiScheduler: new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
+            applicationLifetime: TestApplicationContext.CreateLifetime(), cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
+            dialogService: dialogs);
+
     private static string CreateBeatorajaRoot(string parent, string name)
     {
         string root = Directory.CreateDirectory(Path.Combine(parent, name)).FullName;
@@ -653,7 +756,7 @@ public sealed class SettingsDialogBehaviorTests
             string path = Path.Combine(directory.Path, "song.bms");
             File.WriteAllText(path, "#TITLE test");
             var playing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var player = new PreloadBmsPlayer { Completion = playing.Task };
+            var player = new FakeBmsPlayer { Completion = playing.Task };
             var composition = new ApplicationComposition(runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(), settingsEditSession: new SettingsEditSession(values),
                 defaultBmsPlayerFactory: () => player, audioDeviceCatalog: new TestAudioDeviceCatalog(),
                 reportSettingsApplyFailure: exception => Assert.Fail(exception.ToString()),
@@ -785,7 +888,7 @@ public sealed class SettingsDialogBehaviorTests
             new ChartFileOperationSynchronizer());
         Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse("--play {filePath}", out ExternalProgramArgumentTemplate arguments, out _));
         panel.UseExternalProgramForNextPlayback(new ExternalPlaybackProgram(PlaybackPlayerKind.Mbmplay, Path.Combine(root, "mBMplay.exe"), arguments));
-        Assert.IsFalse(panel.SupportsAbsoluteSeek, "前提: 外部プレイヤーの選択中は、再生パネルの設定欄から保存できません。");
+        Assert.IsFalse(panel.CanControlPlaybackSession, "前提: 外部プレイヤーの選択中は、再生パネルの設定欄から保存できません。");
         PlaybackViewerPreferences rejected = initial with { Chart = initial.Chart with { DrawStyle = PlaybackChartViewerDrawStyle.Standard } };
         panel.CommitViewerPreferences(rejected);
         Assert.AreEqual(initial, panel.ViewerPreferences, "前提: 再生パネルの設定欄の経路は拒否します。");
@@ -831,8 +934,8 @@ public sealed class SettingsDialogBehaviorTests
         Assert.AreEqual(PlaybackChartViewerDrawStyle.Standard, persistedStore.LoadViewerPreferences().Chart.DrawStyle);
     }
 
-    /// <summary>プレイヤー選択を自動保存しても現在曲の再生と早巻きを保ち、停止中は次回方式のHSを無効にします。次の曲をBMIIDXViewで起動し、HS操作を届けます。</summary>
-    /// <remarks>設定と再生パネル双方のcompiled controlを操作します。実BMIIDXViewの起動・キー送信を既存のprocessとwindowのgatewayで観測します。</remarks>
+    /// <summary>プレイヤー選択を自動保存しても現在曲の再生と早巻きを保ち、停止後の次の曲でmBMplayを一度だけ起動します。</summary>
+    /// <remarks>設定と再生パネル双方のcompiled controlを操作します。別窓の起動は起動窓口の記録で観測し、外部プロセスは起動しません。</remarks>
     [TestMethod]
     [DoNotParallelize]
     public void CompiledPlayerSelection_AutomaticallySavesAndDefersFactoryUntilNextPlayback()
@@ -841,8 +944,8 @@ public sealed class SettingsDialogBehaviorTests
         {
             using var directory = new TemporaryDirectory(CaseWorkspace, "player-auto-confirmation");
             Settings values = OpenPersistedSettings(directory.Path);
-            values.BMIIDXViewPath = Path.Combine(directory.Path, "BMIIDXView2015.exe");
-            File.WriteAllBytes(values.BMIIDXViewPath, []);
+            values.MbmplayExecutablePath = Path.Combine(directory.Path, "mBMplay.exe");
+            File.WriteAllBytes(values.MbmplayExecutablePath, []);
             values.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
             values.PlayerPanelExpandedView = PlayerPanelExpandedView.BMS_PLAYER;
             values.UseExternalPanelImage = false;
@@ -854,71 +957,22 @@ public sealed class SettingsDialogBehaviorTests
             ];
             List<string> audioEvents = [];
             (InternalBMSAutoPlayerSoundOnly? currentPlayer, PlaybackPracticeTestSupport.SeekClockPlayer? clock) = PlaybackPracticeTestSupport.CreateSeekPlayer(paths[0], audioEvents: audioEvents);
+            var starter = new PlaybackPanelTestSupport.RecordingExternalProgramStarter();
             var composition = new ApplicationComposition(runtimeOptions: MainWindowViewModelTestFactory.CreateRuntimeOptions(), settingsEditSession: new SettingsEditSession(values),
-                defaultBmsPlayerFactory: () => currentPlayer, audioDeviceCatalog: new TestAudioDeviceCatalog(),
+                defaultBmsPlayerFactory: () => currentPlayer, externalProgramLaunchGateway: starter.Gateway,
+                audioDeviceCatalog: new TestAudioDeviceCatalog(),
                 reportSettingsApplyFailure: exception => Assert.Fail(exception.ToString()),
                 uiScheduler: new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher),
                 applicationLifetime: TestApplicationContext.CreateLifetime(), cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
                 dialogService: UndeclaredDialogs.Create());
             MainWindowViewModel owner = composition.CreateMainWindowViewModelForTest();
-            var processGateway = new RecordingExternalPlayerProcessGateway();
-            processGateway.Session.KeepRunning = true;
-            processGateway.Session.MainWindowHandle = new ExternalWindowHandle(new IntPtr(21));
-            var windowHost = new RecordingExternalPlayerWindowHost(default)
-            {
-                ForegroundWindow = new ExternalWindowHandle(new IntPtr(22))
-            };
-            var highSpeedKeys = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var wait = new ExternalPlayerWaitPolicy(TimeSpan.FromSeconds(10), wait: _ =>
-            {
-                // フォーカスを元の窓へ戻す経路で、キーの押下と解放が両方届いた時点を観測します。
-                if (windowHost.KeyEvents.Count == 2) { highSpeedKeys.TrySetResult(windowHost.KeyEvents.ToArray()); }
-            });
-            var factory = new TestSettingsDialogPlayerFactoryPort
-            {
-                ConfiguredPlayerFactory = snapshot => new BMIIDXView2015(snapshot.BMIIDXViewPath,
-                    new RecordingPlayerSettingsGateway(), processGateway, wait)
-            };
             using var harness = SettingsDialogHarness.Create(values, activeLibraryProfile: true, composition: composition,
-                playerFactory: factory, playbackRuntime: owner.PlaybackPanel);
+                playbackRuntime: owner.PlaybackPanel);
             SettingsWindow? window = null;
             var playbackView = new PlaybackPanelView { DataContext = owner.PlaybackPanel };
             var playbackWindow = new Window { Content = playbackView, Width = 640d, Height = 360d, ShowInTaskbar = false };
-            var gear = (Button)playbackView.FindName("playerSettingsButton");
-            var menu = (Popup)playbackView.FindName("playerSettingsPopup");
-            var highSpeed = (Button)playbackView.FindName("playerHighSpeedUpButton");
             var forward = (Button)playbackView.FindName("buttonBMSPlayerControlsFastForwardButton");
             Dispatcher priorDispatcher = Livet.DispatcherHelper.UIDispatcher;
-            void ShowPlaybackSettings()
-            {
-                if (!menu.IsOpen)
-                {
-                    gear.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, gear));
-                }
-                TestUiDispatcherHost.ProcessQueuedPresentation();
-                Assert.IsTrue(menu.IsOpen);
-            }
-            void ChangePlaybackAndObserveHighSpeed(Func<Task> changePlayback, bool enabled, string observation)
-            {
-                var availabilityChanged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                DependencyPropertyChangedEventHandler onAvailabilityChanged = (_, change) =>
-                {
-                    if (change.NewValue is bool value && value == enabled) { availabilityChanged.TrySetResult(); }
-                };
-                highSpeed.IsEnabledChanged += onAvailabilityChanged;
-                try
-                {
-                    TestUiDispatcherHost.AwaitTaskOnDispatcher(changePlayback(), observation);
-                    ShowPlaybackSettings();
-                    Assert.IsTrue(highSpeed.IsVisible, "次回のBMIIDXViewが使用するHS操作を表示します。");
-                    if (highSpeed.IsEnabled != enabled)
-                    {
-                        TestUiDispatcherHost.AwaitPresentationOnDispatcher(availabilityChanged.Task, observation + "-hs");
-                    }
-                    Assert.AreEqual(enabled, highSpeed.IsEnabled);
-                }
-                finally { highSpeed.IsEnabledChanged -= onAvailabilityChanged; }
-            }
             try
             {
                 Livet.DispatcherHelper.UIDispatcher = Dispatcher.CurrentDispatcher;
@@ -934,16 +988,14 @@ public sealed class SettingsDialogBehaviorTests
                 ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationPlayback");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 var page = (BeMusicSeeker.Views.Settings.Pages.PlaybackSettingsPage)SettingsTabs.SelectedPage(window);
-                ((RadioButton)page.FindName("radioButtonPlayBMIIDXView")).SetCurrentValue(ToggleButton.IsCheckedProperty, true);
-                Assert.IsTrue(TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config")).UsePlayerBMIIDXView);
+                ((RadioButton)page.FindName("radioButtonMbmplay")).SetCurrentValue(ToggleButton.IsCheckedProperty, true);
+                Assert.AreEqual(PlaybackPlayerKind.Mbmplay, PlaybackPlayerSelection.Read(TestSettingsFactory.OpenSettings(Path.Combine(directory.Path, "user.config"))));
                 Assert.AreSame(current, owner.PlaybackPanel.NowPlayingChart);
                 Assert.IsTrue(owner.PlaybackPanel.IsPlaying);
                 Assert.AreEqual(initialFreeCount, audioEvents.Count(value => value == "free"));
-                Assert.IsNull(factory.LastConfiguredSettings);
+                Assert.AreEqual(0, starter.Starts.Length);
                 window.CloseForOwnerShutdown();
                 window = null;
-                ShowPlaybackSettings();
-                Assert.IsFalse(highSpeed.IsVisible, "保存時点では現在曲の操作項目を維持します。");
                 if (!forward.IsEnabled)
                 {
                     var windingAvailable = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -983,28 +1035,19 @@ public sealed class SettingsDialogBehaviorTests
                     finally { owner.PlaybackPanel.PlaybackStatusChanged -= ObserveStatus; }
                 }
 
-                ChangePlaybackAndObserveHighSpeed(() => owner.PlaybackPanel.StopPlayback(), enabled: false, "player-auto-stop");
-                Assert.IsNull(factory.LastConfiguredSettings, "停止中の設定表示に次回の生成は不要です。");
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.PlaybackPanel.StopPlayback(), "player-auto-stop");
+                Assert.AreEqual(0, starter.Starts.Length, "停止では次回の方式を起動しません。");
                 Assert.AreEqual(initialFreeCount + 1, audioEvents.Count(value => value == "free"));
-                owner.PlaybackPanel.AttachWindowHost(windowHost);
-                ChangePlaybackAndObserveHighSpeed(() => owner.PlaybackPanel.StartAtIndex(1), enabled: true, "player-auto-next-playback");
-                Assert.IsTrue(owner.PlaybackPanel.IsPlaying);
-                Assert.IsNotNull(factory.LastConfiguredSettings);
-                Assert.AreEqual(PlaybackPlayerKind.BmiIdxView, factory.LastConfiguredSettings.PlaybackPlayer);
-                Assert.IsTrue(processGateway.Session.Started);
-                StringAssert.Contains(processGateway.LaunchRequest.Arguments, paths[1]);
-                Assert.AreEqual(paths[1], owner.PlaybackPanel.NowPlayingChart?.Path);
-                ((IInvokeProvider)new ButtonAutomationPeer(highSpeed).GetPattern(PatternInterface.Invoke)).Invoke();
-                TestUiDispatcherHost.AwaitPresentationOnDispatcher(highSpeedKeys.Task, "player-auto-bmi-high-speed");
-                CollectionAssert.AreEqual(new[] { "78:False:True", "78:False:False" },
-                    highSpeedKeys.Task.GetAwaiter().GetResult());
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.PlaybackPanel.StartAtIndex(1), "player-auto-next-playback");
+                ProcessStartInfo started = starter.Starts.Single();
+                Assert.AreEqual(values.MbmplayExecutablePath, started.FileName);
+                CollectionAssert.AreEqual(new[] { paths[1] }, started.ArgumentList.ToArray());
+                Assert.IsNull(owner.PlaybackPanel.NowPlayingChart);
             }
             finally
             {
                 try
                 {
-                    processGateway.Session.KeepRunning = false;
-                    menu.IsOpen = false;
                     window?.CloseForOwnerShutdown();
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.ShellShutdownWorkflow.RequestWindowCloseAsync(), "player-auto-owner-terminal");
                     owner.SettingDialog.Dispose();
@@ -1017,7 +1060,7 @@ public sealed class SettingsDialogBehaviorTests
         });
     }
 
-    /// <summary>再生ページの実コントロールで二群の排他選択と案内を確認します。独立したexe・引数を検証し、自動保存失敗からの再試行、再読込みと次の起動への反映を確認します。</summary>
+    /// <summary>再生ページの実コントロールで三択の排他選択と案内を確認します。独立したexe・引数を検証し、自動保存失敗からの再試行、再読込みと次の起動への反映を確認します。</summary>
     [TestMethod]
     public void CompiledExternalPlayerSettings_EditValidateRetryAndLaunchSavedCommand()
     {
@@ -1051,20 +1094,14 @@ public sealed class SettingsDialogBehaviorTests
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 var page = (BeMusicSeeker.Views.Settings.Pages.PlaybackSettingsPage)SettingsTabs.SelectedPage(window);
                 var normal = (BeMusicSeeker.Views.Settings.SettingsSection)page.FindName("standardPlayerSection");
-                var legacy = (BeMusicSeeker.Views.Settings.SettingsSection)page.FindName("legacyPlayerSection");
                 Assert.AreEqual(Resources.Player, normal.Header);
-                Assert.AreEqual(Resources.Settings_playback_legacy_players, legacy.Header);
-                Assert.AreEqual(Resources.Settings_playback_legacy_players_description, legacy.Description);
                 Assert.AreEqual(Resources.Settings_playback_install_notice, ((TextBlock)page.FindName("temporaryPreviewNotice")).Text);
                 var internalPlayer = (RadioButton)page.FindName("radioButtonInternalPlayer");
                 var mbmplay = (RadioButton)page.FindName("radioButtonMbmplay");
                 var custom = (RadioButton)page.FindName("radioButtonCustomPlayback");
-                var legacyPlayer = (RadioButton)page.FindName("radioButtonPlayBMIIDXView");
-                Assert.AreEqual(internalPlayer.GroupName, legacyPlayer.GroupName);
-                legacyPlayer.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
-                Assert.IsFalse(internalPlayer.IsChecked == true);
+                Assert.AreEqual(internalPlayer.GroupName, mbmplay.GroupName);
                 mbmplay.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
-                Assert.IsFalse(legacyPlayer.IsChecked == true);
+                Assert.IsFalse(internalPlayer.IsChecked == true);
                 var mbmplayArguments = (TextBox)page.FindName("MbmplayArgumentsEditor");
                 Assert.AreEqual("{filePath}", mbmplayArguments.Text);
                 var bmsonCheck = (CheckBox)page.FindName("MbmplayPlaysBmsonCheckBox");
@@ -1186,51 +1223,76 @@ public sealed class SettingsDialogBehaviorTests
         document.Save(configPath);
 
         var startup = StartupSettingsSnapshot.CreateCurrent(TestSettingsFactory.OpenSettings(configPath));
-        Assert.AreEqual(PlaybackPlayerKind.Mbmplay, startup.PlaybackPlayer);
+        Assert.IsTrue(startup.ExternalPlaybackProgram.IsMbmplay);
         Assert.AreEqual(values.MbmplayExecutablePath, startup.ExternalPlaybackProgram.ExecutablePath);
         Assert.IsFalse(startup.ExternalPlaybackProgram.SupportsBmson);
     }
 
-    /// <summary>追加設定の存在しない旧XMLから、四つの選択とそれぞれの実行ファイル設定を実際の設定画面と起動用設定へ復元します。</summary>
+    /// <summary>廃止したプレイヤーを選んだ旧XMLは、不備なく内蔵または残る別窓方式で読み込み、次の設定整理で旧キーだけを一度削除します。</summary>
+    /// <remarks>旧方式の選択を不備として扱う誤り、残る方式や共有する音量・LR2の値を失う誤り、旧キーが残るか整理を繰り返す誤りを検出します。</remarks>
     [TestMethod]
-    [DataRow("Internal")]
-    [DataRow("Ubmplay")]
-    [DataRow("BmiIdxView")]
-    [DataRow("Lr2")]
-    public void ExternalPlayerSettings_RestoresLegacySelectionFromOldXml(string kindName)
+    [DataRow("UsePlayeruBMplay", "")]
+    [DataRow("UsePlayerBMIIDXView", "")]
+    [DataRow("UsePlayerLR2body", "")]
+    [DataRow("all", "")]
+    [DataRow("all", "Mbmplay")]
+    [DataRow("all", "Custom")]
+    public void ExternalPlayerSettings_RetiredSelectionLoadsWithoutDeficiency(string retiredFlag, string program)
     {
         RunOnUiDispatcher(() =>
         {
             using var directory = new TemporaryDirectory(CaseWorkspace, "old-playback");
             string configPath = Path.Combine(directory.Path, "user.config");
             Settings values = OpenPersistedSettings(directory.Path);
-            PlaybackPlayerKind kind = Enum.Parse<PlaybackPlayerKind>(kindName);
-            values.UsePlayeruBMplay = kind == PlaybackPlayerKind.Ubmplay;
-            values.UsePlayerBMIIDXView = kind == PlaybackPlayerKind.BmiIdxView;
-            values.UsePlayerLR2body = kind == PlaybackPlayerKind.Lr2;
-            values.uBMplayPath = Path.Combine(directory.Path, "uBMplay.exe");
-            values.BMIIDXViewPath = Path.Combine(directory.Path, "BMIIDXView2015.exe");
+            string executable = Path.Combine(directory.Path, "player.exe");
+            File.WriteAllBytes(executable, []);
+            values.ExternalPlaybackPlayer = program;
+            if (program == "Mbmplay") { values.MbmplayExecutablePath = executable; values.MbmplayPlaysBmson = true; }
+            if (program == "Custom") { values.CustomPlaybackExecutablePath = executable; }
+            values.uBMplayVolume = 40;
             values.LR2RootPath = directory.Path;
             values.Save();
+            string missing = Path.Combine(directory.Path, "missing.exe");
+            (string Name, string SerializeAs, object Value)[] retired =
+            [
+                ("uBMplayPath", "String", missing),
+                ("UsePlayeruBMplay", "String", retiredFlag is "all" or "UsePlayeruBMplay" ? "True" : "False"),
+                ("BMIIDXViewPath", "String", missing),
+                ("UsePlayerBMIIDXView", "String", retiredFlag is "all" or "UsePlayerBMIIDXView" ? "True" : "False"),
+                ("UsePlayerLR2body", "String", retiredFlag is "all" or "UsePlayerLR2body" ? "True" : "False"),
+                ("LR2bodyResolution", "String", "0,0"),
+                ("LR2bodyWindowPlacement", "String", "retired"),
+                ("IsSaveLR2bodyWindowPosition", "String", "True")
+            ];
             var document = XDocument.Load(configPath);
-            document.Descendants("setting").Where(setting => (string?)setting.Attribute("name")
-                is nameof(Settings.ExternalPlaybackPlayer) or nameof(Settings.MbmplayExecutablePath) or nameof(Settings.MbmplayArguments)
-                or nameof(Settings.MbmplayPlaysBmson) or nameof(Settings.CustomPlaybackExecutablePath) or nameof(Settings.CustomPlaybackArguments)).Remove();
+            XElement parent = document.Descendants("setting").First().Parent!;
+            parent.Add(retired.Select(item => new XElement("setting", new XAttribute("name", item.Name),
+                new XAttribute("serializeAs", item.SerializeAs), new XElement("value", item.Value))));
             document.Save(configPath);
 
             Settings reloaded = TestSettingsFactory.OpenSettings(configPath);
+            PlaybackPlayerKind expected = program.Length == 0 ? PlaybackPlayerKind.Internal : Enum.Parse<PlaybackPlayerKind>(program);
             using var harness = SettingsDialogHarness.Create(reloaded);
-            Assert.AreEqual(kind == PlaybackPlayerKind.Internal, harness.Dialog.UseInternalPlayer);
-            Assert.AreEqual(kind == PlaybackPlayerKind.Ubmplay, harness.Dialog.UsePlayeruBMplay);
-            Assert.AreEqual(kind == PlaybackPlayerKind.BmiIdxView, harness.Dialog.UsePlayerBMIIDXView);
-            Assert.AreEqual(kind == PlaybackPlayerKind.Lr2, harness.Dialog.UsePlayerLR2body);
-            Assert.IsFalse(harness.Dialog.UsePlayerMbmplay);
-            Assert.IsFalse(harness.Dialog.UseCustomPlaybackPlayer);
-            Assert.AreEqual(values.uBMplayPath, harness.Dialog.uBMplayPath);
-            Assert.AreEqual(values.BMIIDXViewPath, harness.Dialog.BMIIDXViewPath);
-            Assert.AreEqual(kind, StartupSettingsSnapshot.CreateCurrent(reloaded).PlaybackPlayer);
+            Assert.AreEqual(0, harness.Dialog.Deficiencies.Count, SettingsDeficiency.FormatDiagnostic(harness.Dialog.Deficiencies));
+            Assert.AreEqual(expected == PlaybackPlayerKind.Internal, harness.Dialog.UseInternalPlayer);
+            Assert.AreEqual(expected == PlaybackPlayerKind.Mbmplay, harness.Dialog.UsePlayerMbmplay);
+            Assert.AreEqual(expected == PlaybackPlayerKind.Custom, harness.Dialog.UseCustomPlaybackPlayer);
+            var startup = StartupSettingsSnapshot.CreateCurrent(reloaded);
+            Assert.AreEqual(expected == PlaybackPlayerKind.Internal ? null : expected == PlaybackPlayerKind.Mbmplay, startup.ExternalPlaybackProgram?.IsMbmplay);
+            Assert.AreEqual(expected == PlaybackPlayerKind.Internal ? null : executable, startup.ExternalPlaybackProgram?.ExecutablePath);
+            if (expected == PlaybackPlayerKind.Mbmplay) { Assert.IsTrue(startup.ExternalPlaybackProgram!.SupportsBmson); }
+            Assert.AreEqual(40, reloaded.uBMplayVolume);
+            Assert.AreEqual(directory.Path, reloaded.LR2RootPath);
+
+            string[] RemainingRetiredNames() => XDocument.Load(configPath).Descendants("setting")
+                .Select(setting => (string)setting.Attribute("name")!)
+                .Intersect(retired.Select(item => item.Name)).ToArray();
+            CollectionAssert.AreEquivalent(retired.Select(item => item.Name).ToArray(), RemainingRetiredNames());
+            Assert.AreEqual(retired.Length, PortableSettingsProvider.NormalizePortableConfig(configPath));
+            Assert.AreEqual(0, RemainingRetiredNames().Length);
+            Assert.AreEqual(0, PortableSettingsProvider.NormalizePortableConfig(configPath));
             return Task.CompletedTask;
-        }, nameof(ExternalPlayerSettings_RestoresLegacySelectionFromOldXml));
+        }, nameof(ExternalPlayerSettings_RetiredSelectionLoadsWithoutDeficiency));
     }
 
     /// <summary>複数カテゴリの未確定候補を持った通常項目保存から、実XML・標準composition・次回音声要求へ候補が漏れないことを確認します。</summary>
@@ -1257,7 +1319,7 @@ public sealed class SettingsDialogBehaviorTests
             harness.Dialog.PlayerSampleRate = SampleRate.SAMPLE_RATE_48000Hz;
             harness.Dialog.EnableBeatorajaBmtOutput = true;
             harness.Dialog.UseExternalPanelImage = true;
-            harness.Dialog.UsePlayeruBMplay = true;
+            harness.Dialog.UsePlayerMbmplay = true;
             harness.Dialog.BeatorajaRootPath = Path.Combine(directory.Path, "unconfirmed");
             harness.Dialog.StartupSortCachePrewarmPriority = 3;
             harness.Dialog.RequireCompleteUsedResourcesForAutoInstall = true;
@@ -1268,7 +1330,7 @@ public sealed class SettingsDialogBehaviorTests
             Assert.IsTrue(fresh.RequireCompleteUsedResourcesForAutoInstall);
             Assert.IsFalse(fresh.EnableBeatorajaBmtOutput);
             Assert.IsFalse(fresh.UseExternalPanelImage);
-            Assert.IsFalse(fresh.UsePlayeruBMplay);
+            Assert.AreEqual(string.Empty, fresh.ExternalPlaybackPlayer);
             Assert.AreEqual(string.Empty, composition.StartupSettingsProvider().BeatorajaRootPath);
             Assert.IsFalse(composition.BeatorajaBmtOptionsProvider().EnableBeatorajaBmtOutput);
             Assert.IsTrue(composition.BmsLibraryOptionsProvider().RequireCompleteUsedResourcesForAutoInstall);
@@ -2152,15 +2214,11 @@ public sealed class SettingsDialogBehaviorTests
     }
 
     /// <summary>
-    /// 条件：右クリック設定ページの「既定値へ戻す」、保存済みのWeb項目・プログラム項目の削除、未保存の新規行の削除を、確認がOK・キャンセル・表示失敗の各結果のときに実行します。
-    /// 期待結果：表示失敗は取消へ置き換えず例外として呼出し元へ伝わり、確認は一回で本文は新しいリソース（削除は行の現在の入力名入り）です。OKのときだけ保存し（保存は一回、他行の未確定入力は保存しない）、キャンセル・表示失敗では保存0回でファイル・両一覧の内容と順序・各行の未確定入力・選択が変わりません。現在値が既定値と同じでも「既定値へ戻す」は確認します。
-    /// 検出する誤り：確認なしの即時保存、キャンセルでの保存や下書きの破棄、表示失敗を承認や取消へ置き換えて呼出し元へ伝えない、確認本文に別の項目名を入れる、他行の未確定入力を保存へ混ぜる。
+    /// 条件：右クリック設定ページで、保存済みのWeb項目・プログラム項目の削除、未保存の新規行の削除を、確認がOK・キャンセルの各結果のときに実行します。
+    /// 期待結果：確認は一回で本文は行の現在の入力名を含みます。OKのときだけ保存し（保存は一回、他行の未確定入力は保存しない）、キャンセルでは保存0回でファイル・両一覧の内容と順序・各行の未確定入力・選択が変わりません。
+    /// 検出する誤り：確認なしの即時保存、キャンセルでの保存や下書きの破棄、確認本文に別の項目名を入れる、他行の未確定入力を保存へ混ぜる。
     /// </summary>
     [TestMethod]
-    [DataRow("defaults", "ok")]
-    [DataRow("defaults", "cancel")]
-    [DataRow("defaults", "display-failed")]
-    [DataRow("defaults-already-default", "cancel")]
     [DataRow("delete-web", "ok")]
     [DataRow("delete-web", "cancel")]
     [DataRow("delete-program", "ok")]
@@ -2168,7 +2226,7 @@ public sealed class SettingsDialogBehaviorTests
     [DataRow("delete-unsaved", "ok")]
     [DataRow("delete-unsaved", "cancel")]
     [DoNotParallelize]
-    public void RightClickRecordDefaultsAndDelete_ConfirmBeforeSaving(string operation, string outcome)
+    public void RightClickRecordDelete_ConfirmBeforeSaving(string operation, string outcome)
     {
         RunOnUiDispatcher(async () =>
         {
@@ -2176,18 +2234,15 @@ public sealed class SettingsDialogBehaviorTests
             Settings values = OpenPersistedSettings(directory.Path);
             string path = Path.Combine(directory.Path, "user.config");
             string tool = Path.Combine(directory.Path, "tool.exe");
-            if (operation != "defaults-already-default")
-            {
-                Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse("{filePath}", out ExternalProgramArgumentTemplate? template, out string error), error);
-                var initial = new RightClickActionSettings(
-                    [new RightClickWebActionDefinition("web-a", "A", "https://example.com/a/{sha256}", true, ExternalChartKind.All),
-                     new RightClickWebActionDefinition("web-b", "B", "https://example.com/b/{sha256}", true, ExternalChartKind.All)],
-                    [new RightClickProgramActionDefinition("program-a", "PA", tool, template, true),
-                     new RightClickProgramActionDefinition("program-b", "PB", tool, template, true)]);
-                Assert.IsTrue(RightClickActionSettingsSerializer.TrySerialize(initial, out string json, out RightClickActionSettingsParseError parseError), parseError?.ToString());
-                values.RightClickActionsJson = json;
-                values.Save();
-            }
+            Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse("{filePath}", out ExternalProgramArgumentTemplate? template, out string error), error);
+            var initial = new RightClickActionSettings(
+                [new RightClickWebActionDefinition("web-a", "A", "https://example.com/a/{sha256}", true, ExternalChartKind.All),
+                 new RightClickWebActionDefinition("web-b", "B", "https://example.com/b/{sha256}", true, ExternalChartKind.All)],
+                [new RightClickProgramActionDefinition("program-a", "PA", tool, template, true),
+                 new RightClickProgramActionDefinition("program-b", "PB", tool, template, true)]);
+            Assert.IsTrue(RightClickActionSettingsSerializer.TrySerialize(initial, out string json, out RightClickActionSettingsParseError parseError), parseError?.ToString());
+            values.RightClickActionsJson = json;
+            values.Save();
             string savedJsonBefore = values.RightClickActionsJson;
             var dialogs = new RecordingRootDialogService { ConfirmationResult = ConfirmationFor(outcome) };
             SettingsProperty property = values.Properties[nameof(Settings.RightClickActionsJson)];
@@ -2199,30 +2254,21 @@ public sealed class SettingsDialogBehaviorTests
                 using var harness = SettingsDialogHarness.Create(values, dialogs: dialogs);
                 RightClickActionSettingsEditor editor = harness.Dialog.RightClickActionSettingsEditor;
                 bool web = operation is not "delete-program";
-                if (operation != "defaults-already-default")
-                {
-                    editor.WebActions[0].Name = "unsaved A";
-                    editor.ProgramActions[0].Name = "unsaved PA";
-                }
+                editor.WebActions[0].Name = "unsaved A";
+                editor.ProgramActions[0].Name = "unsaved PA";
                 if (operation == "delete-web") { editor.SelectedWebAction = editor.WebActions.Single(row => row.Id == "web-b"); }
                 else if (operation == "delete-program") { editor.SelectedProgramAction = editor.ProgramActions.Single(row => row.Id == "program-b"); }
-                else if (operation == "delete-unsaved")
+                else
                 {
                     editor.AddWebAction();
                     editor.SelectedWebAction!.Name = "C";
                     editor.SelectedWebAction.UrlTemplate = "https://example.com/c/{sha256}";
                 }
-                else
-                {
-                    editor.AddWebAction();
-                    editor.SelectedWebAction!.Name = "unsaved C";
-                }
                 string expectedMessage = operation switch
                 {
                     "delete-web" => string.Format(Resources.Confirm_RightClickDeleteActionFormat, "B"),
                     "delete-program" => string.Format(Resources.Confirm_RightClickDeleteActionFormat, "PB"),
-                    "delete-unsaved" => string.Format(Resources.Confirm_RightClickDeleteActionFormat, "C"),
-                    _ => Resources.Confirm_RightClickRestoreDefaults
+                    _ => string.Format(Resources.Confirm_RightClickDeleteActionFormat, "C")
                 };
                 string Snapshot() => string.Join("|", editor.WebActions.Select(row => $"{row.Id}:{row.Name}:{row.UrlTemplate}"))
                     + "||" + string.Join("|", editor.ProgramActions.Select(row => $"{row.Id}:{row.Name}:{row.ExecutablePath}"));
@@ -2231,11 +2277,7 @@ public sealed class SettingsDialogBehaviorTests
                 RightClickProgramActionEditorRow? selectedProgram = editor.SelectedProgramAction;
                 byte[] fileBefore = File.ReadAllBytes(path);
 
-                Exception? thrown = null;
-                try { harness.Dialog.CommitRightClickRecord(web, operation.StartsWith("defaults", StringComparison.Ordinal) ? "defaults" : "delete"); }
-                catch (Exception failure) { thrown = failure; }
-                if (outcome == "display-failed") { Assert.IsNotNull(thrown, "確認の表示失敗を取消へ置き換えず、呼出し元へ伝えます。"); }
-                else { Assert.IsNull(thrown); }
+                harness.Dialog.CommitRightClickRecord(web, "delete");
 
                 UiConfirmationRequest request = dialogs.ConfirmationRequests.Single();
                 Assert.AreEqual(expectedMessage, request.MessageBoxText);
@@ -2243,7 +2285,7 @@ public sealed class SettingsDialogBehaviorTests
                 Assert.AreEqual(0, dialogs.MessageCount);
                 if (outcome != "ok")
                 {
-                    Assert.AreEqual(0, provider.SaveCount, "取消・表示失敗では保存要求を出しません。");
+                    Assert.AreEqual(0, provider.SaveCount, "取消では保存要求を出しません。");
                     CollectionAssert.AreEqual(fileBefore, File.ReadAllBytes(path));
                     Assert.AreEqual(snapshotBefore, Snapshot(), "両一覧の順序と各行の未確定入力を変えません。");
                     Assert.AreSame(selectedWeb, editor.SelectedWebAction);
@@ -2254,12 +2296,6 @@ public sealed class SettingsDialogBehaviorTests
                 RightClickActionSettings saved = RightClickActionSettingsSerializer.Parse(TestSettingsFactory.OpenSettings(path).RightClickActionsJson).Settings!;
                 switch (operation)
                 {
-                    case "defaults":
-                        Assert.AreEqual(1, provider.SaveCount);
-                        Assert.AreEqual(RightClickActionSettingsDefaults.SerializedJson, TestSettingsFactory.OpenSettings(path).RightClickActionsJson);
-                        CollectionAssert.AreEqual(RightClickActionSettingsDefaults.Create().WebActions.Select(row => row.Id).ToArray(), editor.WebActions.Select(row => row.Id).ToArray());
-                        CollectionAssert.AreEqual(RightClickActionSettingsDefaults.Create().ProgramActions.Select(row => row.Id).ToArray(), editor.ProgramActions.Select(row => row.Id).ToArray());
-                        break;
                     case "delete-web":
                         Assert.AreEqual(1, provider.SaveCount);
                         CollectionAssert.AreEqual(new[] { "web-a" }, saved.WebActions.Select(row => row.Id).ToArray());
@@ -2282,7 +2318,152 @@ public sealed class SettingsDialogBehaviorTests
                 await Task.CompletedTask;
             }
             finally { property.Provider = originalProvider; }
-        }, nameof(RightClickRecordDefaultsAndDelete_ConfirmBeforeSaving));
+        }, nameof(RightClickRecordDelete_ConfirmBeforeSaving));
+    }
+
+    /// <summary>
+    /// 条件：保存値が有効・既定値と同じ・不正の各場合に、両側の未確定入力と未保存の追加行がある状態で、Web側またはプログラム側の一覧を既定値へ戻します。
+    /// 期待結果：確認は一回で、本文は対象の側（不正な保存値では両側の復旧）を示します。OKでは対象の側だけを既定値にし、他方の保存済み項目・未確定入力・選択を保ちます。不正な保存値では両側を既定値へ復旧します。キャンセル・表示失敗では何も変えず、表示失敗は呼出し元へ伝えます。
+    /// 検出する誤り：側の取違え、両側の置換や再読込み、他方の未確定入力の保存への混入、同値による確認の省略、不正な保存値の片側だけの復旧や確認前の修復。
+    /// </summary>
+    [TestMethod]
+    [DataRow(true, "custom", "ok")]
+    [DataRow(false, "custom", "ok")]
+    [DataRow(true, "custom", "cancel")]
+    [DataRow(true, "custom", "display-failed")]
+    [DataRow(true, "default", "ok")]
+    [DataRow(true, "invalid", "ok")]
+    [DataRow(false, "invalid", "ok")]
+    [DataRow(false, "invalid", "cancel")]
+    [DoNotParallelize]
+    public void RightClickRestoreDefaults_ReplacesOnlyRequestedSideAfterConfirmation(bool web, string saved, string outcome)
+    {
+        RunOnUiDispatcher(async () =>
+        {
+            using var directory = new TemporaryDirectory(CaseWorkspace, "rightclick-defaults");
+            Settings values = OpenPersistedSettings(directory.Path);
+            string path = Path.Combine(directory.Path, "user.config");
+            string tool = Path.Combine(directory.Path, "tool.exe");
+            if (saved == "custom")
+            {
+                Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse("{filePath}", out ExternalProgramArgumentTemplate? template, out string error), error);
+                var initial = new RightClickActionSettings(
+                    [new RightClickWebActionDefinition("web-a", "A", "https://example.com/a/{sha256}", true, ExternalChartKind.All),
+                     new RightClickWebActionDefinition("web-b", "B", "https://example.com/b/{sha256}", false, ExternalChartKind.BmsOnly)],
+                    [new RightClickProgramActionDefinition("program-a", "PA", tool, template, true),
+                     new RightClickProgramActionDefinition("program-b", "PB", tool, template, false)]);
+                Assert.IsTrue(RightClickActionSettingsSerializer.TrySerialize(initial, out string json, out RightClickActionSettingsParseError parseError), parseError?.ToString());
+                values.RightClickActionsJson = json;
+                values.Save();
+            }
+            else if (saved == "invalid")
+            {
+                values.RightClickActionsJson = "{broken JSON";
+                values.Save();
+            }
+            string savedJsonBefore = values.RightClickActionsJson;
+            var dialogs = new RecordingRootDialogService { ConfirmationResult = ConfirmationFor(outcome) };
+            SettingsProperty property = values.Properties[nameof(Settings.RightClickActionsJson)];
+            SettingsProvider originalProvider = property.Provider;
+            var provider = new InstallAdmissionObservingSettingsProvider(originalProvider, () => { });
+            property.Provider = provider;
+            try
+            {
+                using var harness = SettingsDialogHarness.Create(values, dialogs: dialogs);
+                RightClickActionSettingsEditor editor = harness.Dialog.RightClickActionSettingsEditor;
+                editor.AddWebAction();
+                editor.SelectedWebAction!.Name = "unsaved web";
+                editor.AddProgramAction();
+                editor.SelectedProgramAction!.Name = "unsaved program";
+                if (saved == "custom")
+                {
+                    editor.WebActions[0].Name = "unsaved A";
+                    editor.ProgramActions[0].Name = "unsaved PA";
+                    editor.SelectedWebAction = editor.WebActions.Single(row => row.Id == "web-b");
+                    editor.SelectedProgramAction = editor.ProgramActions.Single(row => row.Id == "program-b");
+                }
+                string WebSnapshot() => string.Join("|", editor.WebActions.Select(row => $"{row.Id}:{row.Name}:{row.UrlTemplate}:{row.Enabled}:{row.ChartKind}"));
+                string ProgramSnapshot() => string.Join("|", editor.ProgramActions.Select(row => $"{row.Id}:{row.Name}:{row.ExecutablePath}:{row.ArgumentTemplate}:{row.Enabled}"));
+                string webBefore = WebSnapshot();
+                string programBefore = ProgramSnapshot();
+                RightClickWebActionEditorRow[] webRows = [.. editor.WebActions];
+                RightClickProgramActionEditorRow[] programRows = [.. editor.ProgramActions];
+                RightClickWebActionEditorRow? selectedWeb = editor.SelectedWebAction;
+                RightClickProgramActionEditorRow? selectedProgram = editor.SelectedProgramAction;
+                byte[] fileBefore = File.ReadAllBytes(path);
+                Assert.AreEqual(0, provider.SaveCount);
+                Assert.AreEqual(0, dialogs.ConfirmationRequests.Count);
+                Assert.AreEqual(saved == "invalid", editor.IsInvalidPersistedSettings);
+
+                Exception? thrown = null;
+                try { harness.Dialog.CommitRightClickRecord(web, "defaults"); }
+                catch (Exception failure) { thrown = failure; }
+                if (outcome == "display-failed") { Assert.IsNotNull(thrown, "確認の表示失敗を取消へ置き換えず、呼出し元へ伝えます。"); }
+                else { Assert.IsNull(thrown); }
+
+                UiConfirmationRequest request = dialogs.ConfirmationRequests.Single();
+                Assert.AreEqual(saved == "invalid" ? Resources.Confirm_RightClickRestoreInvalidDefaults
+                    : web ? Resources.Confirm_RightClickRestoreWebDefaults : Resources.Confirm_RightClickRestoreProgramDefaults, request.MessageBoxText);
+                Assert.AreEqual(MessageBoxButton.OKCancel, request.Button);
+                Assert.AreEqual(0, dialogs.MessageCount);
+
+                void AssertWebKept()
+                {
+                    CollectionAssert.AreEqual(webRows, editor.WebActions.ToArray());
+                    Assert.AreEqual(webBefore, WebSnapshot());
+                    Assert.AreSame(selectedWeb, editor.SelectedWebAction);
+                }
+                void AssertProgramsKept()
+                {
+                    CollectionAssert.AreEqual(programRows, editor.ProgramActions.ToArray());
+                    Assert.AreEqual(programBefore, ProgramSnapshot());
+                    Assert.AreSame(selectedProgram, editor.SelectedProgramAction);
+                }
+                if (outcome != "ok")
+                {
+                    Assert.AreEqual(0, provider.SaveCount, "取消・表示失敗では保存要求を出しません。");
+                    CollectionAssert.AreEqual(fileBefore, File.ReadAllBytes(path));
+                    Assert.AreEqual(savedJsonBefore, values.RightClickActionsJson);
+                    AssertWebKept();
+                    AssertProgramsKept();
+                    Assert.AreEqual(saved == "invalid", editor.IsInvalidPersistedSettings);
+                    return;
+                }
+
+                // 既定値と同じ保存値では、書込みの省略を許容します。
+                if (saved == "default") { Assert.IsTrue(provider.SaveCount <= 1); }
+                else { Assert.AreEqual(1, provider.SaveCount); }
+                RightClickActionSettings defaults = RightClickActionSettingsDefaults.Create();
+                var defaultJson = JObject.Parse(RightClickActionSettingsDefaults.SerializedJson);
+                var after = JObject.Parse(TestSettingsFactory.OpenSettings(path).RightClickActionsJson);
+                JObject keptJson = saved == "invalid" ? defaultJson : JObject.Parse(savedJsonBefore);
+                Assert.IsTrue(JToken.DeepEquals((web ? defaultJson : keptJson)["webActions"], after["webActions"]), after.ToString());
+                Assert.IsTrue(JToken.DeepEquals((web ? keptJson : defaultJson)["programActions"], after["programActions"]), after.ToString());
+                if (web || saved == "invalid")
+                {
+                    CollectionAssert.AreEqual(defaults.WebActions.Select(row => $"{row.Id}:{row.Name}").ToArray(), editor.WebActions.Select(row => $"{row.Id}:{row.Name}").ToArray());
+                    Assert.AreSame(editor.WebActions.First(), editor.SelectedWebAction);
+                    Assert.IsFalse(editor.CanCancelWebRecord);
+                }
+                else { AssertWebKept(); }
+                if (!web || saved == "invalid")
+                {
+                    Assert.AreEqual(0, editor.ProgramActions.Count);
+                    Assert.IsNull(editor.SelectedProgramAction);
+                    Assert.IsFalse(editor.CanCancelProgramRecord);
+                }
+                else { AssertProgramsKept(); }
+                Assert.IsFalse(editor.IsInvalidPersistedSettings);
+                Assert.AreEqual(string.Empty, editor.PersistedSettingsError);
+                if (saved == "custom")
+                {
+                    if (web) { editor.SelectedProgramAction = editor.ProgramActions[0]; Assert.IsTrue(editor.CanCancelProgramRecord, "他方の入力は未確定のまま残します。"); }
+                    else { editor.SelectedWebAction = editor.WebActions[0]; Assert.IsTrue(editor.CanCancelWebRecord, "他方の入力は未確定のまま残します。"); }
+                }
+                await Task.CompletedTask;
+            }
+            finally { property.Provider = originalProvider; }
+        }, nameof(RightClickRestoreDefaults_ReplacesOnlyRequestedSideAfterConfirmation));
     }
 
     /// <summary>
@@ -2452,7 +2633,7 @@ public sealed class SettingsDialogBehaviorTests
             string database = composition.ApplicationPathSnapshot.StandaloneSongDbPath;
             Directory.CreateDirectory(Path.GetDirectoryName(database) ?? throw new InvalidOperationException());
             if (!File.Exists(database)) { File.WriteAllBytes(database, []); }
-            var profile = new LibraryProfile(false, database, [root], null, null, false, false, false);
+            var profile = new LibraryProfile(false, database, [root], null, null);
             BMSLibrary library = composition.CreateBmsLibrary(profile);
             using var harness = SettingsDialogHarness.Create(values, activeLibraryProfile: true, composition: composition);
             string candidate = Path.Combine(directory.Path, "Unconfirmed");
@@ -2619,7 +2800,7 @@ public sealed class SettingsDialogBehaviorTests
         string bms = Directory.CreateDirectory(Path.Combine(root, "library")).FullName;
         values.OperationModeLR2DB = false; values.StandaloneBmsRootPaths = bms; values.BMSRootPath = bms; values.BMSInstallDir = bms;
         values.BeatorajaRootPath = string.Empty; values.ScoreSource = ActiveScoreSource.Lr2; values.EnableBeatorajaBmtOutput = false;
-        values.UseExternalPanelImage = false; values.UsePlayeruBMplay = false; values.UsePlayerLR2body = false; values.UsePlayerBMIIDXView = false;
+        values.UseExternalPanelImage = false;
         values.ScanBmsFilesOnStartup = false; values.RightClickActionsJson = RightClickActionSettingsDefaults.SerializedJson;
         values.Save(); return values;
     }
@@ -3015,6 +3196,52 @@ public sealed class SettingsDialogBehaviorTests
             Assert.AreEqual(30, saved.UrlDownloadIdleTimeoutSeconds);
             Assert.AreEqual(10, saved.UrlDownloadPageLimitMiB);
         }, nameof(NetworkFields_AreIndependentAndReopenShowsSavedValues));
+    }
+
+    /// <summary>自動整理の切替えは項目だけを即時に保存し、手動削除はOFFかつほかの設定操作がない間だけ始められます。保存に失敗した切替えは保存済みの値と可否を保ちます。</summary>
+    [TestMethod]
+    [DoNotParallelize]
+    public void AutoCleanTempDirectory_SavesImmediatelyAndGatesManualCleanup()
+    {
+        RunOnUiDispatcher(async () =>
+        {
+            using var directory = new TemporaryDirectory(CaseWorkspace, "auto-clean-temp");
+            Settings values = OpenPersistedSettings(directory.Path);
+            string configPath = Path.Combine(directory.Path, "user.config");
+            var failures = new List<Exception>();
+            using var harness = SettingsDialogHarness.Create(values, reportApplyFailure: failures.Add);
+            SettingsDialogViewModel dialog = harness.Dialog;
+            var changes = new List<string?>();
+            dialog.PropertyChanged += (_, args) => changes.Add(args.PropertyName);
+            Assert.IsTrue(dialog.AutoCleanTempDirectory);
+            Assert.IsFalse(dialog.CanCleanUpTemporaryFiles);
+            await dialog.CleanUpTemporaryFilesCoreAsync();
+            Assert.AreEqual(0, harness.State.CleanUpCount);
+
+            dialog.AutoCleanTempDirectory = false;
+            Assert.IsFalse(TestSettingsFactory.OpenSettings(configPath).AutoCleanTempDirectory);
+            Assert.IsTrue(dialog.CanCleanUpTemporaryFiles);
+            CollectionAssert.Contains(changes, nameof(SettingsDialogViewModel.CanCleanUpTemporaryFiles));
+
+            changes.Clear();
+            var other = new TaskCompletionSource();
+            Task operation = dialog.RunSettingsOperationAsync(() => other.Task);
+            Assert.IsFalse(dialog.CanCleanUpTemporaryFiles, "ほかの設定操作の間は始められません。");
+            CollectionAssert.Contains(changes, nameof(SettingsDialogViewModel.CanCleanUpTemporaryFiles));
+            other.SetResult();
+            await operation;
+            Assert.IsTrue(dialog.CanCleanUpTemporaryFiles);
+            await dialog.CleanUpTemporaryFilesCoreAsync();
+            Assert.AreEqual(1, harness.State.CleanUpCount);
+
+            using (File.Open(configPath, FileMode.Open, FileAccess.Read, FileShare.Read)) { dialog.AutoCleanTempDirectory = true; }
+            Assert.AreEqual(1, failures.Count);
+            Assert.IsFalse(dialog.AutoCleanTempDirectory);
+            Assert.IsTrue(dialog.CanCleanUpTemporaryFiles);
+            dialog.AutoCleanTempDirectory = true;
+            Assert.IsTrue(TestSettingsFactory.OpenSettings(configPath).AutoCleanTempDirectory);
+            Assert.IsFalse(dialog.CanCleanUpTemporaryFiles);
+        }, nameof(AutoCleanTempDirectory_SavesImmediatelyAndGatesManualCleanup));
     }
 
     /// <summary>

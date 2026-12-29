@@ -38,10 +38,10 @@ internal static class Lr2FolderInfoCandidateEnumerationService
     internal static Lr2FolderInfoCandidateSnapshot CreateSnapshot(
         IEnumerable<string> rootDirectories,
         IEnumerable<string> targetDirectories,
-        EverythingNative everythingNative,
+        EverythingClient everythingClient,
         IRootFileEnumerator rootFileEnumerator = null)
     {
-        return CreateTextMetadataSnapshot(rootDirectories, targetDirectories, everythingNative, rootFileEnumerator).FolderInfoCandidates;
+        return CreateTextMetadataSnapshot(rootDirectories, targetDirectories, everythingClient, rootFileEnumerator).FolderInfoCandidates;
     }
 
     /// <summary>
@@ -53,7 +53,7 @@ internal static class Lr2FolderInfoCandidateEnumerationService
     internal static Lr2TextMetadataCandidateSnapshot CreateTextMetadataSnapshot(
         IEnumerable<string> rootDirectories,
         IEnumerable<string> targetDirectories,
-        EverythingNative everythingNative,
+        EverythingClient everythingClient,
         IRootFileEnumerator rootFileEnumerator = null,
         bool includeAllFolderInfo = false,
         IEnumerable<string> excludedDirectories = null)
@@ -79,7 +79,7 @@ internal static class Lr2FolderInfoCandidateEnumerationService
         RootFileEnumerationResult result = RootFileEnumerationService.EnumerateFilesWithFallback(
             roots,
             groups,
-            everythingNative,
+            everythingClient,
             rootFileEnumerator: rootFileEnumerator);
         if (!result.Success)
         {

@@ -27,8 +27,6 @@ public sealed partial class PlaylistPropertyDialogViewModel : ViewModel
 
     private PlaylistPropertyEditSession editSession;
 
-    private readonly bool isForNewTable;
-
     private int operationInProgress;
 
     private readonly IUiDialogService dialogService;
@@ -556,14 +554,8 @@ public sealed partial class PlaylistPropertyDialogViewModel : ViewModel
         saveService = service ?? throw new ArgumentNullException(nameof(service));
         editSession = preparedSession ?? throw new ArgumentNullException(nameof(preparedSession));
         bmsTable = editSession.Table;
-        isForNewTable = editSession.IsNewTable;
         temp_custom_folder_output_settings = editSession.Settings;
         loadTableProperties(editSession.Values);
-    }
-
-    private void DisableInvalidOutputFolders()
-    {
-        DisableInvalidOutputFolders(entry_type);
     }
 
     private void DisableInvalidOutputFolders(LR2SongDBExtended.playlist.EntryUnitType value)
@@ -598,17 +590,6 @@ public sealed partial class PlaylistPropertyDialogViewModel : ViewModel
             return Uri.TryCreate(value.OriginalString, UriKind.RelativeOrAbsolute, out value);
         }
         return true;
-    }
-
-    private static Uri NormalizeUriTextForStandardStorage(Uri value)
-    {
-        if (value == null)
-        {
-            return null;
-        }
-        return value.IsAbsoluteUri
-            ? new Uri(value.AbsoluteUri, UriKind.Absolute)
-            : new Uri(value.OriginalString, UriKind.RelativeOrAbsolute);
     }
 
     private bool IsExternal_syncValid(bool value)

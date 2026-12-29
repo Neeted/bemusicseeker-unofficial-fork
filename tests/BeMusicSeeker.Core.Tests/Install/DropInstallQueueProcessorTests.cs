@@ -50,6 +50,61 @@ public sealed class DropInstallQueueProcessorTests
         }
     }
 
+    /// <summary>通常の受理を二回行い、先行バッチの表示識別は次の導入に適用されず、現在の表示識別の一括取消だけが実処理のトークンと終端に届くことを確認します。</summary>
+    [TestMethod]
+    public async Task CancelDisplayedBatch_RejectsOldBatchAndCancelsCurrentBatch()
+    {
+        var first = new DroppedInstallBatchRequest(["first.zip"]);
+        var second = new DroppedInstallBatchRequest(["second.zip"]);
+        var presentedSecond = new TaskCompletionSource<DropInstallQueueStatusSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondStarted = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var workerRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var processor = new DropInstallQueueProcessor(async (request, token) =>
+        {
+            if (request.BatchId != second.BatchId) { return; }
+            secondStarted.TrySetResult(token);
+            try { await workerRelease.Task.WaitAsync(token); }
+            finally { if (token.IsCancellationRequested) { secondCanceled.TrySetResult(); } }
+        }, snapshot =>
+        {
+            if (snapshot.IsActive && snapshot.CanCancel && snapshot.CurrentDisplayName == second.DisplayName)
+            {
+                presentedSecond.TrySetResult(snapshot);
+            }
+        });
+
+        try
+        {
+            Assert.IsTrue(processor.TryEnqueue(first));
+            await processor.WaitForIdleAsync();
+            Assert.IsNull(processor.ReserveCancellation(first.BatchId));
+            Assert.IsTrue(processor.TryEnqueue(second));
+            Task idle = processor.WaitForIdleAsync();
+            await TestUiDispatcherHost.AwaitNotificationAsync(secondStarted.Task, idle, "次の導入バッチの作業開始");
+            Assert.IsFalse(idle.IsCompleted);
+            Assert.IsTrue(presentedSecond.Task.IsCompletedSuccessfully);
+            DropInstallQueueStatusSnapshot displayed = await presentedSecond.Task;
+            Assert.AreEqual(second.BatchId, displayed.BatchId);
+            CancellationToken token = await secondStarted.Task;
+            Assert.IsFalse(token.IsCancellationRequested);
+            Assert.IsNull(processor.ReserveCancellation(first.BatchId));
+            Assert.IsFalse(token.IsCancellationRequested);
+            Action? cancel = processor.ReserveCancellation(displayed.BatchId);
+            Assert.IsNotNull(cancel);
+            cancel();
+            await TestUiDispatcherHost.AwaitNotificationAsync(secondCanceled.Task, idle, "次の導入バッチの取消");
+            await idle;
+            Assert.IsNull(processor.ReserveCancellation(displayed.BatchId));
+        }
+        finally
+        {
+            workerRelease.TrySetResult();
+            processor.CancelAll();
+            await processor.WaitForIdleAsync();
+        }
+    }
+
     /// <summary>未消費入力の回収を保持している間はdispositionを完了せず、実回収の終端より早い完了を検出します。</summary>
     [TestMethod]
     public async Task RequestDisposition_CompletesAfterAbandonmentCleanupReturns()

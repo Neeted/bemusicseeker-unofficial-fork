@@ -1,6 +1,8 @@
 using System.Collections;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.Utils;
+using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
 
 namespace BeMusicSeeker.Tests;
@@ -54,6 +56,19 @@ public sealed class ChartDirectoryScanBuilderTests
             CollectionAssert.AreEquivalent(keys.Select(ChartResourceKeyHash.GetLookupHash).ToArray(), actual);
     }
 
+    /// <summary>保証：空白を含む資源名の所有先と逆引きは、管理側の走査でもEverythingの走査と一致する。</summary>
+    [TestMethod]
+    public void BuildFromAbsolutePaths_PreservesWhiteSpaceInResourceNames()
+    {
+        string root = Path.Combine(CaseWorkspace.RootDirectory, "library");
+        string sub = Path.Combine(root, "sub");
+        ChartScanResult scan = ChartDirectoryScanBuilder.BuildFromAbsolutePaths(
+            [Path.Combine(root, "root.bms"), Path.Combine(sub, "sub.bms")],
+            WhiteSpaceResourceNameExpectations.AudioFiles(root, sub), [], []);
+
+        WhiteSpaceResourceNameExpectations.AssertIndex(LibraryResourceIndex.CreateFromScanResult(scan).DirectoryLookupCache, root, sub);
+    }
+
     /// <summary>
     /// 拡張子に似た別親を保持し同一親の末尾aliasだけをまとめ、親子譜面では三種別の集約と自己所有を区別する。
     /// </summary>
@@ -102,7 +117,7 @@ public sealed class ChartDirectoryScanBuilderTests
         File.WriteAllText(Path.Combine(imageDir, "bg.jpg"), "image");
         try
         {
-            ChartScanResult result = ChartDirectoryScanBuilder.BuildFromRoots([tempRoot]);
+            ChartScanResult result = ChartDirectoryScanTestSupport.BuildFromRoots([tempRoot]);
 
             CollectionAssert.Contains(result.ChartDirectories.ToList(), chartDir);
             Assert.AreEqual(1, result.ChartFilePaths.Count);
@@ -137,7 +152,7 @@ public sealed class ChartDirectoryScanBuilderTests
         File.WriteAllText(Path.Combine(nestedSoundDir, "01.ogg"), "audio");
         try
         {
-            ChartScanResult result = ChartDirectoryScanBuilder.BuildFromRoots([tempRoot]);
+            ChartScanResult result = ChartDirectoryScanTestSupport.BuildFromRoots([tempRoot]);
 
             Assert.IsTrue(result.AudioRelativePathHashesByChartDirectory.TryGetValue(rootChartDir, out uint[]? rootRelativeHashes));
             Assert.IsTrue(result.AudioRelativePathHashesByChartDirectory.TryGetValue(nestedChartDir, out uint[]? nestedRelativeHashes));
@@ -174,7 +189,7 @@ public sealed class ChartDirectoryScanBuilderTests
         File.WriteAllText(Path.Combine(nestedImageDir, "00_001_00.bmp"), "image");
         try
         {
-            ChartScanResult result = ChartDirectoryScanBuilder.BuildFromRoots([tempRoot]);
+            ChartScanResult result = ChartDirectoryScanTestSupport.BuildFromRoots([tempRoot]);
 
             Assert.IsTrue(result.AudioRelativePathHashesByChartDirectory.TryGetValue(chartDir, out uint[]? audioRelativeHashes));
             Assert.IsTrue(result.ImageRelativePathHashesByChartDirectory.TryGetValue(chartDir, out uint[]? imageRelativeHashes));
@@ -220,7 +235,7 @@ public sealed class ChartDirectoryScanBuilderTests
         File.SetLastWriteTimeUtc(rootFolderInfo, rootFolderInfoTimestamp);
         try
         {
-            ChartScanResult result = ChartDirectoryScanBuilder.BuildFromRoots([tempRoot]);
+            ChartScanResult result = ChartDirectoryScanTestSupport.BuildFromRoots([tempRoot]);
 
             CollectionAssert.Contains(result.ChartDirectoriesWithTextFiles.ToList(), directChartDir);
             CollectionAssert.DoesNotContain(result.ChartDirectoriesWithTextFiles.ToList(), nestedChartDir);
@@ -440,5 +455,36 @@ public sealed class ChartDirectoryScanBuilderTests
         using FileStream stream = LongPathFileSystem.Open(path, FileMode.Create, FileAccess.Write, FileShare.None);
         using var writer = new StreamWriter(stream);
         writer.Write(contents);
+    }
+}
+
+/// <summary>空白を含む資源名の、二つの走査で共通の入力と独立して計算した期待値です。</summary>
+internal static class WhiteSpaceResourceNameExpectations
+{
+    /// <summary>譜面ディレクトリと、その直下の子の譜面ディレクトリに置く音声ファイルです。</summary>
+    internal static string[] AudioFiles(string root, string sub) =>
+    [
+        Path.Combine(root, " tone.wav"), Path.Combine(root, "   .wav"), Path.Combine(root, ".wav"),
+        Path.Combine(root, @" lead\tone.wav"), Path.Combine(root, @" lead\ tone.wav"),
+        Path.Combine(root, "\u3000tone.wav"), Path.Combine(root, "\u3000.wav"), Path.Combine(root, "tone .wav"),
+        Path.Combine(sub, " tone.wav"), Path.Combine(sub, "   .wav"), Path.Combine(sub, ".wav"), Path.Combine(sub, "tone.wav")
+    ];
+
+    /// <summary>自己所有・祖先を含む所有・逆引きを照合します。</summary>
+    internal static void AssertIndex(DirectoryResourceLookupCache cache, string root, string sub)
+    {
+        // 順に「 TONE」「   」「\u3000TONE」「\u3000」「TONE 」「 LEAD\TONE」「 LEAD\ TONE」。
+        uint[] rootSelf = [0xA6EF2A73, 0xE00B7B11, 0xB9410E4B, 0x4CFDF4D7, 0x84AFF857, 0x51FE9134, 0xABDFD0FC];
+        // 子の資源は祖先でも「SUB\ TONE」「SUB\   」「SUB\TONE」になる。
+        uint[] rootAll = [.. rootSelf, 0xC04386F8, 0x6940BE4B, 0x1D8E79E6];
+        uint[] subAll = [0xA6EF2A73, 0xE00B7B11, 0x324026B0];
+        CollectionAssert.AreEquivalent(rootSelf, cache.GetEntryOrNull(root).SelfOwnedAudioRelativePathHashes.ToArray());
+        CollectionAssert.AreEquivalent(rootAll, cache.GetEntryOrNull(root).AudioRelativePathHashes.ToArray());
+        CollectionAssert.AreEquivalent(subAll, cache.GetEntryOrNull(sub).SelfOwnedAudioRelativePathHashes.ToArray());
+        CollectionAssert.AreEquivalent(subAll, cache.GetEntryOrNull(sub).AudioRelativePathHashes.ToArray());
+        CollectionAssert.AreEquivalent(new[] { sub }, cache.GetDirectoriesByAudioRelativeHash(0x324026B0).ToArray());
+        CollectionAssert.AreEquivalent(new[] { root, sub }, cache.GetDirectoriesByAudioRelativeHash(0xA6EF2A73).ToArray());
+        CollectionAssert.AreEquivalent(new[] { root }, cache.GetDirectoriesByAudioRelativeHash(0xB9410E4B).ToArray());
+        CollectionAssert.AreEquivalent(new[] { root }, cache.GetDirectoriesByAudioRelativeHash(0x4CFDF4D7).ToArray());
     }
 }

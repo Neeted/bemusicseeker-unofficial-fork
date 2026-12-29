@@ -39,12 +39,37 @@ public sealed class PortableSettingsMigrationTests
             ("UseEverythingForPendingPackageSourceScan", "True"),
             ("SkipInitFileCheck", "True"),
             ("UseExternalWebBrowser", "True"),
+            ("uBMplayPath", @"C:\players\uBMplay.exe"),
+            ("UsePlayeruBMplay", "True"),
+            ("BMIIDXViewPath", @"C:\players\BMIIDXView.exe"),
+            ("UsePlayerBMIIDXView", "True"),
+            ("UsePlayerLR2body", "True"),
+            ("LR2bodyResolution", "1111.5,777.25"),
+            ("IsSaveLR2bodyWindowPosition", "True"),
+            ("uBMplayVolume", "37"),
+            ("ExternalPlaybackPlayer", "Custom"),
+            ("MbmplayExecutablePath", @"C:\players\mBMplay.exe"),
+            ("MbmplayArguments", "-x {filePath}"),
+            ("MbmplayPlaysBmson", "True"),
+            ("CustomPlaybackExecutablePath", @"C:\players\custom.exe"),
+            ("CustomPlaybackArguments", "{filePath}"),
+            ("LR2RootPath", @"C:\LR2"),
             ("StandardCustomTableColumnSettings", "current"),
             ("UnknownFutureSetting", "keep"));
+        section.Add(new XElement("setting",
+            new XAttribute("name", "LR2bodyWindowPlacement"),
+            new XAttribute("serializeAs", "Xml"),
+            new XElement("value", new XElement("WINDOWPLACEMENT", new XElement("length", "44"), new XElement("showCmd", "1")))));
+        string[] retained =
+        [
+            "uBMplayVolume", "ExternalPlaybackPlayer", "MbmplayExecutablePath", "MbmplayArguments", "MbmplayPlaysBmson",
+            "CustomPlaybackExecutablePath", "CustomPlaybackArguments", "LR2RootPath", "StandardCustomTableColumnSettings", "UnknownFutureSetting"
+        ];
+        string[] retainedBefore = [.. retained.Select(name => FindSetting(section, name)!.ToString())];
 
         int removed = PortableSettingsProvider.RemoveObsoleteSettings(section);
 
-        Assert.AreEqual(9, removed);
+        Assert.AreEqual(17, removed);
         Assert.IsNull(FindSetting(section, "StandardColumnsSettings"));
         Assert.IsNull(FindSetting(section, "BmsonColumnSettingsMigrationVersion"));
         Assert.IsNull(FindSetting(section, "PublishVersion"));
@@ -54,8 +79,14 @@ public sealed class PortableSettingsMigrationTests
         Assert.IsNull(FindSetting(section, "UseEverythingForPendingPackageSourceScan"));
         Assert.IsNull(FindSetting(section, "SkipInitFileCheck"));
         Assert.IsNull(FindSetting(section, "UseExternalWebBrowser"));
-        Assert.IsNotNull(FindSetting(section, "StandardCustomTableColumnSettings"));
-        Assert.IsNotNull(FindSetting(section, "UnknownFutureSetting"));
+        foreach (string name in new[] { "uBMplayPath", "UsePlayeruBMplay", "BMIIDXViewPath", "UsePlayerBMIIDXView",
+            "UsePlayerLR2body", "LR2bodyResolution", "LR2bodyWindowPlacement", "IsSaveLR2bodyWindowPosition" })
+        {
+            Assert.IsNull(FindSetting(section, name), name);
+        }
+        CollectionAssert.AreEqual(retainedBefore, retained.Select(name => FindSetting(section, name)!.ToString()).ToArray(),
+            "保持する項目は値も変えません。");
+        Assert.AreEqual(0, PortableSettingsProvider.RemoveObsoleteSettings(section));
     }
 
     /// <summary>既存媒体で旧ON/OFFを両方移行し、旧値と反対の新値が両方向とも優先されることを確認します。</summary>

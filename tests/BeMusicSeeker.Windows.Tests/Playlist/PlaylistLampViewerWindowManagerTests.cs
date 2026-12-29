@@ -802,9 +802,6 @@ public sealed class PlaylistLampViewerWindowManagerTests
                 values.ScoreSource = ActiveScoreSource.Lr2;
                 values.EnableBeatorajaBmtOutput = false;
                 values.UseExternalPanelImage = false;
-                values.UsePlayeruBMplay = false;
-                values.UsePlayerLR2body = false;
-                values.UsePlayerBMIIDXView = false;
                 values.IsLR2BackupEnabled = false;
                 values.RightClickActionsJson = RightClickActionSettingsDefaults.SerializedJson;
             }),

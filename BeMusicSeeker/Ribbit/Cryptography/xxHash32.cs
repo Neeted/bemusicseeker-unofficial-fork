@@ -23,16 +23,6 @@ public class xxHash32
         public byte[] memory;
     }
 
-    private const uint PRIME32_1 = 2654435761u;
-
-    private const uint PRIME32_2 = 2246822519u;
-
-    private const uint PRIME32_3 = 3266489917u;
-
-    private const uint PRIME32_4 = 668265263u;
-
-    private const uint PRIME32_5 = 374761393u;
-
     protected XXH_State _state;
 
     public static uint CalculateHash(string str)

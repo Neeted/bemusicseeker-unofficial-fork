@@ -8,7 +8,6 @@ namespace BeMusicSeeker.Models.BmsLibraryInternal;
 /// <summary>短命な入力snapshotから詳細の保存候補を集約し、ファイル差分と導入で同じ評価契約を使います。</summary>
 internal sealed class ChartInfoInlineBuildService(
     ChartInfoBuildService chartInfoBuildService,
-    int parserDegree,
     int? batchSizeOverride = null,
     IReadOnlyDictionary<string, BeMusicSeeker.Models.ChartDetails> currentRowsBySha256 = null)
 {
@@ -17,8 +16,6 @@ internal sealed class ChartInfoInlineBuildService(
     public const int DefaultBatchSize = 512;
 
     private readonly ChartInfoBuildService chartInfoBuildService = chartInfoBuildService ?? new ChartInfoBuildService();
-
-    private readonly int parserDegree = Math.Max(1, parserDegree);
 
     private readonly int batchSize = Math.Max(1, batchSizeOverride ?? DefaultBatchSize);
 

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Xml.Linq;
@@ -18,7 +17,6 @@ internal sealed class Lr2ConfigOwner
     private readonly object gate = new();
     private LR2Config document;
     private Lr2ConfigSnapshot published;
-    private PreviewScope preview;
 
     /// <summary>初回検証済みXMLを採用します。以後の参照・保存ではディスクを読み直しません。</summary>
     internal Lr2ConfigOwner(LR2Config initial)
@@ -148,98 +146,8 @@ internal sealed class Lr2ConfigOwner
         published = new Lr2ConfigSnapshot(document, placement).With(change.Apply(published.RegisteredRoots), placement);
     }
 
-    private void Write(LR2Config normal)
-    {
-        if (preview?.Overlay != true) { WriteDocument(normal); return; }
-        XDocument output = new(normal);
-        ApplyOverlay(output, preview);
-        WriteDocument(output);
-    }
-
-    private void WriteDocument(XDocument output) => AtomicFileWriter.Write(ConfigFilePath,
+    private void Write(XDocument output) => AtomicFileWriter.Write(ConfigFilePath,
         stream => output.Save(stream, SaveOptions.None));
-
-    /// <summary>一時値を正本へ混ぜずに、同じ所有者の試聴スコープを開始します。</summary>
-    internal PreviewScope BeginPreview()
-    {
-        lock (gate)
-        {
-            if (preview != null) { throw new InvalidOperationException("LR2 config is already used by an active preview."); }
-            preview = new PreviewScope(this);
-            return preview;
-        }
-    }
-
-    /// <summary>正本コピーの既存5項目だけを一時値で書き出します。プロセス操作は呼出元が排他外で行います。</summary>
-    internal void PublishPreview(PreviewScope scope, int windowSizeX, int windowSizeY, bool isWindowMode, int masterVolume, bool isVolumeEnabled)
-    {
-        lock (gate)
-        {
-            Validate(scope);
-            scope.Values = [windowSizeX.ToString(CultureInfo.InvariantCulture), windowSizeY.ToString(CultureInfo.InvariantCulture),
-                isWindowMode ? "1" : "0", masterVolume.ToString(CultureInfo.InvariantCulture), isVolumeEnabled ? "1" : "0"];
-            XDocument output = new(document);
-            ApplyOverlay(output, scope);
-            WriteDocument(output);
-            scope.Overlay = true;
-        }
-    }
-
-    /// <summary>現在正本を実保存し、成功後だけoverlayを終了します。失敗時は同じスコープで明示再試行できます。</summary>
-    internal void RestorePreview(PreviewScope scope)
-    {
-        lock (gate)
-        {
-            Validate(scope);
-            WriteDocument(document);
-            scope.Overlay = false;
-        }
-    }
-
-    /// <summary>復元に成功した試聴のcleanupを終えます。未了の復元を破棄しません。</summary>
-    internal void EndPreview(PreviewScope scope)
-    {
-        lock (gate)
-        {
-            Validate(scope);
-            if (scope.Overlay) { throw new InvalidOperationException("LR2 preview restoration is incomplete."); }
-            preview = null;
-            scope.Ended = true;
-        }
-    }
-
-    private void Validate(PreviewScope scope)
-    {
-        ArgumentNullException.ThrowIfNull(scope);
-        if (!ReferenceEquals(scope.Owner, this)) { throw new ArgumentException("試聴scopeの所有者が一致しません。", nameof(scope)); }
-        if (!ReferenceEquals(preview, scope) || scope.Ended) { throw new InvalidOperationException("LR2 preview scope is no longer active."); }
-    }
-
-    private static void ApplyOverlay(XDocument output, PreviewScope scope)
-    {
-        string[] sections = ["system", "system", "system", "sound", "sound"];
-        string[] fields = ["windowsize_x", "windowsize_y", "screenmode", "volumemaster", "volumeflag"];
-        XElement config = output.Element("config") ?? throw new InvalidOperationException("LR2 config section is missing.");
-        for (int index = 0; index < fields.Length; index++)
-        {
-            XElement section = config.Element(sections[index]);
-            if (section == null) { section = new XElement(sections[index]); config.Add(section); }
-            section.SetElementValue(fields[index], scope.Values[index]);
-        }
-    }
-
-    /// <summary>一時出力期間とcleanupまでの寿命を区別する、単一所有者に属する試聴要求です。</summary>
-    internal sealed class PreviewScope(Lr2ConfigOwner owner)
-    {
-        /// <summary>このscopeを作成した所有者です。別所有者への適用を拒否します。</summary>
-        internal Lr2ConfigOwner Owner { get; } = owner;
-        /// <summary>初回復元がまだ成功しておらず、通常保存にも一時値を重ねる期間です。</summary>
-        internal bool Overlay { get; set; }
-        /// <summary>cleanupまで終了したscopeを再利用しないための状態です。</summary>
-        internal bool Ended { get; set; }
-        /// <summary>一時出力だけに適用する五項目です。通常文書へは採用しません。</summary>
-        internal string[] Values { get; set; } = [];
-    }
 }
 
 /// <summary>今回の登録変更だけを表し、部分保存で先行した別操作の値を公開しません。</summary>
@@ -292,8 +200,6 @@ internal sealed class Lr2ConfigSnapshot
         CustomFolderMask = config.GetCustomFolderMask();
         TitleFlashHours = config.GetTitleFlashHours();
         DatabaseAutoReloadMode = config.GetDatabaseAutoReloadMode();
-        WindowSizeX = config.GetWindowSizeX(); WindowSizeY = config.GetWindowSizeY();
-        ScreenModeWindow = config.IsScreenModeWindow(); MasterVolume = config.GetMasterVolume(); VolumeEnabled = config.IsVolumeEnabled();
     }
 
     private Lr2ConfigSnapshot(Lr2ConfigSnapshot source, IReadOnlyList<string> roots, CustomFolderOutputSettingsSnapshot placement)
@@ -301,8 +207,6 @@ internal sealed class Lr2ConfigSnapshot
         RegisteredRoots = Array.AsReadOnly(roots.ToArray()); Placement = placement;
         PlayerId = source.PlayerId; CustomFolderMask = source.CustomFolderMask; TitleFlashHours = source.TitleFlashHours;
         DatabaseAutoReloadMode = source.DatabaseAutoReloadMode;
-        WindowSizeX = source.WindowSizeX; WindowSizeY = source.WindowSizeY; ScreenModeWindow = source.ScreenModeWindow;
-        MasterVolume = source.MasterVolume; VolumeEnabled = source.VolumeEnabled;
     }
 
     /// <summary>存在確認前の登録です。元の配列を外部へ公開しません。</summary>
@@ -317,16 +221,6 @@ internal sealed class Lr2ConfigSnapshot
     internal int TitleFlashHours { get; }
     /// <summary>通常のDB自動再読込みモードです。</summary>
     internal int DatabaseAutoReloadMode { get; }
-    /// <summary>試聴一時値を含まない通常の横幅です。</summary>
-    internal int WindowSizeX { get; }
-    /// <summary>試聴一時値を含まない通常の縦幅です。</summary>
-    internal int WindowSizeY { get; }
-    /// <summary>試聴一時値を含まない通常の画面モードです。</summary>
-    internal bool ScreenModeWindow { get; }
-    /// <summary>試聴一時値を含まない通常の音量です。</summary>
-    internal int MasterVolume { get; }
-    /// <summary>試聴一時値を含まない通常の音量有効状態です。</summary>
-    internal bool VolumeEnabled { get; }
     /// <summary>
     /// 物理的な検査・走査の対象にできる登録だけを返します。実効LR2ルートが決まらず解決できなかった相対登録は含めません。
     /// </summary>

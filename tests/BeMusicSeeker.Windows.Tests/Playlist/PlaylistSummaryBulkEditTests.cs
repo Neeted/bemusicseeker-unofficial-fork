@@ -67,7 +67,6 @@ public sealed class PlaylistSummaryBulkEditTests
             var service = new PlaylistPropertySaveService(
                 () => playlist,
                 () => null!,
-                () => null!,
                 () => new CustomFolderOutputSettingsSnapshot
                 {
                     OperationModeLR2DB = false

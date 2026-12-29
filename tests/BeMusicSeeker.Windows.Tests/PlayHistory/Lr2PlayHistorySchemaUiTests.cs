@@ -53,7 +53,6 @@ public sealed class Lr2PlayHistorySchemaUiTests
             applicationLifetime: TestApplicationContext.CreateLifetime(),
             cultureCatalog: TestApplicationContext.CreateCultureCatalog(),
             externalShellGateway: ExternalShellGatewayPolicy.Current,
-            applicationPathSnapshot: ApplicationPathPolicy.Current,
             audioDeviceCatalog: new TestAudioDeviceCatalog(),
             audioSettingsGateway: new TestAudioSettingsGateway(),
             audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), applicationDataUninstallWorkflow: new ApplicationDataUninstallWorkflowOwner(schemaDialogs, new Lr2ApplicationDataUninstallStore(MainWindowViewModelTestFactory.GetComposition(owner).DatabaseScope)), schemaDialogs: schemaDialogs, uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
@@ -155,7 +154,6 @@ public sealed class Lr2PlayHistorySchemaUiTests
             schemaDialogs: dialogs,
             schemaWindowDialogs: dialogs,
             externalShellGateway: ExternalShellGatewayPolicy.Current,
-            applicationPathSnapshot: ApplicationPathPolicy.Current,
             audioDeviceCatalog: new TestAudioDeviceCatalog(),
             audioSettingsGateway: new TestAudioSettingsGateway(),
             audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(),
@@ -214,7 +212,7 @@ public sealed class Lr2PlayHistorySchemaUiTests
                     owner.LibraryFolderTree, composition, owner.PlaybackPanel, owner.Lr2SongDbSyncWorkflow,
                     settingsEditSession: new SettingsEditSession(values), applicationLifetime: TestApplicationContext.CreateLifetime(),
                     cultureCatalog: TestApplicationContext.CreateCultureCatalog(), schemaDialogs: dialogs, schemaWindowDialogs: dialogs,
-                    externalShellGateway: ExternalShellGatewayPolicy.Current, applicationPathSnapshot: ApplicationPathPolicy.Current,
+                    externalShellGateway: ExternalShellGatewayPolicy.Current,
                     audioDeviceCatalog: new TestAudioDeviceCatalog(), audioSettingsGateway: new TestAudioSettingsGateway(),
                     audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), operationAdmission: composition.OperationAdmission, applicationDataUninstallWorkflow: new ApplicationDataUninstallWorkflowOwner(dialogs, new Lr2ApplicationDataUninstallStore(composition.DatabaseScope)), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
                 string draft = StageDifferentSchemaCandidate(dialog, root);
@@ -318,7 +316,6 @@ public sealed class Lr2PlayHistorySchemaUiTests
             schemaDialogs: dialogs,
             schemaWindowDialogs: dialogs,
             externalShellGateway: ExternalShellGatewayPolicy.Current,
-            applicationPathSnapshot: ApplicationPathPolicy.Current,
             audioDeviceCatalog: new TestAudioDeviceCatalog(),
             audioSettingsGateway: new TestAudioSettingsGateway(),
             audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), applicationDataUninstallWorkflow: new ApplicationDataUninstallWorkflowOwner(dialogs, new Lr2ApplicationDataUninstallStore(MainWindowViewModelTestFactory.GetComposition(owner).DatabaseScope)), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
@@ -414,7 +411,6 @@ public sealed class Lr2PlayHistorySchemaUiTests
             schemaDialogs: dialogs,
             schemaWindowDialogs: dialogs,
             externalShellGateway: ExternalShellGatewayPolicy.Current,
-            applicationPathSnapshot: ApplicationPathPolicy.Current,
             audioDeviceCatalog: new TestAudioDeviceCatalog(),
             audioSettingsGateway: new TestAudioSettingsGateway(),
             audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), applicationDataUninstallWorkflow: new ApplicationDataUninstallWorkflowOwner(dialogs, new Lr2ApplicationDataUninstallStore(MainWindowViewModelTestFactory.GetComposition(owner).DatabaseScope)), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
@@ -495,7 +491,6 @@ public sealed class Lr2PlayHistorySchemaUiTests
             schemaDialogs: dialogs,
             schemaWindowDialogs: dialogs,
             externalShellGateway: ExternalShellGatewayPolicy.Current,
-            applicationPathSnapshot: ApplicationPathPolicy.Current,
             audioDeviceCatalog: new TestAudioDeviceCatalog(),
             audioSettingsGateway: new TestAudioSettingsGateway(),
             audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(), applicationDataUninstallWorkflow: new ApplicationDataUninstallWorkflowOwner(dialogs, new Lr2ApplicationDataUninstallStore(MainWindowViewModelTestFactory.GetComposition(owner).DatabaseScope)), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());

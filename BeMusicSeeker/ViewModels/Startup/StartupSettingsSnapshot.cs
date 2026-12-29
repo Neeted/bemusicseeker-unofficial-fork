@@ -34,17 +34,8 @@ internal sealed class StartupSettingsSnapshot
         init => standaloneBmsRootPaths = Array.AsReadOnly(value?.ToArray() ?? Array.Empty<string>());
     }
 
-    /// <summary>起動または次の新規再生に使う一覧プレイヤーの選択です。</summary>
-    internal PlaybackPlayerKind PlaybackPlayer { get; init; }
-
     /// <summary>選択した別窓プレイヤーの起動条件です。</summary>
     internal ExternalPlaybackProgram ExternalPlaybackProgram { get; init; }
-
-    public string uBMplayPath { get; init; }
-
-    public string BMIIDXViewPath { get; init; }
-
-    public string LR2bodyPath { get; init; }
 
     public bool IsLR2BackupEnabled { get; init; }
 
@@ -90,11 +81,7 @@ internal sealed class StartupSettingsSnapshot
             LR2CustomFolderOutputBaseDir = settings.LR2CustomFolderOutputBaseDir,
             LR2CustomFolderAdditionalOutputBaseDirs = settings.LR2CustomFolderAdditionalOutputBaseDirs,
             StandaloneBmsRootPaths = BmsRootRegistrationStore.CaptureStandaloneRoots(settings),
-            PlaybackPlayer = player,
             ExternalPlaybackProgram = PlaybackPlayerSelection.IsLaunchOnly(player) ? ExternalPlaybackProgram.Read(settings, player) : null,
-            uBMplayPath = settings.uBMplayPath,
-            BMIIDXViewPath = settings.BMIIDXViewPath,
-            LR2bodyPath = ResolveLr2bodyPath(effectiveLr2RootPath, settings.LR2ConfigXmlPath),
             IsLR2BackupEnabled = settings.IsLR2BackupEnabled,
             LR2BackupTarget = settings.LR2BackupTarget,
             LR2BackupPath = settings.LR2BackupPath,
@@ -109,24 +96,5 @@ internal sealed class StartupSettingsSnapshot
             BeatorajaPlayerId = settings.BeatorajaPlayerId,
             BeatorajaScoreDbPath = settings.BeatorajaScoreDbPath
         };
-    }
-
-    private static string ResolveLr2bodyPath(string lr2RootPath, string lr2ConfigXmlPath)
-    {
-        if (string.IsNullOrWhiteSpace(lr2RootPath))
-        {
-            return string.Empty;
-        }
-
-        string lr2bodyPath = System.IO.Path.Combine(lr2RootPath, "LR2body.exe");
-        string lrhbodyPath = System.IO.Path.Combine(lr2RootPath, "LRHbody.exe");
-        if (!string.IsNullOrWhiteSpace(lr2ConfigXmlPath)
-            && lr2ConfigXmlPath.EndsWith(".xmh", StringComparison.OrdinalIgnoreCase)
-            && System.IO.File.Exists(lrhbodyPath))
-        {
-            return lrhbodyPath;
-        }
-
-        return lr2bodyPath;
     }
 }

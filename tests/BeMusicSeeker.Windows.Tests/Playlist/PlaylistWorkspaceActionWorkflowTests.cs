@@ -50,9 +50,6 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
                 values.ScoreSource = ActiveScoreSource.Lr2;
                 values.EnableBeatorajaBmtOutput = false;
                 values.UseExternalPanelImage = false;
-                values.UsePlayeruBMplay = false;
-                values.UsePlayerLR2body = false;
-                values.UsePlayerBMIIDXView = false;
                 values.IsLR2BackupEnabled = false;
             });
                 viewModel = MainWindowViewModelTestFactory.Create(settings);
@@ -120,10 +117,7 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
                     songDbPath,
                     [tempDirectory],
                     lr2ConfigOwner: null,
-                    lr2ScoreDbPath: null,
-                    canWriteLr2Config: false,
-                    canOutputLr2Folders: false,
-                    canUseLr2Backup: false);
+                    lr2ScoreDbPath: null);
                 var applicationPort =
                     (IStartupLibraryApplicationPort)viewModel!;
                 applicationPort.AttachStartupLibrary(library);
@@ -229,9 +223,6 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
                 values.ScoreSource = ActiveScoreSource.Lr2;
                 values.EnableBeatorajaBmtOutput = false;
                 values.UseExternalPanelImage = false;
-                values.UsePlayeruBMplay = false;
-                values.UsePlayerLR2body = false;
-                values.UsePlayerBMIIDXView = false;
                 values.IsLR2BackupEnabled = false;
             });
                 viewModel = MainWindowViewModelTestFactory.Create(settings);
@@ -323,10 +314,7 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
                     songDbPath,
                     [tempDirectory],
                     lr2ConfigOwner: null,
-                    lr2ScoreDbPath: null,
-                    canWriteLr2Config: false,
-                    canOutputLr2Folders: false,
-                    canUseLr2Backup: false);
+                    lr2ScoreDbPath: null);
                 var applicationPort =
                     (IStartupLibraryApplicationPort)viewModel!;
                 applicationPort.AttachStartupLibrary(library);
@@ -499,8 +487,7 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
                 };
                 playlist.BMSTables = new ObservableCollection<BMSTable> { table };
                 var profile = new LibraryProfile(
-                    operationModeLR2DB: false, songDbPath, [root], lr2ConfigOwner: null, lr2ScoreDbPath: null,
-                    canWriteLr2Config: false, canOutputLr2Folders: false, canUseLr2Backup: false);
+                    operationModeLR2DB: false, songDbPath, [root], lr2ConfigOwner: null, lr2ScoreDbPath: null);
                 var port = (IStartupLibraryApplicationPort)viewModel;
                 port.AttachStartupLibrary(library);
                 port.AttachStartupServices(new StartupLibraryServices(profile, library, playlist));

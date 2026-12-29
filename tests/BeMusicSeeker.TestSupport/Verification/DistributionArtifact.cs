@@ -180,7 +180,7 @@ public sealed record DistributionCatalog(DistributionArtifact Legacy, Distributi
 internal static class DistributionValidation
 {
     private const string ManifestName = "update-managed-files.txt";
-    // 採用済みの音声・映像・Everythingのネイティブ部品を固定する。
+    // 採用済みの音声・映像のネイティブ部品を固定する。
     private static readonly IReadOnlyDictionary<string, string> NativePins = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
         ["libs/x64/bass.dll"] = "FEBB2CF1882D554C3A958280777DA0B69F07DE6E262DF271DE11C56E4A54AFD4",
@@ -195,8 +195,6 @@ internal static class DistributionValidation
         ["libs/x64/avformat-63.dll"] = "7E3D3E6EAE273B08A28BAE8B6CF9AA7A2BED67B22E6F5C351863B72CE1133B1E",
         ["libs/x64/avutil-61.dll"] = "FD3C160F876F7798055B1FC9A8C93D455868B2F4352D72618125528EF8567460",
         ["libs/x64/swscale-10.dll"] = "D05D402C5C4B6FC5E9F4AA7164C1A73D6122A9D46A79138B71BEDAFEB4C85D8E",
-        ["native/Everything3_x64.dll"] = "BE25B01C73BBF359B50DDF30255133225F93B4BC40A8D208173319373BCDAA5C",
-        ["native/EverythingBridge_x64.dll"] = "24D166164EC7A7A163FE02ACA15F64F6A463BBFD7ECAB9C9BC5051B117FFB4A0",
     };
 
     /// <summary>Win32 ProductVersionに埋め込まれたInformationalVersionを実効版として読みます。</summary>

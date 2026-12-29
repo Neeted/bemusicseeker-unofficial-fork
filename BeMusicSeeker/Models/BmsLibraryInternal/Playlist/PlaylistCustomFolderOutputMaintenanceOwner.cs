@@ -1365,18 +1365,6 @@ internal sealed class PlaylistCustomFolderOutputMaintenanceOwner
     private static bool DeleteOutputDirectoryTree(
         string targetDirectory,
         IReadOnlyCollection<string> managedOutputBaseDirectories,
-        IReadOnlyCollection<string> protectedOutputDirectories = null)
-    {
-        return DeleteOutputDirectoryTree(
-            targetDirectory,
-            managedOutputBaseDirectories,
-            protectedOutputDirectories,
-            out _);
-    }
-
-    private static bool DeleteOutputDirectoryTree(
-        string targetDirectory,
-        IReadOnlyCollection<string> managedOutputBaseDirectories,
         IReadOnlyCollection<string> protectedOutputDirectories,
         out bool deletionFailure)
     {

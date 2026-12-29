@@ -51,7 +51,16 @@ public sealed class PortableSettingsProvider : SettingsProvider, IApplicationSet
         "SkipEstimateOfflineScoreRanking",
         "UseEverythingForPendingPackageSourceScan",
         "SkipInitFileCheck",
-        "UseExternalWebBrowser"
+        "UseExternalWebBrowser",
+        "EnableReadOptimizedPragmas",
+        "uBMplayPath",
+        "UsePlayeruBMplay",
+        "BMIIDXViewPath",
+        "UsePlayerBMIIDXView",
+        "UsePlayerLR2body",
+        "LR2bodyResolution",
+        "LR2bodyWindowPlacement",
+        "IsSaveLR2bodyWindowPosition"
     };
 
     /// <inheritdoc/>

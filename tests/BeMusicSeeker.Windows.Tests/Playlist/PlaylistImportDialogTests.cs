@@ -332,9 +332,9 @@ public sealed class PlaylistImportDialogTests
         {
             IReadOnlyList<Uri>? submitted = null;
             int calls = 0;
-            var vm = new PlaylistImportDialogViewModel(uris => { submitted = uris; calls++; return new(PlaylistImportStartStatus.Busy); });
             var external = new PlaylistImportCandidate(new("https://example.test/external"), "External", Tag1: "Category");
-            vm.UpdateCatalog([external], PlaylistImportCatalogState.Loaded);
+            var vm = new PlaylistImportDialogViewModel(
+                uris => { submitted = uris; calls++; return new(PlaylistImportStartStatus.Busy); }, [external], PlaylistImportCatalogState.Loaded);
             var dialog = new PlaylistImportDialog(vm, new RecordingLoadPlaylistDialogService(new(UiDialogStatus.CancelledByUser)));
             try
             {
@@ -421,10 +421,13 @@ public sealed class PlaylistImportDialogTests
     {
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
-            using var vm = new PlaylistImportDialogViewModel(_ => new(PlaylistImportStartStatus.Busy));
             var first = new PlaylistImportCandidate(new("https://example.test/first"), "First", Tag1: "Category");
             PlaylistImportCandidate second = first with { Uri = new("https://example.test/second"), Name = "Second" };
-            vm.UpdateCatalog([first, second], PlaylistImportCatalogState.Loaded);
+            var alias = new PlaylistImportCandidate(new("bmseeker:table.estimation?type=easy"), "Alias", Tag1: "Category");
+            var hidden = new PlaylistImportCandidate(new("https://example.test/hidden"), "All same", Tag1: "Hidden category");
+            var after = new PlaylistImportCandidate(new("https://example.test/after"), "After", Tag1: "After category");
+            using var vm = new PlaylistImportDialogViewModel(
+                _ => new(PlaylistImportStartStatus.Busy), [first, second, alias, hidden, after], PlaylistImportCatalogState.Loaded);
             vm.SetSelected(first, true);
             var dialog = new PlaylistImportDialog(vm, new RecordingLoadPlaylistDialogService(new(UiDialogStatus.CancelledByUser)));
             try
@@ -446,7 +449,7 @@ public sealed class PlaylistImportDialogTests
                 CheckBox check = FindVisualDescendants<CheckBox>(row).Single();
                 Assert.IsNull(check.IsChecked);
                 ToggleControl(check); TestUiDispatcherHost.ProcessQueuedPresentation();
-                Assert.AreEqual(true, check.IsChecked); Assert.AreEqual(2, vm.SelectedCount); Assert.IsTrue(vm.ExternalGroups[0].IsExpanded);
+                Assert.AreEqual(true, check.IsChecked); Assert.AreEqual(3, vm.SelectedCount); Assert.IsTrue(vm.ExternalGroups[0].IsExpanded);
                 ToggleControl(check); TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.AreEqual(false, check.IsChecked); Assert.AreEqual(0, vm.SelectedCount); Assert.IsTrue(vm.ExternalGroups[0].IsExpanded);
                 var navigation = (TabControl)dialog.FindName("importNavigation");
@@ -457,10 +460,7 @@ public sealed class PlaylistImportDialogTests
                 ToggleControl(builtInCheck); TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.AreEqual(true, vm.BuiltInGroups[0].SelectionState);
                 PlaylistImportCandidate[] builtIns = vm.BuiltInGroups.SelectMany(x => x.Children).Select(x => x.Candidate ?? throw new AssertFailedException("内蔵候補が必要です。")).ToArray();
-                var hidden = new PlaylistImportCandidate(new("https://example.test/hidden"), "All same", Tag1: "Hidden category");
-                var after = new PlaylistImportCandidate(new("https://example.test/after"), "After", Tag1: "After category");
-                PlaylistImportCandidate alias = builtIns[0] with { Name = "Alias", NameKey = null, Tag1 = "Category" };
-                vm.UpdateCatalog([first, second, alias, hidden, after], PlaylistImportCatalogState.Loaded);
+                Assert.AreEqual(builtIns[0].Uri, alias.Uri, "内蔵と外部で同じURIを異なる表示名で使う。");
                 vm.ExternalGroups[1].IsExpanded = true;
                 vm.BuiltInGroups[1].IsExpanded = false;
                 vm.SetSelected(first, true); vm.SetSelected(hidden, true);
@@ -563,11 +563,10 @@ public sealed class PlaylistImportDialogTests
     {
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
-            using var vm = new PlaylistImportDialogViewModel(_ => new(PlaylistImportStartStatus.Busy));
             PlaylistImportCandidate[] candidates = Enumerable.Range(0, 80)
                 .Select(index => new PlaylistImportCandidate(new($"https://example.test/cand{index:D2}"), $"Cand {index:D2}", Tag1: index < 40 ? "Group A" : "Group B"))
                 .ToArray();
-            vm.UpdateCatalog(candidates, PlaylistImportCatalogState.Loaded);
+            using var vm = new PlaylistImportDialogViewModel(_ => new(PlaylistImportStartStatus.Busy), candidates, PlaylistImportCatalogState.Loaded);
             var dialog = new PlaylistImportDialog(vm, new RecordingLoadPlaylistDialogService(new(UiDialogStatus.CancelledByUser)));
             var applied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             void Changed(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -639,10 +638,12 @@ public sealed class PlaylistImportDialogTests
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
             ResourceDictionary[] previous = Application.Current.Resources.MergedDictionaries.ToArray();
-            using var vm = new PlaylistImportDialogViewModel(_ => new(PlaylistImportStartStatus.Busy));
             string longName = string.Concat(Enumerable.Repeat("Long candidate name ", 16));
             var candidate = new PlaylistImportCandidate(new("https://example.test/long"), longName, Tag1: "Category");
-            vm.UpdateCatalog([candidate, candidate with { Uri = new("https://example.test/other"), Name = "Other" }], PlaylistImportCatalogState.Loaded);
+            PlaylistImportCandidate[] overflowCandidates = Enumerable.Range(0, 40).Select(index =>
+                new PlaylistImportCandidate(new Uri($"https://example.test/overflow/{index}"), $"Selected {index}", Tag1: "Overflow")).ToArray();
+            using var vm = new PlaylistImportDialogViewModel(_ => new(PlaylistImportStartStatus.Busy),
+                [candidate, candidate with { Uri = new("https://example.test/other"), Name = "Other" }, .. overflowCandidates], PlaylistImportCatalogState.Loaded);
             vm.ExternalGroups[0].IsExpanded = true;
             string builtInName = vm.BuiltInGroups[0].Children[0].Name;
             vm.UpdateExisting([new(longName, null, null), new(builtInName, null, null)]);
@@ -756,9 +757,6 @@ public sealed class PlaylistImportDialogTests
                     navigation.SelectedIndex = 0; TestUiDispatcherHost.ProcessQueuedPresentation(); dialog.UpdateLayout();
                 }
                 // 多数選択の末尾行でも削除操作が縦バーの16 DIP入力域へ入らない。
-                PlaylistImportCandidate[] overflowCandidates = Enumerable.Range(0, 40).Select(index =>
-                    new PlaylistImportCandidate(new Uri($"https://example.test/overflow/{index}"), $"Selected {index}", Tag1: "Overflow")).ToArray();
-                vm.UpdateCatalog([candidate, .. overflowCandidates], PlaylistImportCatalogState.Loaded);
                 foreach (PlaylistImportCandidate item in overflowCandidates) { vm.SetSelected(item, true); }
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 dialog.UpdateLayout();
@@ -791,11 +789,10 @@ public sealed class PlaylistImportDialogTests
     {
         TestUiDispatcherHost.RunWindowTest(scope =>
         {
-            using var vm = new PlaylistImportDialogViewModel(_ => new(PlaylistImportStartStatus.Busy));
             PlaylistImportCandidate[] catalog = new[] { ("Tall", 90), ("Middle", 35), ("Last", 65) }
                 .SelectMany(group => Enumerable.Range(0, group.Item2).Select(i => new PlaylistImportCandidate(
                     new Uri("https://example.test/" + group.Item1 + "/" + i), group.Item1 + " candidate " + i, Tag1: group.Item1))).ToArray();
-            vm.UpdateCatalog(catalog, PlaylistImportCatalogState.Loaded);
+            using var vm = new PlaylistImportDialogViewModel(_ => new(PlaylistImportStartStatus.Busy), catalog, PlaylistImportCatalogState.Loaded);
             foreach (PlaylistImportItem group in vm.ExternalGroups) { group.IsExpanded = true; }
             var dialog = new PlaylistImportDialog(vm, new RecordingLoadPlaylistDialogService(new(UiDialogStatus.CancelledByUser)));
             try

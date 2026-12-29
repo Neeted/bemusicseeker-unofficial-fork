@@ -12,8 +12,6 @@ internal sealed class PlaylistScoreProbeMetrics
 {
     internal int TargetCount;
 
-    internal int MatchedScoreCount;
-
     internal long TotalMs;
 }
 

@@ -123,9 +123,6 @@ internal sealed class RecoveryScenarioFixture : IAsyncDisposable
             settings.ScoreSource = ActiveScoreSource.Lr2;
             settings.EnableBeatorajaBmtOutput = false;
             settings.UseExternalPanelImage = false;
-            settings.UsePlayeruBMplay = false;
-            settings.UsePlayerLR2body = false;
-            settings.UsePlayerBMIIDXView = false;
             settings.BeatorajaRootPath = string.Empty;
             settings.CustomTableFontSize = 11;
             settings.IsLR2BackupEnabled = startupBackup;

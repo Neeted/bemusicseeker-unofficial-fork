@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
-using BeMusicSeeker.Models.Utils;
 
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
 
@@ -397,54 +396,33 @@ internal sealed class OwnedChartCollectionState
     private LibraryChartRefIndexSnapshot libraryChartRefIndexSnapshot;
     private OwnedDuplicateChartRowSnapshot duplicateChartRowSnapshot;
 
-    internal OwnedChartCollectionState()
-        : this(new List<ChartFile>())
-    {
-    }
-
-    private OwnedChartCollectionState(List<ChartFile> charts)
-        : this(charts, CancellationToken.None)
-    {
-    }
-
-    private OwnedChartCollectionState(List<ChartFile> charts, CancellationToken cancellationToken)
-        : this(charts, cancellationToken, null)
-    {
-    }
-
-    private OwnedChartCollectionState(
-        List<ChartFile> charts,
-        CancellationToken cancellationToken,
-        ICatalogStorageSequenceWorkObserver sequenceWorkObserver)
+    /// <summary>変更を受け付けられる空の所持集合を作ります。</summary>
+    internal OwnedChartCollectionState(ICatalogStorageSequenceWorkObserver sequenceWorkObserver = null)
     {
         this.sequenceWorkObserver = sequenceWorkObserver;
-        InitializeCanonicalSequence(charts, cancellationToken);
-        RebuildCurrentIndexes(cancellationToken);
+        chartSequence = CatalogStorageIndexedSequence<ChartFile>.Empty(CompareRawCanonicalEntries, sequenceWorkObserver);
+        RefreshCanonicalSequenceView();
     }
 
     private void InitializeCanonicalSequence(
-        IEnumerable<ChartFile> initialCharts,
+        List<ChartFile> initialCharts,
         CancellationToken cancellationToken)
     {
-        var entries = new List<CatalogStorageSequenceEntry<ChartFile>>();
-        foreach (ChartFile chart in initialCharts ?? [])
+        var entries = new List<CatalogStorageSequenceEntry<ChartFile>>(initialCharts.Count);
+        foreach (ChartFile chart in initialCharts)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (chart == null)
-            {
-                continue;
-            }
-
             entries.Add(CreateCanonicalEntry(chart.Token != null ? chart : chart with { Token = new OwnedChartToken() }));
         }
 
+        var entriesByToken = entries.ToImmutableDictionary(entry => entry.Value.Token);
         chartSequence = CatalogStorageIndexedSequence<ChartFile>.FromEntries(
             entries,
             CompareRawCanonicalEntries,
             sequenceWorkObserver);
-        chartEntriesByChart = entries.ToImmutableDictionary(entry => entry.Value.Token);
-        bmsonNeedsCanonicalNormalization = entries.Any(entry => entry.Value?.Kind == ChartFileKind.Bmson);
-        bmsonChartCount = entries.Count(entry => entry.Value?.Kind == ChartFileKind.Bmson);
+        chartEntriesByChart = entriesByToken;
+        bmsonChartCount = entries.Count(entry => entry.Value.Kind == ChartFileKind.Bmson);
+        bmsonNeedsCanonicalNormalization = bmsonChartCount > 0;
         sequenceUsesCanonicalComparer = false;
         RefreshCanonicalSequenceView();
     }
@@ -504,12 +482,31 @@ internal sealed class OwnedChartCollectionState
     internal static OwnedChartCollectionState FromCharts(IEnumerable<ChartFile> charts,
         CancellationToken cancellationToken = default, ICatalogStorageSequenceWorkObserver sequenceWorkObserver = null)
     {
-        List<ChartFile> input = [.. (charts ?? []).Where(chart => chart != null)];
+        List<ChartFile> input = [.. charts ?? []];
+        var state = new OwnedChartCollectionState(sequenceWorkObserver);
+        state.InitializeCharts(input, input, cancellationToken);
+        return state;
+    }
+
+    /// <summary>初回の空集合へ両形式を一括構築し、確定処理へ採用した各行の追加を記録します。</summary>
+    internal void ReplaceInitialCharts(IEnumerable<ChartFile> bmsCharts, IEnumerable<ChartFile> bmsonCharts)
+    {
+        InitializeCharts(bmsCharts, bmsonCharts, CancellationToken.None);
+        foreach (ChartFile chart in charts)
+        {
+            CurrentValueChanged?.Invoke(null, chart);
+        }
+    }
+
+    private void InitializeCharts(IEnumerable<ChartFile> bmsCharts, IEnumerable<ChartFile> bmsonCharts, CancellationToken cancellationToken)
+    {
         int[] skipped = new int[6];
         var paths = new HashSet<string>(StringComparer.Ordinal);
-        var accepted = new List<ChartFile>(input.Count);
-        foreach (ChartFile chart in input.Where(chart => chart.Kind == ChartFileKind.Bms)
-            .Concat(input.Where(chart => chart.Kind == ChartFileKind.Bmson)))
+        bmsCharts ??= [];
+        bmsCharts.TryGetNonEnumeratedCount(out int count);
+        var accepted = new List<ChartFile>(count);
+        foreach (ChartFile chart in bmsCharts.Where(chart => chart?.Kind == ChartFileKind.Bms)
+            .Concat((bmsonCharts ?? []).Where(chart => chart?.Kind == ChartFileKind.Bmson)))
         {
             cancellationToken.ThrowIfCancellationRequested();
             int kind = chart.Kind == ChartFileKind.Bms ? 0 : 1;
@@ -530,8 +527,12 @@ internal sealed class OwnedChartCollectionState
                 accepted.Add(chart);
             }
         }
-        return new OwnedChartCollectionState(accepted, cancellationToken, sequenceWorkObserver)
-        { FilterSummary = new(skipped[0], skipped[1], skipped[2], skipped[3], skipped[4], skipped[5]) };
+        InitializeCanonicalSequence(accepted, cancellationToken);
+        MembershipOrderIdentity = new object();
+        libraryChartRefIndexSnapshot = null;
+        duplicateChartRowSnapshot = null;
+        RebuildCurrentIndexes(cancellationToken);
+        FilterSummary = new(skipped[0], skipped[1], skipped[2], skipped[3], skipped[4], skipped[5]);
     }
 
     /// <summary>読込み時の従来の除外条件と件数です。受理範囲を変更しません。</summary>
@@ -770,11 +771,6 @@ internal sealed class OwnedChartCollectionState
     internal int CountBmsChartRefsUnderRealPath(string directoryPath)
     {
         return CreateLibraryChartRefIndexSnapshot().CountBmsChartRefsUnderRealPath(directoryPath);
-    }
-
-    internal List<string> CreateBmsChartPathsUnderRealPath(string directoryPath)
-    {
-        return CreateLibraryChartRefIndexSnapshot().GetBmsChartPathsUnderRealPath(directoryPath);
     }
 
     internal List<string> CreateChartDirectoriesUnderRealPath(string directoryPath)
@@ -1084,20 +1080,19 @@ internal sealed class OwnedChartCollectionState
         return new OwnedChartCanonicalOrderKey(chart.Kind, entry.SortKey, entry.Ordinal, sequenceUsesCanonicalComparer);
     }
 
-    private void RebuildCurrentIndexes()
-    {
-        RebuildCurrentIndexes(CancellationToken.None);
-    }
-
     private void RebuildCurrentIndexes(CancellationToken cancellationToken)
     {
-        chartsByPath = chartsByPath.SetItem(ChartFileKind.Bms, chartsByPath[ChartFileKind.Bms].Clear())
-            .SetItem(ChartFileKind.Bmson, chartsByPath[ChartFileKind.Bmson].Clear());
-        foreach (ChartFile chart in charts.Where(chart => chart != null))
+        // 初回は形式をまたぐ重複も除外済みなので、行ごとの不変辞書の更新を避ける。
+        var bmsPaths = chartsByPath[ChartFileKind.Bms].Clear().ToBuilder();
+        var bmsonPaths = chartsByPath[ChartFileKind.Bmson].Clear().ToBuilder();
+        foreach (ChartFile chart in charts)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            RegisterCurrentChartIndex(chart);
+            ImmutableDictionary<string, OwnedChartToken>.Builder paths = chart.Kind == ChartFileKind.Bms ? bmsPaths : bmsonPaths;
+            paths.Add(chart.Path, chart.Token);
         }
+        chartsByPath = chartsByPath.SetItem(ChartFileKind.Bms, bmsPaths.ToImmutable())
+            .SetItem(ChartFileKind.Bmson, bmsonPaths.ToImmutable());
     }
 
     private void RegisterCurrentChartIndex(ChartFile chart)
@@ -1225,29 +1220,21 @@ internal sealed class OwnedChartCollectionState
         return collectionView;
     }
 
+    /// <summary>現在の所持譜面からハッシュごとの所有件数を集計します。</summary>
     internal OwnedChartHashIndexSnapshot CreateOwnedHashIndexSnapshot()
-    {
-        return CreateOwnedHashIndexSnapshot(CancellationToken.None);
-    }
+        => CreateOwnedHashIndexSnapshot(CancellationToken.None, null, out _, out _);
 
-    internal OwnedChartHashIndexSnapshot CreateOwnedHashIndexSnapshot(CancellationToken cancellationToken)
-    {
-        return CreateOwnedHashIndexSnapshot(cancellationToken, null);
-    }
-
-    /// <summary>
-    /// 現在の owned chart を一度だけ走査して hash build projection を作成します。
-    /// </summary>
-    /// <param name="cancellationToken">構築を中断する token。</param>
-    /// <param name="storeWorkObserver">実際の source 列挙を記録する任意の内部 observer。</param>
-    /// <returns>MD5/SHA-256 owner count を含む build projection。</returns>
+    /// <summary>主索引と所持索引の初期構築で二重に走査しないように、同じ採用行から種別件数も取得します。</summary>
     internal OwnedChartHashIndexSnapshot CreateOwnedHashIndexSnapshot(
         CancellationToken cancellationToken,
-        Action<string> storeWorkObserver)
+        Action<string> storeWorkObserver,
+        out int bmsCount,
+        out int bmsonCount)
     {
         var snapshot = new OwnedChartHashIndexSnapshot();
+        bmsCount = bmsonCount = 0;
         storeWorkObserver?.Invoke("owned_hash_source_enumeration");
-        foreach (ChartFile chart in charts.Where(chart => chart != null))
+        foreach (ChartFile chart in charts)
         {
             cancellationToken.ThrowIfCancellationRequested();
             storeWorkObserver?.Invoke("owned_hash_source_entry_visited");
@@ -1256,7 +1243,16 @@ internal sealed class OwnedChartCollectionState
                 continue;
             }
 
-            AddHashes(snapshot, chart.Md5, chart.Sha256);
+            snapshot.AddMd5(chart.Md5);
+            snapshot.AddSha256(chart.Sha256);
+            if (chart.Kind == ChartFileKind.Bmson)
+            {
+                bmsonCount++;
+            }
+            else
+            {
+                bmsCount++;
+            }
         }
         return snapshot;
     }
@@ -1267,20 +1263,22 @@ internal sealed class OwnedChartCollectionState
     /// </summary>
     /// <param name="bmsCount">BMS owner の件数。</param>
     /// <param name="bmsonCount">bmson owner の件数。</param>
+    /// <param name="cancellationToken">単独構築中の取消を確認するトークン。</param>
     /// <returns>primary md5 lookup state。</returns>
-    internal PrimaryHashLookupState CreatePrimaryHashLookupState(out int bmsCount, out int bmsonCount)
+    internal PrimaryHashLookupState CreatePrimaryHashLookupState(out int bmsCount, out int bmsonCount, CancellationToken cancellationToken)
     {
         var state = new PrimaryHashLookupState();
         bmsCount = 0;
         bmsonCount = 0;
         foreach (ChartFile chart in charts.Where(chart => chart != null))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!HasCurrentOwnedIdentity(chart))
             {
                 continue;
             }
 
-            state.AddPrimaryHash(chart.Md5);
+            state.ApplyPrimaryHashDelta(chart.Md5, 1);
             if (chart.Kind == ChartFileKind.Bmson)
             {
                 bmsonCount++;
@@ -1333,23 +1331,11 @@ internal sealed class OwnedChartCollectionState
 
     private static DuplicateChartRow CreateDuplicateChartRow(ChartFile chart) => DuplicateChartRow.CreateFromChart(chart);
 
-    private static string NormalizeMd5(string md5)
-        => string.IsNullOrWhiteSpace(md5) ? null : md5.Trim();
-
     private static HashSet<string> CreatePathSet(IEnumerable<string> paths)
     {
         return new HashSet<string>(
             (paths ?? []).Where(path => !string.IsNullOrWhiteSpace(path)),
             StringComparer.Ordinal);
-    }
-
-    private static void AddOwnerPath(ISet<string> ownerPaths, string path)
-    {
-        string pathKey = path;
-        if (!string.IsNullOrWhiteSpace(pathKey))
-        {
-            ownerPaths.Add(pathKey);
-        }
     }
 
     internal ChartInfoHydrationOwnerSummary CreateChartInfoHydrationOwnerSummary(
@@ -1525,6 +1511,51 @@ internal sealed class OwnedChartCollectionState
                 ApplyCurrentChartValue(entry.Value with { Warnings = [.. entry.Value.Warnings.Where(warning => warning.Kind != ChartWarningKind.DuplicateChart)] });
             }
         }
+    }
+
+    /// <summary>初回の全件読込みで、順序と所属を保ったまま保守値の変更を一括採用します。</summary>
+    /// <returns>重複行の差分更新または所属の再確認が必要なら、照合・集計前に false を返します。</returns>
+    internal bool TryApplyInitialMaintenance(OwnedChartCollectionView captured,
+        Func<ChartFile, ResourceHealthMaintenanceSnapshot> resolveMaintenance)
+    {
+        if (duplicateChartRowSnapshot != null || captured.Count != chartSequence.Count
+            || (!ReferenceEquals(captured, collectionView)
+                && !captured.BmsCharts.Concat(captured.BmsonCharts).Select(chart => chart.Token)
+                    .SequenceEqual(charts.Select(chart => chart.Token))))
+        {
+            return false;
+        }
+
+        var entries = new List<CatalogStorageSequenceEntry<ChartFile>>(chartSequence.Count);
+        var changes = new List<(ChartFile Before, ChartFile After)>();
+        foreach (CatalogStorageSequenceEntry<ChartFile> entry in chartSequence.EnumerateEntries(0, chartSequence.Count))
+        {
+            ChartFile current = entry.Value;
+            ChartFile next = ChartFileProjection.WithMaintenance(current, resolveMaintenance(current));
+            if (CatalogChartValueEquality.AreEqual(current, next))
+            {
+                entries.Add(entry);
+                continue;
+            }
+            entries.Add(new(next, entry.ExactPath, entry.SortKey, entry.Ordinal));
+            changes.Add((current, next));
+        }
+        if (changes.Count == 0)
+        {
+            return true;
+        }
+
+        // Commit は例外時も記録済みの変更を確定する。列と識別辞書が両方揃うまで記録も始めない。
+        var entriesByToken = entries.ToImmutableDictionary(entry => entry.Value.Token);
+        chartSequence = CatalogStorageIndexedSequence<ChartFile>.FromEntries(entries,
+            sequenceUsesCanonicalComparer ? CompareCanonicalEntries : CompareRawCanonicalEntries, sequenceWorkObserver);
+        chartEntriesByChart = entriesByToken;
+        RefreshCanonicalSequenceView();
+        foreach ((ChartFile before, ChartFile after) in changes)
+        {
+            CurrentValueChanged?.Invoke(before, after);
+        }
+        return true;
     }
 
     /// <summary>同じ所持識別へ現在値を適用します。捕捉済み読取り値と順序位置は変更しません。</summary>
@@ -1773,12 +1804,6 @@ internal sealed class OwnedChartCollectionState
         return true;
     }
 
-    private static string GetCurrentDirectory(ChartFile chart)
-    {
-        string path = GetCurrentPath(chart);
-        return string.IsNullOrWhiteSpace(path) ? null : DirectoryExt.GetDirectoryNameSimple(path);
-    }
-
     private static string GetCurrentPath(ChartFile chart) => chart?.Path;
 
     private static bool HasCurrentPath(ChartFile chart)
@@ -1915,105 +1940,6 @@ internal sealed class OwnedChartCollectionState
         if (!string.IsNullOrWhiteSpace(pathKey) && !string.Equals(pathKey, primaryKey, System.StringComparison.Ordinal))
         {
             keys.Add(pathKey);
-        }
-    }
-
-    private sealed class RemovedChartKeySet
-    {
-        private readonly HashSet<OwnedChartToken> tokens = [];
-        private readonly HashSet<string> bmsPaths = new(System.StringComparer.Ordinal);
-        private readonly HashSet<string> bmsonPaths = new(System.StringComparer.Ordinal);
-
-        private RemovedChartKeySet()
-        {
-        }
-
-        public bool IsEmpty => tokens.Count == 0
-            && bmsPaths.Count == 0
-            && bmsonPaths.Count == 0;
-
-        public bool HasBmsKeys => tokens.Count > 0 || bmsPaths.Count > 0;
-
-        public static RemovedChartKeySet FromCharts(IEnumerable<ChartFile> charts, bool includePaths = true)
-        {
-            var keys = new RemovedChartKeySet();
-            foreach (ChartFile chart in charts ?? [])
-            {
-                keys.AddChart(chart, includePaths);
-            }
-            return keys;
-        }
-
-        public bool ContainsDuplicateRow(DuplicateChartRow row)
-        {
-            if (row == null)
-            {
-                return false;
-            }
-            if (row.Chart?.Token != null && tokens.Contains(row.Chart.Token))
-            {
-                return true;
-            }
-            if (bmsPaths.Count == 0 && bmsonPaths.Count == 0)
-            {
-                return false;
-            }
-            string pathKey = row.Path;
-            if (string.IsNullOrWhiteSpace(pathKey))
-            {
-                return false;
-            }
-            return row.ChartKind switch
-            {
-                ChartFileKind.Bms => bmsPaths.Contains(pathKey),
-                ChartFileKind.Bmson => bmsonPaths.Contains(pathKey),
-                _ => false
-            };
-        }
-
-        private void AddChart(ChartFile chart, bool includePath)
-        {
-            if (chart == null)
-            {
-                return;
-            }
-            if (chart.Token != null)
-            {
-                tokens.Add(chart.Token);
-            }
-            if (includePath)
-            {
-                AddPath(chart.Kind, GetCurrentPath(chart));
-            }
-        }
-
-        private void AddPath(ChartFileKind kind, string path)
-        {
-            string pathKey = path;
-            if (string.IsNullOrWhiteSpace(pathKey))
-            {
-                return;
-            }
-            if (kind == ChartFileKind.Bms)
-            {
-                bmsPaths.Add(pathKey);
-            }
-            else if (kind == ChartFileKind.Bmson)
-            {
-                bmsonPaths.Add(pathKey);
-            }
-        }
-    }
-
-    private static void AddHashes(OwnedChartHashIndexSnapshot snapshot, string md5, string sha256)
-    {
-        if (!string.IsNullOrWhiteSpace(md5))
-        {
-            snapshot.AddMd5(md5);
-        }
-        if (!string.IsNullOrWhiteSpace(sha256))
-        {
-            snapshot.AddSha256(sha256);
         }
     }
 }

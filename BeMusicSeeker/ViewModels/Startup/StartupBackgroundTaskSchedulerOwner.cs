@@ -267,7 +267,6 @@ internal sealed class StartupBackgroundTaskSchedulerOwner
             additionalTerminated++;
         }
         PublishAdditionalProgress();
-        TryStartWorkers();
     }
 
     /// <summary>診断回数を使わず、受付と実終端から現起動の集計を取得します。</summary>
@@ -364,9 +363,6 @@ internal sealed class StartupBackgroundTaskSchedulerOwner
                 IsPostInitializationTask(name), running, request));
         }
     }
-
-    /// <summary>実行中のスケジューラー要求を専用件数通知へ渡します。</summary>
-    internal OperationProgressRequest CaptureCurrentProgressRequest() => progressContext.Value?.Request;
 
     private static bool UsesExecutionProgressReporter(string name) =>
         name is "score_hydration_deferred" or "ranking_refresh_deferred"
@@ -496,20 +492,6 @@ internal sealed class StartupBackgroundTaskSchedulerOwner
         }
     }
 
-    /// <summary>
-    /// Gets whether no more required-initialization requests may be enrolled in the current generation.
-    /// </summary>
-    internal bool IsRequiredInitializationSchedulingComplete
-    {
-        get
-        {
-            lock (syncRoot)
-            {
-                return requiredInitializationSchedulingComplete;
-            }
-        }
-    }
-
     internal long CurrentGeneration
     {
         get
@@ -526,19 +508,6 @@ internal sealed class StartupBackgroundTaskSchedulerOwner
         lock (syncRoot)
         {
             return generation == candidateGeneration;
-        }
-    }
-
-    internal bool IsCurrentIdleSnapshot(long candidateGeneration, long candidateRevision)
-    {
-        lock (progressSynchronization)
-        {
-            lock (syncRoot)
-            {
-                return generation == candidateGeneration
-                    && idleRevision == candidateRevision
-                    && IsRequiredWorkIdleUnsafe();
-            }
         }
     }
 
@@ -1342,16 +1311,6 @@ internal sealed class StartupBackgroundTaskSchedulerOwner
 
     private bool CanStartRequestUnsafe(Request request)
     {
-        // GCは所属する起動後workerとwarmup予約の実終端を待ちます。
-        // 名前依存では未登録仕事や派生要求を正しく扱えません。
-        if (request.Name == "post_initialize_gc"
-            && ((IsAdditionalRequest(request.ProgressRequest) ? additionalOutstanding > 1
-                : runningPostInitializationCount > 0
-                    || queue.Any(candidate => candidate != request && candidate.IsPostInitialization && candidate.Name != "post_initialize_gc"))
-                || (warmupRegistered && !warmupTerminated)))
-        {
-            return false;
-        }
         if (runningCount >= GetTotalConcurrency()
             || !CanStartInLaneUnsafe(request.Lane))
         {
@@ -1707,7 +1666,6 @@ internal sealed class StartupBackgroundTaskSchedulerOwner
             || string.Equals(name, "chart_info_backfill", StringComparison.OrdinalIgnoreCase)
             || string.Equals(name, "maintenance_hydration", StringComparison.OrdinalIgnoreCase)
             || string.Equals(name, "installable_maintenance", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(name, "post_initialize_gc", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("beatoraja_bmt_", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -1721,8 +1679,7 @@ internal sealed class StartupBackgroundTaskSchedulerOwner
 
     private static bool IsPostInitializationIdleOnly(string name)
     {
-        return string.Equals(name, "post_initialize_gc", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(name, "playlist_custom_folder_output_repair", StringComparison.OrdinalIgnoreCase)
+        return string.Equals(name, "playlist_custom_folder_output_repair", StringComparison.OrdinalIgnoreCase)
             || string.Equals(name, "installable_maintenance", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -1742,11 +1699,6 @@ internal sealed class StartupBackgroundTaskSchedulerOwner
         if (string.Equals(name, "library_folder_tree_refresh", StringComparison.OrdinalIgnoreCase))
         {
             return 16;
-        }
-
-        if (string.Equals(name, "playlist_virtual_order_prewarm", StringComparison.OrdinalIgnoreCase))
-        {
-            return int.MaxValue;
         }
 
         if (string.Equals(name, "playlist_url_completion", StringComparison.OrdinalIgnoreCase))
@@ -1777,6 +1729,11 @@ internal sealed class StartupBackgroundTaskSchedulerOwner
         if (string.Equals(name, "installable_maintenance", StringComparison.OrdinalIgnoreCase))
         {
             return 60;
+        }
+
+        if (string.Equals(name, "playlist_virtual_order_prewarm", StringComparison.OrdinalIgnoreCase))
+        {
+            return 61;
         }
 
         if (string.Equals(name, "playlist_custom_folder_output_repair", StringComparison.OrdinalIgnoreCase))

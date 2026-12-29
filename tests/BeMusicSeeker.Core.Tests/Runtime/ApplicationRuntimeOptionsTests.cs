@@ -2,6 +2,7 @@ using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Runtime;
+using BeMusicSeeker.TestSupport.Components;
 
 namespace BeMusicSeeker.Tests;
 
@@ -19,6 +20,7 @@ public sealed class ApplicationRuntimeOptionsTests
         var options = new ApplicationRuntimeOptions(
             ApplicationPathSnapshot.FromExecutablePath(Path.Combine(Path.GetTempPath(), "BeMusicSeeker.exe")),
             new BmsDatabaseLoadOptions(true, true, true),
+            TestEverythingClients.Unavailable,
             new ApplicationTestSession(manifest, "run", "case", "pipe"),
             "https://example.invalid/update.json", arguments);
 

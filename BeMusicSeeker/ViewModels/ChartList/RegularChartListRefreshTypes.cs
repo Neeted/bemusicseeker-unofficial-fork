@@ -363,26 +363,6 @@ internal sealed class RegularChartListStageState
     internal int ModeCount => ModeRows?.Count ?? 0;
 
     /// <summary>
-    /// Creates a stage-state snapshot from the legacy root-owned row caches.
-    /// </summary>
-    /// <param name="folderRows">Rows after the folder/tree stage.</param>
-    /// <param name="keywordRows">Rows after the keyword stage.</param>
-    /// <param name="modeRows">Rows after the mode filter stage.</param>
-    /// <returns>A stage-state object that exposes materialized rows and counts.</returns>
-    internal static RegularChartListStageState FromCaches(
-        IEnumerable<LibraryChartRow> folderRows,
-        IEnumerable<LibraryChartRow> keywordRows,
-        IEnumerable<LibraryChartRow> modeRows)
-    {
-        return new RegularChartListStageState
-        {
-            FolderRows = Materialize(folderRows),
-            KeywordRows = Materialize(keywordRows),
-            ModeRows = Materialize(modeRows),
-        };
-    }
-
-    /// <summary>
     /// Converts a row stage to a stable list while preserving existing list instances when possible.
     /// </summary>
     /// <param name="rows">Rows produced by a regular chart-list stage.</param>

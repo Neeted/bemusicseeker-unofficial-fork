@@ -47,71 +47,6 @@ public sealed class VerificationRunnerTests
         Assert.AreEqual(17, result.ExitCode);
     }
 
-    /// <summary>固定SDKを使うnative工程は共通180秒を引継ぎ、query失敗時は任意fixtureを生成・起動しません。</summary>
-    [TestMethod]
-    [DataRow(false, false)]
-    [DataRow(true, false)]
-    [DataRow(true, true)]
-    public async Task NativeQueryKeepsFixedSequenceAndDeadline(bool buildFixture, bool failQuery)
-    {
-        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        string sdk = workspace.GetPath("native/Everything3_x64.dll");
-        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(sdk) ?? throw new InvalidOperationException());
-        File.Copy(System.IO.Path.Combine(BeMusicSeeker.TestSupport.Components.ThemeTestFiles.FindRepositoryRoot(), "native", "Everything3_x64.dll"), sdk);
-        string output = workspace.GetPath("native/EverythingBridge/obj/query-tests");
-        var calls = new List<(string Executable, string[] Arguments)>();
-        var deadline = ProcessDeadline.FromTimeout(TimeSpan.FromSeconds(180));
-        Task<ProcessCompletion> Execute(string executable, IReadOnlyList<string> arguments, ProcessDeadline actual)
-        {
-            Assert.AreSame(deadline, actual);
-            calls.Add((System.IO.Path.GetFileName(executable), arguments.ToArray()));
-            if (executable.EndsWith("vswhere.exe", StringComparison.Ordinal))
-            { return Task.FromResult(new ProcessCompletion(0, workspace.GetPath("MSBuild.exe") + "\n", "")); }
-            return Task.FromResult(new ProcessCompletion(failQuery && executable.EndsWith("EverythingBridgeQueryTests.exe", StringComparison.Ordinal) ? 17 : 0, "", "native-original-error"));
-        }
-        if (failQuery)
-        {
-            InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(() => NativeQueryVerification.ExecuteAsync(workspace.RootDirectory, buildFixture, Execute, deadline));
-            StringAssert.Contains(error.Message, "native-original-error");
-        }
-        else { await NativeQueryVerification.ExecuteAsync(workspace.RootDirectory, buildFixture, Execute, deadline); }
-        string[] expected = buildFixture && !failQuery ? ["vswhere.exe", "MSBuild.exe", "EverythingBridgeQueryTests.exe", "MSBuild.exe"]
-            : ["vswhere.exe", "MSBuild.exe", "EverythingBridgeQueryTests.exe"];
-        CollectionAssert.AreEqual(expected, calls.Select(call => call.Executable).ToArray());
-        CollectionAssert.AreEqual(new[] { sdk }, calls[2].Arguments);
-        foreach ((string Executable, string[] Arguments) compile in calls.Where(call => call.Executable == "MSBuild.exe"))
-        {
-            CollectionAssert.AreEqual(new[] { "/t:Rebuild", "/p:Configuration=Release", "/p:Platform=x64", "/nologo", "/verbosity:minimal" }, compile.Arguments.Skip(1).ToArray());
-        }
-        var query = XDocument.Load(System.IO.Path.Combine(output, "QueryTests.vcxproj"));
-        XNamespace ns = "http://schemas.microsoft.com/developer/msbuild/2003";
-        Assert.AreEqual("v145", query.Descendants(ns + "PlatformToolset").Single().Value);
-        string fixtureProject = System.IO.Path.Combine(output, "PathIdentityFixture.vcxproj");
-        Assert.AreEqual(buildFixture && !failQuery, File.Exists(fixtureProject));
-        if (buildFixture && !failQuery)
-        {
-            var fixture = XDocument.Load(fixtureProject);
-            Assert.AreEqual("DynamicLibrary", fixture.Descendants(ns + "ConfigurationType").Single().Value);
-            StringAssert.StartsWith(fixture.Descendants(ns + "PreprocessorDefinitions").Single().Value, "BMS_PATH_IDENTITY_FIXTURE;");
-            CollectionAssert.AreEqual(File.ReadAllBytes(sdk), File.ReadAllBytes(System.IO.Path.Combine(output, "path-identity-fixture", "native", "Everything3_x64.dll")));
-        }
-    }
-
-    /// <summary>固定SDKに一致しない入力はcompiler探索前に拒否し、生成物や代替SDKを作りません。</summary>
-    [TestMethod]
-    public async Task NativeQueryRejectsChangedSdkBeforeStartingCommands()
-    {
-        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
-        string sdk = workspace.GetPath("native/Everything3_x64.dll");
-        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(sdk) ?? throw new InvalidOperationException());
-        File.WriteAllText(sdk, "invalid SDK");
-        int calls = 0;
-        await Assert.ThrowsAsync<InvalidDataException>(() => NativeQueryVerification.ExecuteAsync(workspace.RootDirectory, true,
-            (_, _, _) => { calls++; return Task.FromResult(new ProcessCompletion(0, "", "")); }, ProcessDeadline.FromTimeout(TimeSpan.FromSeconds(180))));
-        Assert.AreEqual(0, calls);
-        Assert.IsFalse(Directory.Exists(workspace.GetPath("native/EverythingBridge/obj/query-tests")));
-    }
-
     /// <summary>手動formatも既存準備process境界を使い、任意restoreと二段の整形を接続して前段失敗で停止します。</summary>
     [TestMethod]
     [DataRow(false, false, false)]
@@ -136,13 +71,13 @@ public sealed class VerificationRunnerTests
     }
 
     /// <summary>CompatibilityとPerformanceの代表で、選択suiteを一回だけ起動し、標準filter・設定・reportと同じrunの証跡へ接続します。</summary>
-    /// <remarks>固定参照・native・音声入力の継承を妨げる子環境上書きと親環境変更を検出します。実入力読取りは各正式suiteの受入で確認します。</remarks>
+    /// <remarks>固定参照・音声入力の継承を妨げる子環境上書きと親環境変更を検出します。実入力読取りは各正式suiteの受入で確認します。</remarks>
     [TestMethod]
     [DataRow("compatibility", 1, "chartstring-java")]
     [DataRow("performance", 8, "copy-tracking")]
     public async Task ExplicitSuiteRunsOnlySelectedModuleAndRecordsAppliedContract(string profile, int processors, string suite)
     {
-        string[] inputVariables = ["BMS_TEST_CHARTSTRING_REFERENCE_JSON", "BMS_EVERYTHING_PATH_IDENTITY_FIXTURE",
+        string[] inputVariables = ["BMS_TEST_CHARTSTRING_REFERENCE_JSON",
             "BMS_TEST_AUDIO_ENCODERS", "BMS_TEST_AUDIO_ENCODER_DIR", "BMS_TEST_AUDIO_ENCODER_TYPES"];
         Dictionary<string, string?> originalInputs = inputVariables.ToDictionary(name => name, Environment.GetEnvironmentVariable);
         string? originalDeadline = Environment.GetEnvironmentVariable(ProcessDeadline.SuiteDeadlineEnvironmentVariable);

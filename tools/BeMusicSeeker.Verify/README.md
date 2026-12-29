@@ -60,9 +60,9 @@ dotnet run --project tests/BeMusicSeeker.Core.Tests -- --filter "FullyQualifiedN
 | Desktopの各ケース | 3分 |
 | UIからの更新（`SC-15A`）、更新の再起動失敗からの回復（`SC-15C`） | 各240秒 |
 
-Windowsの日常検証には、外部プレイヤーの実起動、更新Gatewayの実プロセス、公開関数の復元・publish引数の検査を含みます。
+Windowsの日常検証には、更新Gatewayの実プロセス、公開関数の復元・publish引数の検査を含みます。
 
-- 外部プレイヤーの実起動と更新Gatewayは、既存のWindows probeを起動し、fresh playbackと同じ全終端360秒・独立した回収10秒・取消・唯一の成功JSONの判定を共用します。
+- 更新Gatewayは、既存のWindows probeを起動し、fresh playbackと同じ全終端360秒・独立した回収10秒・取消・唯一の成功JSONの判定を共用します。
 - 公開関数の引数の検査は、実PowerShell関数を直接 `OwnedProcess` で呼び、起動前からルート・両方のパイプ・プロセスの所有単位の終端まで60秒、失敗時の回収は一度だけ確定する独立した5秒を使います。実際のReadyToRun生成は候補生成の実publish、生成物の利用は `full` が担います。
 
 `ProcessIntegration` 属性を持つ更新マーカーのケースも、module全件を選択する標準入口では日常検証に含まれます。
@@ -84,10 +84,6 @@ pwsh -NoProfile -File scripts/format-code.ps1 -Scope All -NoRestore
 - 通常はソリューションをロックファイルに従って復元し、`NoRestore` はこれを省きます。
 - Git・任意の復元・全formatterは、`verify` の自動整形と同じ一つの300秒を共有し、失敗時の回収は10秒です。同時にビルドが走らないため、通常は余裕を残して終わります。
 - 引数・非ゼロ終了・元の診断を保持し、リポジトリ外の作業ディレクトリから呼んでもスクリプトのあるリポジトリを使い、元の作業ディレクトリへ戻します。
-
-## ネイティブ取得の追加検証
-
-[EverythingBridgeの手順](../../native/EverythingBridge/README.md#native取得の追加検証)に従い、ReleaseのVerifyの準備後に `native/EverythingBridge/test-x64.ps1 [-BuildPathIdentityFixture]` を使います。通常のprofileへは追加しません。固定SDKの版・ハッシュ、MSVC v145のRelease/x64コンパイル、問合せの実行、指定時だけのfixture生成を一つの180秒で行い、前段が非成功なら停止します。生成物・診断は `native/EverythingBridge/obj/query-tests` に限り、既存の準備プロセスの所有と失敗時の回収10秒を共用します。製品のDLLやC++のソースは変更しません。
 
 ## 明示互換suite
 

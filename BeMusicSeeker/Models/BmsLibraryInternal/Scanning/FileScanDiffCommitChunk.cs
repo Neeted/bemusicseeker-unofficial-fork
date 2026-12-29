@@ -61,11 +61,6 @@ internal sealed class FileScanDiffCommitChunk
         MutationCount++;
     }
 
-    public void AddUpdatedBmsDate(string path, int date)
-    {
-        AddUpdatedBmsMetadata(path, date, null);
-    }
-
     public void AddUpdatedBmsMetadata(string path, int date, int? textFlag)
     {
         if (string.IsNullOrWhiteSpace(path))

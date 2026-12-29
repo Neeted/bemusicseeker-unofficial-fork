@@ -161,14 +161,46 @@ internal sealed class AudioDuplicateCandidateRow
 /// 採用済みの行集合です。表は読取り専用の一覧として扱います。一行が一つのフォルダなので、各行を単独の行グループとして返します
 /// （操作できるチェックボックスのダブルクリックを、行の起動にしないために、行グループの提供元として振る舞います）。
 /// </summary>
-internal sealed class AudioDuplicateCandidateRowSet : IList, IReadOnlyList<AudioDuplicateCandidateRow>, ICustomTableRowGroupSource
+internal sealed class AudioDuplicateCandidateRowSet : IList, IReadOnlyList<AudioDuplicateCandidateRow>, ICustomTableRowGroupSource,
+    ICustomTableSelectionIdentitySource
 {
     private readonly AudioDuplicateCandidateRow[] rows;
+    private readonly object selectionScope;
+    private Dictionary<object, int> selectionIndexes;
 
     /// <summary>行を持たない集合です。</summary>
     internal static AudioDuplicateCandidateRowSet Empty { get; } = new([]);
 
-    internal AudioDuplicateCandidateRowSet(AudioDuplicateCandidateRow[] rows) => this.rows = rows;
+    /// <param name="selectionScope">行の選択を引き継ぐ範囲である一覧主体。nullなら引き継ぎません。</param>
+    internal AudioDuplicateCandidateRowSet(AudioDuplicateCandidateRow[] rows, object selectionScope = null)
+    {
+        this.rows = rows;
+        this.selectionScope = selectionScope;
+    }
+
+    // 不変の行集合なので、選択の捕捉と復元は行集合の差替えを受けた表が担います。
+    public event EventHandler SelectionUpdateStarting { add { } remove { } }
+    public event EventHandler SelectionUpdateCompleted { add { } remove { } }
+
+    /// <summary>並べ替え・絞込み・同じインスタンスの再採用で変わらない、フォルダのグループを返します。</summary>
+    public object GetSelectionIdentity(int index) => (uint)index < (uint)rows.Length ? rows[index].State.Group : null;
+
+    /// <inheritdoc />
+    public int IndexOfSelectionIdentity(object identity)
+    {
+        if (identity == null) { return -1; }
+        if (selectionIndexes == null)
+        {
+            // 選択を引き継ぐときだけ、行集合の寿命内で一度作る。
+            selectionIndexes = new Dictionary<object, int>(rows.Length, ReferenceEqualityComparer.Instance);
+            for (int index = 0; index < rows.Length; index++) { selectionIndexes.TryAdd(rows[index].State.Group, index); }
+        }
+        return selectionIndexes.TryGetValue(identity, out int position) ? position : -1;
+    }
+
+    /// <summary>同じ一覧主体の行集合だけを、選択を引き継ぐ範囲とします。</summary>
+    public bool SharesSelectionIdentityScope(ICustomTableSelectionIdentitySource other)
+        => selectionScope != null && other is AudioDuplicateCandidateRowSet after && ReferenceEquals(selectionScope, after.selectionScope);
 
     /// <inheritdoc />
     public CustomTableRowGroup GetRowGroup(int rowIndex) => new(rowIndex, 1, rowIndex);

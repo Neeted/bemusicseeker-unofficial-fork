@@ -77,7 +77,6 @@ public sealed class BmsLibraryInitializationFileScanTests
             ScanBmsFilesOnStartup = true,
             UpdateLr2IrRankingCacheOnStartup = false,
             ScoreSource = ActiveScoreSource.Lr2,
-            EnableReadOptimizedPragmas = false,
             PendingInstallEstimateMaxParallelPackages = 1
         };
         IChartFileScanner chartFileScanner = CapturedChartFileScanner.FromFixture(
@@ -93,7 +92,7 @@ public sealed class BmsLibraryInitializationFileScanTests
             _lr2ScoreDB: null,
             startupRequiredFileScanReason: null,
             optionsSnapshotProvider: () => options,
-            applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+            applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
             chartFileScanner: chartFileScanner);
         library.StartupBackgroundTaskScheduler = (_, _, _, _) => false;
 
@@ -202,7 +201,6 @@ public sealed class BmsLibraryInitializationFileScanTests
             ScanBmsFilesOnStartup = true,
             UpdateLr2IrRankingCacheOnStartup = false,
             ScoreSource = ActiveScoreSource.Lr2,
-            EnableReadOptimizedPragmas = false,
             PendingInstallEstimateMaxParallelPackages = 1
         };
         IChartFileScanner chartFileScanner = CapturedChartFileScanner.FromFixture(
@@ -219,7 +217,7 @@ public sealed class BmsLibraryInitializationFileScanTests
             _lr2ScoreDB: null,
             startupRequiredFileScanReason: null,
             optionsSnapshotProvider: () => options,
-            applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+            applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
             chartFileScanner: chartFileScanner,
             dialogService: dialogService, settings: TestBmsFactory.CreateRootSettings([chartDirectoryPath]))
         {
@@ -261,7 +259,6 @@ public sealed class BmsLibraryInitializationFileScanTests
             ScanBmsFilesOnStartup = false,
             UpdateLr2IrRankingCacheOnStartup = false,
             ScoreSource = ActiveScoreSource.Lr2,
-            EnableReadOptimizedPragmas = false,
             PendingInstallEstimateMaxParallelPackages = 1
         };
         var dialogService = new RecordingDialogService();
@@ -271,7 +268,7 @@ public sealed class BmsLibraryInitializationFileScanTests
             _lr2ScoreDB: null,
             startupRequiredFileScanReason: null,
             optionsSnapshotProvider: () => options,
-            applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+            applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
             dialogService: dialogService)
         {
             StartupBackgroundTaskScheduler = (_, _, _, _) => false

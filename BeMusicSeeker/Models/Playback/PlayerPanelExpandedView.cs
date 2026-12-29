@@ -24,7 +24,7 @@ public enum PlayerPanelSurface
     /// <summary>開いた状態の、画像と曲名の表示です。</summary>
     TitleImage,
 
-    /// <summary>開いた状態の、内蔵または外部プレイヤーの面です。</summary>
+    /// <summary>開いた状態の、内蔵プレイヤーの面です。</summary>
     PlayerSurface,
 }
 

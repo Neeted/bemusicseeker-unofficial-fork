@@ -515,9 +515,9 @@ internal sealed class DirectoryResourceLookupCache
     }
 
     /// <summary>
-    /// ネイティブの正規化済みディレクトリ配列と所有権を移す逆引き基底からcacheを作成する。
+    /// ソート済み・重複なしのディレクトリ別配列と逆引きの所有権を受け取り、複製せずにcacheを作成する。
     /// </summary>
-    public static DirectoryResourceLookupCache CreateFromNativeCanonicalArrays(
+    public static DirectoryResourceLookupCache CreateFromCanonicalArrays(
         string[] chartDirectories,
         uint[][] audioRelativePathHashesByDirectoryIndex,
         uint[][] imageRelativePathHashesByDirectoryIndex,
@@ -530,9 +530,9 @@ internal sealed class DirectoryResourceLookupCache
         IReadOnlyDictionary<uint, string[]> movieRelativeReverseDirectories)
     {
         var cache = new DirectoryResourceLookupCache(
-            new ResourceReverseLookupMap(PrepareNativeReverseMap(audioRelativeReverseDirectories)),
-            new ResourceReverseLookupMap(PrepareNativeReverseMap(imageRelativeReverseDirectories)),
-            new ResourceReverseLookupMap(PrepareNativeReverseMap(movieRelativeReverseDirectories)));
+            new ResourceReverseLookupMap(PrepareReverseMap(audioRelativeReverseDirectories)),
+            new ResourceReverseLookupMap(PrepareReverseMap(imageRelativeReverseDirectories)),
+            new ResourceReverseLookupMap(PrepareReverseMap(movieRelativeReverseDirectories)));
         int count = chartDirectories?.Length ?? 0;
         for (int i = 0; i < count; i++)
         {
@@ -544,12 +544,12 @@ internal sealed class DirectoryResourceLookupCache
             cache.entries.Set(
                 chartDirectory,
                 Entry.FromSortedDistinctArrays(
-                    GetNativeHashes(audioRelativePathHashesByDirectoryIndex, i),
-                    GetNativeHashes(imageRelativePathHashesByDirectoryIndex, i),
-                    GetNativeHashes(movieRelativePathHashesByDirectoryIndex, i),
-                    GetNativeHashes(selfOwnedAudioRelativePathHashesByDirectoryIndex, i),
-                    GetNativeHashes(selfOwnedImageRelativePathHashesByDirectoryIndex, i),
-                    GetNativeHashes(selfOwnedMovieRelativePathHashesByDirectoryIndex, i),
+                    GetHashes(audioRelativePathHashesByDirectoryIndex, i),
+                    GetHashes(imageRelativePathHashesByDirectoryIndex, i),
+                    GetHashes(movieRelativePathHashesByDirectoryIndex, i),
+                    GetHashes(selfOwnedAudioRelativePathHashesByDirectoryIndex, i),
+                    GetHashes(selfOwnedImageRelativePathHashesByDirectoryIndex, i),
+                    GetHashes(selfOwnedMovieRelativePathHashesByDirectoryIndex, i),
                     takeOwnership: true));
         }
         cache.isFullReverseLookupBuilt = cache.CategoryReverseLookupEntryCount > 0;
@@ -594,28 +594,28 @@ internal sealed class DirectoryResourceLookupCache
         {
             string normalizedPath = ChartResourcePathNormalizer.NormalizeResourceKeyForLookup(fileName);
             string normalizedFileName = ChartResourcePathNormalizer.NormalizeFileNameForLookup(fileName);
-            if (string.IsNullOrWhiteSpace(normalizedFileName))
+            if (string.IsNullOrEmpty(normalizedFileName))
             {
                 continue;
             }
             uint resourceKeyHash = ChartResourceKeyHash.GetLookupHash(
-                string.IsNullOrWhiteSpace(normalizedPath) ? normalizedFileName : normalizedPath);
+                string.IsNullOrEmpty(normalizedPath) ? normalizedFileName : normalizedPath);
             switch (ChartResourcePathNormalizer.ClassifyPath(fileName))
             {
                 case ChartResourceKind.Audio:
-                    if (!string.IsNullOrWhiteSpace(normalizedPath))
+                    if (!string.IsNullOrEmpty(normalizedPath))
                     {
                         audioRelativePathHashes.Add(resourceKeyHash);
                     }
                     break;
                 case ChartResourceKind.Image:
-                    if (!string.IsNullOrWhiteSpace(normalizedPath))
+                    if (!string.IsNullOrEmpty(normalizedPath))
                     {
                         imageRelativePathHashes.Add(resourceKeyHash);
                     }
                     break;
                 case ChartResourceKind.Movie:
-                    if (!string.IsNullOrWhiteSpace(normalizedPath))
+                    if (!string.IsNullOrEmpty(normalizedPath))
                     {
                         movieRelativePathHashes.Add(resourceKeyHash);
                     }
@@ -716,52 +716,6 @@ internal sealed class DirectoryResourceLookupCache
             removedDirectoryPath: directoryPath,
             removedEntry: removedEntry,
             replacedDirectoryCount: 0);
-    }
-
-    public bool ReplaceDir(string oldPath, string newPath)
-    {
-        return ReplaceDirWithResult(oldPath, newPath).Changed;
-    }
-
-    internal ReverseLookupMutationResult ReplaceDirWithResult(string oldPath, string newPath)
-    {
-        if (string.IsNullOrWhiteSpace(oldPath) || string.IsNullOrWhiteSpace(newPath))
-        {
-            return ReverseLookupMutationResult.Empty;
-        }
-        if (string.Equals(oldPath, newPath, StringComparison.Ordinal))
-        {
-            return ReverseLookupMutationResult.Empty;
-        }
-        Entry entry = null;
-        Entry overwrittenEntry = null;
-        lock (lockEntries)
-        {
-            if (!entries.TryGetValue(oldPath, out entry))
-            {
-                return ReverseLookupMutationResult.Empty;
-            }
-            entries.Remove(oldPath, out _);
-            entries.TryGetValue(newPath, out overwrittenEntry);
-            entries.Set(newPath, entry);
-        }
-        ReverseLookupMutationResult result = ReverseLookupMutationResult.Empty;
-        if (overwrittenEntry != null)
-        {
-            result = result.Combine(ApplyReverseLookupMutation(
-                addedDirectoryPath: null,
-                addedEntry: null,
-                removedDirectoryPath: newPath,
-                removedEntry: overwrittenEntry,
-                replacedDirectoryCount: 0));
-        }
-        result = result.Combine(ApplyReverseLookupMutation(
-            addedDirectoryPath: newPath,
-            addedEntry: entry,
-            removedDirectoryPath: oldPath,
-            removedEntry: entry,
-            replacedDirectoryCount: 1));
-        return result;
     }
 
     internal ReverseLookupMutationResult ReplaceDirsWithResult(IEnumerable<KeyValuePair<string, string>> pathReplacements)
@@ -1006,7 +960,7 @@ internal sealed class DirectoryResourceLookupCache
         return [];
     }
 
-    private static IReadOnlyDictionary<uint, string[]> PrepareNativeReverseMap(
+    private static IReadOnlyDictionary<uint, string[]> PrepareReverseMap(
         IReadOnlyDictionary<uint, string[]> source)
     {
         if (source == null)
@@ -1029,7 +983,7 @@ internal sealed class DirectoryResourceLookupCache
         return withoutZero;
     }
 
-    private static uint[] GetNativeHashes(uint[][] hashesByDirectoryIndex, int directoryIndex)
+    private static uint[] GetHashes(uint[][] hashesByDirectoryIndex, int directoryIndex)
     {
         if (hashesByDirectoryIndex == null || directoryIndex < 0 || directoryIndex >= hashesByDirectoryIndex.Length)
         {
@@ -1470,15 +1424,6 @@ internal sealed class DirectoryResourceLookupCache
             return hashes ?? [];
         }
         return null;
-    }
-
-    private readonly struct ReverseLookupBuildResult(int addedEntryCount, long elapsedMs)
-    {
-        public static ReverseLookupBuildResult Empty => new(0, 0L);
-
-        public int AddedEntryCount { get; } = addedEntryCount;
-
-        public long ElapsedMs { get; } = elapsedMs;
     }
 
     private enum ReverseLookupCategory

@@ -14,11 +14,11 @@ namespace BeMusicSeeker.Models.BmsLibraryInternal;
 internal sealed class Lr2SongDbSyncInputBuilder(
     Action<string> logLr2FolderScan,
     Action<string> logInstallPerformance,
-    EverythingNative everythingNative,
+    EverythingClient everythingClient,
     IRootFileEnumerator rootFileEnumerator = null)
 {
-    private readonly EverythingNative native = everythingNative
-        ?? throw new ArgumentNullException(nameof(everythingNative));
+    private readonly EverythingClient everythingClient = everythingClient
+        ?? throw new ArgumentNullException(nameof(everythingClient));
 
     private readonly IRootFileEnumerator groupedEnumerator = rootFileEnumerator;
     /// <summary>列挙済みfolderinfoを候補絞込み前に祖先へ広げ、同じ準備面の管理定義を再解析せず引き渡します。局所列挙の範囲は変更しません。</summary>
@@ -74,7 +74,7 @@ internal sealed class Lr2SongDbSyncInputBuilder(
                 rootSnapshot.Lr2FolderDiscoveryDirectories,
                 directoryEntryTargets,
                 preparedSurfaceSelection,
-                native,
+                everythingClient,
                 groupedEnumerator);
         Lr2FolderInfoCandidateSnapshot folderInfoCandidates = folderInfoCandidateSelection.Candidates;
         Lr2TextMetadataCandidateSnapshot textMetadataCandidates = folderInfoCandidateSelection.TextMetadataCandidates;
@@ -96,7 +96,7 @@ internal sealed class Lr2SongDbSyncInputBuilder(
                 rootSnapshot.Lr2FolderDiscoveryDirectories,
                 directoryEntryTargets,
                 preparedSurfaceSelection,
-                native,
+                everythingClient,
                 groupedEnumerator);
         IReadOnlyDictionary<string, RootFileEnumerationEntry> directoryEntries = directoryEntrySelection.Entries;
         directoryEntriesStopwatch.Stop();
@@ -219,7 +219,7 @@ internal sealed class Lr2SongDbSyncInputBuilder(
                 rootSnapshot.Lr2RootPath,
                 settingsSnapshot.Lr2BuiltinCustomFolderSettings,
                 logLr2FolderScan,
-                native,
+                everythingClient,
                 appManagedOutputScope.Directories,
                 groupedEnumerator);
         }
@@ -316,7 +316,7 @@ internal sealed class Lr2SongDbSyncInputBuilder(
         IEnumerable<string> lr2FolderDiscoveryDirectories,
         IReadOnlyCollection<string> directoryEntryTargets,
         Lr2SongDbSyncPreparedSurfaceSelection preparedSurfaceSelection,
-        EverythingNative everythingNative,
+        EverythingClient everythingClient,
         IRootFileEnumerator rootFileEnumerator)
     {
         Lr2SongDbSyncPreparedDataSurface preparedSurface = preparedSurfaceSelection.Surface;
@@ -333,7 +333,7 @@ internal sealed class Lr2SongDbSyncInputBuilder(
         else
         {
             textMetadataCandidates = Lr2FolderInfoCandidateEnumerationService.CreateTextMetadataSnapshot(
-                lr2FolderDiscoveryDirectories, directoryEntryTargets, everythingNative, rootFileEnumerator, includeAllFolderInfo: true);
+                lr2FolderDiscoveryDirectories, directoryEntryTargets, everythingClient, rootFileEnumerator, includeAllFolderInfo: true);
             folderInfoCandidates = textMetadataCandidates.FolderInfoCandidates;
         }
         if (hasPreparedSurface && preparedSurface.FolderInfoFilePaths.Count > 0)
@@ -366,7 +366,7 @@ internal sealed class Lr2SongDbSyncInputBuilder(
         IEnumerable<string> lr2FolderDiscoveryDirectories,
         IReadOnlyCollection<string> directoryEntryTargets,
         Lr2SongDbSyncPreparedSurfaceSelection preparedSurfaceSelection,
-        EverythingNative everythingNative,
+        EverythingClient everythingClient,
         IRootFileEnumerator rootFileEnumerator)
     {
         Lr2SongDbSyncPreparedDataSurface preparedSurface = preparedSurfaceSelection.Surface;
@@ -379,7 +379,7 @@ internal sealed class Lr2SongDbSyncInputBuilder(
                 CreateLr2SongDbSyncDirectoryEntriesFromGroupedScan(
                     lr2FolderDiscoveryDirectories,
                     directoryEntryTargets,
-                    everythingNative,
+                    everythingClient,
                     rootFileEnumerator),
                 preparedSurface.DirectoryEntries);
 

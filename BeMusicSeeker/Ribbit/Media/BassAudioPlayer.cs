@@ -89,8 +89,6 @@ public class BassAudioPlayer : IAudioPlayer, IDisposable
 
     private static float _defaultVolume;
 
-    private const float _volumeInitValue = 0.4f;
-
     private static float _deviceVolume;
 
     private static bool _isDeviceMuted;

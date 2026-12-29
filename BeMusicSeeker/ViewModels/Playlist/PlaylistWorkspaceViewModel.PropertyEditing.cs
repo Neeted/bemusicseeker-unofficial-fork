@@ -188,11 +188,6 @@ public sealed partial class PlaylistWorkspaceViewModel
         playlistRestoreUiApplyScheduler(action).GetAwaiter().GetResult();
     }
 
-    private void RaiseRequiredEvent(EventHandler handler, EventArgs args, string eventName)
-    {
-        (handler ?? throw new InvalidOperationException(eventName + " is not subscribed."))(this, args);
-    }
-
     private void RaiseRequiredEvent<TEventArgs>(
         EventHandler<TEventArgs> handler,
         TEventArgs args,

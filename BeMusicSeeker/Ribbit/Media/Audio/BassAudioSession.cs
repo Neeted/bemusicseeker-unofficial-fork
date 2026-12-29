@@ -1053,18 +1053,6 @@ internal sealed class BassAudioOperationGate
     internal BassAudioExclusiveLease EnterRuntimeShutdown() =>
         EnterExclusive(BassAudioExclusiveOperation.RuntimeShutdown, closeAdmission: true);
 
-    /// <summary>Waits for a concurrent shutdown attempt to finish.</summary>
-    internal void WaitForShutdownCompletion()
-    {
-        lock (syncRoot)
-        {
-            while (shutdownInProgress)
-            {
-                Monitor.Wait(syncRoot);
-            }
-        }
-    }
-
     /// <summary>Waits until a shutdown caller has closed new root admission.</summary>
     /// <returns><see langword="true"/> when shutdown was observed before the timeout.</returns>
     internal bool WaitForShutdownRequest(TimeSpan timeout)

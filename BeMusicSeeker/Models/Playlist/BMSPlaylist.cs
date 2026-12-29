@@ -51,11 +51,6 @@ public partial class BMSPlaylist : ObservableObject
     private const int PlaylistWebTimeoutMs = 300000;
 
     /// <summary>
-    /// 差分ログへ出す fingerprint サンプル件数です。
-    /// </summary>
-    private const int PlaylistDiffSampleLogCount = 3;
-
-    /// <summary>
     /// プレイリスト更新処理の性能ログを、INFO ログが有効な場合のみ出力します。
     /// </summary>
     /// <param name="message">出力する性能ログ本文。</param>
@@ -65,16 +60,6 @@ public partial class BMSPlaylist : ObservableObject
         {
             installPerformanceLogger.Info(message);
         }
-    }
-
-    /// <summary>
-    /// ログ出力向けに URI を安全な文字列へ整形します。
-    /// </summary>
-    /// <param name="uri">整形対象の URI。</param>
-    /// <returns><paramref name="uri"/> の文字列表現。null の場合は "(null)"。</returns>
-    private static string FormatUriForLog(Uri uri)
-    {
-        return uri?.ToString() ?? "(null)";
     }
 
     /// <summary>
@@ -154,7 +139,7 @@ public partial class BMSPlaylist : ObservableObject
 
     private readonly Func<CustomFolderOutputSettingsSnapshot> customFolderOutputSettingsProvider;
 
-    private readonly EverythingNative everythingNative;
+    private readonly EverythingClient everythingClient;
 
     private readonly Func<Uri, CancellationToken, Task<string>> playlistUrlCompletionTsvContentFetcher;
 
@@ -242,16 +227,6 @@ public partial class BMSPlaylist : ObservableObject
         return "playlistUpdating=" + IsPlaylistUpdating.ToString().ToLowerInvariant()
             + " playlistEntriesHydrationRunning=" + playlistEntriesHydrationOwner.PlaylistEntriesHydrationRunning.ToString().ToLowerInvariant()
             + " playlistAdmission=" + playlistMutationAdmission.IsActive.ToString().ToLowerInvariant();
-    }
-
-    private bool TrySkipForShutdown(string operation, string reason)
-    {
-        if (!IsShutdownRequested)
-        {
-            return false;
-        }
-        LogPlaylistPerformance((operation ?? "background_work") + " skipped reason=shutdown_requested requestReason=" + FormatTextForLog(reason));
-        return true;
     }
 
     /// <summary>
@@ -677,7 +652,7 @@ public partial class BMSPlaylist : ObservableObject
     /// <param name="playlistUrlCompletionOptionsProvider">プレイリストURL補完設定の取得能力。</param>
     /// <param name="beatorajaBmtOptionsProvider">beatoraja BMT設定の取得能力。</param>
     /// <param name="customFolderOutputSettingsProvider">カスタムフォルダ出力設定の取得能力。</param>
-    /// <param name="applicationPathSnapshot">アプリケーションのパス設定。</param>
+    /// <param name="everythingClient">カスタムフォルダの列挙に使う、Everythingへの問い合わせの入口。必須で、既定の接続先を持ちません。</param>
     /// <param name="uiScheduler">UIスケジューラー。</param>
     /// <param name="playlistUrlCompletionTsvContentFetcher">任意のTSV補完取得能力。</param>
     /// <param name="playlistUrlCompletionStellaContentFetcher">任意のStella補完取得能力。</param>
@@ -685,6 +660,7 @@ public partial class BMSPlaylist : ObservableObject
     /// <param name="initializeEntryWriteConnection">ownerが取得したentry保存接続へ、寿命内の観測・設定を取り付けます。</param>
     /// <param name="lr2PlaylistFolderSynchronization">独立構成で明示する出力境界。省略時は所有ライブラリの同期能力を使います。</param>
     /// <param name="externalNetworkOptionsProvider">外部難度表の同時取得数・取得期限・本文上限を操作の開始時に捕捉する関数。省略時は既定値です。</param>
+    /// <param name="externalDataCache">構成の専用領域に置く URL 補完元の本文保存先。省略時は永続化しません。</param>
     internal BMSPlaylist(
         BmsPlaylistLibraryBindings libraryBindings,
         string _lr2SongDB,
@@ -693,14 +669,15 @@ public partial class BMSPlaylist : ObservableObject
         Func<PlaylistUrlCompletionOptionsSnapshot> playlistUrlCompletionOptionsProvider,
         Func<BeatorajaBmtOptionsSnapshot> beatorajaBmtOptionsProvider,
         Func<CustomFolderOutputSettingsSnapshot> customFolderOutputSettingsProvider,
-        ApplicationPathSnapshot applicationPathSnapshot,
+        EverythingClient everythingClient,
         IUiScheduler uiScheduler,
         Func<Uri, CancellationToken, Task<string>> playlistUrlCompletionTsvContentFetcher = null,
         Func<Uri, CancellationToken, Task<string>> playlistUrlCompletionStellaContentFetcher = null,
         Func<CancellationToken, Task<WalkureScoreInput>> recommendationScoreReader = null,
         Action<LR2SongDBExtended> initializeEntryWriteConnection = null,
         ILr2PlaylistFolderSynchronizationPort lr2PlaylistFolderSynchronization = null,
-        Func<PlaylistExternalNetworkOptionsSnapshot> externalNetworkOptionsProvider = null)
+        Func<PlaylistExternalNetworkOptionsSnapshot> externalNetworkOptionsProvider = null,
+        ExternalDataCache externalDataCache = null)
         : this(
             RequireLibraryBindings(libraryBindings).SourceLibrary.DatabaseScope,
             _lr2SongDB,
@@ -710,7 +687,7 @@ public partial class BMSPlaylist : ObservableObject
             playlistUrlCompletionOptionsProvider,
             beatorajaBmtOptionsProvider,
             customFolderOutputSettingsProvider,
-            applicationPathSnapshot,
+            everythingClient,
             uiScheduler,
             lr2PlaylistFolderSynchronization ?? RequireLibraryBindings(libraryBindings).Lr2PlaylistFolderSynchronization,
             RequireLibraryBindings(libraryBindings).SourceLibrary.Lr2Synchronization.PlaylistOperationAdmission,
@@ -718,7 +695,8 @@ public partial class BMSPlaylist : ObservableObject
             playlistUrlCompletionStellaContentFetcher,
             recommendationScoreReader,
             initializeEntryWriteConnection,
-            externalNetworkOptionsProvider)
+            externalNetworkOptionsProvider,
+            externalDataCache)
     {
         this.libraryBindings = RequireLibraryBindings(libraryBindings);
         playlistMutationAdmission = libraryBindings.SourceLibrary.Lr2Synchronization.PlaylistOperationAdmission;
@@ -736,7 +714,7 @@ public partial class BMSPlaylist : ObservableObject
     /// <param name="playlistUrlCompletionOptionsProvider">プレイリストURL補完設定の取得能力。</param>
     /// <param name="beatorajaBmtOptionsProvider">beatoraja BMT設定の取得能力。</param>
     /// <param name="customFolderOutputSettingsProvider">カスタムフォルダ出力設定の取得能力。</param>
-    /// <param name="applicationPathSnapshot">アプリケーションのパス設定。</param>
+    /// <param name="everythingClient">カスタムフォルダの列挙に使う、Everythingへの問い合わせの入口。必須で、既定の接続先を持ちません。</param>
     /// <param name="uiScheduler">UIスケジューラー。</param>
     /// <param name="lr2PlaylistFolderSynchronization">LR2プレイリストフォルダの同期能力。</param>
     /// <param name="playlistOperationAdmission">プレイリスト正本保存から管理出力・通知終端まで所有する局所受付。</param>
@@ -745,6 +723,7 @@ public partial class BMSPlaylist : ObservableObject
     /// <param name="recommendationScoreReader">テスト等の独立構成で使う選択スコアの読取り能力。通常構成では所有ライブラリへ接続します。</param>
     /// <param name="initializeEntryWriteConnection">ownerが取得したentry保存接続へ、寿命内の観測・設定を取り付けます。</param>
     /// <param name="externalNetworkOptionsProvider">外部難度表の同時取得数・取得期限・本文上限を操作の開始時に捕捉する関数。省略時は既定値です。</param>
+    /// <param name="externalDataCache">構成の専用領域に置く URL 補完元の本文保存先。省略時は永続化しません。</param>
     /// <param name="databaseScope">保存・復元と終了処理が共有する構成寿命のDB所有者。</param>
     internal BMSPlaylist(
         ApplicationDatabaseScope databaseScope,
@@ -755,7 +734,7 @@ public partial class BMSPlaylist : ObservableObject
         Func<PlaylistUrlCompletionOptionsSnapshot> playlistUrlCompletionOptionsProvider,
         Func<BeatorajaBmtOptionsSnapshot> beatorajaBmtOptionsProvider,
         Func<CustomFolderOutputSettingsSnapshot> customFolderOutputSettingsProvider,
-        ApplicationPathSnapshot applicationPathSnapshot,
+        EverythingClient everythingClient,
         IUiScheduler uiScheduler,
         ILr2PlaylistFolderSynchronizationPort lr2PlaylistFolderSynchronization,
         ChartFileOperationSynchronizer playlistOperationAdmission,
@@ -763,7 +742,8 @@ public partial class BMSPlaylist : ObservableObject
         Func<Uri, CancellationToken, Task<string>> playlistUrlCompletionStellaContentFetcher = null,
         Func<CancellationToken, Task<WalkureScoreInput>> recommendationScoreReader = null,
         Action<LR2SongDBExtended> initializeEntryWriteConnection = null,
-        Func<PlaylistExternalNetworkOptionsSnapshot> externalNetworkOptionsProvider = null)
+        Func<PlaylistExternalNetworkOptionsSnapshot> externalNetworkOptionsProvider = null,
+        ExternalDataCache externalDataCache = null)
     {
         if (_lr2SongDB == null)
         {
@@ -792,9 +772,10 @@ public partial class BMSPlaylist : ObservableObject
             ?? throw new ArgumentNullException(nameof(beatorajaBmtOptionsProvider));
         this.customFolderOutputSettingsProvider = customFolderOutputSettingsProvider
             ?? throw new ArgumentNullException(nameof(customFolderOutputSettingsProvider));
-        everythingNative = new EverythingNative(applicationPathSnapshot);
+        this.everythingClient = everythingClient ?? throw new ArgumentNullException(nameof(everythingClient));
         this.playlistUrlCompletionTsvContentFetcher = playlistUrlCompletionTsvContentFetcher;
         this.playlistUrlCompletionStellaContentFetcher = playlistUrlCompletionStellaContentFetcher;
+        this.externalDataCache = externalDataCache;
         this.lr2PlaylistFolderSynchronization = lr2PlaylistFolderSynchronization
             ?? throw new ArgumentNullException(nameof(lr2PlaylistFolderSynchronization));
         playlistMutationAdmission = playlistOperationAdmission ?? throw new ArgumentNullException(nameof(playlistOperationAdmission));
@@ -1028,13 +1009,21 @@ public partial class BMSPlaylist : ObservableObject
         return Task.Run(() => InitializeHeaders(synchronizeOutputRoots: false, scheduleUrlCompletion: false));
     }
 
+    /// <summary>通常起動の親Pで、現在の表に必要な未公開の所属行だけを読み始めます。</summary>
+    internal PlaylistEntriesHydrationOwner.StartupRead BeginStartupEntriesRead(LibraryFileMutationCapability capability, Func<bool> stopping)
+    {
+        capability.Validate(playlistMutationAdmission);
+        return playlistEntriesHydrationOwner.BeginStartupRead(stopping);
+    }
+
     /// <summary>ローカルライブラリ準備後に項目・必要修復・BMTを確定し、全体同期に必要な完全な生成面を返します。</summary>
     /// <param name="forceBeatorajaBmtProjection">今回の必要BMT出力で署名一致による生成省略を迂回するか。</param>
     /// <param name="normalOutputBasePathChange">全体生成が不要な場合に、hydration後の必須出力へ渡す今回確認済みの旧・新基点。</param>
+    /// <param name="startupRead">同じ親操作で開始・回収した未公開の所属行。先読みしない場合はnull。</param>
     /// <returns>全体同期に必要な生成面と、必須出力が止めた表（衝突、未登録の追加基点）の不変の事実。受付を保持したまま通知せず、呼出元が受付の解放後に一件ずつ通知します。</returns>
     internal async Task<PlaylistStartupOutputsResult> CompleteStartupOutputsAsync(bool verifyRows, bool prepareAllCustomFolders,
         LibraryFileMutationCapability capability, OperationProgressRequest originatingRequest = null, CustomFolderOutputSettingsSnapshot settings = null, bool forceBeatorajaBmtProjection = false,
-        (string Previous, string Current)? normalOutputBasePathChange = null)
+        (string Previous, string Current)? normalOutputBasePathChange = null, PlaylistEntriesHydrationOwner.StartupRead startupRead = null)
     {
         capability.Validate(playlistMutationAdmission);
         settings ??= GetCustomFolderOutputSettings();
@@ -1044,7 +1033,7 @@ public partial class BMSPlaylist : ObservableObject
         bool rootsChanged = await Task.Run(() => SyncCustomFolderOutputSearchRootsAfterSettingsChangeWithSettings(
             settings.LR2CustomFolderOutputBaseDirRootType, settings)).ConfigureAwait(false);
         Lr2SongDbSyncPreparedDataSurface surface = await HydrateRequiredAsync("Initialize", true, verifyRows || rootsChanged, capability, prepareAllCustomFolders, originatingRequest, settings, forceBeatorajaBmtProjection,
-            normalOutputBasePathChange: normalOutputBasePathChange).ConfigureAwait(false);
+            normalOutputBasePathChange: normalOutputBasePathChange, startupRead: startupRead).ConfigureAwait(false);
         return new PlaylistStartupOutputsResult(surface, stopped.TakeStoppedOutputs());
     }
 
@@ -1314,14 +1303,14 @@ public partial class BMSPlaylist : ObservableObject
 
     private async Task<Lr2SongDbSyncPreparedDataSurface> HydrateRequiredAsync(string reason, bool exportBeatorajaBmt, bool verifyRootOutputDirectoryRows, LibraryFileMutationCapability capability, bool prepareAllCustomFolders = false, OperationProgressRequest originatingRequest = null, CustomFolderOutputSettingsSnapshot settings = null, bool forceBeatorajaBmtProjection = false, bool forceCustomFolderOutput = false,
         IReadOnlyList<PlaylistCustomFolderOutputMaintenanceOwner.PreviousOutputLocation> previousOutputLocations = null,
-        (string Previous, string Current)? normalOutputBasePathChange = null)
+        (string Previous, string Current)? normalOutputBasePathChange = null, PlaylistEntriesHydrationOwner.StartupRead startupRead = null)
     {
         OperationProgressRequest progressRequest = null;
         ExceptionDispatchInfo referenceFailure = null;
         try
         {
             PlaylistEntriesHydrationOwner.PlaylistEntriesHydrationReceipt receipt =
-                await playlistEntriesHydrationOwner.HydrateAsync(reason, originatingRequest).ConfigureAwait(false);
+                await playlistEntriesHydrationOwner.HydrateAsync(reason, originatingRequest, startupRead).ConfigureAwait(false);
             if (libraryBindings != null)
             {
                 try { await ApplyRequiredLibraryReferencesAsync().ConfigureAwait(false); }
@@ -3134,30 +3123,6 @@ public partial class BMSPlaylist : ObservableObject
         return projection?.OutputRowScopePaths ?? [];
     }
 
-    private static IReadOnlyCollection<string> CreateCustomFolderOutputRowScopePaths(
-        BMSTable table,
-        string outputDirectory,
-        CustomFolderOutputSettingsSnapshot settings = null)
-    {
-        if (string.IsNullOrWhiteSpace(outputDirectory))
-        {
-            return [];
-        }
-
-        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        string physicalPath = Lr2FolderPath.ToFolderPath(outputDirectory);
-        if (!string.IsNullOrWhiteSpace(physicalPath))
-        {
-            result.Add(physicalPath);
-        }
-        string databasePath = ResolveCustomFolderDatabasePath(table, physicalPath ?? outputDirectory, settings);
-        if (!string.IsNullOrWhiteSpace(databasePath))
-        {
-            result.Add(databasePath);
-        }
-        return [.. result];
-    }
-
     private static void MarkCustomFolderOutputStaleRowRepairTargets(
         IReadOnlyList<CustomFolderOutputProjection> projections,
         IEnumerable<LR2SongDB.folder> rows,
@@ -3318,17 +3283,6 @@ public partial class BMSPlaylist : ObservableObject
     }
 
     private CustomFolderOutputPhysicalSurface ResolveCustomFolderOutputPhysicalSurface(
-        IReadOnlyCollection<CustomFolderOutputProjection> projections,
-        string reason)
-    {
-        return ResolveCustomFolderOutputPhysicalSurface(
-            (projections ?? [])
-                .Select(projection => projection?.OutputDirectory)
-                .Where(directory => !string.IsNullOrWhiteSpace(directory)),
-            reason);
-    }
-
-    private CustomFolderOutputPhysicalSurface ResolveCustomFolderOutputPhysicalSurface(
         IEnumerable<string> outputDirectories,
         string reason)
     {
@@ -3370,15 +3324,6 @@ public partial class BMSPlaylist : ObservableObject
     }
 
     private CustomFolderOutputPhysicalSurface CreateCustomFolderOutputPhysicalSurfaceFromGroupedEnumeration(
-        IEnumerable<CustomFolderOutputProjection> projections,
-        string reason)
-    {
-        return CreateCustomFolderOutputPhysicalSurfaceFromGroupedEnumeration(
-            (projections ?? []).Select(projection => projection?.OutputDirectory),
-            reason);
-    }
-
-    private CustomFolderOutputPhysicalSurface CreateCustomFolderOutputPhysicalSurfaceFromGroupedEnumeration(
         IEnumerable<string> outputDirectories,
         string reason)
     {
@@ -3394,7 +3339,7 @@ public partial class BMSPlaylist : ObservableObject
         RootFileEnumerationResult result = RootFileEnumerationService.EnumerateFilesWithFallback(
             roots,
             [new RootFileEnumerationGroup(CustomFolderOutputLr2FolderEnumerationGroupName, [".lr2folder"])],
-            everythingNative);
+            everythingClient);
         stopwatch.Stop();
         LogPlaylistPerformance("playlist_custom_folder_output_repair physical_surface_grouped_enumeration"
             + " reason=" + (reason ?? "unknown")
@@ -3730,15 +3675,6 @@ public partial class BMSPlaylist : ObservableObject
         return definitions;
     }
 
-    private static bool IsSameCustomFolderDirectory(string left, string right)
-    {
-        string normalizedLeft = Lr2FolderPath.NormalizeDirectoryPath(left);
-        string normalizedRight = Lr2FolderPath.NormalizeDirectoryPath(right);
-        return !string.IsNullOrWhiteSpace(normalizedLeft)
-            && !string.IsNullOrWhiteSpace(normalizedRight)
-            && string.Equals(normalizedLeft, normalizedRight, StringComparison.OrdinalIgnoreCase);
-    }
-
     private static string CreateCustomFolderManagedOutputBase(
         BMSTable bmsTable,
         bool isRootFolder,
@@ -4036,7 +3972,7 @@ public partial class BMSPlaylist : ObservableObject
                 .Where(directory => !string.IsNullOrWhiteSpace(directory))
                 .Distinct(StringComparer.OrdinalIgnoreCase)];
             IReadOnlyDictionary<string, RootFileEnumerationEntry> groupedDirectoryEntries =
-                Lr2FolderDirectoryEnumerationService.CreateEntriesFromGroupedEnumeration(groupedSourceDirectories, missingTargets, everythingNative);
+                Lr2FolderDirectoryEnumerationService.CreateEntriesFromGroupedEnumeration(groupedSourceDirectories, missingTargets, everythingClient);
             AddDirectoryEntries(directoryEntries, groupedDirectoryEntries, targetSet);
         }
 
@@ -4051,49 +3987,6 @@ public partial class BMSPlaylist : ObservableObject
         if (metadata.FolderInfoReadFailureCount > 0)
         { throw new Lr2FolderTableProjectionIncompleteException("One or more folderinfo files could not be read during folder preflight."); }
         return metadata;
-    }
-
-    private static IReadOnlyDictionary<string, RootFileEnumerationEntry> CreateOwnedCustomFolderDirectoryEntries(
-        IReadOnlyCollection<Lr2FolderFileSyncItem> items,
-        IReadOnlyCollection<string> directoryRowGenerationScopeDirectories)
-    {
-        IReadOnlyCollection<string> metadataTargets = Lr2FolderFileDbSyncService.CreateParentDirectoryMetadataTargets(
-            items,
-            directoryRowGenerationScopeDirectories);
-        var result = new Dictionary<string, RootFileEnumerationEntry>(StringComparer.OrdinalIgnoreCase);
-        AddOwnedCustomFolderDirectoryEntries(result, metadataTargets);
-        return result;
-    }
-
-    private static void AddOwnedCustomFolderDirectoryEntries(
-        IDictionary<string, RootFileEnumerationEntry> result,
-        IReadOnlyCollection<Lr2FolderFileSyncItem> items,
-        IReadOnlyCollection<string> directoryRowGenerationScopeDirectories)
-    {
-        IReadOnlyCollection<string> metadataTargets = Lr2FolderFileDbSyncService.CreateParentDirectoryMetadataTargets(
-            items,
-            directoryRowGenerationScopeDirectories);
-        AddOwnedCustomFolderDirectoryEntries(result, metadataTargets);
-    }
-
-    private static void AddOwnedCustomFolderDirectoryEntries(
-        IDictionary<string, RootFileEnumerationEntry> result,
-        IEnumerable<string> metadataTargets)
-    {
-        if (result == null)
-        {
-            return;
-        }
-
-        foreach (string target in metadataTargets ?? [])
-        {
-            var entry = RootFileEnumerationEntry.FromDirectoryInfo(target);
-            string key = Lr2FolderPath.NormalizeDirectoryPath(entry?.Path);
-            if (!string.IsNullOrWhiteSpace(key))
-            {
-                result[key] = new RootFileEnumerationEntry(key, entry.LastWriteTimeUtc, entry.FileSize);
-            }
-        }
     }
 
     private static HashSet<string> CreateDirectoryTargetSet(IEnumerable<string> metadataTargets)
@@ -4136,11 +4029,6 @@ public partial class BMSPlaylist : ObservableObject
                     ? entry.LastWriteTimeUtc
                     : null;
         };
-    }
-
-    private IReadOnlyCollection<string> CreateCustomFolderDirectoryRowGenerationScopes(string outputDir, BMSTable bmsTable = null)
-    {
-        return CreateCustomFolderDirectoryRowGenerationScopes(outputDir, bmsTable, GetCustomFolderOutputSettings());
     }
 
     private static IReadOnlyCollection<string> CreateCustomFolderDirectoryRowGenerationScopes(
@@ -5057,56 +4945,49 @@ public partial class BMSPlaylist : ObservableObject
     }
 
     /// <summary>
-    /// テーブル一覧 API から簡易プレイリスト情報を非同期に取得します。
+    /// テーブル一覧の本文を非同期に取得します。解析は保存版と同じ入口で行います。
     /// </summary>
     /// <param name="tableinfoUri">一覧 API の絶対 URI。</param>
     /// <param name="cancellationToken">取得を中断するトークン。</param>
-    /// <returns>簡易プレイリスト情報の一覧。</returns>
-    /// <exception cref="InvalidOperationException">URI が絶対 URI でない場合。</exception>
-    /// <exception cref="ArgumentException">JSON の解釈に失敗した場合。</exception>
-    internal static async Task<IReadOnlyList<BMSTableSimple>> GetBMSTableInfoAsync(
+    /// <returns>テーブル一覧の本文。</returns>
+    /// <exception cref="FormatException">URI が絶対 URI でない場合。</exception>
+    internal static Task<string> GetBMSTableInfoJsonAsync(
         Uri tableinfoUri,
         CancellationToken cancellationToken)
     {
         if (!tableinfoUri.IsAbsoluteUri)
         {
-            throw new InvalidOperationException("tableinfoUri.IsAbsoluteUri is not true");
+            throw new FormatException("The external table-list URI must be absolute.");
         }
-        string json;
-        try
-        {
-            json = await playlistHttpClient
-                .GetStringAsync(tableinfoUri, cancellationToken: cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch
-        {
-            throw;
-        }
-        JArray source;
-        try
-        {
-            source = ParseTableInfoJson(json);
-        }
-        catch
-        {
-            throw new ArgumentException(Resources.Error_ParseFailed, "tableinfoUri");
-        }
-        return [.. source.Select(token => new BMSTableSimple(token as JObject ?? throw new InvalidOperationException("table info row must be an object")))];
+        return playlistHttpClient.GetStringAsync(tableinfoUri, cancellationToken: cancellationToken);
     }
 
-    private static JArray ParseTableInfoJson(string json)
+    /// <summary>
+    /// 保存版と受信版の一覧本文を同じ規則で解析し、各行の簡易プレイリスト情報を確定します。
+    /// </summary>
+    /// <exception cref="FormatException">JSON 配列またはその行を解釈できない場合。</exception>
+    internal static IReadOnlyList<BMSTableSimple> ParseTableInfoJson(string json)
     {
         using var reader = new JsonTextReader(new StringReader(json))
         {
             DateParseHandling = DateParseHandling.None
         };
-        var token = JToken.ReadFrom(reader);
-        if (reader.Read())
+        JToken token;
+        try
         {
-            throw new JsonReaderException("JSON document contains trailing content.");
+            token = JToken.ReadFrom(reader);
+            if (reader.Read())
+            {
+                throw new FormatException("Table-list JSON contains trailing content.");
+            }
         }
-        return token as JArray ?? throw new FormatException("table info JSON must be an array.");
+        catch (JsonReaderException failure)
+        {
+            throw new FormatException("Table-list JSON could not be read.", failure);
+        }
+        JArray rows = token as JArray ?? throw new FormatException("Table-list JSON must be an array.");
+        return [.. rows.Select(row => new BMSTableSimple(
+            row as JObject ?? throw new FormatException("A table-list row must be an object.")))];
     }
 
     /// <summary>
@@ -5159,12 +5040,6 @@ public partial class BMSPlaylist : ObservableObject
     {
         return customFolderOutputSettingsProvider()
             ?? throw new InvalidOperationException("Custom-folder output settings provider returned null.");
-    }
-
-    private string ResolveCustomFolderOutputDirectory(BMSTable bmsTable)
-    {
-        CustomFolderOutputSettingsSnapshot settings = GetCustomFolderOutputSettings();
-        return ResolveCustomFolderOutputDirectory(bmsTable, settings);
     }
 
     private static string ResolveCustomFolderOutputDirectory(

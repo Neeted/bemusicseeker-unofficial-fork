@@ -50,8 +50,10 @@ internal sealed class PlaylistReferenceIndex
             }
             if (tables.TryGetValue(snapshot.Table, out TableState previous) && previous.Header == snapshot.Header
                 && previous.Counts.Count == counts.Count && counts.All(pair => previous.Counts.TryGetValue(pair.Key, out int count) && count == pair.Value)) { continue; }
-            RemoveTableCore(snapshot.Table, change); tables.Add(snapshot.Table, new(snapshot.Header)); change.HasChanges = true;
-            foreach ((PlaylistEntryLookupKey key, int count) in counts) { ChangeCount(snapshot.Table, key, count, change); }
+            RemoveTableCore(snapshot.Table, change);
+            tables.Add(snapshot.Table, new(snapshot.Header, counts));
+            change.HasChanges = true;
+            foreach ((PlaylistEntryLookupKey key, int count) in counts) { SetBucketCount(snapshot.Table, key, count, change); }
         }
         ApplyHeaders(headers, change);
         return change.Complete();
@@ -113,7 +115,7 @@ internal sealed class PlaylistReferenceIndex
     private void RemoveTableCore(BMSTable table, ChangeSession change)
     {
         if (!tables.TryGetValue(table, out TableState state)) { return; }
-        foreach ((PlaylistEntryLookupKey key, int count) in state.Counts.ToArray()) { ChangeCount(table, key, -count, change); }
+        foreach (PlaylistEntryLookupKey key in state.Counts.Keys) { SetBucketCount(table, key, 0, change); }
         tables.Remove(table); change.HasChanges = true;
     }
     private void ChangeCount(BMSTable table, PlaylistEntryLookupKey key, int delta, ChangeSession change)
@@ -121,17 +123,21 @@ internal sealed class PlaylistReferenceIndex
         if (!key.HasValue || delta == 0) { return; }
         TableState state = tables[table]; state.Counts.TryGetValue(key, out int previous); int count = previous + delta;
         if (count < 0) { throw new InvalidOperationException("Playlist reference multiplicity has no matching entry."); }
-        change.Touch(key);
+        SetBucketCount(table, key, count, change);
         if (count == 0) { state.Counts.Remove(key); } else { state.Counts[key] = count; }
+        change.HasChanges = true;
+    }
+    private void SetBucketCount(BMSTable table, PlaylistEntryLookupKey key, int count, ChangeSession change)
+    {
+        change.Touch(key);
         if (!buckets.TryGetValue(key, out Dictionary<BMSTable, int> bucket)) { buckets[key] = bucket = []; }
         if (count == 0) { bucket.Remove(table); } else { bucket[table] = count; }
         if (bucket.Count == 0) { buckets.Remove(key); }
-        change.HasChanges = true;
     }
-    private sealed class TableState(PlaylistReferenceTableHeader header)
+    private sealed class TableState(PlaylistReferenceTableHeader header, Dictionary<PlaylistEntryLookupKey, int> counts)
     {
         internal PlaylistReferenceTableHeader Header { get; set; } = header;
-        internal Dictionary<PlaylistEntryLookupKey, int> Counts { get; } = new(CatalogReadSnapshot.LookupKeyComparer);
+        internal Dictionary<PlaylistEntryLookupKey, int> Counts { get; } = counts;
     }
     /// <summary>同じowner排他内で不変receiptへ変換する短命な結果です。Changesのnull値はbucket消失です。</summary>
     internal sealed record ChangeResult(bool HasChanges, IReadOnlyDictionary<PlaylistEntryLookupKey, PlaylistReferenceDisplay> Changes);

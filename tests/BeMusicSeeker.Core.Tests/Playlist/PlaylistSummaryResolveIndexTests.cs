@@ -159,7 +159,6 @@ public sealed class PlaylistSummaryResolveIndexTests
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
                 ScoreSource = ActiveScoreSource.Lr2,
-                EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1
             };
             IChartFileScanner chartFileScanner = CapturedChartFileScanner.FromFixture(
@@ -169,7 +168,7 @@ public sealed class PlaylistSummaryResolveIndexTests
                     [chartDirectory] = []
                 },
                 [chartDirectory]);
-            var library = new TestBmsLibrary(databaseScope, songDbPath, getLR2Config: null, _lr2ScoreDB: null, startupRequiredFileScanReason: null, optionsSnapshotProvider: () => options, applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge, chartFileScanner: chartFileScanner, dialogService: new PlaylistSummaryAggregationTestDoubles.RecordingDialogService(), settings: TestBmsFactory.CreateRootSettings([chartDirectory]), uiScheduler: new TestUiScheduler(() => null))
+            var library = new TestBmsLibrary(databaseScope, songDbPath, getLR2Config: null, _lr2ScoreDB: null, startupRequiredFileScanReason: null, optionsSnapshotProvider: () => options, applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths, chartFileScanner: chartFileScanner, dialogService: new PlaylistSummaryAggregationTestDoubles.RecordingDialogService(), settings: TestBmsFactory.CreateRootSettings([chartDirectory]), uiScheduler: new TestUiScheduler(() => null))
             {
 
                 BmsCharts = [oldFile]
@@ -298,11 +297,10 @@ public sealed class PlaylistSummaryResolveIndexTests
                 ScanBmsFilesOnStartup = false,
                 UpdateLr2IrRankingCacheOnStartup = false,
                 ScoreSource = ActiveScoreSource.Lr2,
-                EnableReadOptimizedPragmas = false,
                 PendingInstallEstimateMaxParallelPackages = 1
             };
             var chartFileScanner = new MutableChartFileScanner([bmsonPath, firstBmsPath]);
-            var library = new TestBmsLibrary(databaseScope, songDbPath, getLR2Config: null, _lr2ScoreDB: null, startupRequiredFileScanReason: null, optionsSnapshotProvider: () => options, applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge, chartFileScanner: chartFileScanner, dialogService: new PlaylistSummaryAggregationTestDoubles.RecordingDialogService(), settings: TestBmsFactory.CreateRootSettings([chartDirectory]), uiScheduler: new TestUiScheduler(() => null))
+            var library = new TestBmsLibrary(databaseScope, songDbPath, getLR2Config: null, _lr2ScoreDB: null, startupRequiredFileScanReason: null, optionsSnapshotProvider: () => options, applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths, chartFileScanner: chartFileScanner, dialogService: new PlaylistSummaryAggregationTestDoubles.RecordingDialogService(), settings: TestBmsFactory.CreateRootSettings([chartDirectory]), uiScheduler: new TestUiScheduler(() => null))
             {
 
             };

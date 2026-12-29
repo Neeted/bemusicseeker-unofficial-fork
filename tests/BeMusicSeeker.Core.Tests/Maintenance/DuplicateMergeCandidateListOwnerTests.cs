@@ -416,6 +416,45 @@ public sealed class DuplicateMergeCandidateListOwnerTests
     }
 
     /// <summary>
+    /// 保証：行の選択の識別はグループのインスタンスとフォルダの組で、並べ替え後の位置へ解決し、除外で隠れたグループと新しいインスタンスは見つからない。
+    /// 選択を引き継ぐ範囲は同じ一覧主体の行集合だけである。検出する誤り：パスだけ・行番号・行参照での識別、別の一覧主体との取り違え。
+    /// </summary>
+    [TestMethod]
+    public void SelectionIdentity_FollowsGroupAndFolderWithinTheSameOwner()
+    {
+        const string shared = @"C:\S\m-shared";
+        DuplicateGroup g1 = Group(@"C:\S\a", shared), g2 = Group(shared, @"C:\S\z");
+        var fixture = new Fixture();
+        fixture.Adopt(g1, g2);
+        DuplicateMergeCandidateRowSet before = fixture.Owner.RowSet;
+        object first = before.GetSelectionIdentity(IndexOf(before, g1, shared)), second = before.GetSelectionIdentity(IndexOf(before, g2, shared));
+        int oldFirst = IndexOf(before, g1, shared);
+
+        fixture.Owner.RequestSort("Path", ListSortDirection.Descending);
+        DuplicateMergeCandidateRowSet sorted = fixture.Owner.RowSet;
+        Assert.IsTrue(before.SharesSelectionIdentityScope(sorted));
+        Assert.AreNotEqual(oldFirst, IndexOf(sorted, g1, shared), "前提：並べ替えで位置が変わる");
+        Assert.AreEqual(IndexOf(sorted, g1, shared), sorted.IndexOfSelectionIdentity(first));
+        Assert.AreEqual(IndexOf(sorted, g2, shared), sorted.IndexOfSelectionIdentity(second));
+
+        fixture.Owner.ExcludeText = "path:z";
+        Assert.AreEqual(-1, fixture.Owner.RowSet.IndexOfSelectionIdentity(second), "除外で隠れたグループ");
+        Assert.IsTrue(fixture.Owner.RowSet.IndexOfSelectionIdentity(first) >= 0);
+        fixture.Owner.ExcludeText = string.Empty;
+
+        fixture.Adopt(g1, Group(shared, @"C:\S\z"));
+        Assert.IsTrue(fixture.Owner.RowSet.IndexOfSelectionIdentity(first) >= 0, "同じインスタンスの再採用");
+        Assert.AreEqual(-1, fixture.Owner.RowSet.IndexOfSelectionIdentity(second), "同じフォルダ構成の新しいインスタンス");
+
+        var other = new Fixture();
+        other.Adopt(g1, g2);
+        Assert.IsFalse(sorted.SharesSelectionIdentityScope(other.Owner.RowSet), "別の一覧主体");
+
+        static int IndexOf(DuplicateMergeCandidateRowSet rows, DuplicateGroup group, string path)
+            => Enumerable.Range(0, rows.Count).Single(index => rows[index].State.Group == group && rows[index].Path == path);
+    }
+
+    /// <summary>
     /// 保証：件数表示は、表示中のグループ数と、表示中でSELECTがオンのグループ数を示す。非表示のグループのSELECTは選択に数えない。
     /// 検出する誤り：全グループのSELECTを数える、行数をグループ数として数える、変更通知の欠落。
     /// </summary>

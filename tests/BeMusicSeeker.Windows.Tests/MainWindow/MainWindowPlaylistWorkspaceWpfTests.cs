@@ -9,6 +9,7 @@ using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
@@ -1009,7 +1010,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                     ChartTestValues.Empty() with { Path = bPath, Md5 = bEntry.md5, RawTitle = "B" }];
                 fixture.Table.entries = [aEntry, bEntry];
                 var player = new FakeBmsPlayer();
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(fixture.ViewModel.PlaybackPanel.ReplacePlayerAsync(player), "actual-detail-replace-player");
+                ((ISettingsDialogPlaybackRuntimePort)fixture.ViewModel.PlaybackPanel).UsePlayerForNextPlayback(() => player);
                 fixture.Playlist.BMSTables = new ObservableCollection<BMSTable>([fixture.Table]);
                 fixture.Playlist.CommitBMSTableWithEntriesToDB(fixture.Table);
                 workspace.InitializePlaylistDetailFilter(ChartListFilterSnapshot.Default);
@@ -3046,7 +3047,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
         });
     }
 
-    /// <summary>実新規メニューでの外部再生面だけの退避を確認し、名前Binding・保存ボタンから初回LR2出力と閉鎖まで待ち、DBだけ成功して画面が残る退行を検出します。</summary>
+    /// <summary>実新規メニューの独立窓が再生パネルへ画面内の重ね合わせを出さないことを確認し、名前Binding・保存ボタンから初回LR2出力と閉鎖まで待ち、DBだけ成功して画面が残る退行を検出します。</summary>
     [TestMethod]
     public void PlaylistPropertyNewDraft_CompiledNameAndSaveCompleteFirstLr2Output()
     {
@@ -3078,13 +3079,13 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
             Exception? primaryFailure = null;
             try
             {
-                AssertStartupLr2SyncFailureNotified(commonDialogs);
+                Assert.AreEqual(0, commonDialogs.Messages.Count, "起動とLR2同期は通知なしで完了します。");
                 fixture.Playlist.CommitBMSTableWithEntriesToDB(fixture.Table);
                 var summary = (CustomTableView)fixture.Window.FindName("customTablePlaylistSummary");
                 ModalObservation<PlaylistPropertyDialog> observation = OpenDialog<PlaylistPropertyDialog>(fixture.Window, summary,
                     CreatePlaylistSummaryRow(fixture.Table), "Resources.Create_new", "new-playlist-first-lr2-output", (dialog, _) =>
                     {
-                        AssertPlaybackModal(fixture.Window, visible: true);
+                        AssertPlaybackOverlayHidden(fixture.Window);
                         TextBox name = FindDescendants<TextBox>(dialog).Single(control => HasBindingPath(control, nameof(PlaylistPropertyDialogViewModel.name)));
                         name.Text = "First compiled output";
                         name.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
@@ -3098,7 +3099,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                     });
                 Assert.IsFalse(observation.Window.IsVisible);
                 Assert.IsNull(fixture.ViewModel.PlaylistWorkspace.ActivePropertyDialog);
-                AssertPlaybackModal(fixture.Window, visible: false);
+                AssertPlaybackOverlayHidden(fixture.Window);
                 BMSTable saved = fixture.Playlist.BMSTables.Single(table => table.name == "First compiled output");
                 string file = Path.Combine(fixture.Root, "custom", "First compiled output", "0000.lr2folder");
                 Assert.IsTrue(File.Exists(file));
@@ -3441,7 +3442,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
             Exception? primaryFailure = null;
             try
             {
-                AssertStartupLr2SyncFailureNotified(commonDialogs);
+                Assert.AreEqual(0, commonDialogs.Messages.Count, "起動とLR2同期は通知なしで完了します。");
                 BMSTable table = fixture.Table;
                 table.Output_dir = "Alpha";
                 table.is_external_sync = false;
@@ -3535,7 +3536,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
             Exception? primaryFailure = null;
             try
             {
-                AssertStartupLr2SyncFailureNotified(commonDialogs);
+                Assert.AreEqual(0, commonDialogs.Messages.Count, "起動とLR2同期は通知なしで完了します。");
                 string dbPath = Path.Combine(fixture.Root, "data", "song.db");
                 BMSTable table = fixture.Table;
                 table.name = "Order A";
@@ -4544,7 +4545,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
     }
 
     /// <summary>実所有モーダルの再表示・一括適用を通し、Busy・DB失敗・出力失敗・通知失敗でdraftと確定済み変更を区別し、終端後に親有効化とDataContext解除を完了します。</summary>
-    /// <remarks>外部再生面だけの退避と復元、propertyの初回表示・再表示と解放はsuccess行を代表とし、一括適用の終端と解放は成功・Busy・DB失敗・出力失敗・通知失敗・確認失敗の全6条件で確認します。</remarks>
+    /// <remarks>再生パネルへ画面内の重ね合わせを出さないこと、propertyの初回表示・再表示と解放はsuccess行を代表とし、一括適用の終端と解放は成功・Busy・DB失敗・出力失敗・通知失敗・確認失敗の全6条件で確認します。</remarks>
     [TestMethod]
     [DataRow("success")] // 必要な出力が成功してdraftをreset。
     [DataRow("busy")] // 先行受付中なのでDBとdraftを変えず、警告を一回だけ案内する（汎用の失敗にしない）。
@@ -4626,7 +4627,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                         "MainWindowPlaylistWorkspaceWpfTests.property-open",
                         (dialog, _) =>
                         {
-                            AssertPlaybackModal(fixture.Window, visible: true);
+                            AssertPlaybackOverlayHidden(fixture.Window);
                             FrameworkElement navigation = (FrameworkElement)dialog.FindName("propertyNavigation")
                                 ?? throw new AssertFailedException("Playlist property navigation was not materialized.");
                             FrameworkElement contentHost = (FrameworkElement)dialog.FindName("propertyNavigation")
@@ -4644,7 +4645,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                     Assert.AreEqual(1, first.DataContextDetachCount);
                     Assert.IsNull(fixture.ViewModel.PlaylistWorkspace.ActivePropertyDialog);
                     Assert.AreSame(fixture.Table, row.TableRef);
-                    AssertPlaybackModal(fixture.Window, visible: false);
+                    AssertPlaybackOverlayHidden(fixture.Window);
                     fixture.ModalPreparation.AssertLatest(first.Window, expectedCount: 1);
 
                     ModalObservation<PlaylistPropertyDialog> reopened = OpenPropertyDialog(
@@ -4697,7 +4698,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                     "MainWindowPlaylistWorkspaceWpfTests.bulk-open",
                     (dialog, observation) =>
                     {
-                        if (bulkOutcome == "success") { AssertPlaybackModal(fixture.Window, visible: true); }
+                        if (bulkOutcome == "success") { AssertPlaybackOverlayHidden(fixture.Window); }
                         var draft = (PlaylistWorkspaceViewModel.PlaylistSummaryBulkEditDialogViewModel)dialog.DataContext;
                         if (bulkOutcome is "busy" or "busy_before_confirmation") { Assert.IsTrue(fixture.Playlist.TryEnterPlaylistMutation(out busyLease)); }
                         draft.BmtOutputOption = draft.OnOption;
@@ -4762,7 +4763,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                         observation.VisibleAfterApply = dialog.IsVisible;
                         RaiseButtonClick(FindAutomationButton(dialog, "PlaylistSummaryClose"));
                     });
-                if (bulkOutcome == "success") { AssertPlaybackModal(fixture.Window, visible: false); }
+                if (bulkOutcome == "success") { AssertPlaybackOverlayHidden(fixture.Window); }
                 Assert.AreSame(fixture.Window, bulk.Owner);
                 Assert.IsFalse(bulk.OwnerEnabled);
                 Assert.IsInstanceOfType(
@@ -6043,7 +6044,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
             playlistWorkspaceDialogService: dialogs);
     }
 
-    /// <summary>プレイリストルートの実コンテキストメニューは外部再生面だけを退避して所有モーダルを開き、取消・Escape・native Close・親終了でDataContextと全購読を回収します。再表示は入力・検索・選択が空で既定フィルターへ戻ります。</summary>
+    /// <summary>プレイリストルートの実コンテキストメニューは再生パネルへ画面内の重ね合わせを出さずに所有モーダルを開き、取消・Escape・native Close・親終了でDataContextと全購読を回収します。再表示は入力・検索・選択が空で既定フィルターへ戻ります。</summary>
     [TestMethod]
     [DataRow("cancel")]
     [DataRow("escape")]
@@ -6058,7 +6059,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
             {
                 ModalObservation<PlaylistImportDialog> observation = OpenImportDialog(fixture, "import-" + closeKind, (dialog, _) =>
                 {
-                    if (closeKind == "cancel") { AssertPlaybackModal(fixture.Window, visible: true); }
+                    if (closeKind == "cancel") { AssertPlaybackOverlayHidden(fixture.Window); }
                     var vm = (PlaylistImportDialogViewModel)dialog.DataContext;
                     vm.UriInput = "https://example.test/unsubmitted";
                     vm.SearchText = "draft";
@@ -6077,18 +6078,21 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                     }
                 });
                 Assert.AreSame(fixture.Window, observation.Owner);
-                if (closeKind == "cancel") { AssertPlaybackModal(fixture.Window, visible: false); }
+                if (closeKind == "cancel") { AssertPlaybackOverlayHidden(fixture.Window); }
                 Assert.IsFalse(observation.OwnerEnabled, "モーダル中は親のnative HWNDが無効であることを観測する。");
                 Assert.IsNull(observation.Window.DataContext);
                 Assert.AreEqual(1, observation.DataContextDetachCount);
                 var oldSession = (PlaylistImportDialogViewModel)observation.DataContext;
                 int oldNotifications = 0;
                 oldSession.PropertyChanged += (_, _) => oldNotifications++;
-                Task catalog = fixture.ViewModel.PlaylistWorkspace.LoadExternalTableCollectionAsync(new Uri("https://example.test/catalog"), (_, _) => Task.FromResult<IReadOnlyList<BMSTableSimple>>([]));
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(catalog, "import-closed-catalog-update");
+                if (closeKind != "owner")
+                {
+                    fixture.Table.Page_url = new Uri("https://example.test/selected");
+                    fixture.ViewModel.PlaylistWorkspace.RefreshPlaylistTreeTables(fixture.Playlist);
+                }
                 ResourceService.Current.ChangeCulture(Resources.Culture?.Name ?? "en-US");
                 TestUiDispatcherHost.ProcessQueuedPresentation();
-                Assert.AreEqual(0, oldNotifications, "閉鎖セッションへカタログ・言語通知を配送しない。");
+                Assert.AreEqual(0, oldNotifications, "閉鎖セッションへ登録済み集合・言語の通知を配送しない。");
                 if (closeKind == "owner")
                 {
                     TestUiDispatcherHost.AwaitPresentationOnDispatcher(fixture.Window.CloseCompletion, "import-owner-close");
@@ -6110,6 +6114,179 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                 }
             }
             finally { fixture.Close(); }
+        });
+    }
+
+    /// <summary>ローカル読込み前の実メニュー操作で通信を待たずに開き、保存版の有無に応じた初期表示を使います。応答採用後も表示中の候補・検索・選択・スクロールを保持し、再表示で新版だけを使います。</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void PlaylistImportDialog_FreezesCatalogUntilReopenedWhileStartupRefreshContinues(bool hasSavedCatalog)
+    {
+        const string savedCategory = "Saved category";
+        const string refreshedCategory = "Refreshed category";
+        const string refreshedName = "Refreshed table";
+        const string refreshedBody = """[{"name":"Refreshed table","url":"https://example.test/refreshed","tag1":"Refreshed category"}]""";
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            ActualMainWindowFixture fixture = CreateActualMainWindowFixture(scope);
+            PlaylistWorkspaceViewModel workspace = fixture.ViewModel.PlaylistWorkspace;
+            using var operation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            SingleRequestHttpServer? server = null;
+            Task? refresh = null;
+            Exception? primaryFailure = null;
+            try
+            {
+                var response = new SingleRequestHttpServer(operation.Token, Encoding.UTF8.GetBytes(refreshedBody), holdBody: true);
+                server = response;
+                var path = ApplicationPathSnapshot.FromExecutablePath(Path.Combine(fixture.Root, "BeMusicSeeker.exe"));
+                var cache = new ExternalDataCache(path.ExternalCacheDirectoryPath);
+                var savedTables = Enumerable.Range(1, 60).Reverse().Select(index => new
+                {
+                    name = $"Saved table {index:D2}",
+                    url = $"https://example.test/saved/{index}",
+                    tag1 = savedCategory
+                }).ToArray();
+                if (hasSavedCatalog)
+                {
+                    string savedBody = JsonSerializer.Serialize(savedTables);
+                    cache.Write(ExternalDataKind.TableList, response.Address, savedBody, () => true);
+                    Assert.AreEqual(savedBody, cache.Read(ExternalDataKind.TableList, response.Address));
+                }
+                else
+                {
+                    Assert.IsNull(cache.Read(ExternalDataKind.TableList, response.Address));
+                }
+
+                OpenImportDialog(fixture, "import-frozen-catalog", (dialog, _) =>
+                {
+                    Task pending = refresh ?? throw new AssertFailedException("一覧更新を開始してからメニューを操作します。");
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(response.WaitForPhaseAsync(response.HeadersSent.Task,
+                        "import-catalog-headers", pending), "import-catalog-headers");
+                    Assert.AreEqual("GET", response.RequestMethod);
+                    Assert.IsFalse(pending.IsCompleted, "新版の本文を保留したまま画面を操作する。");
+                    var vm = (PlaylistImportDialogViewModel)dialog.DataContext;
+                    var tree = (TreeView)dialog.FindName("externalCandidates");
+                    var search = (TextBox)dialog.FindName("searchInput");
+                    var status = (TextBlock)dialog.FindName("catalogStatus");
+                    var selected = (ListBox)dialog.FindName("selectedCandidates");
+                    var candidateUri = new Uri(savedTables[0].url);
+                    double scrollOffset = 0;
+                    string initialStatus = status.Text;
+                    if (hasSavedCatalog)
+                    {
+                        AssertSavedOrder(tree);
+                        Assert.AreEqual("", initialStatus, "正常な保存版があれば未取得や失敗の案内を表示しない。");
+                        var group = (PlaylistImportItem)tree.Items[0];
+                        group.IsExpanded = true;
+                        search.SetCurrentValue(TextBox.TextProperty, "Saved table");
+                        search.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+                        TestUiDispatcherHost.ProcessQueuedPresentation();
+                        dialog.UpdateLayout();
+                        ToggleImportCandidate(tree, candidateUri);
+                        ScrollViewer scroller = FindDescendants<ScrollViewer>(tree).Single();
+                        scroller.ScrollToVerticalOffset(scroller.ScrollableHeight / 2);
+                        TestUiDispatcherHost.ProcessQueuedPresentation();
+                        dialog.UpdateLayout();
+                        scrollOffset = scroller.VerticalOffset;
+                        Assert.IsTrue(scrollOffset > 0d, "通信解放前に候補ツリーをスクロールしておく。");
+                        Assert.AreEqual(candidateUri, ((PlaylistImportItem)selected.Items[0]).Candidate?.Uri);
+                    }
+                    else
+                    {
+                        Assert.AreEqual(0, tree.Items.Count);
+                        Assert.IsTrue(initialStatus == Resources.Playlist_import_catalog_not_started
+                            || initialStatus == Resources.Playlist_import_catalog_loading, "未取得の状態で外部候補タブを開く。");
+                        var navigation = (TabControl)dialog.FindName("importNavigation");
+                        navigation.SelectedIndex = 1;
+                        TestUiDispatcherHost.ProcessQueuedPresentation();
+                        dialog.UpdateLayout();
+                        var builtIn = (TreeView)dialog.FindName("builtInCandidates");
+                        Assert.IsTrue(builtIn.IsVisible);
+                        candidateUri = new Uri("bmseeker:table.estimation?type=easy");
+                        ToggleImportCandidate(builtIn, candidateUri);
+                        navigation.SelectedIndex = 2;
+                        TestUiDispatcherHost.ProcessQueuedPresentation();
+                        var uri = (TextBox)dialog.FindName("textBoxURIInput");
+                        Assert.IsTrue(uri.IsVisible);
+                        uri.SetCurrentValue(TextBox.TextProperty, "https://example.test/draft");
+                        uri.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+                        Assert.AreEqual("https://example.test/draft", vm.UriInput);
+                        navigation.SelectedIndex = 0;
+                        TestUiDispatcherHost.ProcessQueuedPresentation();
+                        Assert.AreEqual(candidateUri, ((PlaylistImportItem)selected.Items[0]).Candidate?.Uri);
+                    }
+
+                    Assert.IsFalse(response.ReleaseBody.Task.IsCompleted);
+                    response.ReleaseBody.TrySetResult();
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(pending.WaitAsync(operation.Token), "import-catalog-refresh-terminal");
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.AreEqual(refreshedBody, cache.Read(ExternalDataKind.TableList, response.Address));
+                    Assert.AreEqual(initialStatus, status.Text);
+                    Assert.AreEqual(1, selected.Items.Count);
+                    Assert.AreEqual(candidateUri, ((PlaylistImportItem)selected.Items[0]).Candidate?.Uri);
+                    if (hasSavedCatalog)
+                    {
+                        AssertSavedOrder(tree);
+                        Assert.AreEqual("Saved table", search.Text);
+                        Assert.AreEqual("Saved table", vm.SearchText);
+                        Assert.IsTrue(((PlaylistImportItem)tree.Items[0]).IsExpanded);
+                        Assert.AreEqual(scrollOffset, FindDescendants<ScrollViewer>(tree).Single().VerticalOffset, 0.5d);
+                        fixture.Table.Page_url = candidateUri;
+                        workspace.RefreshPlaylistTreeTables(fixture.Playlist);
+                        TestUiDispatcherHost.ProcessQueuedPresentation();
+                        Assert.AreEqual(1, vm.SkippedUrlCount, "表示中も登録済み集合の変更を照合する。");
+                    }
+                    else
+                    {
+                        Assert.AreEqual(0, tree.Items.Count, "未取得で開いた画面へ取得結果を途中追加しない。");
+                    }
+                    dialog.Close();
+                }, click =>
+                {
+                    // 保存版の採用をDispatcherへ配送する前に、同じターンで実メニューを操作する。
+                    refresh = workspace.LoadExternalTableCollectionAsync(response.Address, BMSPlaylist.GetBMSTableInfoJsonAsync);
+                    if (hasSavedCatalog)
+                    {
+                        Assert.IsFalse(workspace.WaitForExternalTableCollectionCacheAsync().IsCompleted, "保存版の公開前にメニューから開く。");
+                    }
+                    click();
+                });
+
+                OpenImportDialog(fixture, "import-refreshed-catalog", (dialog, _) =>
+                {
+                    var tree = (TreeView)dialog.FindName("externalCandidates");
+                    Assert.AreEqual(1, tree.Items.Count);
+                    var group = (PlaylistImportItem)tree.Items[0];
+                    Assert.AreEqual(refreshedCategory, group.Name);
+                    Assert.AreEqual(refreshedName, group.Children.Single().Name);
+                    Assert.AreEqual(0, ((ListBox)dialog.FindName("selectedCandidates")).Items.Count);
+                    Assert.AreEqual("", ((TextBox)dialog.FindName("searchInput")).Text);
+                    dialog.Close();
+                });
+                CollectionAssert.AreEqual(new[] { "/" }, response.RequestTargets);
+
+                void AssertSavedOrder(TreeView tree)
+                {
+                    Assert.AreEqual(1, tree.Items.Count);
+                    var group = (PlaylistImportItem)tree.Items[0];
+                    Assert.AreEqual(savedCategory, group.Name);
+                    CollectionAssert.AreEqual(savedTables.Select(table => table.name).ToArray(), group.Children.Select(leaf => leaf.Name).ToArray());
+                }
+            }
+            catch (Exception failure) { primaryFailure = failure; throw; }
+            finally
+            {
+                try
+                {
+                    server?.ReleaseBody.TrySetResult();
+                    if (primaryFailure != null) { workspace.CancelExternalTableCollectionLoadForShutdown(); }
+                    using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(SingleRequestHttpServer.CompleteCleanupAsync(cleanup.Token,
+                        primaryFailure, refresh == null ? [] : [refresh], server == null ? [] : [server]), "import-catalog-http-cleanup");
+                }
+                finally { fixture.Close(); }
+            }
         });
     }
 
@@ -6345,7 +6522,7 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
             Exception? primaryFailure = null;
             try
             {
-                AssertStartupLr2SyncFailureNotified(commonDialogs);
+                Assert.AreEqual(0, commonDialogs.Messages.Count, "起動とLR2同期は通知なしで完了します。");
                 outputBlocker = new FileStream(Path.Combine(outputDirectory, "0000.lr2folder"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                 PlaylistImportStartResult start = workspace.TryStartPlaylistImport([server.PageUri]);
                 Assert.AreEqual(PlaylistImportStartStatus.Started, start.Status);
@@ -8203,20 +8380,6 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
             });
     }
 
-    /// <summary>LR2モードの起動で、テストの環境に存在しない列挙の部品による同期失敗が、構成の共通の窓口へ一件だけ通知されることを確認します。</summary>
-    /// <remarks>
-    /// 起動の完了通知は、LR2同期の失敗を共通の窓口へエラーとして一件届けます。テストの実行環境にはネイティブの列挙部品がなく、この失敗は必ず起こるため、
-    /// 宣言した記録用の窓口で受け、見出し・段落・原因（部品の欠落）を表明します。fixture の作成時点（起動後の保守の終端まで）に出た通知が、ちょうど 1 件であることを判定します。それ以降の通知は、この補助では判定しません。
-    /// </remarks>
-    private static void AssertStartupLr2SyncFailureNotified(FileDbReportRecordingDialogs commonDialogs)
-    {
-        UiMessageRequest request = commonDialogs.Messages.Single();
-        Assert.AreEqual(Resources.Error, request.Caption);
-        Assert.AreEqual(MessageBoxImage.Hand, request.Icon);
-        StringAssert.StartsWith(request.MessageBoxText, Resources.Statusbar_progress_phase_lr2_song_db_sync + Environment.NewLine);
-        StringAssert.Contains(request.MessageBoxText, "bridge_dll_not_found");
-    }
-
     private ActualMainWindowFixture CreateActualMainWindowFixture(
         TestWindowPresentationScope windowTest,
         MainWindowForegroundTerminal? foregroundTerminal = null,
@@ -8252,9 +8415,6 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                 values.ScoreSource = ActiveScoreSource.Lr2;
                 values.EnableBeatorajaBmtOutput = false;
                 values.UseExternalPanelImage = false;
-                values.UsePlayeruBMplay = false;
-                values.UsePlayerLR2body = false;
-                values.UsePlayerBMIIDXView = false;
                 values.IsLR2BackupEnabled = false;
                 values.RightClickActionsJson = RightClickActionSettingsDefaults.SerializedJson;
             });
@@ -8390,17 +8550,17 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsNativeWindowEnabled(IntPtr window);
 
-    // 実コマンドから独立窓の表示だけが再生パネルへ伝わることを確認します。
-    private static void AssertPlaybackModal(MainWindow owner, bool visible)
+    // 独立窓の表示中も閉じた後も、再生パネルへ重ね合わせを出さないことを確認します。
+    private static void AssertPlaybackOverlayHidden(MainWindow owner)
     {
         var playback = (PlaybackPanelView)owner.FindName("playbackPanelView");
-        Assert.AreEqual(visible ? Visibility.Visible : Visibility.Collapsed, playback.ModalWindowVisibility);
         Assert.AreNotEqual(Visibility.Visible, playback.OverlayVisibility);
     }
 
     private static ModalObservation<PlaylistImportDialog> OpenImportDialog(
         ActualMainWindowFixture fixture, string operation,
-        Action<PlaylistImportDialog, ModalObservation<PlaylistImportDialog>> drive)
+        Action<PlaylistImportDialog, ModalObservation<PlaylistImportDialog>> drive,
+        Action<Action>? invokeClick = null)
     {
         ModalObservation<PlaylistImportDialog> observation = OpenDialog(
             fixture.Window,
@@ -8412,18 +8572,30 @@ public sealed class MainWindowPlaylistWorkspaceWpfTests
                 var root = (TreeViewItem)fixture.Window.FindName("treeViewItemPlaylist");
                 ContextMenu menu = root.ContextMenu;
                 Assert.IsNotNull(menu, "プレイリストルートにインポートメニューを接続します。");
-                Assert.AreSame(fixture.Window.FindResource("treeViewPlaylistRootContextMenu"), menu);
                 Assert.IsNull(fixture.Window.FindName("playlistImportButton"), "ツリー上部に独立ボタンを残しません。");
                 menu.PlacementTarget = root;
                 OpenContextMenu(menu);
                 MenuItem import = FindMenuItemByHeaderBindingPath(menu, "Resources.Playlist_import_title");
                 Assert.IsTrue(import.IsEnabled);
-                Assert.IsTrue(RaiseMenuClick(import).Handled);
+                void Click() => Assert.IsTrue(RaiseMenuClick(import).Handled);
+                if (invokeClick != null) { invokeClick(Click); }
+                else { Click(); }
             });
         Task cleanup = typeof(MainWindow).GetField("playlistImportDialogCleanupTask", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(fixture.Window) as Task
             ?? throw new AssertFailedException("インポート画面の表示回収Taskがありません。");
         TestUiDispatcherHost.AwaitPresentationOnDispatcher(cleanup, operation + ".modal-cleanup");
         return observation;
+    }
+
+    private static void ToggleImportCandidate(TreeView tree, Uri uri)
+    {
+        CheckBox check = FindDescendants<CheckBox>(tree).Single(candidate =>
+            candidate.DataContext is PlaylistImportItem { Candidate: { } value } && value.Uri == uri);
+        AutomationPeer peer = UIElementAutomationPeer.CreatePeerForElement(check)
+            ?? throw new AssertFailedException("候補行のチェック操作が必要です。");
+        var toggle = (IToggleProvider)peer.GetPattern(PatternInterface.Toggle);
+        toggle.Toggle();
+        TestUiDispatcherHost.ProcessQueuedPresentation();
     }
 
     private static ModalObservation<PlaylistPropertyDialog> OpenPropertyDialog(

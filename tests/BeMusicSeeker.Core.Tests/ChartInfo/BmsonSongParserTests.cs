@@ -51,6 +51,24 @@ public sealed class BmsonSongParserTests
         Assert.AreEqual(0, resources.UnmatchableMovieReferenceCount);
     }
 
+    /// <summary>bmsonの資源名はJSONの値をそのまま保持し、前後の空白と空白だけの本体も照合キーに含めます。</summary>
+    [TestMethod]
+    public void ParseSnapshot_KeepsWhiteSpaceOfResourceNames()
+    {
+        const string json = """
+            {"info":{},
+             "sound_channels":[{"name":" foo.wav","notes":[{"x":1}]},{"name":"\u3000foo.wav","notes":[{"x":2}]}],
+             "bga":{"bga_header":[{"id":1,"name":"\u3000.png"},{"id":2,"name":" bg.png"}],"bga_events":[{"id":1},{"id":2}]}}
+            """;
+        ChartFile chart = BmsonChartFileParser.ParseSnapshot(new ChartFileSnapshot(@"C:\Pending\spaces.bmson",
+            System.Text.Encoding.UTF8.GetBytes(json), DateTime.UtcNow, "md5", "sha256"));
+
+        CollectionAssert.AreEquivalent(new[] { " foo.wav", "\u3000foo.wav", "\u3000.png", " bg.png" },
+            chart.Resources.Select(reference => reference.RawPath).ToArray());
+        CollectionAssert.AreEquivalent(new[] { " foo", "\u3000foo", "\u3000", " bg" },
+            chart.Resources.Select(reference => reference.LookupKey).ToArray());
+    }
+
     /// <summary>従来無視されたイベントIDの文字列・objectをBGA/LAYER/POORすべてで受理します。有効な数値IDだけを使用要求へ残し、詳細配置・ノート数・時間をIDなし入力から変えません。</summary>
     [TestMethod]
     [DataRow("\"bad\"")]

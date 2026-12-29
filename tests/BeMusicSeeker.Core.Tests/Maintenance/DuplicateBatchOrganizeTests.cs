@@ -1737,7 +1737,7 @@ public sealed class DuplicateBatchOrganizeTests
             gateway.UpsertSongs(bms);
             gateway.UpsertBmsonSongs(bmson);
             LibraryResourceIndexTestSupport.GetOwner(Library).Replace(
-                LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanBuilder.BuildFromRoots([Root])));
+                LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanTestSupport.BuildFromRoots([Root])));
         }
 
         /// <summary>要求を作って一括整理を実行します。KEEPと移動元は、Root からの相対パスで指定します。</summary>

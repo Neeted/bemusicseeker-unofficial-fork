@@ -71,7 +71,8 @@ internal sealed class FakePlaylistDetailDataSource : IPlaylistDetailDataSource
         return ScoreSnapshot;
     }
 
-    public PlaylistLibraryResolveIndexSnapshot GetResolveIndexSnapshot(
+    /// <inheritdoc/>
+    public PlaylistLibraryResolveIndexSnapshot PrewarmResolveIndex(
         CancellationToken cancellationToken,
         out bool cacheHit,
         out int staleRetryCount)

@@ -55,31 +55,4 @@ internal sealed class DuplicateChartRow
             Chart = Chart with { Path = path },
         };
     }
-
-    internal DuplicateChartRow WithMd5(string md5)
-    {
-        return new DuplicateChartRow
-        {
-            Path = Path,
-            DirectoryPath = DirectoryPath,
-            LookupHash = SelectPrimaryHash(md5),
-            HashKind = SelectPrimaryHashKind(md5),
-            ChartKind = ChartKind,
-            Chart = Chart with { Md5 = md5 },
-        };
-    }
-
-    private static string SelectPrimaryHash(string md5)
-    {
-        return string.IsNullOrWhiteSpace(md5) ? null : md5.Trim();
-    }
-
-    private static ChartLookupHashKind SelectPrimaryHashKind(string md5)
-    {
-        if (!string.IsNullOrWhiteSpace(md5))
-        {
-            return ChartLookupHashKind.Md5;
-        }
-        return ChartLookupHashKind.None;
-    }
 }

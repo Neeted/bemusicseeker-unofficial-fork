@@ -343,6 +343,16 @@ public sealed class BmsonPlaybackParserTests
         Assert.ThrowsExactly<InvalidBmsonFileException>(() => Parse(Chart("NaN", "[]")));
     }
 
+    /// <summary>再生用の音声名は、前後の空白を含むJSONの値を変えずに渡します。</summary>
+    [TestMethod]
+    public void ResourceNamesKeepWhiteSpaceOfJsonValues()
+    {
+        PlaybackChart chart = Parse("{\"version\":\"1.0.0\",\"info\":{\"init_bpm\":120},\"sound_channels\":["
+            + "{\"name\":\" foo.wav\",\"notes\":[{\"x\":1,\"y\":0}]},{\"name\":\"\u3000foo.wav\",\"notes\":[{\"x\":2,\"y\":0}]}]}");
+
+        CollectionAssert.AreEquivalent(new[] { " foo.wav", "\u3000foo.wav" }, chart.ResourceNames.ToArray());
+    }
+
     private static string Chart(string bpm, string notes, string extra = "", string info = "") =>
         "{\"version\":\"1.0.0\",\"info\":{\"init_bpm\":" + bpm + info + "},\"sound_channels\":[{\"name\":\"a.wav\",\"notes\":" + notes + "}]" + extra + "}";
 

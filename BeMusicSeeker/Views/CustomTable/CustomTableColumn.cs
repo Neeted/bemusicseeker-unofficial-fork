@@ -248,8 +248,6 @@ public sealed class CustomTableColumn
 
     public bool CanReorder { get; }
 
-    public bool UseIconText => CellKind != CustomTableCellKind.Text;
-
     /// <summary>取得用URL列は現在幅40 DIPでボタン、それより広い幅で通常テキストとして扱います。</summary>
     public CustomTableCellKind CellKind => UsesWideDownloadCell ? CustomTableCellKind.Text : configuredCellKind;
 

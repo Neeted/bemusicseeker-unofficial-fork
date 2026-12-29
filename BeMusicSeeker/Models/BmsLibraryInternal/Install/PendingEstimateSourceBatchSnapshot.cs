@@ -80,11 +80,7 @@ internal sealed class PendingEstimateSourceBatchSnapshot
 
     public int ChunkCount { get; set; }
 
-    public long NativeBridgeMs { get; set; }
-
-    public long ManagedDecodeMs { get; set; }
-
-    public long ManagedMaterializeMs { get; set; }
+    public long MaterializeMs { get; set; }
 
     public int TrackedFileCount { get; set; }
 

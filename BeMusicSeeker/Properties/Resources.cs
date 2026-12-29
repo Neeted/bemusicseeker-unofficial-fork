@@ -414,8 +414,6 @@ public class Resources
 
     public static string Details_test_notcheck_playlists => ResourceManager.GetString("Details_test_notcheck_playlists", resourceCulture);
 
-    public static string Details_test_db_read_optimized_pragmas => ResourceManager.GetString("Details_test_db_read_optimized_pragmas", resourceCulture);
-
     /// <summary>
     /// 通常インストール後に元パッケージを削除する設定項目の表示文言を取得します。
     /// </summary>
@@ -466,10 +464,6 @@ public class Resources
 
     public static string Device_setting_resampling_parallelism_desc => ResourceManager.GetString("Device_setting_resampling_parallelism_desc", resourceCulture);
 
-    public static string Error_InvalidAudioResamplingQuality => ResourceManager.GetString("Error_InvalidAudioResamplingQuality", resourceCulture);
-
-    public static string Error_InvalidAudioMixerThreadCount => ResourceManager.GetString("Error_InvalidAudioMixerThreadCount", resourceCulture);
-
     public static string Device_setting_samplerate => ResourceManager.GetString("Device_setting_samplerate", resourceCulture);
 
     public static string Device_setting_test => ResourceManager.GetString("Device_setting_test", resourceCulture);
@@ -509,8 +503,6 @@ public class Resources
     public static string Diff_URL => ResourceManager.GetString("Diff_URL", resourceCulture);
 
     public static string Directory => ResourceManager.GetString("Directory", resourceCulture);
-
-    public static string DirPath_BMS => ResourceManager.GetString("DirPath_BMS", resourceCulture);
 
     public static string Standalone_BMSDirectories => ResourceManager.GetString("Standalone_BMSDirectories", resourceCulture);
 
@@ -555,6 +547,12 @@ public class Resources
     public static string WarningDigest_InstallEstimationUnrelated => ResourceManager.GetString("WarningDigest_InstallEstimationUnrelated", resourceCulture);
 
     public static string WarningDigest_InstallEstimationMetadataUnavailable => ResourceManager.GetString("WarningDigest_InstallEstimationMetadataUnavailable", resourceCulture);
+    public static string Settings_sound_set_directories => ResourceManager.GetString("Settings_sound_set_directories", resourceCulture);
+    public static string Settings_sound_set_directories_description => ResourceManager.GetString("Settings_sound_set_directories_description", resourceCulture);
+    public static string Warning_InstallEstimationSoundSet => ResourceManager.GetString("Warning_InstallEstimationSoundSet", resourceCulture);
+    public static string WarningDigest_InstallEstimationSoundSet => ResourceManager.GetString("WarningDigest_InstallEstimationSoundSet", resourceCulture);
+    public static string Error_SoundSetDirectoryNotInBmsDirectories => ResourceManager.GetString("Error_SoundSetDirectoryNotInBmsDirectories", resourceCulture);
+    public static string Warn_SoundSetDirectoryRelocationFailed => ResourceManager.GetString("Warn_SoundSetDirectoryRelocationFailed", resourceCulture);
 
     public static string Estimate_install_loc => ResourceManager.GetString("Estimate_install_loc", resourceCulture);
 
@@ -572,8 +570,6 @@ public class Resources
     public static string File_scan => ResourceManager.GetString("File_scan", resourceCulture);
 
     public static string FilePath_configXml => ResourceManager.GetString("FilePath_configXml", resourceCulture);
-
-    public static string FileDialogFilter_scoreDB => ResourceManager.GetString("FileDialogFilter_scoreDB", resourceCulture);
 
     public static string FilePath_scoreDB => ResourceManager.GetString("FilePath_scoreDB", resourceCulture);
 
@@ -602,8 +598,6 @@ public class Resources
     public static string Confirm_enable_beatoraja_bmt_output_before_table_url_import => ResourceManager.GetString("Confirm_enable_beatoraja_bmt_output_before_table_url_import", resourceCulture);
 
     public static string Beatoraja_table_url_import_no_urls => ResourceManager.GetString("Beatoraja_table_url_import_no_urls", resourceCulture);
-
-    public static string Beatoraja_table_url_import_already_running => ResourceManager.GetString("Beatoraja_table_url_import_already_running", resourceCulture);
 
     public static string FilePath_songDB => ResourceManager.GetString("FilePath_songDB", resourceCulture);
 
@@ -754,6 +748,12 @@ public class Resources
 
     public static string Statusbar_progress_phase_ui_prepare => ResourceManager.GetString("Statusbar_progress_phase_ui_prepare", resourceCulture);
 
+    public static string Statusbar_progress_phase_lr2_backup_save => ResourceManager.GetString("Statusbar_progress_phase_lr2_backup_save", resourceCulture);
+
+    public static string Statusbar_progress_phase_lr2_backup_vacuum => ResourceManager.GetString("Statusbar_progress_phase_lr2_backup_vacuum", resourceCulture);
+
+    public static string Statusbar_progress_phase_lr2_backup_reindex => ResourceManager.GetString("Statusbar_progress_phase_lr2_backup_reindex", resourceCulture);
+
     public static string Statusbar_progress_phase_playlist_ref => ResourceManager.GetString("Statusbar_progress_phase_playlist_ref", resourceCulture);
 
     public static string Statusbar_progress_phase_maintenance => ResourceManager.GetString("Statusbar_progress_phase_maintenance", resourceCulture);
@@ -781,8 +781,6 @@ public class Resources
     public static string Lr2_song_db_sync_status_failed => ResourceManager.GetString("Lr2_song_db_sync_status_failed", resourceCulture);
 
     public static string Lr2_song_db_sync_status_incomplete => ResourceManager.GetString("Lr2_song_db_sync_status_incomplete", resourceCulture);
-
-    public static string Lr2_song_db_sync_retry => ResourceManager.GetString("Lr2_song_db_sync_retry", resourceCulture);
 
     public static string Lr2_song_db_sync_data_resync => ResourceManager.GetString("Lr2_song_db_sync_data_resync", resourceCulture);
 
@@ -955,8 +953,6 @@ public class Resources
 
     public static string Library => ResourceManager.GetString("Library", resourceCulture);
 
-    public static string Load_Url => ResourceManager.GetString("Load_Url", resourceCulture);
-
     public static string Maintenance => ResourceManager.GetString("Maintenance", resourceCulture);
 
     public static string Mark_fixed => ResourceManager.GetString("Mark_fixed", resourceCulture);
@@ -988,8 +984,6 @@ public class Resources
     public static string Msg_conversion_completed => ResourceManager.GetString("Msg_conversion_completed", resourceCulture);
 
     public static string Msg_conversion_stopped => ResourceManager.GetString("Msg_conversion_stopped", resourceCulture);
-
-    public static string Msg_error_preview => ResourceManager.GetString("Msg_error_preview", resourceCulture);
 
     public static string Msg_error_timeout_dblock_restore => ResourceManager.GetString("Msg_error_timeout_dblock_restore", resourceCulture);
 
@@ -1121,11 +1115,7 @@ public class Resources
 
     public static string Msg_success_uninstall => ResourceManager.GetString("Msg_success_uninstall", resourceCulture);
 
-    public static string Msg_unregister_root_folder => ResourceManager.GetString("Msg_unregister_root_folder", resourceCulture);
-
     public static string Msg_warn_playlist_backup => ResourceManager.GetString("Msg_warn_playlist_backup", resourceCulture);
-
-    public static string Msg_warn_preview => ResourceManager.GetString("Msg_warn_preview", resourceCulture);
 
     public static string New => ResourceManager.GetString("New", resourceCulture);
 
@@ -1133,13 +1123,7 @@ public class Resources
 
     public static string None => ResourceManager.GetString("None", resourceCulture);
 
-    public static string Not_found => ResourceManager.GetString("Not_found", resourceCulture);
-
-    public static string Not_use_LR2DB => ResourceManager.GetString("Not_use_LR2DB", resourceCulture);
-
     public static string Note => ResourceManager.GetString("Note", resourceCulture);
-
-    public static string Now_searching => ResourceManager.GetString("Now_searching", resourceCulture);
 
     public static string Num_chart => ResourceManager.GetString("Num_chart", resourceCulture);
 
@@ -1159,8 +1143,6 @@ public class Resources
 
     public static string Open_image => ResourceManager.GetString("Open_image", resourceCulture);
 
-    public static string Open_scoreDB => ResourceManager.GetString("Open_scoreDB", resourceCulture);
-
     public static string Open_install_destination => ResourceManager.GetString("Open_install_destination", resourceCulture);
 
     public static string Open_page => ResourceManager.GetString("Open_page", resourceCulture);
@@ -1176,8 +1158,6 @@ public class Resources
 
     public static string Find_external_package_from_playlist_md5 => ResourceManager.GetString("Find_external_package_from_playlist_md5", resourceCulture);
 
-    public static string Operation_Mode => ResourceManager.GetString("Operation_Mode", resourceCulture);
-
     public static string Original_URL => ResourceManager.GetString("Original_URL", resourceCulture);
 
     public static string Override_level => ResourceManager.GetString("Override_level", resourceCulture);
@@ -1189,8 +1169,6 @@ public class Resources
     public static string PlayCount => ResourceManager.GetString("PlayCount", resourceCulture);
 
     public static string Player => ResourceManager.GetString("Player", resourceCulture);
-
-    public static string Player_BMIIDXView_desc => ResourceManager.GetString("Player_BMIIDXView_desc", resourceCulture);
 
     public static string Player_Internal_desc => ResourceManager.GetString("Player_Internal_desc", resourceCulture);
 
@@ -1212,13 +1190,7 @@ public class Resources
     /// <summary>パネルを自動で開閉する設定の説明です。</summary>
     public static string Settings_playback_auto_toggle_panel_description => ResourceManager.GetString("Settings_playback_auto_toggle_panel_description", resourceCulture);
 
-    public static string Player_LR2_savewpos => ResourceManager.GetString("Player_LR2_savewpos", resourceCulture);
-
-    public static string Player_LR2_wsize => ResourceManager.GetString("Player_LR2_wsize", resourceCulture);
-
     public static string Player_Name_Internal => ResourceManager.GetString("Player_Name_Internal", resourceCulture);
-
-    public static string Player_uBMplay_desc => ResourceManager.GetString("Player_uBMplay_desc", resourceCulture);
 
     public static string Player_PracticeSetA => ResourceManager.GetString("Player_PracticeSetA", resourceCulture);
 
@@ -1420,8 +1392,6 @@ public class Resources
 
     public static string Reinitialize_library => ResourceManager.GetString("Reinitialize_library", resourceCulture);
 
-    public static string Remarks_URL => ResourceManager.GetString("Remarks_URL", resourceCulture);
-
     public static string Remove => ResourceManager.GetString("Remove", resourceCulture);
 
     public static string Remove_playlist_entry => ResourceManager.GetString("Remove_playlist_entry", resourceCulture);
@@ -1451,10 +1421,6 @@ public class Resources
     public static string Msg_rescan_all_charts_confirm => ResourceManager.GetString("Msg_rescan_all_charts_confirm", resourceCulture);
 
     public static string Maintenance_rescan_progress_label_format => ResourceManager.GetString("Maintenance_rescan_progress_label_format", resourceCulture);
-
-    public static string Maintenance_rescan_complete => ResourceManager.GetString("Maintenance_rescan_complete", resourceCulture);
-
-    public static string Maintenance_rescan_canceled => ResourceManager.GetString("Maintenance_rescan_canceled", resourceCulture);
 
     public static string Sampling_format => ResourceManager.GetString("Sampling_format", resourceCulture);
 
@@ -1547,8 +1513,6 @@ public class Resources
 
     public static string Tooltip_searching => ResourceManager.GetString("Tooltip_searching", resourceCulture);
 
-    public static string Unregistered => ResourceManager.GetString("Unregistered", resourceCulture);
-
     public static string Unregistered_in_lr2_db => ResourceManager.GetString("Unregistered_in_lr2_db", resourceCulture);
 
     public static string Update_history => ResourceManager.GetString("Update_history", resourceCulture);
@@ -1565,8 +1529,6 @@ public class Resources
 
     public static string Update_history_v0353_1 => ResourceManager.GetString("Update_history_v0353_1", resourceCulture);
     public static string Update_history_v1000_1 => ResourceManager.GetString("Update_history_v1000_1", resourceCulture);
-
-    public static string Use_LR2_DB => ResourceManager.GetString("Use_LR2_DB", resourceCulture);
 
     /// <summary>プレイヤー連携の見出しに使うLR2の名称です。</summary>
     public static string PlayerNameLr2 => ResourceManager.GetString("PlayerNameLr2", resourceCulture);
@@ -1777,24 +1739,15 @@ public class Resources
     public static string WarningDigest_ImageMissing => ResourceManager.GetString("WarningDigest_ImageMissing", resourceCulture);
 
 
-    public static string WarningDigest_Other => ResourceManager.GetString("WarningDigest_Other", resourceCulture);
-
-
-    public static string Warning_InstallEstimationAmbiguousPrefix => ResourceManager.GetString("Warning_InstallEstimationAmbiguousPrefix", resourceCulture);
 
 
     public static string Warning_InstallEstimationAmbiguous => ResourceManager.GetString("Warning_InstallEstimationAmbiguous", resourceCulture);
 
 
-    /// <summary>TITLE / ARTISTの不一致または比較材料不足で自動確定しない旨を示します。</summary>
-    public static string Warning_InstallEstimationMetadataMismatchPrefix => ResourceManager.GetString("Warning_InstallEstimationMetadataMismatchPrefix", resourceCulture);
-
 
     /// <summary>基本情報の一致を十分に確認できない理由と、先頭候補パスの書式を返します。</summary>
     public static string Warning_InstallEstimationMetadataMismatch => ResourceManager.GetString("Warning_InstallEstimationMetadataMismatch", resourceCulture);
 
-
-    public static string Warning_InstallEstimationReinstallNotImprovedPrefix => ResourceManager.GetString("Warning_InstallEstimationReinstallNotImprovedPrefix", resourceCulture);
 
 
     public static string Warning_InstallEstimationReinstallNotImproved => ResourceManager.GetString("Warning_InstallEstimationReinstallNotImproved", resourceCulture);
@@ -1857,8 +1810,6 @@ public class Resources
     public static string Error_FileNotFound => ResourceManager.GetString("Error_FileNotFound", resourceCulture);
 
 
-    public static string Error_DirectoryNotFound => ResourceManager.GetString("Error_DirectoryNotFound", resourceCulture);
-
 
     public static string NewFolderName => ResourceManager.GetString("NewFolderName", resourceCulture);
 
@@ -1869,8 +1820,6 @@ public class Resources
     public static string Error_LR2ScoreDBNotFound => ResourceManager.GetString("Error_LR2ScoreDBNotFound", resourceCulture);
 
 
-
-    public static string Error_PathTooLong => ResourceManager.GetString("Error_PathTooLong", resourceCulture);
 
     public static string Error_InvalidBeatorajaScoreDbPath => ResourceManager.GetString("Error_InvalidBeatorajaScoreDbPath", resourceCulture);
 
@@ -1887,8 +1836,6 @@ public class Resources
 
     public static string Warn_LR2LeapYearBugDetected => ResourceManager.GetString("Warn_LR2LeapYearBugDetected", resourceCulture);
 
-
-    public static string Error_InitializationFailed => ResourceManager.GetString("Error_InitializationFailed", resourceCulture);
 
 
     public static string Error_BmsLoadFailedSkip => ResourceManager.GetString("Error_BmsLoadFailedSkip", resourceCulture);
@@ -1945,8 +1892,6 @@ public class Resources
 
     public static string Error_InstallFailed => ResourceManager.GetString("Error_InstallFailed", resourceCulture);
 
-
-    public static string Error_FolderDeleteFailed => ResourceManager.GetString("Error_FolderDeleteFailed", resourceCulture);
 
 
     public static string Confirm_NormalInstallOverride => ResourceManager.GetString("Confirm_NormalInstallOverride", resourceCulture);
@@ -2079,8 +2024,6 @@ public class Resources
 
     public static string Error_FolderMoveFailed => ResourceManager.GetString("Error_FolderMoveFailed", resourceCulture);
 
-
-    public static string Warn_RenameDestAlreadyExists => ResourceManager.GetString("Warn_RenameDestAlreadyExists", resourceCulture);
 
     public static string Warn_EverythingFallbackScanUsed => ResourceManager.GetString("Warn_EverythingFallbackScanUsed", resourceCulture);
 
@@ -2224,8 +2167,6 @@ public class Resources
     public static string Warn_CustomFolderOutputDirInvalid => ResourceManager.GetString("Warn_CustomFolderOutputDirInvalid", resourceCulture);
 
 
-    public static string Error_InstallComponentFileNotFound => ResourceManager.GetString("Error_InstallComponentFileNotFound", resourceCulture);
-
 
     public static string Msg_merge_bms_completed => ResourceManager.GetString("Msg_merge_bms_completed", resourceCulture);
 
@@ -2286,8 +2227,6 @@ public class Resources
 
     public static string Validation_OutputBaseNameDuplicateFormat => ResourceManager.GetString("Validation_OutputBaseNameDuplicateFormat", resourceCulture);
 
-    public static string Label_NormalOutputBaseFolder => ResourceManager.GetString("Label_NormalOutputBaseFolder", resourceCulture);
-
     public static string Label_AdditionalOutputBaseFolder => ResourceManager.GetString("Label_AdditionalOutputBaseFolder", resourceCulture);
 
     public static string Error_SjisDirectoryPathNotSelectedFormat => ResourceManager.GetString("Error_SjisDirectoryPathNotSelectedFormat", resourceCulture);
@@ -2301,8 +2240,6 @@ public class Resources
     public static string Label_PreviousNormalOutputBase => ResourceManager.GetString("Label_PreviousNormalOutputBase", resourceCulture);
 
     public static string Label_PreviousAdditionalOutputBase => ResourceManager.GetString("Label_PreviousAdditionalOutputBase", resourceCulture);
-
-    public static string Label_RootOutputBaseFolder => ResourceManager.GetString("Label_RootOutputBaseFolder", resourceCulture);
 
     public static string Validation_RootOutputBaseNameEmpty => ResourceManager.GetString("Validation_RootOutputBaseNameEmpty", resourceCulture);
 
@@ -2326,8 +2263,6 @@ public class Resources
 
     public static string Error_ManagedCustomFolderOutputCannotBeAddedAsBmsRoot => ResourceManager.GetString("Error_ManagedCustomFolderOutputCannotBeAddedAsBmsRoot", resourceCulture);
 
-    public static string Error_CannotRemoveBmsInstallDir => ResourceManager.GetString("Error_CannotRemoveBmsInstallDir", resourceCulture);
-
     public static string Error_CannotRemoveCustomFolderOutputDir => ResourceManager.GetString("Error_CannotRemoveCustomFolderOutputDir", resourceCulture);
 
     public static string Error_CannotRemoveAdditionalOutputBaseDir => ResourceManager.GetString("Error_CannotRemoveAdditionalOutputBaseDir", resourceCulture);
@@ -2342,21 +2277,11 @@ public class Resources
 
     public static string Error_InvalidStagefilePath => ResourceManager.GetString("Error_InvalidStagefilePath", resourceCulture);
 
-    public static string Error_InvalidUBMPlayExecutablePath => ResourceManager.GetString("Error_InvalidUBMPlayExecutablePath", resourceCulture);
-
     public static string Error_InvalidLR2RootPath => ResourceManager.GetString("Error_InvalidLR2RootPath", resourceCulture);
-
-    public static string Error_LR2ExecutableNotFoundFormat => ResourceManager.GetString("Error_LR2ExecutableNotFoundFormat", resourceCulture);
-
-    public static string Error_InvalidLR2WindowSize => ResourceManager.GetString("Error_InvalidLR2WindowSize", resourceCulture);
-
-    public static string Error_InvalidBMIIDXViewPath => ResourceManager.GetString("Error_InvalidBMIIDXViewPath", resourceCulture);
 
     public static string Error_CustomFolderOutputPathNotSet => ResourceManager.GetString("Error_CustomFolderOutputPathNotSet", resourceCulture);
 
     public static string Error_CustomFolderRootOutputPathNotSet => ResourceManager.GetString("Error_CustomFolderRootOutputPathNotSet", resourceCulture);
-
-    public static string Error_TableListUrlNotSet => ResourceManager.GetString("Error_TableListUrlNotSet", resourceCulture);
 
     public static string Error_LR2BackupPathNotSet => ResourceManager.GetString("Error_LR2BackupPathNotSet", resourceCulture);
 
@@ -2501,12 +2426,10 @@ public class Resources
 
     public static string Operation_Mode_Standalone => ResourceManager.GetString("Operation_Mode_Standalone", resourceCulture);
     public static string Operation_Mode_LR2 => ResourceManager.GetString("Operation_Mode_LR2", resourceCulture);
-    public static string LR2_integration => ResourceManager.GetString("LR2_integration", resourceCulture);
     public static string Settings_appearance_theme_description => ResourceManager.GetString("Settings_appearance_theme_description", resourceCulture);
     public static string Settings_appearance_font_description => ResourceManager.GetString("Settings_appearance_font_description", resourceCulture);
     public static string Settings_appearance_table_description => ResourceManager.GetString("Settings_appearance_table_description", resourceCulture);
     public static string Settings_player_executable_path => ResourceManager.GetString("Settings_player_executable_path", resourceCulture);
-    public static string Settings_player_lr2_description => ResourceManager.GetString("Settings_player_lr2_description", resourceCulture);
     public static string Settings_audio_output_description => ResourceManager.GetString("Settings_audio_output_description", resourceCulture);
     public static string Settings_audio_advanced => ResourceManager.GetString("Settings_audio_advanced", resourceCulture);
     public static string Settings_recording_format_description => ResourceManager.GetString("Settings_recording_format_description", resourceCulture);
@@ -2685,9 +2608,6 @@ public class Resources
     /// <summary>ランプ統計の補助表示と読み上げでラベル・値を連結する翻訳書式です。</summary>
     public static string PlaylistLampViewer_statistic_detail_format => ResourceManager.GetString("PlaylistLampViewer_statistic_detail_format", resourceCulture);
 
-    /// <summary>Localized segment detail format.</summary>
-    public static string PlaylistLampViewer_segment_detail_format => ResourceManager.GetString("PlaylistLampViewer_segment_detail_format", resourceCulture);
-
     /// <summary>Localized segment detail format using an already-adaptive percentage.</summary>
     public static string PlaylistLampViewer_segment_detail_adaptive_format => ResourceManager.GetString("PlaylistLampViewer_segment_detail_adaptive_format", resourceCulture);
 
@@ -2715,14 +2635,8 @@ public class Resources
     /// <summary>Localized score-source failure value.</summary>
     public static string PlaylistLampViewer_source_failed => ResourceManager.GetString("PlaylistLampViewer_source_failed", resourceCulture);
 
-    /// <summary>Localized initial aggregation failure dialog text.</summary>
-    public static string PlaylistLampViewer_initial_failure => ResourceManager.GetString("PlaylistLampViewer_initial_failure", resourceCulture);
-
     /// <summary>Localized initial deleted-playlist dialog text.</summary>
     public static string PlaylistLampViewer_initial_deleted => ResourceManager.GetString("PlaylistLampViewer_initial_deleted", resourceCulture);
-
-    /// <summary>Localized live aggregation failure dialog text.</summary>
-    public static string PlaylistLampViewer_live_failure => ResourceManager.GetString("PlaylistLampViewer_live_failure", resourceCulture);
 
     /// <summary>Localized aggregation failure dialog title.</summary>
     public static string PlaylistLampViewer_failure_title => ResourceManager.GetString("PlaylistLampViewer_failure_title", resourceCulture);
@@ -2977,26 +2891,11 @@ public class Resources
     /// <summary>登録済みディレクトリまたはその親・子ディレクトリは追加できません。</summary>
     public static string Error_BmsSearchDirectoriesOverlap => ResourceManager.GetString("Error_BmsSearchDirectoriesOverlap", resourceCulture);
 
-    /// <summary>値は0より大きい必要があります。</summary>
-    public static string Error_PositiveValueRequired => ResourceManager.GetString("Error_PositiveValueRequired", resourceCulture);
-
-    /// <summary>値は0以上である必要があります。</summary>
-    public static string Error_NonNegativeValueRequired => ResourceManager.GetString("Error_NonNegativeValueRequired", resourceCulture);
-
-    /// <summary>値は{0}以下である必要があります。</summary>
-    public static string Error_ValueMustNotExceedFormat => ResourceManager.GetString("Error_ValueMustNotExceedFormat", resourceCulture);
-
     /// <summary>ファイルが見つからないか、song.db ではありません。</summary>
     public static string Error_InvalidLR2SongDbFile => ResourceManager.GetString("Error_InvalidLR2SongDbFile", resourceCulture);
 
     /// <summary>ファイルが見つからないか、拡張子が .db ではありません。</summary>
     public static string Error_InvalidLR2ScoreDbFile => ResourceManager.GetString("Error_InvalidLR2ScoreDbFile", resourceCulture);
-
-    /// <summary>実行ファイルが見つからないか、{0} ではありません。</summary>
-    public static string Error_InvalidPlayerExecutableFormat => ResourceManager.GetString("Error_InvalidPlayerExecutableFormat", resourceCulture);
-
-    /// <summary>実行ファイルが見つかりません。</summary>
-    public static string Error_ExecutableNotFound => ResourceManager.GetString("Error_ExecutableNotFound", resourceCulture);
 
     /// <summary>不正な bmson 入力を示すメッセージです。{0} は対象ファイルの実pathです。</summary>
     public static string Error_InvalidBmsonInputFormat => ResourceManager.GetString("Error_InvalidBmsonInputFormat", resourceCulture);
@@ -3027,33 +2926,6 @@ public class Resources
 
     /// <summary>データの解析に失敗しました。</summary>
     public static string Error_PlaylistDataParseFailed => ResourceManager.GetString("Error_PlaylistDataParseFailed", resourceCulture);
-
-    /// <summary>{0}のメインウィンドウ待機がタイムアウトしました。</summary>
-    public static string Error_PlayerMainWindowTimeoutFormat => ResourceManager.GetString("Error_PlayerMainWindowTimeoutFormat", resourceCulture);
-
-    /// <summary>{0}の起動がタイムアウトしました。</summary>
-    public static string Error_PlayerStartupTimeoutFormat => ResourceManager.GetString("Error_PlayerStartupTimeoutFormat", resourceCulture);
-
-    /// <summary>{0}の起動に失敗しました。</summary>
-    public static string Error_PlayerStartupFailedFormat => ResourceManager.GetString("Error_PlayerStartupFailedFormat", resourceCulture);
-
-    /// <summary>{0}の操作対象ウィンドウへのフォーカス待機がタイムアウトしました。</summary>
-    public static string Error_PlayerFocusTimeoutFormat => ResourceManager.GetString("Error_PlayerFocusTimeoutFormat", resourceCulture);
-
-    /// <summary>{0}操作後の前面ウィンドウの復元がタイムアウトしました。</summary>
-    public static string Error_PlayerForegroundRestoreAfterOperationTimeoutFormat => ResourceManager.GetString("Error_PlayerForegroundRestoreAfterOperationTimeoutFormat", resourceCulture);
-
-    /// <summary>LR2のウィンドウスタイル適用がタイムアウトしました。</summary>
-    public static string Error_LR2WindowStyleTimeout => ResourceManager.GetString("Error_LR2WindowStyleTimeout", resourceCulture);
-
-    /// <summary>uBMplayを起動できませんでした。</summary>
-    public static string Error_UbmplayStartupFailed => ResourceManager.GetString("Error_UbmplayStartupFailed", resourceCulture);
-
-    /// <summary>uBMplayの再生要求の受付待機がタイムアウトしました。</summary>
-    public static string Error_UbmplayPlaybackRequestTimeout => ResourceManager.GetString("Error_UbmplayPlaybackRequestTimeout", resourceCulture);
-
-    /// <summary>uBMplayの譜面読込み待機がタイムアウトしました。</summary>
-    public static string Error_UbmplayChartLoadTimeout => ResourceManager.GetString("Error_UbmplayChartLoadTimeout", resourceCulture);
 
     /// <summary>{0} を開く</summary>
     public static string Open_file_title_format => ResourceManager.GetString("Open_file_title_format", resourceCulture);
@@ -3248,12 +3120,6 @@ public class Resources
     /// <summary>BMTの出力の進捗行を識別する文言を取得します。</summary>
     public static string Statusbar_progress_task_bmt_output => ResourceManager.GetString("Statusbar_progress_task_bmt_output", resourceCulture);
 
-    /// <summary>起動後のメモリ整理の進捗行を識別する文言を取得します。</summary>
-    public static string Statusbar_progress_task_gc => ResourceManager.GetString("Statusbar_progress_task_gc", resourceCulture);
-
-    /// <summary>LR2楽曲DB同期の準備の進捗行を識別する文言を取得します。</summary>
-    public static string Statusbar_progress_task_lr2_sync_enrollment => ResourceManager.GetString("Statusbar_progress_task_lr2_sync_enrollment", resourceCulture);
-
     /// <summary>起動に伴う追加処理の親行名を取得します。</summary>
     public static string Statusbar_progress_startup_additional => ResourceManager.GetString("Statusbar_progress_startup_additional", resourceCulture);
 
@@ -3339,10 +3205,10 @@ public class Resources
     /// <summary>プレイリストインポート画面の表示文言です。</summary>
     public static string Playlist_import_counts_format => ResourceManager.GetString("Playlist_import_counts_format", resourceCulture);
 
-    /// <summary>プレイリストインポート画面の表示文言です。</summary>
+    /// <summary>画面を開いた時点の取得状況と再表示の案内です。</summary>
     public static string Playlist_import_catalog_not_started => ResourceManager.GetString("Playlist_import_catalog_not_started", resourceCulture);
 
-    /// <summary>プレイリストインポート画面の表示文言です。</summary>
+    /// <summary>画面を開いた時点の取得状況と再表示の案内です。</summary>
     public static string Playlist_import_catalog_loading => ResourceManager.GetString("Playlist_import_catalog_loading", resourceCulture);
 
     /// <summary>プレイリストインポート画面の表示文言です。</summary>
@@ -3557,8 +3423,12 @@ public class Resources
     public static string DatabaseConnectionCloseFailed => ResourceManager.GetString("DatabaseConnectionCloseFailed", resourceCulture);
     /// <summary>追加出力先の追加で拒否したフォルダの一覧に付ける見出しです。</summary>
     public static string Error_AdditionalOutputBaseRejectedHeading => ResourceManager.GetString("Error_AdditionalOutputBaseRejectedHeading", resourceCulture);
-    /// <summary>右クリック設定の「既定値へ戻す」を保存する前の確認文です。</summary>
-    public static string Confirm_RightClickRestoreDefaults => ResourceManager.GetString("Confirm_RightClickRestoreDefaults", resourceCulture);
+    /// <summary>右クリック設定で「Webページを開く」の一覧を既定値へ戻す前の確認文です。</summary>
+    public static string Confirm_RightClickRestoreWebDefaults => ResourceManager.GetString("Confirm_RightClickRestoreWebDefaults", resourceCulture);
+    /// <summary>右クリック設定で「プログラムから開く」の一覧を既定値へ戻す前の確認文です。</summary>
+    public static string Confirm_RightClickRestoreProgramDefaults => ResourceManager.GetString("Confirm_RightClickRestoreProgramDefaults", resourceCulture);
+    /// <summary>右クリック設定で読み取れない保存値を両方の一覧の既定値で置き換える前の確認文です。</summary>
+    public static string Confirm_RightClickRestoreInvalidDefaults => ResourceManager.GetString("Confirm_RightClickRestoreInvalidDefaults", resourceCulture);
     /// <summary>右クリック項目の削除を保存する前の確認の書式です。{0}は項目名です。</summary>
     public static string Confirm_RightClickDeleteActionFormat => ResourceManager.GetString("Confirm_RightClickDeleteActionFormat", resourceCulture);
     /// <summary>名前が空白だけの右クリック項目の削除を保存する前の確認文です。</summary>
@@ -4162,6 +4032,14 @@ public class Resources
     public static string Network_bmssearch_interval_unit => ResourceManager.GetString("Network_bmssearch_interval_unit", resourceCulture);
     /// <summary>サーバー負荷を理由に照会間隔を600ミリ秒以上に勧める警告です。</summary>
     public static string Network_bmssearch_interval_warning => ResourceManager.GetString("Network_bmssearch_interval_warning", resourceCulture);
+    /// <summary>音源の照合順の節の見出しです。</summary>
+    public static string AudioCandidateOrder_section => ResourceManager.GetString("AudioCandidateOrder_section", resourceCulture);
+    /// <summary>音源の照合順の節の説明です。試す順、影響する機能、適用時点、影響しないプレイヤーを伝えます。</summary>
+    public static string AudioCandidateOrder_description => ResourceManager.GetString("AudioCandidateOrder_description", resourceCulture);
+    /// <summary>照合順の一覧で、譜面に書かれた名前を表す行の名前です。</summary>
+    public static string AudioCandidateOrder_written => ResourceManager.GetString("AudioCandidateOrder_written", resourceCulture);
+    /// <summary>照合順を既定に戻すボタンの表示名です。</summary>
+    public static string AudioCandidateOrder_reset => ResourceManager.GetString("AudioCandidateOrder_reset", resourceCulture);
     /// <summary>詳細設定の一時フォルダの節の見出しです。</summary>
     public static string TempDirectory_settings_section => ResourceManager.GetString("TempDirectory_settings_section", resourceCulture);
     /// <summary>一時フォルダの節の説明です。次回起動から適用・空欄は既定・BeMusicSeekerフォルダを作る・BMSと同じドライブにすると速いことを伝えます。</summary>
@@ -4184,6 +4062,24 @@ public class Resources
     public static string TempDirectory_fallback_warning => ResourceManager.GetString("TempDirectory_fallback_warning", resourceCulture);
     /// <summary>起動時に、指定した一時フォルダを使えず既定の場所を使うことを知らせる警告の書式です。{0}は指定フォルダー、{1}は実際に使う場所、{2}は原因です。</summary>
     public static string TempDirectory_startup_fallback_warning => ResourceManager.GetString("TempDirectory_startup_fallback_warning", resourceCulture);
+    /// <summary>詳細設定で、一時フォルダの自動整理を切り替えるチェックボックスの名前です。</summary>
+    public static string TempDirectory_auto_clean => ResourceManager.GetString("TempDirectory_auto_clean", resourceCulture);
+    /// <summary>自動整理をオフにしたときに残るファイルと、オンへ戻したときに次回起動で削除されることの説明です。</summary>
+    public static string TempDirectory_auto_clean_description => ResourceManager.GetString("TempDirectory_auto_clean_description", resourceCulture);
+    /// <summary>保留が使っていない一時ファイルを手動で削除するボタンの名前です。</summary>
+    public static string TempDirectory_cleanup_button => ResourceManager.GetString("TempDirectory_cleanup_button", resourceCulture);
+    /// <summary>手動削除の確認です。完全に削除して元に戻せないことと、別のデータベースの保留も対象になることを伝えます。</summary>
+    public static string TempDirectory_cleanup_confirm => ResourceManager.GetString("TempDirectory_cleanup_confirm", resourceCulture);
+    /// <summary>保留一覧の復元が終わっておらず、手動削除を始められないことの案内です。</summary>
+    public static string TempDirectory_cleanup_not_ready => ResourceManager.GetString("TempDirectory_cleanup_not_ready", resourceCulture);
+    /// <summary>手動削除の対象がなかったことの案内です。</summary>
+    public static string TempDirectory_cleanup_none => ResourceManager.GetString("TempDirectory_cleanup_none", resourceCulture);
+    /// <summary>手動削除の完了の案内です。{0}は削除した作業フォルダの数です。</summary>
+    public static string TempDirectory_cleanup_done_format => ResourceManager.GetString("TempDirectory_cleanup_done_format", resourceCulture);
+    /// <summary>手動削除で一部を削除できなかったことの案内です。{0}は削除数、{1}は失敗数、{2}は失敗したパスと原因です。</summary>
+    public static string TempDirectory_cleanup_partial_format => ResourceManager.GetString("TempDirectory_cleanup_partial_format", resourceCulture);
+    /// <summary>手動削除を行えなかったことの案内です。{0}は原因です。</summary>
+    public static string TempDirectory_cleanup_failed_format => ResourceManager.GetString("TempDirectory_cleanup_failed_format", resourceCulture);
     /// <summary>通信設定の整数を1増やすボタンの名前です。</summary>
     public static string Network_integer_increase => ResourceManager.GetString("Network_integer_increase", resourceCulture);
     /// <summary>通信設定の整数を1減らすボタンの名前です。</summary>
@@ -4201,10 +4097,6 @@ public class Resources
     /// <summary>通信設定の入力が範囲外・整数以外のときの案内の書式です。{0}は下限、{1}は上限です。</summary>
     public static string Network_setting_range_error_format => ResourceManager.GetString("Network_setting_range_error_format", resourceCulture);
     public static string Settings_playback_custom_player => ResourceManager.GetString("Settings_playback_custom_player", resourceCulture);
-
-    public static string Settings_playback_legacy_players => ResourceManager.GetString("Settings_playback_legacy_players", resourceCulture);
-
-    public static string Settings_playback_legacy_players_description => ResourceManager.GetString("Settings_playback_legacy_players_description", resourceCulture);
 
     public static string Settings_playback_install_notice => ResourceManager.GetString("Settings_playback_install_notice", resourceCulture);
 

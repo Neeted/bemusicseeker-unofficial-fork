@@ -132,6 +132,7 @@ public sealed partial class PlaylistWorkspaceViewModel : ViewModel, ISettingsDia
     /// <param name="playlistWorkspaceDialogService">プレイリスト作業領域の確認と通知を表示する窓口。null は許されません。</param>
     /// <param name="playlistManualInstallSessionFactory">選択したURLの取得物を検査し、全作品を通常導入へ渡すセッションの生成元です。</param>
     /// <param name="playlistCollectionAdmission">収集の事前検査と、L・連携時のPを所有するセッションの実受付を行います。</param>
+    /// <param name="externalDataCache">同じアプリプロファイルの外部一覧の保存窓口。未指定の場合は永続化しません。</param>
     internal PlaylistWorkspaceViewModel(
         Action<Action> dispatchPresentation,
         MainChartListViewModel mainChartList,
@@ -175,8 +176,10 @@ public sealed partial class PlaylistWorkspaceViewModel : ViewModel, ISettingsDia
         ChartFileOperationSynchronizer playlistOperationAdmission = null,
         Func<Task> playlistUrlInstallCompletionProvider = null,
         Func<BMSLibrary, bool, PlaylistCollectionAdmission> playlistCollectionAdmission = null,
-        Func<BMSLibrary, IPlaylistManualInstallSession> playlistManualInstallSessionFactory = null)
+        Func<BMSLibrary, IPlaylistManualInstallSession> playlistManualInstallSessionFactory = null,
+        ExternalDataCache externalDataCache = null)
     {
+        this.externalDataCache = externalDataCache;
         this.playlistOperationAdmission = playlistOperationAdmission;
         this.playlistCollectionAdmission = playlistCollectionAdmission;
         this.playlistManualInstallSessionFactory = playlistManualInstallSessionFactory;
@@ -268,7 +271,6 @@ public sealed partial class PlaylistWorkspaceViewModel : ViewModel, ISettingsDia
         PlaylistRemovalWorkflow = new PlaylistRemovalWorkflowOwner(
             this.playlistWorkspaceDialogService,
             getPlaylistStore,
-            getPlaylistLibrary,
             getLr2Config,
             customFolderOutputSettingsProvider,
             (store, kind) => TryBeginPlaylistMutationForOwner(
@@ -748,21 +750,6 @@ public sealed partial class PlaylistWorkspaceViewModel : ViewModel, ISettingsDia
     private bool IsCurrentColumnPresentationCommit(PlaylistColumnPresentationCommit commit)
     {
         return commit.Generation == Interlocked.Read(ref columnPresentationGeneration);
-    }
-
-    internal bool CommitPlaylistDetailActivationWithoutNotification(bool playlistDetailActive)
-    {
-        bool detailActiveChanged = isPlaylistDetailViewActive != playlistDetailActive;
-        isPlaylistDetailViewActive = playlistDetailActive;
-        return detailActiveChanged;
-    }
-
-    internal void PublishPlaylistDetailActivation(bool changed)
-    {
-        if (changed)
-        {
-            RaisePropertyChanged(nameof(IsPlaylistDetailViewActive));
-        }
     }
 
     /// <summary>

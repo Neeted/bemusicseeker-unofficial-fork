@@ -101,6 +101,10 @@ internal sealed class LibraryChartRefIndexSnapshot : ILibraryChartCanonicalLooku
             cancellationCheck);
     }
 
+    /// <summary>
+    /// 実パスの参照索引を構築します。祖先を譜面ごとに辿らず、直属フォルダごとに全参照数とBMS参照数を加算します。
+    /// 入力の列挙中と直属参照の集計中に取消を検査します。
+    /// </summary>
     internal static LibraryChartRefIndexSnapshot FromLibraryChartRefs(
         IEnumerable<LibraryChartRef> charts,
         Action cancellationCheck = null)
@@ -139,13 +143,26 @@ internal sealed class LibraryChartRefIndexSnapshot : ILibraryChartCanonicalLooku
                 directRefsByDirectory[directoryKey] = directRefs;
             }
             directRefs.Add(chart);
+        }
+
+        foreach ((string directoryKey, List<LibraryChartRef> directRefs) in directRefsByDirectory)
+        {
+            int bmsCount = 0;
+            foreach (LibraryChartRef chart in directRefs)
+            {
+                cancellationCheck?.Invoke();
+                if (IsBmsChartRef(chart))
+                {
+                    bmsCount++;
+                }
+            }
 
             foreach (string ancestor in EnumerateDirectoryAndAncestors(directoryKey))
             {
-                Increment(subtreeCountsByDirectory, ancestor);
-                if (IsBmsChartRef(chart))
+                Increment(subtreeCountsByDirectory, ancestor, directRefs.Count);
+                if (bmsCount > 0)
                 {
-                    Increment(bmsSubtreeCountsByDirectory, ancestor);
+                    Increment(bmsSubtreeCountsByDirectory, ancestor, bmsCount);
                 }
             }
         }
@@ -881,10 +898,10 @@ internal sealed class LibraryChartRefIndexSnapshot : ILibraryChartCanonicalLooku
         }
     }
 
-    private static void Increment(Dictionary<string, int> counts, string key)
+    private static void Increment(Dictionary<string, int> counts, string key, int value = 1)
     {
         counts.TryGetValue(key, out int count);
-        counts[key] = count + 1;
+        counts[key] = count + value;
     }
 
     private static void Decrement(Dictionary<string, int> counts, string key, int value)

@@ -84,7 +84,7 @@ internal static class IrStartupTestSupport
                 };
                 var lr2Owner = new Lr2ConfigOwner(TestLr2ConfigFactory.CreateLr2Config(root));
                 Library = new TestBmsLibrary(databaseScope, SongDbPath, lr2Owner, scorePath, null, () => options,
-                    TestBmsFactory.MissingEverythingBridge,
+                    TestBmsFactory.IsolatedApplicationPaths,
                     uiScheduler: new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher), operationAdmission: operationAdmission,
                     dialogService: dialogService);
                 Library.StartupBackgroundTaskScheduler = (name, _, _, work) =>

@@ -54,6 +54,7 @@ internal sealed class StartupLibraryInitializationWorkflowOwner
     private readonly SemaphoreSlim operationGate;
     private readonly ApplicationDatabaseScope databaseScope;
     private readonly BmsDatabaseLoadOptions databaseLoadOptions;
+    private readonly Func<Task> temporaryStartupCompletion;
 
     /// <summary>
     /// 起動ライブラリ初期化の管理主体を作成します。
@@ -61,8 +62,11 @@ internal sealed class StartupLibraryInitializationWorkflowOwner
     /// <param name="operationGate">起動と再読込みを直列化する既存の共有gate。</param>
     /// <param name="databaseScope">schema検査とモデル生成・終了処理で共有するDB所有者。</param>
     /// <param name="databaseLoadOptions">構成で捕捉済みのDB読取り方式。</param>
-    internal StartupLibraryInitializationWorkflowOwner(ApplicationDatabaseScope databaseScope, BmsDatabaseLoadOptions databaseLoadOptions, SemaphoreSlim operationGate)
+    /// <param name="temporaryStartupCompletion">一時領域の起動時整理の完了を返す窓口。省略時はアプリ全体の一時領域を使います。</param>
+    internal StartupLibraryInitializationWorkflowOwner(ApplicationDatabaseScope databaseScope, BmsDatabaseLoadOptions databaseLoadOptions, SemaphoreSlim operationGate,
+        Func<Task> temporaryStartupCompletion = null)
     {
+        this.temporaryStartupCompletion = temporaryStartupCompletion ?? (() => TempDirectoryPublisher.StartupCompletion);
         this.databaseScope = databaseScope ?? throw new ArgumentNullException(nameof(databaseScope));
         this.databaseLoadOptions = databaseLoadOptions ?? throw new ArgumentNullException(nameof(databaseLoadOptions));
         this.operationGate = operationGate
@@ -74,8 +78,11 @@ internal sealed class StartupLibraryInitializationWorkflowOwner
     /// <param name="lr2TableNormalizationRoot">読込み側と同じ基準の補正用ルート。LR2連携モードの実効LR2ルートで、決まらなければ空です。</param>
     /// <param name="dialogs">受付外で利用者判断を待つ既存の画面通知先。</param>
     /// <param name="isShutdownRequested">既存の終了寿命。新しい利用者取消や共有予約は持ちません。</param>
-    internal async Task<LeapYearFolderRepairApproval> PrepareLeapYearFolderRepairAsync(string songDbPath, string lr2TableNormalizationRoot, IUiDialogService dialogs, Func<bool> isShutdownRequested = null)
+    /// <param name="trace">候補の読取りと利用者の入力待ちを分ける性能記録。省略時は記録しません。</param>
+    internal async Task<LeapYearFolderRepairApproval> PrepareLeapYearFolderRepairAsync(string songDbPath, string lr2TableNormalizationRoot, IUiDialogService dialogs, Func<bool> isShutdownRequested = null,
+        StartupPreparationTrace trace = null)
     {
+        trace ??= StartupPreparationTrace.Disabled;
         void ThrowIfShutdownRequested()
         {
             if (isShutdownRequested?.Invoke() == true) { throw new OperationCanceledException(); }
@@ -83,10 +90,16 @@ internal sealed class StartupLibraryInitializationWorkflowOwner
         ThrowIfShutdownRequested();
         var service = new BmsLibraryInitializationService();
         IReadOnlyList<LeapYearFolderRepairCandidate> unreadable = [];
-        IReadOnlyList<LeapYearFolderRepairCandidate> candidates = await Task.Run(() =>
-            service.CaptureLeapYearFolderRepairCandidates(new BmsLibraryDbGateway(databaseScope, databaseLoadOptions, songDbPath), lr2TableNormalizationRoot, out unreadable));
+        IReadOnlyList<LeapYearFolderRepairCandidate> candidates;
+        using (StartupPreparationTrace.Span inspection = trace.Begin("leap_year_inspect"))
+        {
+            candidates = await Task.Run(() =>
+                service.CaptureLeapYearFolderRepairCandidates(new BmsLibraryDbGateway(databaseScope, databaseLoadOptions, songDbPath), lr2TableNormalizationRoot, out unreadable));
+            inspection?.Complete(result: "candidates=" + candidates.Count);
+        }
         ThrowIfShutdownRequested();
         List<LeapYearFolderRepairCandidate> approved = [];
+        using StartupPreparationTrace.Span userInput = candidates.Count > 0 ? trace.Begin("leap_year_user_input") : null;
         foreach (LeapYearFolderRepairCandidate candidate in candidates)
         {
             ThrowIfShutdownRequested();
@@ -97,6 +110,7 @@ internal sealed class StartupLibraryInitializationWorkflowOwner
             ThrowIfShutdownRequested();
             if (result.IsAccepted && result.DefaultResult == UiDialogDefaultResult.Yes) { approved.Add(candidate); }
         }
+        userInput?.Complete();
         return new(songDbPath, candidates.Count > 0, approved, unreadable);
     }
 
@@ -134,20 +148,28 @@ internal sealed class StartupLibraryInitializationWorkflowOwner
 
     private bool schemaRepairApprovedForSession;
 
-    /// <summary>親受付前にschemaの検査と既存の確認を終えます。取消は修復せず終了要求として返し、呼出元が受付解放後の既存Closeへ渡します。終了中は新規確認を開始しません。</summary>
+    /// <summary>親受付前にschemaの検査と既存の確認を終えます。取消は修復せず終了要求として返し、呼出元が受付解放後の既存Closeへ渡します。終了中は新規確認を開始しません。検査と利用者の入力待ちは <paramref name="trace"/> に分けて記録します。</summary>
     internal async Task<(AppSchemaPreflightResult Approval, bool ExitRequested)> PrepareSchemaAsync(StartupSettingsSnapshot settings, IUiDialogService dialogs,
-        Func<bool> isShutdownRequested)
+        Func<bool> isShutdownRequested, StartupPreparationTrace trace = null)
     {
+        trace ??= StartupPreparationTrace.Disabled;
         void CheckShutdown() { if (isShutdownRequested()) { throw new OperationCanceledException(); } }
         CheckShutdown();
         var service = new AppSchemaPreflightService(databaseScope);
-        AppSchemaPreflightResult preflight = await Task.Run(() => service.Inspect(settings.LR2SongDBPath)).ConfigureAwait(false);
+        AppSchemaPreflightResult preflight;
+        using (StartupPreparationTrace.Span inspection = trace.Begin("schema_inspect"))
+        {
+            preflight = await Task.Run(() => service.Inspect(settings.LR2SongDBPath)).ConfigureAwait(false);
+            inspection?.Complete();
+        }
         CheckShutdown();
         if (preflight.WarnRequired && !schemaRepairApprovedForSession)
         {
             CheckShutdown();
+            using StartupPreparationTrace.Span userInput = trace.Begin("schema_user_input");
             UiDialogResult confirmation = await dialogs.ConfirmAsync(new UiConfirmationRequest(BuildAppSchemaRepairWarningMessage(preflight),
                 BeMusicSeeker.Properties.Resources.AppSchemaRepairWarningTitle, UiDialogButton.OKCancel, UiDialogIcon.Exclamation, UiDialogDefaultResult.Cancel)).ConfigureAwait(false);
+            userInput?.Complete();
             if (confirmation?.Status == UiDialogStatus.AppClosing && isShutdownRequested()) { throw new OperationCanceledException(); }
             UiDialogRoute.ThrowIfNotShown(confirmation, "App schema repair startup confirmation");
             CheckShutdown();
@@ -336,9 +358,10 @@ internal sealed class StartupLibraryInitializationWorkflowOwner
     /// <param name="dialogs">保留復元の未確定失敗に限り明示選択を待つ画面窓口。</param>
     /// <param name="scoreNotificationObserver">親の局所結果への単純受渡し。採用は本体で完了し、返された純通知は実親L/P解放後に実行します。</param>
     /// <param name="forceBeatorajaBmtProjection">今回の必要BMT出力に署名一致による省略を適用しないか。</param>
+    /// <param name="isNormalStartup">描画後の通常起動だけ、未読込の所属行を譜面情報と並行して読みます。</param>
     internal async Task<StartupRequiredInitializationResult> InitializeRequiredAsync(BMSLibrary library, BMSPlaylist playlist,
         Lr2SongDbSyncWorkflowOwner lr2Workflow, PerformanceInteraction performanceInteraction, LibraryFileMutationCapability capability, IUiDialogService dialogs, OperationProgressRequest originatingRequest = null, CustomFolderOutputSettingsSnapshot customFolderSettings = null,
-        LeapYearFolderRepairApproval leapYearRepairApproval = null, Action<LeapYearFolderRepairNotification> repairNotificationObserver = null, Action<LibraryScanWarning> warningObserver = null, Action<ScoreAdoptionNotification> scoreNotificationObserver = null, bool forceBeatorajaBmtProjection = false, Func<bool> isShutdownRequested = null)
+        LeapYearFolderRepairApproval leapYearRepairApproval = null, Action<LeapYearFolderRepairNotification> repairNotificationObserver = null, Action<LibraryScanWarning> warningObserver = null, Action<ScoreAdoptionNotification> scoreNotificationObserver = null, bool forceBeatorajaBmtProjection = false, Func<bool> isShutdownRequested = null, bool isNormalStartup = true)
     {
         Task<LibraryFileInitializationResult> filesTask = Task.Run(() => library.InitializeStartup([], null, performanceInteraction, capability, originatingRequest, leapYearRepairApproval, repairNotificationObserver, warningObserver, scoreNotificationObserver));
         Task<bool> headersTask;
@@ -356,7 +379,7 @@ internal sealed class StartupLibraryInitializationWorkflowOwner
             && library.Lr2Synchronization.EvaluateLr2SongDbSyncStatus(true, DateTime.UtcNow).IsNeeded;
         (RequiredChartInfoHydrationResult chartInfo, PlaylistStartupOutputsResult outputs) =
             await CompleteRequiredLocalAsync(library, playlist, fileResult, await headersTask.ConfigureAwait(false),
-                prepareAllCustomFolders, capability, originatingRequest, customFolderSettings, forceBeatorajaBmtProjection).ConfigureAwait(false);
+                prepareAllCustomFolders, capability, originatingRequest, customFolderSettings, forceBeatorajaBmtProjection, isNormalStartup, isShutdownRequested).ConfigureAwait(false);
 
         Exception lr2Failure = null;
         bool convergenceReady = fileResult.CatalogFullyApplied && !options.OperationModeLR2DB;
@@ -409,6 +432,8 @@ internal sealed class StartupLibraryInitializationWorkflowOwner
         BmsLibraryOptionsSnapshot options, IUiDialogService dialogs, Func<bool> isShutdownRequested = null)
     {
         ArgumentNullException.ThrowIfNull(dialogs);
+        // 整理が消す入力を実在するものとして復元しないよう、起動時整理の後に読む。整理の失敗は診断済みで、復元の成否に影響させない。
+        await temporaryStartupCompletion().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         PendingPackageRestoreException currentFailure;
         try
         {
@@ -447,20 +472,46 @@ internal sealed class StartupLibraryInitializationWorkflowOwner
 
     private static async Task<(RequiredChartInfoHydrationResult ChartInfo, PlaylistStartupOutputsResult Outputs)> CompleteRequiredLocalAsync(
         BMSLibrary library, BMSPlaylist playlist, LibraryFileInitializationResult fileResult, bool verifyRows, bool prepareAllCustomFolders,
-        LibraryFileMutationCapability capability, OperationProgressRequest originatingRequest, CustomFolderOutputSettingsSnapshot customFolderSettings = null, bool forceBeatorajaBmtProjection = false)
+        LibraryFileMutationCapability capability, OperationProgressRequest originatingRequest, CustomFolderOutputSettingsSnapshot customFolderSettings = null, bool forceBeatorajaBmtProjection = false,
+        bool isNormalStartup = false, Func<bool> isShutdownRequested = null)
     {
-        if (library.IsShutdownRequested) { throw new OperationCanceledException(); }
+        bool Stopping() => library.IsShutdownRequested || isShutdownRequested?.Invoke() == true;
+        if (Stopping()) { throw new OperationCanceledException(); }
         if (fileResult.NormalOutputBasePathChange is { } pathChange)
         {
             customFolderSettings = (customFolderSettings ?? playlist.GetCustomFolderOutputSettings()).WithDirectoryPaths(
                 path => BmsLibraryOptionsSnapshot.ApplyConfirmedRootPrefixes(path, [pathChange.Previous], [pathChange.Current]));
         }
-        RequiredChartInfoHydrationResult chartInfo = await Task.Run(() => library.EnsureRequiredStartupData(capability, originatingRequest)).ConfigureAwait(false);
+        (RequiredChartInfoHydrationResult chartInfo, PlaylistEntriesHydrationOwner.StartupRead entries) = await PrepareRequiredDataAsync(isNormalStartup,
+            () => playlist.BeginStartupEntriesRead(capability.PlaylistCapability, Stopping),
+            () => Task.Run(() => library.EnsureRequiredStartupData(capability, originatingRequest))).ConfigureAwait(false);
+        if (Stopping())
+        {
+            // 出力準備へ進まない場合も、回収した所属行の実失敗を終了取消で置き換えない。
+            if (entries != null) { await entries.Rows.ConfigureAwait(false); }
+            throw new OperationCanceledException();
+        }
         PlaylistStartupOutputsResult outputs = await playlist.CompleteStartupOutputsAsync(verifyRows, prepareAllCustomFolders,
             capability.PlaylistCapability, originatingRequest, customFolderSettings, forceBeatorajaBmtProjection,
-            fileResult.NormalOutputBasePathChange).ConfigureAwait(false);
+            fileResult.NormalOutputBasePathChange, entries).ConfigureAwait(false);
         if (library.IsShutdownRequested) { throw new OperationCanceledException(); }
         return (chartInfo, outputs);
+    }
+
+    /// <summary>通常起動では未公開の所属行と譜面情報を親受付内で読みます。両方を回収し、所属行の失敗は出力準備の従来の反映地点へ渡します。</summary>
+    internal static async Task<(RequiredChartInfoHydrationResult ChartInfo, PlaylistEntriesHydrationOwner.StartupRead Entries)> PrepareRequiredDataAsync(
+        bool isNormalStartup, Func<PlaylistEntriesHydrationOwner.StartupRead> beginEntriesRead, Func<Task<RequiredChartInfoHydrationResult>> prepareCharts)
+    {
+        PlaylistEntriesHydrationOwner.StartupRead entries = isNormalStartup ? beginEntriesRead() : null;
+        try
+        {
+            return (await prepareCharts().ConfigureAwait(false), entries);
+        }
+        finally
+        {
+            // 譜面情報側が失敗しても、接続を解放するまで待ち、同時に失敗した所属行の例外で元の失敗を置き換えない。
+            if (entries != null) { await ((Task)entries.Rows).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing); }
+        }
     }
 
     /// <summary>

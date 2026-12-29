@@ -33,7 +33,8 @@ internal sealed class PlaylistUrlDownloadStatusSnapshot : EventArgs
         string currentDisplayName,
         bool canCancel,
         PlaylistUrlAcquisitionKind kind,
-        IReadOnlyList<PlaylistCollectionActivity> activities = null)
+        IReadOnlyList<PlaylistCollectionActivity> activities = null,
+        long executionId = 0)
     {
         IsActive = isActive;
         TotalCount = isActive ? Math.Max(0, totalCount) : 0;
@@ -41,6 +42,7 @@ internal sealed class PlaylistUrlDownloadStatusSnapshot : EventArgs
         CurrentDisplayName = isActive ? currentDisplayName ?? string.Empty : string.Empty;
         CanCancel = isActive && canCancel;
         Kind = kind;
+        ExecutionId = executionId;
         Activities = isActive && kind == PlaylistUrlAcquisitionKind.ExternalPackageLookup && activities is { Count: > 0 }
             ? Array.AsReadOnly(activities.ToArray()) : [];
     }
@@ -54,6 +56,9 @@ internal sealed class PlaylistUrlDownloadStatusSnapshot : EventArgs
     internal string CurrentDisplayName { get; }
 
     internal bool CanCancel { get; }
+
+    /// <summary>この進捗を生んだ一回の取得を識別します。</summary>
+    internal long ExecutionId { get; }
 
     /// <summary>取得行の種別です。表示用の書式は保持しません。</summary>
     internal PlaylistUrlAcquisitionKind Kind { get; }
@@ -137,6 +142,8 @@ public sealed partial class PlaylistWorkspaceViewModel
 
     private CancellationTokenSource playlistUrlAcquisitionCancellation;
 
+    private long playlistUrlAcquisitionExecutionId;
+
     private readonly CancellationTokenSource playlistUrlShutdownCancellation = new();
 
     private readonly HashSet<Task> playlistUrlTasks = [];
@@ -150,7 +157,7 @@ public sealed partial class PlaylistWorkspaceViewModel
             if (playlistUrlAcquisitionCancellation != null && playlistUrlAcquisitionKind == PlaylistUrlAcquisitionKind.ExternalPackageLookup)
             {
                 UpdatePlaylistUrlDownloadStatus(true, playlistUrlAcquisitionTotalCount, playlistUrlAcquisitionCompletedCount,
-                    string.Empty, canCancel: false, playlistUrlAcquisitionKind);
+                    string.Empty, playlistUrlAcquisitionKind);
             }
         }
         NotifyPlaylistUrlAcquisitionAvailability();
@@ -481,10 +488,10 @@ public sealed partial class PlaylistWorkspaceViewModel
         Exception operationFailure = null;
         var workflow = new PlaylistCollectionWorkflow(playlistUrlAcquisitionWorkflow, null, install, options,
             progress => UpdatePlaylistUrlDownloadStatus(true, targets.Count, progress.Completed, displayName,
-                progress.Completed < targets.Count, PlaylistUrlAcquisitionKind.UrlDownload));
+                PlaylistUrlAcquisitionKind.UrlDownload));
         try
         {
-            UpdatePlaylistUrlDownloadStatus(true, targets.Count, 0, displayName, true, PlaylistUrlAcquisitionKind.UrlDownload);
+            UpdatePlaylistUrlDownloadStatus(true, targets.Count, 0, displayName, PlaylistUrlAcquisitionKind.UrlDownload);
             IReadOnlyList<PlaylistManualUrlResult> results = await Task.Run(() => workflow.RunManualAsync(targets, cancellation.Token)).ConfigureAwait(false);
             foreach (PlaylistManualUrlResult result in results)
             {
@@ -638,7 +645,7 @@ public sealed partial class PlaylistWorkspaceViewModel
         {
             if (cancellation != null)
             {
-                UpdatePlaylistUrlDownloadStatus(true, targets.Count, 0, string.Empty, true, PlaylistUrlAcquisitionKind.ExternalPackageLookup);
+                UpdatePlaylistUrlDownloadStatus(true, targets.Count, 0, string.Empty, PlaylistUrlAcquisitionKind.ExternalPackageLookup);
                 if (await install.PrepareAsync(cancellation.Token).ConfigureAwait(false))
                 {
                     var workflow = new PlaylistCollectionWorkflow(playlistUrlAcquisitionWorkflow, playlistExternalPackageLookupService,
@@ -676,17 +683,23 @@ public sealed partial class PlaylistWorkspaceViewModel
             playlistCollectionActivities = progress.Activities;
             playlistCollectionFinalizing = progress.IsFinalizing;
             UpdatePlaylistUrlDownloadStatus(true, playlistUrlAcquisitionTotalCount, progress.Completed,
-                string.Empty, canCancel: true, PlaylistUrlAcquisitionKind.ExternalPackageLookup);
+                string.Empty, PlaylistUrlAcquisitionKind.ExternalPackageLookup);
         }
     }
 
-    /// <summary>現在の取得を取り消します。自動収集の最終受付に入った要求には適用しません。</summary>
-    internal void CancelPlaylistUrlDownload()
+    /// <summary>取消可能な段階にある現在の取得を取り消します。</summary>
+    internal void CancelPlaylistUrlDownload() => CancelPlaylistUrlDownloadCore(null);
+
+    /// <summary>表示した取得と現在の取得が一致し、取消可能な場合に取り消します。</summary>
+    internal void CancelPlaylistUrlDownload(long executionId) => CancelPlaylistUrlDownloadCore(executionId);
+
+    private void CancelPlaylistUrlDownloadCore(long? executionId)
     {
         lock (playlistUrlAcquisitionSync)
         {
             CancellationTokenSource cancellation = playlistUrlAcquisitionCancellation;
-            if (!CanCancelPlaylistUrlDownload(cancellation)) { return; }
+            if ((executionId.HasValue && executionId.Value != playlistUrlAcquisitionExecutionId)
+                || !CanCancelPlaylistUrlDownload()) { return; }
             cancellation.Cancel();
             playlistUrlAcquisitionWorkflow.LogDownload(
                 "playlist_url_download cancel_requested completed="
@@ -700,14 +713,15 @@ public sealed partial class PlaylistWorkspaceViewModel
                 playlistUrlAcquisitionTotalCount,
                 playlistUrlAcquisitionCompletedCount,
                 playlistUrlAcquisitionCurrentDisplayName,
-                canCancel: false,
                 kind: playlistUrlAcquisitionKind);
         }
     }
 
-    // 表示の更新と古い表示から届く操作を、同じロック内の状態で判定します。
-    private bool CanCancelPlaylistUrlDownload(CancellationTokenSource cancellation) =>
-        cancellation?.IsCancellationRequested == false && !playlistCollectionFinalizing;
+    // 手動取得は全件確定で、自動収集は最終受付で取消を閉じ、表示と要求に同じ状態を使います。
+    private bool CanCancelPlaylistUrlDownload() => playlistUrlAcquisitionCancellation?.IsCancellationRequested == false
+        && (playlistUrlAcquisitionKind == PlaylistUrlAcquisitionKind.ExternalPackageLookup
+            ? !playlistCollectionFinalizing
+            : playlistUrlAcquisitionCompletedCount < playlistUrlAcquisitionTotalCount);
 
     private CancellationTokenSource BeginPlaylistUrlAcquisition(int totalCount, string currentDisplayName, PlaylistUrlAcquisitionKind kind)
     {
@@ -726,6 +740,7 @@ public sealed partial class PlaylistWorkspaceViewModel
             playlistCollectionProgressRevision = 0;
             playlistCollectionFinalizing = false;
             playlistCollectionActivities = [];
+            playlistUrlAcquisitionExecutionId++;
             playlistUrlAcquisitionCancellation = cancellation;
             return cancellation;
         }
@@ -739,7 +754,7 @@ public sealed partial class PlaylistWorkspaceViewModel
             if (!ReferenceEquals(playlistUrlAcquisitionCancellation, cancellation)) { return; }
             playlistCollectionActivities = [];
             playlistUrlAcquisitionCancellation = null;
-            UpdatePlaylistUrlDownloadStatus(false, 0, 0, string.Empty, canCancel: false, kind: PlaylistUrlAcquisitionKind.UrlDownload);
+            UpdatePlaylistUrlDownloadStatus(false, 0, 0, string.Empty, PlaylistUrlAcquisitionKind.UrlDownload);
         }
     }
 
@@ -748,7 +763,6 @@ public sealed partial class PlaylistWorkspaceViewModel
         int totalCount,
         int completedCount,
         string currentDisplayName,
-        bool canCancel,
         PlaylistUrlAcquisitionKind kind)
     {
         lock (playlistUrlAcquisitionSync)
@@ -774,9 +788,10 @@ public sealed partial class PlaylistWorkspaceViewModel
                     totalCount,
                     completedCount,
                     currentDisplayName,
-                    canCancel && CanCancelPlaylistUrlDownload(playlistUrlAcquisitionCancellation),
+                    CanCancelPlaylistUrlDownload(),
                     kind,
-                    playlistCollectionActivities));
+                    playlistCollectionActivities,
+                    playlistUrlAcquisitionExecutionId));
         }
     }
 

@@ -142,7 +142,7 @@ public sealed class SettingDialogLr2OwnerTests
             string installedChart = Path.Combine(songs, "Song", "Song.bms");
             AssertSong();
 
-            var removal = new PlaylistRemovalWorkflowOwner(dialogs, () => playlist, () => library, () => config, composition.CustomFolderOutputSettingsProvider);
+            var removal = new PlaylistRemovalWorkflowOwner(dialogs, () => playlist, () => config, composition.CustomFolderOutputSettingsProvider);
             TestUiDispatcherHost.AwaitTaskOnDispatcher(removal.RemoveTreeTableAsync(table, () => { }), "drive-root-remove-table");
             Assert.IsFalse(Directory.Exists(managed));
             Assert.IsFalse(playlist.BMSTables.Contains(table));

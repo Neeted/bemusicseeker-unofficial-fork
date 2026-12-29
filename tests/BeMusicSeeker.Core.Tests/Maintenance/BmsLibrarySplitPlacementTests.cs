@@ -841,7 +841,7 @@ public sealed class BmsLibrarySplitPlacementTests
             { BmsCharts = owned, BmsonCharts = [] };
             try
             {
-                LibraryResourceIndexTestSupport.GetOwner(library).Replace(LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanBuilder.BuildFromRoots([root])));
+                LibraryResourceIndexTestSupport.GetOwner(library).Replace(LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanTestSupport.BuildFromRoots([root])));
 
                 Search(library, criteria: CriteriaNinety);
 

@@ -605,7 +605,7 @@ internal sealed class CatalogMutationOwner
                 ? [.. chart.Warnings.Where(warning => warning.Kind != ChartWarningKind.Lr2PathEncodingUnsupported
                         && warning.Kind != ChartWarningKind.Lr2PathTooLong),
                     .. Lr2CompatibilityWarningProjection.BuildWarnings(new ResourceHealthMaintenanceSnapshot
-                    { Lr2WarningFlags = (int)Lr2CompatibilityEvaluator.EvaluateChartPath(change.NewPath).WarningFlags })]
+                    { Lr2WarningFlags = (int)Lr2CompatibilityEvaluator.EvaluateChartPathWarnings(change.NewPath) })]
                 : chart.Warnings;
             ChartFile next = ChartFileProjection.WithMaintenance(chart with
             {
@@ -1464,11 +1464,6 @@ internal sealed class CatalogInstalledTargetUpsertRequest
     internal IReadOnlyList<ChartPackage> InstallRowsToUpsert { get; }
 
     internal IReadOnlyList<CatalogChartMutationFact> AddedCharts { get; }
-
-    private static IReadOnlyList<T> Snapshot<T>(IEnumerable<T> values)
-    {
-        return Array.AsReadOnly([.. values ?? []]);
-    }
 
     private static IReadOnlyList<string> SnapshotInstallPaths(IEnumerable<string> values)
     {

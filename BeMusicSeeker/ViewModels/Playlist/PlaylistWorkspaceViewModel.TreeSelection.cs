@@ -479,14 +479,6 @@ public sealed partial class PlaylistWorkspaceViewModel
         }
     }
 
-    internal bool IsCurrentPlaylistSummarySelection(long selectionRevision)
-    {
-        lock (playlistDetailSelectionSyncRoot)
-        {
-            return IsCurrentPlaylistSummarySelectionWithoutLock(selectionRevision);
-        }
-    }
-
     private bool IsCurrentPlaylistSummarySelectionWithoutLock(long selectionRevision)
     {
         return selectionRevision == playlistDetailSelectionRevision

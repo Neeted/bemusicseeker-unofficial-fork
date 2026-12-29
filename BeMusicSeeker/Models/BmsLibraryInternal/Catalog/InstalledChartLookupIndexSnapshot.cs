@@ -120,7 +120,13 @@ internal sealed class PrimaryHashLookupState : IPrimaryHashLookup
     private static readonly ImmutableDictionary<string, int> EmptyCounts =
         ImmutableDictionary<string, int>.Empty.WithComparers(StringComparer.OrdinalIgnoreCase);
 
-    private ImmutableDictionary<string, int> primaryHashCounts = EmptyCounts;
+    private ImmutableDictionary<string, int> primaryHashCounts;
+
+    /// <summary>同時構築時だけ所持索引の不変なMD5件数表を初期値として共有し、以後の差分は主索引内で反映します。</summary>
+    internal PrimaryHashLookupState(OwnedChartHashIndexRoot initial = null)
+    {
+        primaryHashCounts = initial?.Md5Counts ?? EmptyCounts;
+    }
 
     private PrimaryHashLookupSnapshot snapshot;
 
@@ -140,35 +146,22 @@ internal sealed class PrimaryHashLookupState : IPrimaryHashLookup
             : 0;
     }
 
-    /// <summary>
-    /// chart の primary md5 を追加します。
-    /// </summary>
-    /// <param name="lookupHash">owned chart の md5。</param>
-    internal void AddPrimaryHash(string lookupHash)
+    /// <summary>主索引の初期構築時は一件ずつ、確定時はMD5ごとに相殺した所有件数の増減を反映します。</summary>
+    internal void ApplyPrimaryHashDelta(string lookupHash, int delta)
     {
-        if (!string.IsNullOrWhiteSpace(lookupHash))
+        if (delta == 0 || string.IsNullOrWhiteSpace(lookupHash))
         {
-            primaryHashCounts = primaryHashCounts.SetItem(
-                lookupHash,
-                primaryHashCounts.TryGetValue(lookupHash, out int count) ? count + 1 : 1);
-            MarkDirty();
+            return;
         }
-    }
-
-    /// <summary>
-    /// chart の primary md5 を削除します。
-    /// </summary>
-    /// <param name="lookupHash">owned chart の md5。</param>
-    internal void RemovePrimaryHash(string lookupHash)
-    {
-        if (!string.IsNullOrWhiteSpace(lookupHash)
-            && primaryHashCounts.TryGetValue(lookupHash, out int currentCount))
+        int count = primaryHashCounts.GetValueOrDefault(lookupHash) + delta;
+        if (count < 0)
         {
-            primaryHashCounts = currentCount <= 1
-                ? primaryHashCounts.Remove(lookupHash)
-                : primaryHashCounts.SetItem(lookupHash, currentCount - 1);
-            MarkDirty();
+            throw new InvalidOperationException("Primary hash owner count delta underflow.");
         }
+        primaryHashCounts = count == 0
+            ? primaryHashCounts.Remove(lookupHash)
+            : primaryHashCounts.SetItem(lookupHash, count);
+        MarkDirty();
     }
 
     /// <summary>

@@ -690,6 +690,8 @@ internal sealed class PackageChartEntry : INotifyPropertyChanged
         {
             ChartWarningKind kind = selectedCandidate.MetadataRelation switch
             {
+                InstallEstimationMetadataRelation.Unrelated or InstallEstimationMetadataRelation.Unavailable
+                    when selectedCandidate.IsSoundSetDirectory => ChartWarningKind.InstallEstimationSoundSet,
                 InstallEstimationMetadataRelation.Unrelated => ChartWarningKind.InstallEstimationUnrelated,
                 InstallEstimationMetadataRelation.Unavailable => ChartWarningKind.InstallEstimationMetadataUnavailable,
                 _ => ChartWarningKind.InstallEstimationMetadataMismatch

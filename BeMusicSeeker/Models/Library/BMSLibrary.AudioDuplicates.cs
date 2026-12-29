@@ -119,7 +119,7 @@ public partial class BMSLibrary
     /// </remarks>
     /// <param name="progress">進捗の受け手。探索を実行するスレッドから同期に呼ばれ、例外は探索の失敗として伝わります。</param>
     /// <param name="cancellationToken">取消の合図。<see cref="OperationCanceledException"/> を送出します。</param>
-    /// <exception cref="InvalidOperationException">列挙が不完全な場合（登録ルートが存在しない場合を含む）と、ブリッジの契約の不一致。</exception>
+    /// <exception cref="InvalidOperationException">列挙に失敗した場合（登録ルートが存在しない場合を含む）。Everythingの失敗は管理側の列挙へ切り替え、それも不完全なときに送出します。</exception>
     internal void SearchAudioDuplicateFolders(
         IProgress<AudioDuplicateSearchProgress> progress, CancellationToken cancellationToken)
     {
@@ -154,7 +154,7 @@ public partial class BMSLibrary
 
         // 以降はロックを保持しない。入力は不変の捕捉だけを読む。
         progress?.Report(new AudioDuplicateSearchProgress(AudioDuplicateSearchStage.Enumerate));
-        WavOggCollisionSearchResult search = WavOggCollisionFinder.Find(roots, everythingNative, audioDuplicateRootFileEnumerator);
+        WavOggCollisionSearchResult search = WavOggCollisionFinder.Find(roots, everythingClient, audioDuplicateRootFileEnumerator);
         long enumerateEndMs = totalStopwatch.ElapsedMilliseconds;
         if (!search.Success)
         {

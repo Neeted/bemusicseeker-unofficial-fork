@@ -28,21 +28,6 @@ internal static class ChartDirectoryScanBuilder
 
     internal static readonly string[] TextExtensions = [".txt"];
 
-    private static readonly HashSet<string> chartExtensionsSet = new(ChartExtensions, StringComparer.OrdinalIgnoreCase);
-
-    private static readonly HashSet<string> audioExtensionsSet = new(AudioExtensions, StringComparer.OrdinalIgnoreCase);
-
-    private static readonly HashSet<string> imageExtensionsSet = new(ImageExtensions, StringComparer.OrdinalIgnoreCase);
-
-    private static readonly HashSet<string> movieExtensionsSet = new(MovieExtensions, StringComparer.OrdinalIgnoreCase);
-
-    internal static ChartScanResult BuildFromRoots(IEnumerable<string> roots)
-    {
-        return TryBuildFromRoots(roots, out ChartScanResult result, out _)
-            ? result
-            : new ChartScanResult();
-    }
-
     /// <summary>指定rootの実列挙が完全な場合だけ、譜面所有境界を含む六分類の走査結果を返します。</summary>
     /// <param name="rootFileEnumerator">呼出し元と共有する任意の列挙境界。未指定なら通常のFS列挙を使います。</param>
     internal static bool TryBuildFromRoots(IEnumerable<string> roots, out ChartScanResult result, out string failureReason,
@@ -58,11 +43,6 @@ internal static class ChartDirectoryScanBuilder
         result = BuildFromGroupedPaths(enumerationResult);
         failureReason = string.Empty;
         return true;
-    }
-
-    internal static ChartScanResult BuildFromChartDirectories(IEnumerable<string> chartDirectories)
-    {
-        return BuildFromRoots(chartDirectories);
     }
 
     internal static IReadOnlyList<RootFileEnumerationGroup> CreateDefaultEnumerationGroups(bool includeAllFiles = false, bool includeTextFiles = true, bool includeDirectoryMetadata = false)
@@ -244,7 +224,7 @@ internal static class ChartDirectoryScanBuilder
                 string ownerDirectory = ownerDirectories[i];
                 string relativePath = ChartResourcePathNormalizer.NormalizeResourceKeyForLookup(
                     ChartResourcePathNormalizer.NormalizeRelativePathForLookup(ownerDirectory, absolutePath));
-                if (string.IsNullOrWhiteSpace(relativePath))
+                if (string.IsNullOrEmpty(relativePath))
                 {
                     continue;
                 }
@@ -295,11 +275,6 @@ internal static class ChartDirectoryScanBuilder
                 chartDirectoriesWithTextFiles.Add(directory);
             }
         }
-    }
-
-    internal static void AddDirectTextFileDirectories(ChartScanResult result, IEnumerable<string> textFilePaths)
-    {
-        AddDirectTextFileEntries(result, NormalizeTextFilePaths(textFilePaths).Select(path => new RootFileEnumerationEntry(path)));
     }
 
     internal static void AddDirectTextFileEntries(ChartScanResult result, IEnumerable<RootFileEnumerationEntry> textFileEntries)
@@ -443,31 +418,5 @@ internal static class ChartDirectoryScanBuilder
         {
             destination[entry.Key] = [.. entry.Value.OrderBy(hash => hash)];
         }
-    }
-
-    internal static bool IsChartFile(string path)
-    {
-        return HasExtension(path, chartExtensionsSet);
-    }
-
-    internal static bool IsAudioFile(string path)
-    {
-        return HasExtension(path, audioExtensionsSet);
-    }
-
-    internal static bool IsImageFile(string path)
-    {
-        return HasExtension(path, imageExtensionsSet);
-    }
-
-    internal static bool IsMovieFile(string path)
-    {
-        return HasExtension(path, movieExtensionsSet);
-    }
-
-    private static bool HasExtension(string path, ISet<string> extensions)
-    {
-        string extension = Path.GetExtension(path ?? string.Empty);
-        return !string.IsNullOrWhiteSpace(extension) && extensions.Contains(extension);
     }
 }

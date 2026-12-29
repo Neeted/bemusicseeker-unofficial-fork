@@ -4,10 +4,6 @@ public class ProgressDialogSettings
 {
     public static ProgressDialogSettings WithLabelOnly = new(showSubLabel: false, showCancelButton: false, showProgressBarIndeterminate: true);
 
-    public static ProgressDialogSettings WithSubLabel = new(showSubLabel: true, showCancelButton: false, showProgressBarIndeterminate: true);
-
-    public static ProgressDialogSettings WithSubLabelAndCancel = new(showSubLabel: true, showCancelButton: true, showProgressBarIndeterminate: true);
-
     public bool ShowSubLabel { get; set; }
 
     public bool ShowCancelButton { get; set; }

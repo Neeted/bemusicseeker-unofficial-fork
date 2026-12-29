@@ -62,6 +62,52 @@ public sealed class BmsLibraryPlaylistReferenceServiceTests
         Assert.AreEqual(four.Revision, owner.ReferenceRevision, "no-opは参照版を進めません。");
     }
 
+    /// <summary>旧表を重複項目のある新表へ置換し、同一入力の再適用で版が進まず、通常削除で最後の一件まで表順と参照を保つことを確認します。</summary>
+    [TestMethod]
+    public void ReferenceReplacement_RetainsMultiplicityAcrossRepeatedInputAndSubsequentDeltas()
+    {
+        var publisher = new NormalLibraryRefreshPublisher();
+        var owner = new BmsLibraryPlaylistReferenceOwner(publisher, () => { });
+        var old = new BMSTable { name = "Old", symbol = "O" };
+        var retained = new BMSTable { name = "Retained", symbol = "R" };
+        var replacement = new BMSTable { name = "New", symbol = "N" };
+        TestablePlaylistEntry first = CreateEntry(new string('a', 32));
+        TestablePlaylistEntry second = CreateEntry(first.md5);
+        TestablePlaylistEntry obsolete = CreateEntry(new string('b', 32));
+        var key = PlaylistEntryLookupKey.FromEntry(first);
+        var removed = PlaylistEntryLookupKey.FromEntry(obsolete);
+        owner.ReplaceTables([Snapshot(old, 0, CreateEntry(first.md5), obsolete), Snapshot(retained, 1, CreateEntry(first.md5))]);
+        PlaylistReferenceReadSnapshot before = owner.Capture([key, removed]);
+        Assert.AreEqual("O R", before.Values[key].Symbols);
+        Assert.AreEqual("O", before.Values[removed].Symbols);
+
+        PlaylistReferenceCommitReceipt changed = owner.ReplaceTables([Snapshot(replacement, 0, first, second)], removals: [old]);
+        Assert.AreEqual(before.Revision, changed.BaseRevision);
+        Assert.AreEqual(before.Revision + 1, changed.Revision);
+        Assert.AreEqual(2, changed.Changes.Count);
+        Assert.IsNull(changed.Changes[removed]);
+        Assert.AreEqual("N R", ChangedDisplay(changed, key).Symbols);
+        Assert.AreEqual("New" + Environment.NewLine + "Retained", ChangedDisplay(changed, key).Names);
+        PlaylistReferenceReadSnapshot after = owner.Capture([key, removed]);
+        Assert.AreEqual(changed.Revision, after.Revision);
+        Assert.IsFalse(after.Values.ContainsKey(removed));
+        Assert.AreEqual("N R", after.Values[key].Symbols);
+
+        int version = publisher.Version;
+        Assert.IsNull(owner.ReplaceTables([Snapshot(replacement, 0, first, second)]));
+        Assert.AreEqual(version, publisher.Version);
+        Assert.AreEqual(changed.Revision, owner.ReferenceRevision);
+
+        PlaylistReferenceCommitReceipt one = owner.Apply([Delta(replacement, first, first.CaptureValue(), null)]);
+        Assert.AreEqual(changed.Revision + 1, one.Revision);
+        Assert.AreEqual(0, one.Changes.Count);
+        Assert.AreEqual("N R", owner.Find(first.md5, null).Symbols);
+        PlaylistReferenceCommitReceipt zero = owner.Apply([Delta(replacement, second, second.CaptureValue(), null)]);
+        Assert.AreEqual("R", ChangedDisplay(zero, key).Symbols);
+        PlaylistReferenceCommitReceipt added = owner.Apply([Delta(replacement, first, null, first.CaptureValue())]);
+        Assert.AreEqual("N R", ChangedDisplay(added, key).Symbols);
+    }
+
     /// <summary>実header更新で索引lockを保持しても、別threadの参照版読取りは解放前に旧確定版を返し、完了後は新しい不変receiptと一致します。</summary>
     [TestMethod]
     public async Task ReferenceRevision_DoesNotWaitForHeaderMutationLock()

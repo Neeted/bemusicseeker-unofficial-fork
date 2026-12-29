@@ -149,19 +149,6 @@ internal sealed class Lr2NormalFolderCurrentBmsLookup
             queryDiagnostics);
     }
 
-    /// <summary>
-    /// full scan の祖先存在判定を不変 facts として保持します。
-    /// </summary>
-    internal static Lr2NormalFolderCurrentBmsLookup CreateFromDirectorySet(
-        IEnumerable<string> directories)
-    {
-        return CreateFromScopedFacts(
-            (directories ?? [])
-                .Where(directory => !string.IsNullOrWhiteSpace(directory))
-                .Select(directory => new KeyValuePair<string, int>(directory, 1)),
-            []);
-    }
-
     /// <summary>指定 directory に現在 BMS が存在するかを、捕捉済み件数で判定します。</summary>
     internal bool HasBmsChartUnderDirectory(string directoryPath)
     {

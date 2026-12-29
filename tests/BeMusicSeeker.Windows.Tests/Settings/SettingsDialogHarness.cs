@@ -72,8 +72,7 @@ internal sealed class SettingsDialogHarness : IDisposable
             : new SettingsDialogViewModel(databaseScope, state, workspace, output, history, roots, selectedFactory, playback, sync,
                 settingsEditSession ?? new SettingsEditSession(values), new ApplicationDataUninstallWorkflowOwner(settingsDialogs, new Lr2ApplicationDataUninstallStore(databaseScope)), applicationLifetime: applicationLifetime ?? TestApplicationContext.CreateLifetime(),
                 cultureCatalog: TestApplicationContext.CreateCultureCatalog(), schemaDialogs: settingsDialogs,
-                reportApplyFailure: reportApplyFailure, externalShellGateway: ExternalShellGatewayPolicy.Current,
-                applicationPathSnapshot: ApplicationPathPolicy.Current, audioDeviceCatalog: audioDeviceCatalog ?? new TestAudioDeviceCatalog(),
+                reportApplyFailure: reportApplyFailure, externalShellGateway: ExternalShellGatewayPolicy.Current, audioDeviceCatalog: audioDeviceCatalog ?? new TestAudioDeviceCatalog(),
                 audioSettingsGateway: audioSettingsGateway ?? new TestAudioSettingsGateway(), requestOperationModeRestart: restart ?? UnexpectedRestart,
                 audioDeviceTestWorkflow: audioDeviceTestWorkflow ?? AudioDeviceTestWorkflowTestFactory.Create(), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault(), readLongPath: readLongPath);
         return new SettingsDialogHarness(dialog, state, workspace, output, history);
@@ -85,6 +84,11 @@ internal sealed class SettingsDialogHarness : IDisposable
     /// <summary>設定確定後の初期化・再読込みと必須完了の境界を制御します。</summary>
     internal sealed class RecordingSettingsStatePort : ISettingsDialogStatePort
     {
+        /// <summary>一時ファイルの手動削除を要求された回数です。</summary>
+        internal int CleanUpCount { get; private set; }
+
+        public Task CleanUpTemporaryFilesAsync() { CleanUpCount++; return Task.CompletedTask; }
+
 
         internal RecordingSettingsStatePort(bool hasActiveLibraryProfile)
         {

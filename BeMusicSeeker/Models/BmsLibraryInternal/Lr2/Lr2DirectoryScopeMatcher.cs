@@ -39,16 +39,6 @@ internal sealed class Lr2DirectoryScopeMatcher
         return ContainsDirectory(Lr2FolderPath.SafeGetDirectoryName(path));
     }
 
-    internal bool ContainsNormalizedFilePath(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return false;
-        }
-
-        return ContainsNormalizedDirectory(Lr2FolderPath.SafeGetParentNormalizedDirectory(path));
-    }
-
     internal bool ContainsDirectory(string directory)
     {
         return ContainsNormalizedDirectory(Lr2FolderPath.NormalizeDirectoryPath(directory));

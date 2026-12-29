@@ -296,17 +296,6 @@ internal sealed class LibraryFileOperationSynchronization
             ? catalogMutationBoundary.TryBlockMutation(operation, notices, capability)
             : mutationBoundary.TryBlockMutation(operation, notices, capability);
 
-    /// <summary>対象の物理変更に必要な共通受付を取得、または受理済み権限で借用します。呼出元が後片付け後に解放します。</summary>
-    /// <param name="capability">同じ共通受付ownerの生存権限。nullは新規の非待機受付で、借用終端では外側leaseを解放しません。</param>
-    internal LibraryFileMutationLease EnterWriteScope(string operation, LibraryFileMutationCapability capability = null)
-    {
-        // Admission is intentionally the only long-lived scope.  Snapshot
-        // locks are acquired by the operation immediately around its model
-        // snapshot and are released before any filesystem, DB, cleanup, or
-        // publication work begins.
-        return EnterMutationReservation(operation, capability);
-    }
-
     /// <summary>raw 側の境界は共通受付のBusyをnullで返すだけでパス収束の警告を持たないため、警告の収集先は常に null です。</summary>
     private LibraryFileMutationLease EnterMutationReservation(string operation, LibraryFileMutationCapability capability = null)
     {

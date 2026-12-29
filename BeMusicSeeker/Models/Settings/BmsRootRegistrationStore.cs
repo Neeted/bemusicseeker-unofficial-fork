@@ -13,6 +13,7 @@ namespace BeMusicSeeker.Models;
 internal sealed class BmsRootRegistrationStore
 {
     private readonly Settings settings;
+    private readonly object soundSetGate = new();
     private readonly Func<Lr2ConfigOwner?> ownerProvider;
     private readonly Func<CustomFolderOutputSettingsSnapshot>? placementProvider;
     private readonly Action<CustomFolderOutputSettingsSnapshot>? publishPlacement;
@@ -83,6 +84,7 @@ internal sealed class BmsRootRegistrationStore
                 CustomFolderOutputBaseRegistry.DeserializeBaseDirectories(path), CustomFolderOutputBaseRegistry.SerializeBaseDirectories),
             _ => Replace(path)
         }, pathNames);
+        UpdateSoundSetDirectories(paths => paths.Select(Replace));
         PublishSavedValues(values, () =>
         {
             owner?.Publish(publicationChange, publishedPlacement);
@@ -159,7 +161,12 @@ internal sealed class BmsRootRegistrationStore
     {
         settings.Publish(values.ToArray());
         publishRoots();
-        foreach (EventHandler observer in Published?.GetInvocationList() ?? [])
+        Notify(Published);
+    }
+
+    private void Notify(EventHandler? published)
+    {
+        foreach (EventHandler observer in published?.GetInvocationList() ?? [])
         {
             try { observer(this, EventArgs.Empty); }
             catch (Exception failure)
@@ -168,6 +175,40 @@ internal sealed class BmsRootRegistrationStore
                 catch { /* 成立済み保存は診断先の失敗で取り消しません。 */ }
             }
         }
+    }
+
+    /// <summary>サウンドセットディレクトリの登録が保存・公開された後に通知します。BMSルートの登録とは別に通知します。</summary>
+    internal event EventHandler? SoundSetDirectoriesPublished;
+
+    /// <summary>保存済みのサウンドセットディレクトリを、消失したフォルダも含めて登録順に捕捉します。</summary>
+    internal IReadOnlyList<string> CaptureSoundSetDirectories()
+        => Array.AsReadOnly(StandaloneBmsRootPathSettings.Deserialize(settings.SoundSetDirectories).ToArray());
+
+    /// <summary>検査済みのフォルダを登録の末尾へ加えて保存します。登録済みのフォルダは重複させません。</summary>
+    internal void AddSoundSetDirectories(IReadOnlyCollection<string> directories)
+        => UpdateSoundSetDirectories(paths => paths.Concat(directories));
+
+    /// <summary>一つのフォルダの登録を解除して保存します。フォルダ自体は変更しません。</summary>
+    internal void RemoveSoundSetDirectory(string directory)
+        => UpdateSoundSetDirectories(paths => paths.Where(path => !string.Equals(path, directory, StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>確定したフォルダの変更を発生順に適用し、変更元と配下の登録を同じ相対位置の移動先へ移します。該当がなければ保存しません。</summary>
+    /// <param name="changes">移動先を持つ改名・移動・統合だけを渡します。</param>
+    internal void RelocateSoundSetDirectories(IReadOnlyCollection<LibraryInstallDestinationChange> changes)
+        => UpdateSoundSetDirectories(paths => paths.Select(path => changes.Aggregate(path, (current, change) =>
+            LibraryInstallDestinationChange.RelocatePath(current, change.SourceFolderPath, change.DestinationFolderPath))));
+
+    /// <summary>画面の編集と操作側の追従が互いの更新を失わないよう、読取りから保存までを一つのゲートで行い、通知はその外で行います。</summary>
+    private void UpdateSoundSetDirectories(Func<IReadOnlyList<string>, IEnumerable<string>> change)
+    {
+        lock (soundSetGate)
+        {
+            IReadOnlyList<string> current = CaptureSoundSetDirectories();
+            IReadOnlyList<string> next = StandaloneBmsRootPathSettings.NormalizeConfigured(change(current));
+            if (current.SequenceEqual(next, StringComparer.Ordinal)) { return; }
+            settings.Commit((nameof(Settings.SoundSetDirectories), StandaloneBmsRootPathSettings.Serialize(next)));
+        }
+        Notify(SoundSetDirectoriesPublished);
     }
 
     private Lr2ConfigOwner GetOwner()

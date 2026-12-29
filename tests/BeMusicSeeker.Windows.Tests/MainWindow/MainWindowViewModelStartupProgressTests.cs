@@ -179,7 +179,7 @@ public sealed class MainWindowViewModelStartupProgressTests
         public void SaveEnvironmentForRestart(EnvironmentSettingsChange environment, string identity) => throw new AssertFailedException("Unexpected mode restart.");
     }
 
-    /// <summary>実起動の必須UI前はHTTP未開始で実設定Windowの開始を無効にし、成功公開後は元の起動TaskとWindowが存続したまま開始表示を閉じます。通知とHTTP本文を保持しても両索引準備が始まり、catalog登録・受付識別・実親終端を標準接続で確認します。</summary>
+    /// <summary>実起動の必須UI前はHTTP未開始で実設定Windowの開始を無効にし、成功公開後は元の起動TaskとWindowが存続したまま開始表示を閉じます。通知とHTTP本文を保持しても保存一覧の採用と両索引準備が進み、catalog登録・受付識別・実親終端を標準接続で確認します。</summary>
     [TestMethod]
     [DoNotParallelize]
     public void StartupRequiredUi_ActualTaskOwnsCompletionBeforeOptionalWorkStarts()
@@ -222,6 +222,10 @@ public sealed class MainWindowViewModelStartupProgressTests
             {
                 server = new SingleRequestHttpServer(httpOperation.Token, System.Text.Encoding.UTF8.GetBytes("[]"), holdBody: true);
                 fixture.Settings.TableListURL = server.Address;
+                const string savedBody = """[{"name":"Saved startup table","url":"https://example.test/startup","tag1":"Saved startup category"}]""";
+                var cache = new ExternalDataCache(fixture.Composition.ApplicationPathSnapshot.ExternalCacheDirectoryPath);
+                cache.Write(ExternalDataKind.TableList, server.Address, savedBody, () => true);
+                Assert.AreEqual(savedBody, cache.Read(ExternalDataKind.TableList, server.Address));
                 Task<bool> initialization = fixture.Start();
                 AwaitHttpArrival(fixture.Ui.Entered.Task, initialization, "startup-required-ui");
                 fixture.AssertBeforeUiCompletion();
@@ -253,6 +257,11 @@ public sealed class MainWindowViewModelStartupProgressTests
                 AwaitHttpTask(server.WaitForPhaseAsync(server.HeadersSent.Task, "catalog HTTP before notice completion", catalogTerminal.Task, initialization), "catalog-http-arrival");
                 Assert.IsFalse(initialization.IsCompleted, "InitializeAsyncは実通知Taskを引き続き待ちます。");
                 Assert.IsTrue(fixture.Owner.IsInitializationCompleted);
+                using (PlaylistImportDialogViewModel fromCache = fixture.Owner.PlaylistWorkspace.CreatePlaylistImportDialogSession())
+                {
+                    Assert.AreEqual("Saved startup table", fromCache.ExternalGroups.Single().Children.Single().Name);
+                    Assert.AreEqual("", fromCache.CatalogStatus);
+                }
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 Assert.IsTrue(settingsWindow.IsVisible, "通常起動成功は開いている設定Windowを閉じません。");
                 Assert.AreEqual(Visibility.Collapsed, start.Visibility, "成功公開の実通知で同じ開始buttonの表示を更新します。");
@@ -291,6 +300,10 @@ public sealed class MainWindowViewModelStartupProgressTests
                 fixture.OptionalRelease.TrySetResult();
                 AwaitHttpTask(backgroundTerminal, "startup-own-parent-terminal");
                 Assert.IsFalse(fixture.Owner.ProgressHub.IsStartupBackgroundInitializationActive);
+                Assert.AreEqual("[]", cache.Read(ExternalDataKind.TableList, server.Address));
+                using PlaylistImportDialogViewModel fromResponse = fixture.Owner.PlaylistWorkspace.CreatePlaylistImportDialogSession();
+                Assert.AreEqual(0, fromResponse.ExternalGroups.Count);
+                Assert.AreEqual(Resources.Playlist_import_catalog_empty, fromResponse.CatalogStatus);
             }
             catch (Exception httpPrimary) { httpPrimaryFailure = httpPrimary; throw; }
             finally
@@ -306,6 +319,7 @@ public sealed class MainWindowViewModelStartupProgressTests
                 try { shutdown = fixture.Owner.ShellShutdownWorkflow.RequestWindowCloseAsync(); }
                 catch (Exception failure) { httpCleanupFailures.Add(failure); }
                 httpOperation.Cancel();
+                server?.ReleaseBody.TrySetResult();
                 Task[] ownedHttpTasks = httpTasks.Concat(new Task?[] { shutdown, server?.Completion }.OfType<Task>()).ToArray();
                 try
                 {
@@ -382,6 +396,61 @@ public sealed class MainWindowViewModelStartupProgressTests
         }
     }
 
+    /// <summary>実起動のLR2バックアップ中だけ初期化の子行を表示し、初期化が続いていてもバックアップの終端で消します。</summary>
+    /// <remarks>
+    /// スコアDBの排他をUIスレッドで保持し、最適化がスコアDBを開く位置で止めて行を観測します。引数の受渡し・操作トークン・終端の消去の接続を保証し、段階ごとの文言と失敗時の結果はCoreへ分担します。
+    /// </remarks>
+    [TestMethod]
+    [DoNotParallelize]
+    public void StartupBackup_ShowsChildRowOnlyWhileBackupRuns()
+    {
+        TestUiDispatcherHost.Invoke(() =>
+        {
+            using var fixture = new CompletionFixture(lr2Mode: true);
+            UseOwnedEmptyCatalog(fixture);
+            string root = fixture.Settings.LR2RootPath;
+            string scoreDirectory = Path.Combine(root, "LR2files", "Database", "Score");
+            string backups = Path.Combine(root, "Backups");
+            Directory.CreateDirectory(scoreDirectory);
+            Directory.CreateDirectory(backups);
+            using (LR2ScoreDBExtended db = fixture.Composition.DatabaseScope.OpenScoreWrite(Path.Combine(scoreDirectory, "progress.db")))
+            {
+                db.Execute("CREATE TABLE user_data(value TEXT);");
+            }
+            fixture.Settings.LR2BackupPath = backups;
+            fixture.Settings.LR2BackupTarget = Backup.Target.SongDB | Backup.Target.ScoreDB;
+            fixture.Settings.LR2BackupSpan = 1;
+            fixture.Settings.LR2BackupNum = 1;
+            fixture.Settings.IsLR2BackupEnabled = true;
+            OperationProgressHubViewModel hub = fixture.Owner.ProgressHub;
+            OperationProgressRow[] BackupRows() => [.. hub.Rows.Where(row => row.Key == "task:lr2_backup")];
+            var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            hub.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName == nameof(OperationProgressHubViewModel.Rows) && BackupRows().Length > 0) { shown.TrySetResult(); }
+            };
+            fixture.Ui.Arm();
+            Assert.AreEqual(0, BackupRows().Length);
+            Task<bool> initialization;
+            // 終了処理も同じ排他を取るため、失敗時もfixtureの後片付けより先に解放します。
+            using (fixture.Composition.DatabaseScope.EnterScore())
+            {
+                initialization = fixture.Start();
+                AwaitArrival(shown.Task, initialization, "startup-backup-row");
+                OperationProgressRow row = BackupRows().Single();
+                Assert.IsTrue(row.IsIndeterminate);
+                Assert.AreEqual("startup", row.ParentKey);
+            }
+            AwaitArrival(fixture.Ui.Entered.Task, initialization, "startup-backup-required-ui");
+            Assert.IsTrue(hub.Rows.Any(row => row.Key == "startup"), "初期化の親行が残る間に子行の消去を確認します。");
+            Assert.AreEqual(0, BackupRows().Length);
+            Assert.AreEqual(1, Directory.GetDirectories(backups).Length);
+            fixture.Ui.Release.TrySetResult();
+            TestUiDispatcherHost.AwaitTaskOnDispatcher(initialization, "startup-backup-terminal");
+            Assert.IsTrue(initialization.GetAwaiter().GetResult());
+        });
+    }
+
     /// <summary>実入口のUI失敗を親解放後に通知し、通知失敗でも元原因・cleanupを保持して次の明示初期化を受理します。</summary>
     [TestMethod]
     [DataRow(false)] // 元の必須UI失敗を通常の通知先へ渡します。
@@ -399,12 +468,10 @@ public sealed class MainWindowViewModelStartupProgressTests
                 if (presenterThrows) { throw new InvalidOperationException("failure presenter failed"); }
             }));
             UseOwnedEmptyCatalog(fixture);
-            bool failUi = true;
-            fixture.Owner.RequiredStartupUiApplying += () => { if (failUi) { throw failure; } };
             fixture.Ui.Arm();
             Task<bool> initialization = fixture.Start();
             AwaitArrival(fixture.Ui.Entered.Task, initialization, "startup-ui-failure-arrival");
-            fixture.Ui.Release.TrySetResult();
+            fixture.Ui.Release.TrySetException(failure);
             TestUiDispatcherHost.AwaitTaskOnDispatcher(initialization, "startup-ui-failure-terminal");
             Assert.IsFalse(initialization.GetAwaiter().GetResult());
             Assert.AreEqual(1, recorded.Count);
@@ -419,7 +486,6 @@ public sealed class MainWindowViewModelStartupProgressTests
             Assert.IsFalse(fixture.Composition.OperationAdmission.IsActive);
             Assert.IsFalse(fixture.Composition.PlaylistOperationAdmission.IsActive);
             Assert.IsFalse(fixture.Scheduler.IsStarted);
-            failUi = false;
             Task<bool> retry = fixture.Start();
             TestUiDispatcherHost.AwaitTaskOnDispatcher(retry, "startup-ui-failure-next-explicit");
             Assert.IsTrue(retry.GetAwaiter().GetResult());
@@ -494,11 +560,10 @@ public sealed class MainWindowViewModelStartupProgressTests
                 UseOwnedEmptyCatalog(fixture);
                 attachedHub = fixture.Owner.ProgressHub;
                 attachedHub.AttachLanguagePresentation();
-                fixture.Owner.RequiredStartupUiApplying += () => throw failure;
                 fixture.Ui.Arm();
                 Task<bool> initialization = fixture.Start();
                 AwaitArrival(fixture.Ui.Entered.Task, initialization, "startup-preflight-language-arrival");
-                fixture.Ui.Release.TrySetResult();
+                fixture.Ui.Release.TrySetException(failure);
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(initialization, "startup-preflight-language-terminal");
                 StartupProgressWorkflowOwner progress = attachedHub.StartupProgress;
                 Assert.IsTrue(progress.IsFailed);
@@ -821,49 +886,44 @@ public sealed class MainWindowViewModelStartupProgressTests
         });
     }
 
-    /// <summary>実player置換をawait中の終了は構成失敗へ読み替えず、開始済み置換Taskと終了Taskを両方回収します。</summary>
+    /// <summary>LR2モードの起動でフォルダの列挙が失敗したら、起動は完了し、LR2同期の失敗をエラーとして一件だけ通知します。</summary>
     [TestMethod]
     [DoNotParallelize]
-    public void StartupPlayerReplacement_ShutdownWaitsForActualReplacementAndKeepsFirstStartup()
+    public void StartupLr2SyncFailure_IsNotifiedOnceAfterCompletion()
     {
         TestUiDispatcherHost.Invoke(() =>
         {
-            using var release = new ManualResetEventSlim();
-            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var player = new FakeBmsPlayer { BeforeClose = () => { entered.TrySetResult(); release.Wait(); } };
-            var failures = new List<StartupLibraryInitializationFailurePresentation>();
-            using var fixture = new CompletionFixture(new CallbackFailurePresenter(failures.Add), () => player);
+            using var fixture = new CompletionFixture(lr2Mode: true, lifetime: new TestApplicationLifetime(firstStartup: false),
+                rootFileEnumerator: new FailingRootFileEnumerator());
             UseOwnedEmptyCatalog(fixture);
-            fixture.Settings.UsePlayeruBMplay = true;
-            fixture.Settings.uBMplayPath = Path.Combine(fixture.Composition.ApplicationPathSnapshot.DataDirectoryPath, "uBMplay.exe");
-            File.WriteAllBytes(fixture.Settings.uBMplayPath, []);
-            Task<bool>? initialization = null;
-            try
-            {
-                initialization = fixture.Start();
-                AwaitArrival(entered.Task, initialization, "startup-player-replacement-close");
-                Assert.IsTrue(fixture.Composition.OperationAdmission.IsActive);
-                Assert.IsTrue(fixture.Composition.PlaylistOperationAdmission.IsActive);
-                Assert.IsFalse(initialization.IsCompleted);
-                Task shutdown = fixture.Owner.ShellShutdownWorkflow.RequestWindowCloseAsync();
-                fixture.Track(shutdown);
-                Assert.IsFalse(shutdown.IsCompleted);
-                release.Set();
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(Task.WhenAll(initialization, shutdown), "startup-player-replacement-shutdown");
-                Assert.IsFalse(initialization.GetAwaiter().GetResult());
-                Assert.IsTrue(fixture.Lifetime.IsFirstStartup);
-                Assert.IsFalse(fixture.Owner.IsInitializationCompleted);
-                Assert.IsFalse(fixture.Scheduler.IsStarted);
-                Assert.AreEqual(0, failures.Count);
-                Assert.IsFalse(fixture.Composition.OperationAdmission.IsActive);
-                Assert.IsFalse(fixture.Composition.PlaylistOperationAdmission.IsActive);
-            }
-            finally
-            {
-                release.Set();
-                if (initialization != null) { TestUiDispatcherHost.AwaitTaskOnDispatcher(initialization, "startup-player-replacement-cleanup"); }
-            }
+            var requests = new List<UiMessageRequest>();
+            fixture.Dialogs.MessageObservedAsync = request => { requests.Add(request); return Task.CompletedTask; };
+            fixture.OptionalRelease.TrySetResult();
+
+            Task<bool> startup = fixture.Start();
+            TestUiDispatcherHost.AwaitTaskOnDispatcher(startup, "startup-lr2-sync-failure");
+
+            Assert.IsTrue(startup.GetAwaiter().GetResult());
+            // 遅れて届く重複も数えるため、起動後の背景処理が終わってから件数を確かめます。
+            TestUiDispatcherHost.AwaitTaskOnDispatcher(fixture.WaitForBackgroundTerminalAsync(), "startup-lr2-sync-failure-background");
+            UiMessageRequest request = requests.Single();
+            Assert.AreEqual(Resources.Error, request.Caption);
+            Assert.AreEqual(MessageBoxImage.Hand, request.Icon);
+            StringAssert.StartsWith(request.MessageBoxText, Resources.Statusbar_progress_phase_lr2_song_db_sync + Environment.NewLine);
+            StringAssert.Contains(request.MessageBoxText, FailingRootFileEnumerator.Reason);
         });
+    }
+
+    private sealed class FailingRootFileEnumerator : IRootFileEnumerator
+    {
+        internal const string Reason = "test_root_enumeration_failed";
+
+        public RootFileEnumerationResult EnumerateFiles(IEnumerable<string> rootDirectories, IEnumerable<RootFileEnumerationGroup> groups, bool verboseLog = false)
+        {
+            var result = new RootFileEnumerationResult();
+            result.MarkFailed(Reason);
+            return result;
+        }
     }
 
     /// <summary>受付外の実修復警告から次の明示起動が開始しても、旧結果は新tokenの必須UIや解禁を完了しません。</summary>
@@ -1155,10 +1215,7 @@ public sealed class MainWindowViewModelStartupProgressTests
                 songDbPath,
                 [tempDirectory],
                 lr2ConfigOwner: null,
-                lr2ScoreDbPath: null,
-                canWriteLr2Config: false,
-                canOutputLr2Folders: false,
-                canUseLr2Backup: false);
+                lr2ScoreDbPath: null);
             IStartupLibraryApplicationPort applicationPort = owner;
             applicationPort.AttachStartupLibrary(library);
             applicationPort.AttachStartupServices(new StartupLibraryServices(profile, library, playlist));
@@ -1204,7 +1261,7 @@ public sealed class MainWindowViewModelStartupProgressTests
         TestBmsPlaylist playlist = MainWindowViewModelTestFactory.CreatePlaylist(library.DatabaseScope, scope.SongDbPath, settings, library: library);
         try
         {
-            var profile = new LibraryProfile(false, scope.SongDbPath, [scope.DirectoryPath], null, null, false, false, false);
+            var profile = new LibraryProfile(false, scope.SongDbPath, [scope.DirectoryPath], null, null);
             IStartupLibraryApplicationPort applicationPort = owner;
             applicationPort.AttachStartupLibrary(library);
             applicationPort.AttachStartupServices(new StartupLibraryServices(profile, library, playlist));
@@ -1249,7 +1306,7 @@ public sealed class MainWindowViewModelStartupProgressTests
             using var releaseWriter = new ManualResetEventSlim();
             var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             Task? writer = null;
-            fixture.Owner.RequiredStartupUiApplying += () =>
+            fixture.Ui.AfterBoundary = () =>
             {
                 // 必須一覧の反映が終わった後だけwriterを保持し、独立した最終readを止める。
                 writer = Task.Run(() =>
@@ -1520,9 +1577,6 @@ public sealed class MainWindowViewModelStartupProgressTests
                 values.BeatorajaRootPath = beatoraja;
                 values.BeatorajaPlayerId = "A";
                 values.BeatorajaScoreDbPath = scorePath;
-                values.UsePlayeruBMplay = false;
-                values.UsePlayerLR2body = false;
-                values.UsePlayerBMIIDXView = false;
                 values.IsLR2BackupEnabled = false;
                 values.TableListURL = UnreachableHttpEndpoint.TableListUrl;
             });
@@ -1689,9 +1743,6 @@ public sealed class MainWindowViewModelStartupProgressTests
                     values.EnablePlaylistUrlCompletion = false;
                     values.EnableBeatorajaBmtOutput = false;
                     values.ScoreSource = ActiveScoreSource.Lr2;
-                    values.UsePlayeruBMplay = false;
-                    values.UsePlayerLR2body = false;
-                    values.UsePlayerBMIIDXView = false;
                     values.IsLR2BackupEnabled = false;
                     values.TableListURL = UnreachableHttpEndpoint.TableListUrl;
                 });

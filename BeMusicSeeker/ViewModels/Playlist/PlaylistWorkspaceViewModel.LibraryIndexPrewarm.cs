@@ -156,7 +156,7 @@ public sealed partial class PlaylistWorkspaceViewModel
         out int staleRetryCount)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        PlaylistLibraryResolveIndexSnapshot resolveIndex = dataSource.GetResolveIndexSnapshot(
+        PlaylistLibraryResolveIndexSnapshot resolveIndex = dataSource.PrewarmResolveIndex(
             cancellationToken,
             out cacheHit,
             out staleRetryCount);

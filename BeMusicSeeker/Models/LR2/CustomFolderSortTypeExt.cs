@@ -88,11 +88,6 @@ internal static class CustomFolderSortTypeExt
         return table[ftype][1];
     }
 
-    public static string ToTypeName(this LR2SongDBExtended.playlist.CustomFolderSortType ftype)
-    {
-        return ftype.ToString();
-    }
-
     public static LR2SongDBExtended.playlist.CustomFolderSortType FromColumnName(string cname)
     {
         return tableReverse0.TryGetValue(cname ?? string.Empty, LR2SongDBExtended.playlist.CustomFolderSortType.NONE);
@@ -106,11 +101,6 @@ internal static class CustomFolderSortTypeExt
     public static IEnumerable<LR2SongDBExtended.playlist.CustomFolderSortType> GetEnumerable()
     {
         return table.Select(kv => kv.Key);
-    }
-
-    public static IEnumerable<string> GetColumnNames()
-    {
-        return table.Select(kv => kv.Value[0]);
     }
 
     public static IEnumerable<string> GetDisplayNames()

@@ -43,7 +43,7 @@ internal sealed class RegularScoreDeliveryTestFixture : IDisposable
             });
         }
         var options = new BmsLibraryOptionsSnapshot { OperationModeLR2DB = true, LR2RootPath = root, UpdateLr2IrRankingCacheOnStartup = true };
-        Library = new TestBmsLibrary(databaseScope, songPath, null, scorePath, null, () => options, TestBmsFactory.MissingEverythingBridge, uiScheduler: new TestUiScheduler(() => null));
+        Library = new TestBmsLibrary(databaseScope, songPath, null, scorePath, null, () => options, TestBmsFactory.IsolatedApplicationPaths, uiScheduler: new TestUiScheduler(() => null));
         Library.StartupBackgroundTaskScheduler = (_, _, _, _) => false;
         Library.InitializeScoresOnly(null);
         ChangeRankings(Enumerable.Range(0, count).Select(i => (i, i switch { 0 => 10, 1 => 30, 2 => 20, _ => 100 + i })).ToArray());

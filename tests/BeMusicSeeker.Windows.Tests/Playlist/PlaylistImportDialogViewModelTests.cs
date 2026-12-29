@@ -10,7 +10,7 @@ namespace BeMusicSeeker.Tests;
 public sealed class PlaylistImportDialogViewModelTests
 {
 
-    /// <summary>空白だけの第二分類は直下の葉として扱い、非空の分類名は前後空白を保持します。元構造の子分類を持つ親だけを初期展開し、通常開閉を非表示・カタログ・検索解除・実翻訳変更後にも復元します。</summary>
+    /// <summary>空白だけの第二分類は直下の葉として扱い、非空の分類名は前後空白を保持します。元構造の子分類を持つ親だけを初期展開し、通常開閉をフィルター・検索解除・実翻訳変更後にも復元します。</summary>
     [TestMethod]
     [DoNotParallelize]
     public void Expansion_RestoresNormalStateAfterFiltersSearchAndCultureRefresh()
@@ -19,15 +19,14 @@ public sealed class PlaylistImportDialogViewModelTests
         try
         {
             BeMusicSeeker.Properties.Resources.Culture = System.Globalization.CultureInfo.GetCultureInfo("ja-JP");
-            using PlaylistImportDialogViewModel vm = Create();
             PlaylistImportCandidate a = C("a", "Alpha", tag1: "A", tag2: "Same child");
             PlaylistImportCandidate b = C("b", "Beta", tag1: "B", tag2: "Same child");
             PlaylistImportCandidate leafOnly = C("leaf", "Leaf only", tag1: "Leaf parent", tag2: " \t\u3000");
             PlaylistImportCandidate mixedDirect = C("mixed-direct", "Direct", tag1: "Mixed", tag2: " \t\u3000");
             const string nestedName = " \tChild\u3000 ";
             PlaylistImportCandidate mixedChild = C("mixed-child", "Nested", tag1: "Mixed", tag2: nestedName);
-            PlaylistImportCandidate[] catalog = [a, b, leafOnly, mixedDirect, mixedChild];
-            vm.UpdateCatalog(catalog, PlaylistImportCatalogState.Loaded);
+            using var vm = new PlaylistImportDialogViewModel(
+                _ => new(PlaylistImportStartStatus.Busy), [a, b, leafOnly, mixedDirect, mixedChild], PlaylistImportCatalogState.Loaded);
             Assert.IsTrue(vm.ExternalGroups.Where(x => x.Name is "A" or "B" or "Mixed").All(x => x.IsExpanded));
             PlaylistImportItem leafParent = vm.ExternalGroups.Single(x => x.Name == "Leaf parent");
             Assert.IsFalse(leafParent.IsExpanded);
@@ -53,14 +52,9 @@ public sealed class PlaylistImportDialogViewModelTests
             PlaylistImportItem mixed = vm.ExternalGroups.Single(x => x.Name == "Mixed");
             Assert.IsTrue(mixed.IsVisible && mixed.IsExpanded, "子分類が全部隠れても元構造の既定展開を維持する。");
             Assert.IsFalse(mixed.Children.Single(x => x.IsGroup).IsVisible);
-            vm.UpdateCatalog(catalog, PlaylistImportCatalogState.Loaded);
-            Assert.IsTrue(vm.ExternalGroups.Single(x => x.Name == "Mixed").IsExpanded, "フィルター中のカタログ更新も元構造で既定を決める。");
             vm.HideRegisteredUrls = false;
             Assert.IsFalse(vm.ExternalGroups[0].IsExpanded); Assert.IsTrue(vm.ExternalGroups[0].Children[0].IsExpanded);
             Assert.IsFalse(vm.ExternalGroups[1].Children[0].IsExpanded, "別親の同名分類を混同しない。");
-            Assert.IsTrue(vm.ExternalGroups.Single(x => x.Name == "Leaf parent").IsExpanded);
-            vm.UpdateCatalog(catalog, PlaylistImportCatalogState.Loaded);
-            Assert.IsFalse(vm.ExternalGroups[0].IsExpanded); Assert.IsTrue(vm.ExternalGroups[0].Children[0].IsExpanded);
             Assert.IsTrue(vm.ExternalGroups.Single(x => x.Name == "Leaf parent").IsExpanded);
             vm.SearchText = "Alpha";
             Assert.IsTrue(vm.ExternalGroups[0].IsExpanded && vm.ExternalGroups[0].Children[0].IsExpanded);

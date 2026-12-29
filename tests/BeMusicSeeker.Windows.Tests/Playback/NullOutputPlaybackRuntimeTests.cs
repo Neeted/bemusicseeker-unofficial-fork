@@ -194,6 +194,64 @@ public sealed class NullOutputPlaybackRuntimeTests
         Assert.AreEqual(readsAfterClose, native.ReadCalls, "解放済みsessionのreaderへ戻りません。");
     }
 
+    /// <summary>
+    /// 音源の照合順の変更は再生中の曲へ及ばず、先読みの有無によらず次の開始から使います。先読み後に順序を変えた開始では読み直します。
+    /// 開始時に順序を渡し忘れる誤り、再生中の差替え、古い順序の先読みの採用を検出します。
+    /// </summary>
+    /// <remarks>
+    /// コンテナーは内容で判定するため、どの名前にもWAVEを使い、採用したパスで区別します。
+    /// 同じ順序の先読みを読み直さず採用することは、パスでは区別できないため、NextSongPreloadOwnerTestsが確認します。
+    /// </remarks>
+    [TestMethod]
+    public async Task InternalPlayer_AudioCandidateOrderAppliesFromNextStartAndRejectsStalePreload()
+    {
+        const string mp3First = "Mp3,Written,Ogg,Wav,Flac";
+        const string flacFirst = "Flac,Written,Ogg,Wav,Mp3";
+        string path = FilePath("order.bms");
+        File.WriteAllText(path, "#PLAYER 1\n#BPM 120\n#WAV01 tone.wav\n#00111:01\n#02011:01\n");
+        foreach (string name in new[] { "tone.wav", "tone.mp3", "tone.flac" })
+        {
+            WritePannedWave(FilePath(name), (int)settings.PlayerSampleRate, channel: 0);
+        }
+        var player = new InternalBMSAutoPlayerSoundOnly(new SettingsPlayerSettingsGateway(() => settings), Output);
+        internalPlayer = player;
+        var starts = new List<PlaybackStartOperation>();
+        try
+        {
+            settings.AudioCandidateOrder = mp3First;
+            await StartAsync();
+            Assert.AreEqual(FilePath("tone.mp3"), UsedPath());
+
+            settings.AudioCandidateOrder = flacFirst;
+            Assert.AreEqual(FilePath("tone.mp3"), UsedPath(), "再生中の曲の音源は変わりません。");
+            await PrepareAsync();
+            await StartAsync();
+            Assert.AreEqual(FilePath("tone.flac"), UsedPath());
+
+            await PrepareAsync();
+            settings.AudioCandidateOrder = mp3First;
+            await StartAsync();
+            Assert.AreEqual(FilePath("tone.mp3"), UsedPath(), "古い順序の先読みは使いません。");
+        }
+        finally
+        {
+            try { await player.CloseAsync(); }
+            finally { foreach (PlaybackStartOperation start in starts) { await ObserveStopped(start.Completion); } }
+        }
+
+        async Task StartAsync()
+        {
+            PlaybackStartOperation start = player.BeginStart(path, null, allowPreload: true);
+            starts.Add(start);
+            await start.Ready.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        Task PrepareAsync() => ((INextSongPreloadPlayer)player).PrepareNextAsync(
+            NextSongPreloadInput.Capture(path), failure => Assert.Fail(failure.ToString())).WaitAsync(TimeSpan.FromSeconds(10));
+
+        string UsedPath() => player.ReadViewerPlayer()!.AudioResourcesByIndex.Single(resource => resource != null)!.Path;
+    }
+
     /// <summary>実内蔵プレイヤーのINFOを等倍、休止中の速度変更、シーク後に読み、譜面の分数BPMを速度補正の後で切り捨てることを確認します。</summary>
     /// <remarks>両方式で1.05倍の最小BPM 140が147になり、拡張BPM 163.9が172になることを確認します。</remarks>
     [TestMethod]
@@ -300,16 +358,18 @@ public sealed class NullOutputPlaybackRuntimeTests
         }, songPreparation: (input, token) =>
         {
             var song = PreparedBmsSong.Prepare(PlaybackChart.Load(input.Path, input.TimingMode),
-                BassAudioPlayer.DefaultVolume, token, session);
+                BassAudioPlayer.DefaultVolume, input.CandidateOrder, token, session);
             prepared.TrySetResult();
             return song;
         });
         internalPlayer = player;
+        // 一覧には開始する一曲だけを置き、次曲の先読みはテストが明示して行います。
+        var rows = new MainChartListViewModel();
         var panel = new PlaybackPanelViewModel(player, new PlaybackPanelTestSupport.ImmediatePlaybackUiDispatcher(),
-            new MainChartListPlaybackQueue(new MainChartListViewModel()), new SettingsPlaybackSettingsStore(() => saved),
+            new MainChartListPlaybackQueue(rows), new SettingsPlaybackSettingsStore(() => saved),
             new PlaybackPanelTestSupport.FakePlaybackDialogService(), _ => Assert.Fail("再生失敗"),
             new ChartFileOperationSynchronizer());
-        Task<bool>? start = null;
+        Task? start = null;
         try
         {
             Task<float[]> firstPcm = CaptureTonePair();
@@ -320,7 +380,8 @@ public sealed class NullOutputPlaybackRuntimeTests
             panel.PlaybackPitch = 7;
             release.Set();
 
-            Assert.IsTrue(await start.WaitAsync(TimeSpan.FromSeconds(10)));
+            await start.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.IsTrue(panel.IsPlaying);
             await AssertPlayback(firstPcm, speed: 1.5d, pitch: 7, key: 0, bgm: bgmVolume);
 
             panel.TogglePause();
@@ -352,7 +413,8 @@ public sealed class NullOutputPlaybackRuntimeTests
             Assert.IsTrue(panel.IsPaused);
             Task<float[]> nextPcm = CaptureTonePair();
             start = StartPanelChart(nextPath);
-            Assert.IsTrue(await start.WaitAsync(TimeSpan.FromSeconds(10)));
+            await start.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.IsTrue(panel.IsPlaying);
             Assert.AreEqual(1, Volatile.Read(ref normalLoads), "先行準備した音源を採用します。");
             await AssertPlayback(nextPcm, speed: 0.75d, pitch: 12d * Math.Log2(0.75d), key: appliedKeyVolume, bgm: 0);
         }
@@ -373,10 +435,11 @@ public sealed class NullOutputPlaybackRuntimeTests
         }
         Assert.IsTrue(session.IsReleased);
 
-        Task<bool> StartPanelChart(string path)
+        Task StartPanelChart(string path)
         {
-            ChartFile chart = ChartTestValues.Empty() with { Path = path };
-            return panel.TryPlayStart(panel.BeginPlayback(chart, 0), path, onExitEventHandler: null);
+            rows.Rows = new List<object> { ChartTestValues.Empty() with { Path = path } };
+            // 開始中の演奏機構の待機をテストの呼出し元で塞がないようにします。
+            return Task.Run(() => panel.StartAtIndex(0));
         }
 
         Task<float[]> CaptureTonePair()

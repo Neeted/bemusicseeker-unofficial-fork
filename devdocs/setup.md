@@ -84,18 +84,7 @@ $appProcess = Start-Process -FilePath (Join-Path $appDirectory 'BeMusicSeeker.ex
 
 [Everything 1.5 x64](https://www.voidtools.com/everything-1.5/)を導入し、検証用ライブラリの索引作成が完了してから確認します。大規模ライブラリでの動作・性能確認に推奨します。Everything本体は通常のビルドの必須条件ではありません。
 
-Everything本体と、アプリが読み込むSDK・ブリッジDLLは別のものです。後者の`native/Everything3_x64.dll`と`native/EverythingBridge_x64.dll`、音声処理用の`vendor/native/x64/`内のDLLはリポジトリに含まれています。通常のC#開発では、これらの手動ダウンロードやネイティブブリッジの再ビルドは不要です。7-ZipやSQLiteのパッケージ由来の依存関係は、プロジェクトのNuGet復元・ビルドで用意します。
-
-### ネイティブブリッジを変更する場合
-
-Visual Studio Installerから、Visual StudioまたはBuild ToolsのC++開発環境を追加します。[ブリッジのプロジェクト](../native/EverythingBridge/EverythingBridge.vcxproj)が指定するMSVC v145のx64/x86ビルドツール、Windows SDK、MSBuildが必要です。.NET SDKに含まれる`dotnet build`だけでは、このC++プロジェクトのビルド環境は揃いません。
-
-```powershell
-pwsh -NoProfile -File .\native\EverythingBridge\build-x64.ps1 -Configuration Release
-pwsh -NoProfile -File .\native\EverythingBridge\test-x64.ps1
-```
-
-この操作はGit管理されている`native/EverythingBridge_x64.dll`を更新します。その後、標準検証でアプリとの組合せを確認します。詳細は[ブリッジの説明](../native/EverythingBridge/README.md)を参照してください。
+アプリはEverythingへ名前付きパイプで直接接続するため、専用のDLLやSDKは不要です。音声・映像処理用の`vendor/native/x64/`内のDLLはリポジトリに含まれています。7-ZipやSQLiteのパッケージ由来の依存関係は、プロジェクトのNuGet復元・ビルドで用意します。
 
 ### マニュアルのHTMLを生成する場合
 
@@ -113,7 +102,7 @@ pwsh -NoProfile -File .\native\EverythingBridge\test-x64.ps1
 | 対応する.NET SDKが見つからない | リポジトリルートの`global.json`と`dotnet --list-sdks`を比較し、対応するx64 SDKを追加します。指定の変更で回避しません。 |
 | PowerShellがスクリプトの実行を拒否する | `Get-ExecutionPolicy -List`で原因を確認します。組織のポリシーがない個人環境では、内容を確認したスクリプトに対し、現在のPowerShell 7セッションで`Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned`を実行し、そのセッションで検証コマンドを再実行できます。ダウンロード済みファイルのブロックは別途確認し、組織のポリシーは管理者に相談します。 |
 | パッケージの復元に失敗する | エラーに記載されたNuGetソースへの接続、プロキシ、認証を確認します。ロック不一致なら、依存関係のファイルがチェックアウトした版と一致するかを確認します。 |
-| ネイティブDLLが不足している | `native/`と`vendor/native/x64/`を含む開発用ソース一式を取得したか確認します。別バージョンのDLLを出力フォルダへコピーして回避しません。 |
+| ネイティブDLLが不足している | `vendor/native/x64/`を含む開発用ソース一式を取得したか確認します。別バージョンのDLLを出力フォルダへコピーして回避しません。 |
 | ビルドは成功するがテストが失敗する | 診断出力を確認し、[検証仕様](spec/development/testing.md)に沿って原因を切り分けます。テストの除外や成功するまでの反復で構築完了としません。 |
 
 ## AIエージェントを活用する

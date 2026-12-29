@@ -179,7 +179,7 @@ internal sealed class PlayHistoryRow
         ScoreWriteType = Kind == "play" ? "play" : "best-update";
     }
 
-    /// <summary>表示用のコピーや再投影をまたいで選択行を照合する生行の参照です。</summary>
+    /// <summary>同じ取得組の再投影をまたいでUI Automationの対象を照合する生行の参照です。再取得すると別の参照になります。行の選択は値の識別（<see cref="PlayHistoryRowIdentity"/>）で照合します。</summary>
     internal object RawIdentity { get; }
 
     /// <summary>この表示行が保持する取得時のLR2生行です。</summary>

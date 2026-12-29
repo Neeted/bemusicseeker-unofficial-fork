@@ -161,28 +161,6 @@ Redistribution Notes:
 - Keep MIT text when redistributed with release artifacts.
 
 ================================================================================
-16) Everything SDK
-================================================================================
-Component: Everything3_x64.dll
-Copyright: voidtools / David Carpenter
-License: MIT
-Source: https://www.voidtools.com/support/everything/sdk/
-License Text: third_party/licenses/16-Everything3-MIT.txt
-Redistribution Notes:
-- License header included in Everything3 SDK source/header.
-
-================================================================================
-17) EverythingBridge
-================================================================================
-Component: EverythingBridge_x64.dll (required, locally built from tracked source)
-Copyright: ﾏﾝﾊｯﾀﾝｶﾞｯﾌｪ@CyanHowan
-License: MIT (project LICENSE)
-Source: native/EverythingBridge
-License Text: LICENSE
-Redistribution Notes:
-- Required first-party bridge DLL built from native/EverythingBridge source and shipped beside Everything3_x64.dll.
-
-================================================================================
 19) Xiph.org libogg and libvorbis (static native dependencies)
 ================================================================================
 Component: bms_vorbis.dll (x64; statically linked libogg, libvorbis and libvorbisfile)

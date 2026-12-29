@@ -80,10 +80,12 @@ internal readonly struct ChartResourceReference
         else
         {
             // 正規化で末尾要素や単独の「.」が消える前に、原文のファイル名本体を判定します。
-            string name = rawPath.Trim().Replace('\\', '/');
+            string name = rawPath.Replace('\\', '/');
             name = name[(name.LastIndexOf('/') + 1)..];
             int dot = name.LastIndexOf('.');
-            if (name is "" or "." or ".." || dot == 0)
+            // 空白だけの本体は拡張子がある場合に限って名前です。拡張子のない空白だけの末尾要素は名前なしとします。
+            if (name is "" or "." or ".." || dot == 0
+                || (Path.GetExtension(name).Length == 0 && string.IsNullOrWhiteSpace(Path.ChangeExtension(name, null))))
             {
                 excluded = ChartResourcePathNormalizationStatus.MissingFileName;
             }

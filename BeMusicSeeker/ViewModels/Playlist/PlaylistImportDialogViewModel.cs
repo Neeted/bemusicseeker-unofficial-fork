@@ -132,7 +132,6 @@ internal sealed class PlaylistImportDialogViewModel : ObservableObject, IDisposa
     private readonly HashSet<string> registeredUrls = new(StringComparer.Ordinal);
     private readonly Dictionary<string, bool> expansionStates = new(StringComparer.Ordinal);
     private readonly HashSet<string> registeredNames = new(StringComparer.Ordinal);
-    private IReadOnlyList<PlaylistImportCandidate> external = [];
     private string searchText = "";
     private string appliedSearchText = "";
     private string uriInput = "";
@@ -141,12 +140,17 @@ internal sealed class PlaylistImportDialogViewModel : ObservableObject, IDisposa
     private Func<string> messageProvider = () => "";
     private Action? unsubscribe;
     private bool disposed;
-    private PlaylistImportCatalogState catalogState;
+    private readonly PlaylistImportCatalogState catalogState;
 
     /// <summary>固定候補と共通受付で一時セッションを作成します。</summary>
-    internal PlaylistImportDialogViewModel(Func<IReadOnlyList<Uri>, PlaylistImportStartResult> start)
+    internal PlaylistImportDialogViewModel(
+        Func<IReadOnlyList<Uri>, PlaylistImportStartResult> start,
+        IReadOnlyList<PlaylistImportCandidate>? candidates = null,
+        PlaylistImportCatalogState state = PlaylistImportCatalogState.NotStarted)
     {
         this.start = start ?? throw new ArgumentNullException(nameof(start));
+        catalogState = state;
+        ExternalGroups = BuildGroups(candidates ?? [], false);
         BuiltInGroups = BuildGroups(BuiltIns(), true);
         UpdateVisibility(false);
     }
@@ -175,7 +179,7 @@ internal sealed class PlaylistImportDialogViewModel : ObservableObject, IDisposa
     /// <summary>登録済み名と同じ候補を非表示にします。</summary>
     public bool HideSameNames { get => hideSameNames; set { if (hideSameNames == value) { return; } hideSameNames = value; RaisePropertyChanged(nameof(HideSameNames)); UpdateVisibility(false); } }
     /// <summary>元カタログの外部階層です。条件に一致する行だけを表示します。</summary>
-    public IReadOnlyList<PlaylistImportItem> ExternalGroups { get; private set; } = [];
+    public IReadOnlyList<PlaylistImportItem> ExternalGroups { get; }
     /// <summary>内蔵7表を二分類で表示します。</summary>
     public IReadOnlyList<PlaylistImportItem> BuiltInGroups { get; private set; } = [];
     /// <summary>外部の現在表示条件に一致する候補の三状態です。</summary>
@@ -195,18 +199,14 @@ internal sealed class PlaylistImportDialogViewModel : ObservableObject, IDisposa
     /// <summary>拒否理由や入力検査の結果です。</summary>
     public string Message => messageProvider();
     private void SetMessage(Func<string> provider) { messageProvider = provider; RaisePropertyChanged(nameof(Message)); }
-    /// <summary>カタログの準備・取得・空・失敗を区別した説明です。</summary>
-    public string CatalogStatus => catalogState switch { PlaylistImportCatalogState.NotStarted => R.Playlist_import_catalog_not_started, PlaylistImportCatalogState.Loading => R.Playlist_import_catalog_loading, PlaylistImportCatalogState.Failed => R.Playlist_import_catalog_failed, _ => external.Count == 0 ? R.Playlist_import_catalog_empty : "" };
-    /// <summary>カタログと状態を値として差し替えます。既存選択は維持します。</summary>
-    internal void UpdateCatalog(IReadOnlyList<PlaylistImportCandidate> candidates, PlaylistImportCatalogState state)
+    /// <summary>画面を開いた時点のカタログの準備・取得・空・失敗を区別した説明です。</summary>
+    public string CatalogStatus => catalogState switch
     {
-        external = candidates;
-        catalogState = state;
-        ExternalGroups = BuildGroups(candidates, false);
-        RaisePropertyChanged(nameof(ExternalGroups));
-        RaisePropertyChanged(nameof(CatalogStatus));
-        UpdateVisibility(false);
-    }
+        PlaylistImportCatalogState.NotStarted => R.Playlist_import_catalog_not_started,
+        PlaylistImportCatalogState.Loading => R.Playlist_import_catalog_loading,
+        PlaylistImportCatalogState.Failed => R.Playlist_import_catalog_failed,
+        _ => ExternalGroups.Count == 0 ? R.Playlist_import_catalog_empty : ""
+    };
     /// <summary>既存表の固定値を最新化します。</summary>
     internal void UpdateExisting(IReadOnlyList<PlaylistImportExistingTable> tables)
     {

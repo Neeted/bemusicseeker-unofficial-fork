@@ -39,6 +39,35 @@
 </FrameworkContentElement.Resources>
 <List>
 <ListItem>
+<Paragraph FontWeight="Bold">3.7.0.0:</Paragraph>
+<List MarkerStyle="Box">
+<ListItem>
+<Paragraph>「設定」の「インストール」に「サウンドセットディレクトリ」を追加しました。MUSIC BOXなどの汎用音源のフォルダを登録すると、曲名が似ていなくても、音源が一致すれば導入先の候補に残ります。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>内蔵プレイヤーと「音声ファイルに変換」で、FLACの音源を代わりに使えるようにしました。「詳細設定」の「音源ファイルの照合順」で、優先する形式を変更できます。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>「詳細設定」の「一時フォルダを自動で整理する」をオフにすると、アーカイブやURLから展開した保留中のパッケージを終了後も残せます。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>起動を高速化しました。約21.7万譜面の環境では、追加処理がすべて終わるまでの時間が約24%短くなりました。難易度表リストとURL補完のデータも保存し、次回の起動時から使えるようにしました。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>uBMplay、BMIIDXView2015、LR2による一覧再生を廃止しました。選択していた場合は内蔵プレイヤーに切り替わります。LR2のライブラリやスコアとの連携は引き続き使えます。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>右クリック設定の「Webページを開く」の既定値にBMZ IR、STELLAVERSE、Bokutachiなどを追加し、MochaのURLを変更しました。保存済みの設定は変わらないため、必要に応じて「既定値へ戻す」を押すか、手動で追加してください。「既定値へ戻す」を押すと、自分で追加・変更したWebページの項目は失われます。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>「統合候補一覧」「整理候補一覧」とプレイログで、並べ替えや検索をしても行の選択を保つようにしました。</Paragraph>
+</ListItem>
+<ListItem>
+<Paragraph>左側のツリーの右クリックメニューが画面の左上に表示されることがある問題、上下の境界線を動かせないことがある問題、進捗表示の「キャンセル」が反応しないことがある問題を修正しました。</Paragraph>
+</ListItem>
+</List>
+</ListItem>
+<ListItem>
 <Paragraph FontWeight="Bold">3.6.2.0:</Paragraph>
 <List MarkerStyle="Box">
 <ListItem>

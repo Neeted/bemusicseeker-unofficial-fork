@@ -5,6 +5,9 @@ namespace BeMusicSeeker.Models.BmsLibraryInternal;
 /// </summary>
 internal sealed class MaintenanceWorkflowProgress
 {
+    /// <summary>画面通知を生んだ保守実行の世代です。</summary>
+    internal long ExecutionGeneration { get; set; }
+
     /// <summary>
     /// 全対象数です。
     /// </summary>

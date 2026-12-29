@@ -39,6 +39,8 @@ This manual explains BeMusicSeeker Unofficial Fork, from registering your librar
     - [Advanced](#advanced)
         - [Startup Sort Cache Preparation](#startup-sort-cache-preparation)
         - [Temporary Folder Location](#temporary-folder-location)
+        - [Temporary File Cleanup](#temporary-file-cleanup)
+        - [Audio File Search Order](#audio-file-search-order)
     - [Right-click settings](#right-click-settings)
 - [Startup / Reload / Progress Display](#startup--reload--progress-display)
     - [Automatic Updates](#automatic-updates)
@@ -178,7 +180,7 @@ Choose the operating mode in the `General` settings category.
 | Standalone, not linked with LR2 | Manage BMS / bmson using `data/song.db` under the application folder. | Register BMS directories in `General` and a new-install destination in `Install`. |
 | Linked with LR2 | Link the library, scores, and custom folders with LR2. | In addition to the above, configure the LR2 directory and custom folder output destinations. |
 
-Standalone mode does not use LR2 scores, custom folders, or IR integration. You can still display scores from beatoraja or BMZ Player and configure LR2body as a playback application.
+Standalone mode does not use LR2 scores, custom folders, or IR integration. You can still display scores from beatoraja or BMZ Player.
 
 > [!CAUTION]
 > Before saving your first LR2 linked setup, back up LR2's `song.db`, the selected LR2 configuration file (`config.xml` or `config.xmh`), and each player's `score.db`. BeMusicSeeker updates the LR2 library and configuration.
@@ -305,10 +307,6 @@ Choose how to play charts from the list.
 | mBMplay | Select `mBMplay.exe` to open BMS, BME, BML, and PMS charts in a separate window. If your version supports bmson, turn on **Also play bmson charts** to open those charts too. This setting is off by default. The default arguments are `{filePath}`. Use `-nobga {filePath}` to skip loading BGA. |
 | Custom external player | Set the executable and its arguments on this page. BeMusicSeeker replaces `{filePath}` with the selected chart’s absolute path. Choose a player that supports bmson to open bmson charts. |
 
-List playback with uBMplay, BMIIDXView2015, and LR2 is deprecated. There are no plans to fix future issues with these legacy integrations. Switch to mBMplay or another player if possible.
-
-Even in standalone mode, you can specify LR2body as the playback application. This is separate from whether the application integrates with the LR2 DB.
-
 **Chart parsing** sets the timing for audio, BGA, chart duration, and seeking the next time you start a BMS, BME, BML, or PMS chart. Change it in the application's **Playback** settings or in **Player settings** on the playback panel. **LR2-style** skips ahead at a negative STOP, reverses on a negative extended BPM, and ignores SCROLL and SPEED. To apply the setting to the current chart, double-click it in the list to start it again. This setting does not affect bmson playback or audio file conversion.
 
 Select **Internal player** to change **Draw style**. This is the same setting as in [Player settings on the playback panel](#viewing-the-chart-and-bga). On BMS charts playing with Standard chart parsing, the SCROLL and SPEED display changes immediately without affecting playback timing or audio.
@@ -400,7 +398,7 @@ Click `Add` or `Edit`, enter a preset name, and select several playlists. Use th
 
 ![Install Settings](img/manual/en/settings-install.png)
 
-Configure the installation destination, folder naming, import, destination estimation, overwriting and source cleanup, and confirmation messages.
+Configure the installation destination, folder naming, import, destination estimation, overwriting and source cleanup, confirmation messages, and sound set directories.
 
 #### Installation destination
 
@@ -457,6 +455,14 @@ See [Install-Destination Estimation](#install-destination-estimation) for review
 | Show a confirmation message for differential installation | ON | Confirm before operations that insert files into existing folders, such as differential installation to an estimated destination. |
 | Show a confirmation message when installing a pending package as new | ON | Confirm when installing a pending package as new with no destination set. If a destination is already set, confirmation is required even when OFF. |
 
+#### Sound set directories
+
+Register folders that contain general-purpose sounds, such as MUSIC BOX, along with charts made for them. Even in the correct destination, the TITLE / ARTIST of such charts often does not resemble the existing charts. Registered folders remain candidates in [Install-Destination Estimation](#install-destination-estimation) without TITLE / ARTIST similarity as long as their audio files match.
+
+Click `Add` and select folders, or drop folders onto the list. You can register BMS directories applied on the General page and folders inside them. Only the registered folder itself is covered, so register each subfolder you also want to use. To remove an entry, select it in the list and click `Remove`. The folder itself is not deleted. Changes are saved immediately.
+
+When you rename, move, or merge folders in the application, their registrations change to the new location.
+
 ### Backup
 
 ![Backup Settings](img/manual/en/settings-backup.png)
@@ -467,7 +473,7 @@ Back up or restore playlists and configure automatic backups of LR2 files. See [
 
 ![Settings Advanced](img/manual/en/settings-advanced.png)
 
-Configure message display, initialization, LR2 integration, network, the temporary folder, and dangerous operations. Installation settings and installation confirmation messages are grouped under [Install](#install).
+Configure message display, initialization, LR2 integration, network, the temporary folder, the audio file search order, and dangerous operations. Installation settings and installation confirmation messages are grouped under [Install](#install).
 
 If startup scanning is OFF, [reload the library](#library-reload) before estimating install destinations.
 
@@ -481,7 +487,6 @@ If startup scanning is OFF, [reload the library](#library-reload) before estimat
 | Initialization | Scan BMS files and component files at startup | ON | Check owned-file changes on startup. When OFF, reload the library manually before using install-destination estimation. |
 | Initialization | Do not check playlist updates at startup | OFF | Skips external playlist update checks on startup. Reload playlists manually if needed. |
 | Initialization | Set initial selection to Install > Pending at startup | ON | Opens the pending package screen as the initial view from the next startup. When OFF, the library root is selected. Changing the setting does not change the current selection. Intended for users who want to prioritize new installs and pending cleanup. |
-| Initialization | Enable song.db access optimization PRAGMAs | ON | Optimize database reading. Normally leave this ON. |
 | Initialization | Startup sort cache preparation | Basic only | Choose which columns to sort in advance after startup. See the [column comparison](#startup-sort-cache-preparation). Changes apply from the next application start. |
 | LR2 Integration | Update LR2IR ranking cache on startup | OFF | Shows the selected LR2 player’s rankings and update dates after startup when LR2’s `Ir` folder is present. See [Viewing LR2IR Rankings](#viewing-lr2ir-rankings). |
 | Network | Simultaneous external table downloads | 32 tables | How many external difficulty tables are fetched at the same time when registering or reloading. Enter `1` to `64`. |
@@ -497,6 +502,8 @@ If startup scanning is OFF, [reload the library](#library-reload) before estimat
 | Network | Automatic BMS collection concurrency | 5 items | How many items automatic BMS collection processes at the same time. Enter `1` to `16`. |
 | Network | BMS SEARCH query interval | 600 milliseconds | Interval between queries sent to the BMS SEARCH API. Enter `0` to `10000`. |
 | Temporary folder | Temporary folder location | Blank (Windows temporary area) | Where downloaded files are stored and archives are extracted. See [Temporary Folder Location](#temporary-folder-location). Changes apply from the next application start. |
+| Temporary folder | Clean up the temporary folder automatically | ON | Deletes temporary files when you exit the app or remove packages from the Pending list. Turn it off to keep them. See [Temporary File Cleanup](#temporary-file-cleanup). |
+| Audio file search order | Audio file search order | See below | The order used to find the audio files specified by a chart. See [Audio File Search Order](#audio-file-search-order). Changes apply from the next playback or recording. |
 
 Enter a whole number in a `Network` field and press Enter or move to another field to confirm it. The up and down buttons adjust the value by 1. When the number field has keyboard focus, you can also use the Up and Down keys or the mouse wheel. If the input is invalid, the allowed range appears below the field and the last valid value stays in effect.
 
@@ -530,6 +537,30 @@ Specifying a folder on the same drive as your BMS directories makes it faster to
 
 You can specify an existing folder that BeMusicSeeker can write to. Folders registered as BMS directories, and folders inside them, cannot be used. If a folder cannot be used, the reason appears below the field and the previous saved value stays in effect.
 
+#### Temporary File Cleanup
+
+In `Advanced` → `Temporary folder`, use `Clean up the temporary folder automatically` to choose whether packages temporarily extracted from archives or URLs stay in Pending.
+
+| Setting | When you exit the app | `Remove from list` in Pending |
+| --- | --- | --- |
+| ON (default) | Deletes temporary files. Pending packages extracted there do not remain on the next startup. | Also deletes the temporary files. |
+| OFF | Keeps temporary files. Pending packages are shown in Pending again on the next startup. | Removes the package from the list and keeps its temporary files. |
+
+> [!CAUTION]
+>
+> - If you turn the setting back on, the remaining temporary files are deleted on the next startup. This includes pending packages, so install the ones you need first.
+> - Files deleted with `Delete temporary files...` do not go to the Recycle Bin and cannot be restored. Files of packages pending in another `song.db` are also deleted.
+
+While the setting is off, use `Delete temporary files...` to delete files you no longer need. Press `OK` in the confirmation to delete temporary files that are not in Pending and see the result. Files of pending packages are kept. Of the temporary files created since the app started, only those of packages removed with `Remove from list` can be deleted right away. You can delete the rest after the next startup.
+
+#### Audio File Search Order
+
+In `Advanced` → `Audio file search order`, change the order used to find the audio files specified by a chart. Files are tried from the top row, and the first one that loads is used. For example, if a chart specifies `kick.wav`, the `.ogg` row looks for `kick.ogg` in the same location.
+
+The default order is `File name written in the chart`, `.ogg`, `.wav`, `.flac`, `.mp3`. Select a row and use the up and down buttons to move it. Press `Restore default order` to return to the default. Changes are saved automatically.
+
+This affects both the internal player and [Recording](#recording), and [Audio comparison](#compare-wav-and-ogg) for duplicate audio uses the same order. Changes apply from the next playback or recording; the song currently playing does not change. mBMplay and custom external players are not affected.
+
 ### Right-click settings
 
 ![Right-click Settings](img/manual/en/settings-context.png)
@@ -538,16 +569,20 @@ Edit `Open web pages` and `Open with a program` entries shared by normal lists, 
 
 #### Registering Web Pages
 
-Specify an absolute HTTP/HTTPS URL template and target chart type: BMS, bmson, or both. Include at least one `{md5}` or `{sha256}` placeholder; placeholders are case-sensitive. Rows with an unknown format, such as unowned playlist entries and unresolved history from beatoraja or BMZ Player, can use entries for any target chart type. LR2 history is treated as BMS. Entries are hidden for rows without a required hash. The six default entries below are all ON.
+Specify an absolute HTTP/HTTPS URL template and target chart type: BMS, bmson, or both. Include at least one `{md5}` or `{sha256}` placeholder; placeholders are case-sensitive. Rows with an unknown format, such as unowned playlist entries and unresolved history from beatoraja or BMZ Player, can use entries for any target chart type. Rows with an unknown format that have both an MD5 and a SHA-256 therefore show both `BMS-IR` and `BMS-IR(bmson)`. LR2 history is treated as BMS. Entries are hidden for rows without a required hash. The ten default entries below are all ON.
 
 | Order | Name | URL template | Target |
 | --- | --- | --- | --- |
 | 1 | BMS-IR | `https://bms-ir.org/new/song?songmd5={md5}&view=both` | BMS only |
-| 2 | Mocha | `https://mocha-repository.info/song.php?sha256={sha256}` | BMS / bmson |
-| 3 | MinIR | `https://www.gaftalk.com/minir/#/viewer/song/{sha256}/0` | BMS / bmson |
-| 4 | rianIR | `https://rianir.link/ranking?sha256={sha256}` | BMS / bmson |
-| 5 | STELLAVERSE IR | `https://ir.stellabms.xyz/charts/{md5}` | BMS / bmson |
-| 6 | Kaleid IR | `https://kaleidir.com/charts/{sha256}` | BMS / bmson |
+| 2 | BMS-IR(bmson) | `https://bms-ir.org/new/song?sha256={sha256}&view=both` | bmson only |
+| 3 | Mocha | `https://mocha-repository.info/songs/{sha256}` | BMS / bmson |
+| 4 | MinIR | `https://www.gaftalk.com/minir/#/viewer/song/{sha256}/0` | BMS / bmson |
+| 5 | rianIR | `https://rianir.link/ranking?sha256={sha256}` | BMS / bmson |
+| 6 | STELLAVERSE IR | `https://ir.stellabms.xyz/charts/{md5}` | BMS / bmson |
+| 7 | Kaleid IR | `https://kaleidir.com/charts/{sha256}` | BMS / bmson |
+| 8 | BMZ IR | `https://bmz-player.hyrorre.workers.dev/charts/{sha256}` | BMS / bmson |
+| 9 | STELLAVERSE | `https://stellabms.xyz/sha256/{sha256}` | BMS / bmson |
+| 10 | Bokutachi | `https://boku.tachi.ac/charts/md5/{md5}` | BMS / bmson |
 
 #### Registering Programs
 
@@ -555,7 +590,17 @@ Specify a name and executable, and include `{filePath}` in the arguments. The de
 
 Group arguments with double quotes, for example `--file="{filePath}"`. Chart paths containing spaces are passed as one argument. Single quotes are literal characters; `{filePath}` is the only supported placeholder. The working directory is the executable's folder. Program entries require a local chart; hash-only rows use web pages only.
 
-Correct field errors before confirming the selected action. Disabled entries also need valid contents. Discarding the selected action restores its unconfirmed input. Reordering saves as soon as you do it. Delete and `Restore defaults` save only when you choose `OK` in the confirmation.
+Correct field errors before confirming the selected action. Disabled entries also need valid contents. Discarding the selected action restores its unconfirmed input. Reordering saves as soon as you do it. Delete saves only when you choose `OK` in the confirmation.
+
+#### Restoring Defaults
+
+`Open web pages` and `Open with a program` each have a `Restore defaults` button. Press it and choose `OK` in the confirmation to reset only that list to its defaults and save it. The other list does not change.
+
+- `Open web pages`: Replaced with the ten entries in the table above.
+- `Open with a program`: Becomes empty, because there are no default entries.
+
+> [!CAUTION]
+> Entries in the list you reset are lost, including any changes you made to the default entries. To keep them, do not use `Restore defaults`; register the entries you need with `Add` instead. If the saved right-click settings cannot be read, choosing `OK` in the confirmation for either `Restore defaults` button replaces both lists with their defaults and saves them.
 
 ## Startup / Reload / Progress Display
 
@@ -686,7 +731,7 @@ Right-clicking a chart row or playlist row opens operations for the selected row
 
 #### Opening External Pages and Programs
 
-- `Open web pages`: Enabled items from `Settings > Right-click settings` are shown in their configured order. The defaults are BMS-IR, Mocha, MinIR, rianIR, STELLAVERSE IR, and Kaleid IR; BMS-IR is BMS-only. Each entry is hidden when its URL template requires a missing MD5 or SHA-256.
+- `Open web pages`: Enabled items from `Settings > Right-click settings` are shown in their configured order. See [Registering Web Pages](#registering-web-pages) for the default entries. Rows with a known format, such as charts you own, show only entries whose target chart type matches. Each entry is hidden when its URL template requires a missing MD5 or SHA-256.
 - `Open main URL in browser` / `Open diff URL in browser`: Opens the main URL / diff URL obtained from a playlist or URL completion in a browser. When multiple rows are selected, these actions are shown as `Import selected main URLs` / `Import selected diff URLs`; after confirmation, only URLs that can be downloaded as supported files are passed to install processing. URLs that need to open in a browser are skipped without opening them, and progress is shown in the status bar.
 - `Automatically collect selected charts`: Finds charts you do not own in the playlist selection and installs main packages and additional charts. See [Automatically Collecting Charts](#automatically-collecting-charts).
 - `Base candidates`: Appears on unowned rows in playlist detail when main-folder candidates exist. Choosing a candidate folder opens it in Explorer. See [Checking Base Candidates](#checking-base-candidates).
@@ -847,7 +892,7 @@ With mBMplay, Play opens the selected chart. Click Previous or Next once to open
 
 The control strip shows the buttons available for the current player. In the internal player you can play or pause, stop, skip to the previous or next chart, and hold rewind or fast-forward. The seek bar appears when you play a chart. Click it to move to a position. Dragging during playback pauses the audio. Playback resumes from the new position when you release the mouse button or move the pointer outside the bar.
 
-Click **Player settings** (the wrench with a down arrow) to adjust the volume, toggle playback statistics with `Info`, or change how the player moves through the list. In the internal player, the **Chart viewer**, **Play options**, and **Skin** settings follow below. The menu opens below the button. If there is too little room, it tries the space above, then to the right, then to the left. Click a slider to focus it, then turn the mouse wheel to move it one step at a time. The menu stays open while you make changes. Click the same button again, click outside the menu, or press Esc to close it. The gear beside it opens application settings. Supported legacy players also show controls such as `HS UP` / `HS DOWN`, `Effect`, and `1P/2P`.
+Click **Player settings** (the wrench with a down arrow) to adjust the volume, toggle playback statistics with `Info`, or change how the player moves through the list. In the internal player, the **Chart viewer**, **Play options**, and **Skin** settings follow below. The menu opens below the button. If there is too little room, it tries the space above, then to the right, then to the left. Click a slider to focus it, then turn the mouse wheel to move it one step at a time. The menu stays open while you make changes. Click the same button again, click outside the menu, or press Esc to close it. The gear beside it opens application settings.
 
 | Playback mode | Behavior |
 | --- | --- |
@@ -1201,6 +1246,8 @@ Register multiple playlists together from the table list, URLs, local HTML pages
 | Built-in tables | Check the [built-in difficulty estimates and recommendations](#built-in-difficulty-estimates-and-recommendations) to import. |
 | URL / file | Enter one table URL or file path per line, then press `Add to selection`. Use `Open difficulty table file` to append the path of a table page (`.html` or `.htm`) or a header (`.json`). |
 
+At startup, BeMusicSeeker makes the last saved table list available while it checks for updates. Reopen the import window to see any updates received while it was open.
+
 The table’s update time comes from `last_update`. If that field is missing or invalid, BeMusicSeeker reads `update`. Both the update time and the date a chart was added (`adddate`) accept eight-digit dates such as `20250102` and Unix timestamps of `883580400` seconds or more. Unix timestamps are converted to local time.
 
 Missing or invalid dates do not prevent import. New tables and charts use the import time when no valid date is available. Syncing preserves the dates added for existing charts.
@@ -1360,6 +1407,8 @@ In the `Playlist` category in the settings dialog, you can configure the followi
 - MD5-URL mapping TSV retrieval URI
 - Complete URL1/URL2 using Stella Uploader (Full) data
 
+At startup, BeMusicSeeker uses the last saved TSV and Stella Uploader data for URL completion while it checks for updates. If the connection fails, it keeps using saved data from the same source. Local TSV files are read directly.
+
 The TSV URI can specify either HTTP/HTTPS or a local TSV file path. If the same MD5 has multiple completion sources, the TSV takes priority. Priority is judged per MD5, so if the TSV has a row for the same MD5, values from Stella Uploader (Full) are not used to fill in missing values even if URL1 or URL2 is empty on the TSV side.
 
 ## Install / Pending Packages
@@ -1401,7 +1450,7 @@ For example, a differential chart by itself is typically added to `Pending` with
 `Pending` contains packages not yet installed. Check or correct their destination before installation. For pending packages restored at startup, select them and run `Install` → `Estimate install destination` from the context menu. You can also re-estimate using [Install-Destination Estimation](#install-destination-estimation).
 
 > [!CAUTION]
-> Packages temporarily extracted from archives or URLs are deleted when the app exits, even while shown in Pending, and are not restored on the next startup. Install packages you need before exiting. Source folders and source archives you select directly are excluded from this temporary-file cleanup.
+> With the default settings, packages temporarily extracted from archives or URLs are deleted when the app exits, even while shown in Pending, and are not restored on the next startup. Install packages you need before exiting. To keep them, turn off the setting described in [Temporary File Cleanup](#temporary-file-cleanup). Source folders and source archives you select directly are excluded from this temporary-file cleanup.
 
 When you open the Pending root or an individual package, an operation bar with `Estimate`, `Install`, and `Clear` appears below the search field. Select charts in the central list and use these buttons for the same actions as `Estimate install destination`, `Install to estimated install destination`, and `Clear install destination` in the context menu. Use Ctrl / Shift to select multiple charts. Charts belonging to the same package are processed together as a package, just as with the context menu. All three buttons are disabled when no charts are selected.
 
@@ -1443,13 +1492,15 @@ You can enter an owned chart's full path or its containing directory. Full paths
 > [!CAUTION]
 > `Delete file` → `Move to Recycle bin` deletes actual files. When whole-folder deletion is selected and all charts in the package are selected, bundled resources are moved too. Multi-row operations do not confirm each folder separately; check your selection.
 
-`Remove from list` removes ordinary user folders or manually selected archives from Pending without deleting their source files. Application-managed temporary packages created by URL import may also have their temporary files deleted.
+`Remove from list` removes ordinary user folders or manually selected archives from Pending without deleting their source files. For application-managed temporary packages created by URL import, the temporary files are also deleted when the setting in [Temporary File Cleanup](#temporary-file-cleanup) is on.
 
 ### Install-Destination Estimation
 
 Use `Install` → `Estimate install destination` for both additional charts and packages containing only already-owned charts. It compares how many files used by the charts will be available after combining bundled resources with each candidate folder. When combined coverage is equal, candidates with more matching files of their own rank higher.
 
 When the bundled files alone verifiably cover at least 90% of the used audio, candidates are retained if TITLE / ARTIST match strongly or both the title and artist of the same chart are similar. Otherwise, similarity in either field is sufficient. This 90% uses audio brought in by the package before adding the destination, so it can differ from the displayed `WAV` value. If renamed titles or artists leave no suitable candidates, use `Estimate installation location (keep unrelated candidates)` to inspect candidates by their resource matches.
+
+For charts that use general-purpose sounds such as MUSIC BOX, register the sound folder under [Sound set directories](#sound-set-directories) in Settings to keep it as a candidate in normal estimation. It is listed after any candidates with similar TITLE / ARTIST. A candidate with no confirmed relation to the work is not set automatically, so select it from the candidates.
 
 Automatic confirmation of `INSTL DST` requires a strong TITLE / ARTIST match and each chart’s used-audio coverage from the package and candidate together to meet the configured threshold (99% by default). If audio is missing, you can still inspect and select a candidate manually. Missing images or videos alone do not prevent automatic confirmation. Enabling automatic selection among multiple candidates keeps the same audio requirement.
 
@@ -2033,7 +2084,7 @@ If the specified folder cannot be used at startup, for example because its drive
 
 #### When Are Temporary Files Deleted?
 
-Archives downloaded by URL import are deleted after successful extraction. Extracted folders remain while needed for installation or Pending during the current run. They are cleaned up when no longer needed during processing, and any remaining folders are deleted at shutdown, even while shown in Pending. This cleanup does not delete source folders or source archives you select directly. Old temporary files left by forced termination are cleaned up on the next startup. However, if you change the [temporary folder location](#temporary-folder-location) to a different folder, files left in the previously specified folder are not cleaned up.
+Archives downloaded by URL import are deleted after successful extraction. Extracted folders remain while needed for installation or Pending during the current run. They are cleaned up when no longer needed during processing, and any remaining folders are deleted at shutdown. When `Clean up the temporary folder automatically` is on (the default), this includes folders shown in Pending. When it is off, they are kept, so delete them with `Delete temporary files...` when you no longer need them. See [Temporary File Cleanup](#temporary-file-cleanup). This cleanup does not delete source folders or source archives you select directly. When the setting is on, old temporary files left by forced termination are cleaned up on the next startup. However, if you change the [temporary folder location](#temporary-folder-location) to a different folder, files left in the previously specified folder are not cleaned up.
 
 > [!CAUTION]
 > Delete only folders whose names start with `session-`. The `BeMusicSeeker` folder may contain files other than temporary files.
@@ -2042,7 +2093,7 @@ To remove the leftover temporary files, close BeMusicSeeker, open the `BeMusicSe
 
 #### Does Removing an Item from Pending Delete the Actual Files?
 
-Ordinary user folders and manually selected source archives are not deleted by `Remove from list` alone. To delete actual files, use `Delete file` -> `Move to Recycle bin` from the context menu. However, if the package was created in BeMusicSeeker-managed temporary storage by URL import or a similar flow, removing it from Pending may also delete the temporary source files.
+Ordinary user folders and manually selected source archives are not deleted by `Remove from list` alone. To delete actual files, use `Delete file` -> `Move to Recycle bin` from the context menu. However, if the package was created in BeMusicSeeker-managed temporary storage by URL import or a similar flow, removing it from Pending also deletes the temporary files when `Clean up the temporary folder automatically` is on (the default).
 
 ### Playlists / External Sites
 

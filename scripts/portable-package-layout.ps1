@@ -56,9 +56,7 @@ function Get-PortableMainAppRequiredFiles {
         "BeMusicSeeker.exe",
         "BeMusicSeeker.dll.config",
         "test.mp3",
-        "libs/x64/7z.dll",
-        "native/Everything3_x64.dll",
-        "native/EverythingBridge_x64.dll"
+        "libs/x64/7z.dll"
     ) + $script:RequiredBassNativeFiles + $script:RequiredVideoNativeFiles + $script:RequiredLanguageFiles + $script:RequiredSdkNativeRootFiles
 }
 

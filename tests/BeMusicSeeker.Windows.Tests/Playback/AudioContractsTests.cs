@@ -3,7 +3,6 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using BeMusicSeeker.Models;
-using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Wpf;
@@ -69,7 +68,7 @@ public sealed class AudioContractsTests
                 Interlocked.Increment(ref preparations);
                 entered.TrySetResult();
                 release.Wait();
-                try { return PreparedBmsSong.Prepare(PlaybackChart.Load(input.Path), 1f, token); }
+                try { return PreparedBmsSong.Prepare(PlaybackChart.Load(input.Path), 1f, AudioCandidateOrder.Default, token); }
                 catch (Exception failure) { parsed.TrySetResult(failure); throw; }
             });
         var rows = new MainChartListViewModel
@@ -103,7 +102,7 @@ public sealed class AudioContractsTests
                 Assert.AreEqual(first, panel.NowPlayingChart?.Path);
                 Assert.AreEqual(0, notices.Count);
             }
-            navigation = panel.Next(natural ? player : null, EventArgs.Empty);
+            navigation = panel.Next(natural ? player : null);
             if (adoptWhilePreparing) { Assert.IsFalse(navigation.IsCompleted); }
             release.Set();
             if (failCleanup)
@@ -224,7 +223,7 @@ public sealed class AudioContractsTests
                     using CancellationTokenRegistration registration = token.Register(() => cancelled.TrySetResult());
                     ReadAndDecode();
                     token.ThrowIfCancellationRequested();
-                    return PreparedBmsSong.Prepare(PlaybackChart.Load(request.Path), 1f, token);
+                    return PreparedBmsSong.Prepare(PlaybackChart.Load(request.Path), 1f, AudioCandidateOrder.Default, token);
                 });
             testSettings.SinglePlayMode = false;
             testSettings.FolderSkipPlayMode = false;
@@ -301,7 +300,7 @@ public sealed class AudioContractsTests
 
     private sealed class MutationInputBmsAutoPlayer(Ribbit.BMS.BMSFile bms, Action load) : LifecycleBMSAutoPlayer(bms)
     {
-        public override void LoadResources() { load(); base.LoadResources(); }
+        internal override void LoadResources(Ribbit.BMS.AudioCandidateOrder candidateOrder, System.Threading.CancellationToken cancellationToken = default) { load(); base.LoadResources(candidateOrder, cancellationToken); }
     }
 
     /// <summary>現曲のcallback故障時に入力readまたはdecoder解放を保留し、取消だけでFreeせず実終端へ合流して主原因を維持する。</summary>
@@ -588,7 +587,7 @@ public sealed class AudioContractsTests
                     finally { Marshal.FreeHGlobal(buffer); }
                     tickGate.Set();
                     await ObserveSignalOrFailureAsync(preparationCancelled.Task, operation.Completion);
-                    stop = panel.StopPlayback(closeProcess: true);
+                    stop = panel.StopPlayback();
                     Assert.IsNull(panel.NowPlayingChart);
                     Assert.IsFalse(stop.IsCompleted);
                     Assert.IsFalse(operation.Completion.IsCompleted);
@@ -721,7 +720,7 @@ public sealed class AudioContractsTests
                     preparationEntered.TrySetResult();
                     preparationGate.Wait();
                     var chart = Ribbit.BMS.BMSFile.ParseForAudit(input.Path, new BmsParseOptions { InputRead = _ => Interlocked.Increment(ref reads) });
-                    var result = PreparedBmsSong.Prepare(chart, .4f, token);
+                    var result = PreparedBmsSong.Prepare(chart, .4f, AudioCandidateOrder.Default, token);
                     preparationEnded.TrySetResult(result);
                     return result;
                 });
@@ -1071,7 +1070,7 @@ public sealed class AudioContractsTests
                     using CancellationTokenRegistration registration = token.Register(() => cancelled = true);
                     preparationEntered.SetResult();
                     preparationGate.Wait();
-                    var result = PreparedBmsSong.Prepare(PlaybackChart.Load(input.Path), 0.4f, token);
+                    var result = PreparedBmsSong.Prepare(PlaybackChart.Load(input.Path), 0.4f, AudioCandidateOrder.Default, token);
                     preparationFinished.SetResult();
                     return result;
                 });
@@ -2528,9 +2527,6 @@ public sealed class AudioContractsTests
             playerBufferSize,
             playerWasapiParam,
             playerVolume,
-            new PlayerResolution(800, 600),
-            false,
-            default,
             sampleRateConversionQuality,
             playerMixerThreadCount);
     }
@@ -2689,8 +2685,6 @@ public sealed class AudioContractsTests
             captured(settings);
             return settings;
         }
-
-        public void UpdateWindowPlacement(WindowPlacement placement) => inner.UpdateWindowPlacement(placement);
     }
 
     private sealed class ObservedInternalBmsPlayer(IPlayerSettingsGateway settings, IAudioPlaybackRuntime runtime,
@@ -2784,7 +2778,7 @@ public sealed class AudioContractsTests
     private class LifecycleBMSAutoPlayer(Ribbit.BMS.BMSFile bms)
         : BMSAutoPlayer(bms)
     {
-        public override void LoadResources()
+        internal override void LoadResources(Ribbit.BMS.AudioCandidateOrder candidateOrder, System.Threading.CancellationToken cancellationToken = default)
         {
             // InternalBMSAutoPlayerSoundOnlyの寿命だけを検査するため、再生時間は
             // 音声deviceの初期化や存在しないWAV fixtureに依存させない。

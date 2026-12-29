@@ -87,6 +87,49 @@ public sealed partial class StartupLibraryInitializationWorkflowOwnerTests
         finally { held?.Dispose(); library.RequestShutdown("pending-stage-test"); }
     }
 
+    /// <summary>保留の復元は一時領域の起動時整理の終了を待ってから入力を読み、整理が消した入力を実在するものとして一覧へ載せません。整理の失敗は復元を失敗させません。</summary>
+    /// <remarks>整理の完了を返す窓口だけを制御し、復元の要求がその窓口へ達した時点で登録・一覧が未変更なことと、整理の終了後に実DB・実入力を読むことを確認します。</remarks>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task PendingRestore_WaitsForStartupCleanupBeforeReadingInputs(bool cleanupFails)
+    {
+        using var scope = Lr2SongDbSyncTestSupport.TestDatabaseScope.Create();
+        ApplicationDatabaseScope databaseScope = scope.DatabaseScope;
+        using var input = new PendingRestoreInput();
+        input.Register(databaseScope, scope.SongDbPath);
+        Settings settings = TestBmsFactory.CreateRootSettings([]);
+        var options = BmsLibraryOptionsSnapshot.CreateCurrent(settings);
+        var library = new TestBmsLibrary(databaseScope, scope.SongDbPath, null, null, null, new UnexpectedBmsLibraryDialogService(),
+            new TestUiScheduler(() => null), () => options, settings: settings);
+        using var gate = new SemaphoreSlim(1, 1);
+        var gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), scope.SongDbPath);
+        var cleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        (int Rows, int Listed)? atWait = null;
+        var owner = new StartupLibraryInitializationWorkflowOwner(databaseScope, new BmsDatabaseLoadOptions(true, true, true), gate,
+            () =>
+            {
+                atWait = (gateway.LoadInstallPackages().Count, library.ChartPackagesPending.Count);
+                return cleanup.Task;
+            });
+        using StartupRequiredOperationLease accepted = owner.AcquireRequiredOperation(library.OperationAdmission,
+            library.Lr2Synchronization.PlaylistOperationAdmission);
+        try
+        {
+            Task<bool> operation = owner.RestorePendingPackagesAsync(library, accepted.Capability, options, new StartupCompletionTestFixture.CompletionDialogs());
+            Assert.AreEqual((3, 0), atWait);
+            Assert.IsFalse(operation.IsCompleted);
+            Directory.Delete(Path.GetDirectoryName(input.A)!, recursive: true);
+            if (cleanupFails) { cleanup.SetException(new IOException("cleanup failed")); }
+            else { cleanup.SetResult(); }
+
+            Assert.IsFalse(await operation);
+            Assert.AreEqual(Path.GetDirectoryName(input.B), library.ChartPackagesPending.Single().path);
+            Assert.AreEqual(1, gateway.LoadInstallPackages().Count);
+        }
+        finally { cleanup.TrySetResult(); library.RequestShutdown("pending-startup-cleanup-test"); }
+    }
+
     /// <summary>保留DB確定後の通知故障は元原因の通常失敗として返し、三択やReadyへ進みません。正常不存在の整理が確定したDBを保持します。</summary>
     /// <remarks>固有DB・入力・設定と実Libraryを使い、通知受信先だけを故障させます。非WPF schedulerで実Actionと故障Taskを回収し、共有Dispatcherの未処理例外を作りません。モデルのロック解放・配送拒否等の組合せは必須通知終端テストへ分担します。</remarks>
     [TestMethod]

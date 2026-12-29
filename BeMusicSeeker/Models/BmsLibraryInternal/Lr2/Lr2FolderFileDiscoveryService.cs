@@ -64,7 +64,7 @@ internal static class Lr2FolderFileDiscoveryService
         string lr2RootPath,
         Lr2BuiltinCustomFolderSettings builtinCustomFolderSettings,
         Action<string> logScan,
-        EverythingNative everythingNative,
+        EverythingClient everythingClient,
         IEnumerable<string> excludedDirectories = null,
         IRootFileEnumerator rootFileEnumerator = null)
     {
@@ -93,7 +93,7 @@ internal static class Lr2FolderFileDiscoveryService
         RootFileEnumerationResult result = RootFileEnumerationService.EnumerateFilesWithFallback(
             roots,
             groups,
-            everythingNative,
+            everythingClient,
             rootFileEnumerator: rootFileEnumerator);
         if (!result.Success)
         {

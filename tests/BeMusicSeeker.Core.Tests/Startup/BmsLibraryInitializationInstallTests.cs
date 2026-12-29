@@ -1483,7 +1483,6 @@ public sealed partial class BmsLibraryInitializationInstallTests
             ScanBmsFilesOnStartup = false,
             UpdateLr2IrRankingCacheOnStartup = false,
             ScoreSource = ActiveScoreSource.Lr2,
-            EnableReadOptimizedPragmas = false,
             PendingInstallEstimateMaxParallelPackages = 1
         };
     }

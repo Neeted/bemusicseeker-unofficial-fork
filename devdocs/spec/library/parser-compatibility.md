@@ -37,6 +37,27 @@ BMSは `BMSDecoder`、`Section`、`BMSModel`、`TimeLine`、BMSONは `BMSONDecod
 
 軽量解析のリソース抽出は、[共通モデルの不変な結果](chart-model.md#譜面情報とリソース保守)へ確定します。BMSは実際に採用した復号本文、BMSONはJSON文字列を通常リソースの原文とし、用途・分類・照合キーを入口で一度だけ決めます。LR2のCP932診断は別の保守の事実へ集約し、通常リソースに混ぜません。これらは詳細解析の戻り値・解釈とは別の保証です。
 
+#### 資源命令の区切りと名前の空白
+
+対象は `#WAVxx`・`#BMPxx`・`#BANNER`・`#STAGEFILE`・`#BACKBMP` と、発見専用の `#PREVIEW` です。区切りは行の構文を読むときに消費し、確定した名前の半角・全角の空白は、正規化・分類・診断・照合・保存のどこでも除きません。非資源の命令・BASE・チャンネル行・行頭のインデントには、この規則を適用しません。内蔵再生の規則は[音声仕様](../runtime/audio.md#命令の切出しと文字コード)、bmsonのJSON文字列と実ファイル名には構文規則を適用しません。
+
+| 条件 | 扱い |
+| --- | --- |
+| 命令名（WAV・BMPはIDを含む）の直後が半角空白かタブ | 連続する半角空白とタブをすべて区切りとして消費する。 |
+| 直後が全角空白など、ほかの空白 | 区切りの欠落と同じ。後ろの区切りは探さない。WAV・BMPは不正な定義構文、その他の資源命令は値を採用しない。 |
+| 行末の半角空白とタブ | 除く。全角空白に達したら止める。 |
+| 拡張子の直前の半角空白、値の先頭・末尾の全角空白、途中の空白 | 名前の一部として保つ。 |
+
+全角空白を区切りにした `#BMP15　foo.bmp` のような行は、有効な定義として扱いません。空白で始まる名前は、区切りの後に `.\ foo.bmp` のように書けます。
+
+| 記述（`　` は全角空白） | 名前 | 照合 |
+| --- | --- | --- |
+| `#BMP15 　.bmp` | `　.bmp` | 全角空白一文字のキー。 |
+| `#BMP15 foo.bmp ` | `foo.bmp` | `foo`。 |
+| `#BMP15 .\ foo.bmp` | `.\ foo.bmp` | 半角空白で始まる `foo`。 |
+| `#BMP15　foo.bmp` | なし | 不正な定義構文。 |
+| `#BMP15 foo.bmp　` | `foo.bmp　` | 種類が分からないBMP。`foo.bmp` へ読み替えない。 |
+
 #### 使用要求の集め方
 
 健全性と導入先推定の要求は、使用IDから解決したファイルです。条件や記載順を問わず同じ使用IDの全定義を対象とし、種別・正規化済みの相対キーが同じものは一件にまとめます。詳細解析の配置・RANDOM選択や再生時の分岐・LNOBJ判定は使いません。
@@ -60,11 +81,11 @@ BMSは `BMSDecoder`、`Section`、`BMSModel`、`TimeLine`、BMSONは `BMSONDecod
 
 | 分類 | 条件 | 扱い |
 | --- | --- | --- |
-| 対象外 | 空・空白だけ、最終要素が空・`.`・`..`、`.wav` のように最後のドットより前に名前がない値、不正なWAV・BMPの定義構文、種類が分からないBMP・BGA、BMP・BGAに付いた音声の拡張子 | 分母・存在の照合・自動化の禁止のいずれにも含めない。 |
+| 対象外 | 参照全体が空・空白だけ、最終要素が空・`.`・`..`、拡張子がない空白だけの最終要素、`.wav` のように最後のドットより前に名前がない値、不正なWAV・BMPの定義構文、種類が分からないBMP・BGA、BMP・BGAに付いた音声の拡張子 | 分母・存在の照合・自動化の禁止のいずれにも含めない。 |
 | 照合可能 | 名前があり、通常の相対パスとして照合できる値。`stem..wav`、`.hidden.wav`、`foo.v2.wav`、親の名前にドットがある通常の相対パスを含む | 照合キーで存在を確認する。 |
 | 名前付き非照合 | 名前があるが、不正なパス、ルートからのパス、独立した `..` を含む値 | 架空の検索キーを作らず、個別の未充足として数える。 |
 
-音声の用途では、拡張子なし・末尾がドット・未知の拡張子の値も音声（`Audio`）として扱います。
+`　.wav` のように本体が空白だけでも、拡張子があれば名前として照合します。音声の用途では、拡張子なし・末尾がドット・未知の拡張子の値も音声（`Audio`）として扱います。`foo.wav　` のように拡張子の後に全角空白が続く値は未知の拡張子であり、この規則により本体の `foo` をキーにします。用途で画像と決まる任意画像の `foo.png　` も同じです。どちらも空白を除いた一致ではありません。
 
 任意画像は役割ごとに最初の空白でない値を採用してから分類し、対象外や欠損でも後続の定義へ繰り上げません。後続の定義は診断専用であり、未使用を含めて取得する場合も通常の要求へ戻しません。保存するBMSの画像三項目のCP932の値は[読取り仕様](chart-file-reading.md#リソース参照と文字コード)に従います。
 
@@ -244,6 +265,7 @@ BGAの使用は、BMSのBGA・LAYERチャンネルか、BMSONの `bga_events` �
 | 文字コード、構文、条件分岐、LN、BMSON、難易度 | [`ChartInfoParser`](../../../BeMusicSeeker/Models/BmsLibraryInternal/ChartInfo/ChartInfoParser.cs) | [`ChartInfoParserBehaviorTests`](../../../tests/BeMusicSeeker.Core.Tests/ChartInfo/ChartInfoParserBehaviorTests.cs)、[`ChartInfoParserBehaviorTests`（互換性テストの固定入力・外部ツール）](../../../tests/BeMusicSeeker.Compatibility.Tests/ChartInfo/ChartInfoParserBehaviorTests.cs) |
 | 旧BMSONの別名、原文オブジェクトごとの現代名の優先、固定のresolution、数値字句 | [`BmsonJsonParser`](../../../BeMusicSeeker/Models/BmsLibraryInternal/ChartInfo/BmsonJsonParser.cs)、[`BmsonLegacyKeyNormalizer`](../../../BeMusicSeeker/Models/BmsLibraryInternal/ChartInfo/BmsonLegacyKeyNormalizer.cs) | `ChartInfoParserBehaviorTests` の `ParseBmson_LegacyAliasesMatchModernTimingAndHash` は、120→240BPM・STOP 240 pulse・3ノート・最終1000msと、同じ意味の入力の譜面文字列・ハッシュの一致を確認する。`BmsonJsonParser_ModernNamesWinWithinEachOriginalObject` は順序の逆転・null・空配列・大文字小文字・重複と設定順を、`BmsonJsonParser_ModernInvalidValuesAndMalformedLegacyResolutionRemainFatal` は不正な値・構文の失敗を、`ParseBmson_RawJsonDoublesUseJavaParseDoubleRounding` は新旧3形式の丸めを分担する。 |
 | 軽量解析の使用参照、重複キー、特殊なID、全行の収集、未定義の除外 | [`BmsChartFileParser`](../../../BeMusicSeeker/Models/BmsLibraryInternal/ChartInfo/BmsChartFileParser.cs)、[`BmsonChartFileParser`](../../../BeMusicSeeker/Models/BmsLibraryInternal/ChartInfo/BmsonChartFileParser.cs) | [`ChartResourceSnapshotTests`](../../../tests/BeMusicSeeker.Core.Tests/Resources/ChartResourceSnapshotTests.cs)、[`BmsonSongParserTests`](../../../tests/BeMusicSeeker.Core.Tests/ChartInfo/BmsonSongParserTests.cs) が、実際の入力から使用要求と、定義済みで照合できない参照を確認する。`ParseSnapshot_CollectsAllLinesWithoutEvaluatingConditions` は成立しないIF・入れ子の収集を、`ParseSnapshot_LnobjDefinitionIsRequiredForEveryAudioChannel` はLNOBJで除外しない音声要求を確認する。詳細なノート解析とは分担する。 |
+| 資源命令の区切り、行末の除去、名前の空白の保持 | `BmsChartFileParser.ReadResourceValue`、`ChartResourceReference.Parse`、`ChartResourcePathNormalizer` | `ChartResourceSnapshotTests` の `ParseSnapshot_ResourceDefinitionUsesAsciiSeparatorsOnly`（区切り・欠落・行末・拡張子の後の全角空白）、`ParseSnapshot_OptionalImageSeparatorAppliesToReferenceAndSavedValue`（任意画像の参照と保存値）、`ParseSnapshot_KeepsIdeographicSpaceNameAcrossEncodings`、`ParseSnapshot_KeepsNonResourceHeaderAndIndentationInterpretation`（非資源と行頭は不変）、`ParseReference_ClassifiesBeforeNormalizing` と `AnalyzeReferencePathForLookup_PreservesExistingPathClassification`（本体が空白の名前と相対パス）。[`ChartResourceDiagnosticsTests`](../../../tests/BeMusicSeeker.Core.Tests/Resources/ChartResourceDiagnosticsTests.cs) の `Read_ReportsMissingSeparatorAndIdeographicSpaceNameOnBomChart` がBOM付きの先頭行を、[`BmsLibraryPackageDiscoveryTests`](../../../tests/BeMusicSeeker.Core.Tests/Install/BmsLibraryPackageDiscoveryTests.cs) がPREVIEWの区切りを、`Lr2CompatibilityGoldenTests.EvaluatorKeepsIdeographicSpaceInResourceNames` がLR2診断を確認する。 |
 | 実際に採用した本文の三分類、任意画像の先頭の採用、CP932診断の分離 | `BmsChartFileParser`、`BmsonChartFileParser`、`ChartResourceReference` | `ChartResourceSnapshotTests` が元のバイト列と用途・使用IDから要求数を、`ChartResourceDiagnosticsTests` が後続を含む全原文・CR/LF/CRLF、同じCP932本文の一回の出力と別の解釈の独立した原文を、`Lr2CompatibilityGoldenTests` がCP932の三つの事実を確認する。 |
 | 生成済みの直前の座標、単調でない座標、LNの探索・被覆、解析の診断の順、文字列の保持の有無 | [`BMS入力と疎な操作`](../../../BeMusicSeeker/Models/BmsLibraryInternal/ChartInfo/ChartInfoParser.BmsTimeline.cs)、[`共通集計とUTF-8出力`](../../../BeMusicSeeker/Models/BmsLibraryInternal/ChartInfo/ChartInfoParser.Output.cs) | [`ChartInfoParserBoundaryTests`](../../../tests/BeMusicSeeker.Core.Tests/ChartInfo/ChartInfoParserBoundaryTests.cs)。基準版の小さな入力の結果、全行のdoubleのビット、解析の診断を維持し、同じバイト列を ja-JP/en-US/de-DE/fr-FR/th-TH/ar-SA と負号を変えたカルチャで解析する。負の時刻 `-3333` / `-2000` を含む独立した固定値の譜面文字列と、そのUTF-8から計算したSHA-256を照合する。文字列の保持の有無による行・診断・ハッシュの一致も分担する。 |
 | Java互換の数値の読取りと文字列化 | [`JavaDoubleParserJdk17`](../../../BeMusicSeeker/Models/BmsLibraryInternal/ChartInfo/JavaDoubleParserJdk17.cs)、[`JavaDoubleToStringJdk21`](../../../BeMusicSeeker/Models/BmsLibraryInternal/ChartInfo/JavaDoubleToStringJdk21.cs) | [`ChartInfoParserBehaviorTests`](../../../tests/BeMusicSeeker.Core.Tests/ChartInfo/ChartInfoParserBehaviorTests.cs)、[`ChartInfoParserBehaviorTests`（互換性テストの固定入力・外部ツール）](../../../tests/BeMusicSeeker.Compatibility.Tests/ChartInfo/ChartInfoParserBehaviorTests.cs)、[`ChartInfoProductionCompareTests`](../../../tests/BeMusicSeeker.Core.Tests/ChartInfo/ChartInfoProductionCompareTests.cs) |

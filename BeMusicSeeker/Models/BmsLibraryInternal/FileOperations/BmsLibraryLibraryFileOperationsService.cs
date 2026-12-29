@@ -725,11 +725,6 @@ internal sealed class BmsLibraryLibraryFileOperationsService
         return result;
     }
 
-    private static bool HasPath(LibraryChartRef chart)
-    {
-        return !string.IsNullOrWhiteSpace(chart?.Path);
-    }
-
     /// <summary>
     /// 指定folderの移動結果からcatalogとpackage参照のfactsを捕捉します。
     /// </summary>
@@ -1536,25 +1531,6 @@ internal sealed class BmsLibraryLibraryFileOperationsService
         }
         try { return LongPathFileSystem.GetAttributes(path); }
         catch (Exception failure) when (LongPathFileSystem.IsNotFoundFailure(failure)) { return null; }
-    }
-
-    public string GetNonConflictingPathWithSuffix(string requestedPath)
-    {
-        if (string.IsNullOrWhiteSpace(requestedPath))
-        {
-            return requestedPath;
-        }
-        string directoryName = Path.GetDirectoryName(requestedPath);
-        string fileNameWithoutExtension = Path.GetFileNameWithoutExtension(requestedPath);
-        string extension = Path.GetExtension(requestedPath);
-        int suffix = 1;
-        string candidate = requestedPath;
-        while (LongPathFileSystem.EntryExists(candidate))
-        {
-            candidate = BuildPathWithSuffix(requestedPath, suffix);
-            suffix++;
-        }
-        return candidate;
     }
 
     public string TryComputeFileMd5ForPath(string filePath, string logCategory = null, Action<string> logInfo = null)

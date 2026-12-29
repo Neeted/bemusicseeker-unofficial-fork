@@ -40,9 +40,6 @@ internal static partial class SettingsScenes
             values.ScoreSource = ActiveScoreSource.Lr2;
             values.EnableBeatorajaBmtOutput = false;
             values.UseExternalPanelImage = false;
-            values.UsePlayeruBMplay = false;
-            values.UsePlayerLR2body = false;
-            values.UsePlayerBMIIDXView = false;
             values.TableListURL = new Uri(TableListUrl);
             return values;
         }

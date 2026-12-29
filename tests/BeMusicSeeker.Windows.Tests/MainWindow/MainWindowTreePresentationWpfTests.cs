@@ -79,6 +79,119 @@ public sealed class MainWindowTreePresentationWpfTests
         });
     }
 
+    /// <summary>
+    /// 両ツリーがあふれた実画面で、連続する4つの物理px高さのどれでも分割線のドラッグどおりに上下の高さが変わり、端を越えても両方が60 DIP以上残ることと、
+    /// ウィンドウの最小の高さがツリーの下限で増えず、そこまで縮めて戻すと上下の比率も戻ることを確認します。
+    /// 行の高さの丸めによるドラッグの取消、片側だけの下限、最小の高さへの下限の加算、縮小中の配分による比率の上書きを検出します。
+    /// </summary>
+    [TestMethod]
+    public void SidebarSplitter_DragsAtEveryPixelHeightAndKeepsRatioAcrossMinimumWindowHeight()
+    {
+        MainWindowPresentationTestHarness.RunConstructorOnly(TestSettingsFactory.CreateIsolatedSettings(), (scope, viewModel, window) =>
+        {
+            MainWindowPresentationTestHarness.ShowCompiledContent(scope, viewModel, window);
+            Grid pane = GetNamedElement<Grid>(window, "gridTreePane");
+            Grid grid = GetNamedElement<Grid>(window, "grid");
+            FrameworkElement playbackPanel = GetNamedElement<FrameworkElement>(window, "playbackPanelView");
+            FrameworkElement windowBorder = GetNamedElement<FrameworkElement>(window, "windowBorder");
+            GridSplitter splitter = GetNamedElement<GridSplitter>(window, "gridSplitterTree");
+            TreeView upperTree = GetNamedElement<TreeView>(window, "treeViewPlaylist");
+            TreeView lowerTree = GetNamedElement<TreeView>(window, "treeView");
+            Window host = Window.GetWindow(pane)!;
+            // 表示用Windowへは移らない本番Windowの丸め指定を合わせる。丸めがないと取消の条件が生じない。
+            host.UseLayoutRounding = window.UseLayoutRounding;
+            foreach (TreeView tree in new[] { upperTree, lowerTree })
+            {
+                for (int i = 0; i < 60; i++) { tree.Items.Add(new TreeViewItem { Header = "item" + i }); }
+            }
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+            double scale = VisualTreeHelper.GetDpi(pane).DpiScaleY;
+            double pixel = 1d / scale;
+            // 目標位置へのドラッグでは、DragIncrement への丸め（半分まで）と配置の1物理pxの丸めを許容する。
+            double dragTolerance = splitter.DragIncrement / 2d + pixel + 0.01d;
+
+            // 修正前はペイン自身の高さも丸めで膨らむため、利用できる高さは外側の寸法から求める。
+            double Available() => grid.ActualHeight - playbackPanel.ActualHeight;
+            int AvailablePixels() => (int)Math.Round(Available() * scale);
+            double Upper() => lowerTree.TranslatePoint(new Point(), pane).Y;
+            double Lower() => Available() - Upper();
+            string Describe(string stage) => $"{stage}: 高さ{AvailablePixels()}px（4の剰余{AvailablePixels() % 4}）、上{Upper()}、下{Lower()}";
+
+            void SetAvailablePixels(int target)
+            {
+                host.Height += (target - AvailablePixels()) / scale;
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+                Assert.AreEqual(target, AvailablePixels(), "前提: 狙った物理pxの高さにする。");
+            }
+
+            // 取消は配置を確定した後の2回目以降の移動で起きるため、中間点を挟んで移動する。
+            void DragTo(double targetUpper)
+            {
+                splitter.RaiseEvent(new DragStartedEventArgs(0d, 0d) { RoutedEvent = Thumb.DragStartedEvent });
+                foreach (double position in new[] { (Upper() + targetUpper) / 2d, targetUpper })
+                {
+                    splitter.RaiseEvent(new DragDeltaEventArgs(0d, position - Upper()) { RoutedEvent = Thumb.DragDeltaEvent });
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                }
+                splitter.RaiseEvent(new DragCompletedEventArgs(0d, 0d, false) { RoutedEvent = Thumb.DragCompletedEvent });
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+            }
+
+            void AssertTreesOverflow(string stage)
+            {
+                foreach (TreeView tree in new[] { upperTree, lowerTree })
+                {
+                    Assert.IsTrue(FindDescendants<ScrollViewer>(tree).First().ScrollableHeight > 0d, $"前提: {tree.Name} の内容があふれる。{Describe(stage)}");
+                }
+            }
+
+            Assert.IsTrue(host.UseLayoutRounding, "前提: 本番と同じ配置の丸めを使う。");
+            int basePixels = AvailablePixels() / 4 * 4;
+
+            // 一度もドラッグしていない1:1のまま、行の半分が端数になる高さから始める。
+            foreach (int extra in new[] { 3, 0, 1, 2 })
+            {
+                if (extra != 3)
+                {
+                    // ドラッグは DragIncrement 単位に丸められ、表示倍率によって正確な1:1へ戻せないため、初期の比率を直接戻す。
+                    foreach (RowDefinition row in pane.RowDefinitions) { row.Height = new GridLength(1d, GridUnitType.Star); }
+                }
+                SetAvailablePixels(basePixels + extra);
+                string stage = "基準+" + extra + "px";
+                AssertTreesOverflow(stage);
+                double start = Upper();
+                Assert.AreEqual(Lower(), start, pixel + 0.01d, "前提: 上下1:1から始める。" + Describe(stage));
+                DragTo(start + 40d);
+                Assert.AreEqual(start + 40d, Upper(), dragTolerance, "下へのドラッグ。" + Describe(stage));
+                DragTo(start - 40d);
+                Assert.AreEqual(start - 40d, Upper(), dragTolerance, "上へのドラッグ。" + Describe(stage));
+            }
+
+            Assert.IsTrue(Available() >= 200d, "前提: 両ツリーの下限を超える高さがある。");
+            foreach (double target in new[] { -100d, Available() + 100d })
+            {
+                double before = Upper();
+                DragTo(target);
+                Assert.IsTrue(Math.Abs(Upper() - before) > 40d, "前提: 端までのドラッグで位置が動く。" + Describe("端 " + target));
+                Assert.IsTrue(Upper() >= 60d - pixel && Lower() >= 60d - pixel, "両ツリーに60 DIP以上を残す。" + Describe("端 " + target));
+            }
+
+            DragTo(130d);
+            double savedUpper = Upper();
+            double savedLower = Lower();
+            double savedHeight = host.Height;
+            Assert.IsTrue(Math.Abs(savedUpper - savedLower) > 40d, "前提: 1:1以外の比率にする。" + Describe("縮小前"));
+            Assert.AreEqual(playbackPanel.ActualHeight, window.MinHeight, 0.01d, "最小の高さは再生パネルだけで決まる。");
+            host.Height += window.MinHeight - windowBorder.ActualHeight;
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+            Assert.AreEqual(window.MinHeight, windowBorder.ActualHeight, pixel + 0.01d, "前提: 最小の高さまで縮める。");
+            host.Height = savedHeight;
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+            Assert.AreEqual(savedUpper, Upper(), pixel + 0.01d, "上側の高さが戻る。" + Describe("復元後"));
+            Assert.AreEqual(savedLower, Lower(), pixel + 0.01d, "下側の高さが戻る。" + Describe("復元後"));
+        });
+    }
+
     /// <summary>通常フォルダとrootの再読込み入口で操作失敗を一回通知し、所有された終了取消だけを静穏に終えます。rootの末尾区切りなしとfolderの合法な区切り、両メニューの2操作配送も維持します。</summary>
     [TestMethod]
     [DataRow(false, false)] // 普通の失敗は一回ずつ通知し、次の要求へ過去の失敗を持ち越しません。
@@ -589,6 +702,199 @@ public sealed class MainWindowTreePresentationWpfTests
         }, regularLibraryTreeTerminal: folderTerminal);
     }
 
+    /// <summary>
+    /// 両ツリーのすべてのメニュー定義で、開くたびに前回と別の実体が割当元と同じ項目で開き、閉じた後は直接指定の割当へ戻ることを確認します。
+    /// 一部の定義だけ実体を共有する設定漏れ、別の定義を開く取り違え、片方のツリーの接続漏れ、差し替えたメニューの残留を検出します。
+    /// </summary>
+    /// <remarks>前回のメニューが閉じきる前に開き直します。画面上の実際の位置は実機確認の分担です。</remarks>
+    [TestMethod]
+    public void TreeContextMenus_EveryDefinitionOpensFreshInstanceAndRestoresAssignment()
+    {
+        MainWindowPresentationTestHarness.RunConstructorOnly(TestSettingsFactory.CreateIsolatedSettings(), (scope, viewModel, window) =>
+        {
+            MainWindowPresentationTestHarness.ShowCompiledContent(scope, viewModel, window);
+            var playlistTree = (TreeView)window.FindName("treeViewPlaylist");
+            var libraryTree = (TreeView)window.FindName("treeView");
+            string[] keys = window.Resources.Keys.OfType<string>()
+                .Where(key => key.StartsWith("treeView", StringComparison.Ordinal) && window.FindResource(key) is ContextMenu)
+                .ToArray();
+            var cases = new List<(string Key, TreeViewItem Item, ContextMenu Assigned)>();
+            foreach (string key in keys)
+            {
+                var assigned = (ContextMenu)window.FindResource(key);
+                var item = new TreeViewItem { Header = key, ContextMenu = assigned };
+                TreeView tree = key.StartsWith("treeViewPlaylist", StringComparison.Ordinal) ? playlistTree : libraryTree;
+                tree.Items.Insert(0, item);
+                cases.Add((key, item, assigned));
+            }
+            playlistTree.UpdateLayout();
+            libraryTree.UpdateLayout();
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+            Assert.IsTrue(cases.Any(entry => playlistTree.Items.Contains(entry.Item)), "プレイリスト側の対象がある。");
+            Assert.IsTrue(cases.Any(entry => libraryTree.Items.Contains(entry.Item)), "ライブラリ側の対象がある。");
+
+            var opened = new List<ContextMenu>();
+            var closed = new List<Task>();
+            try
+            {
+                foreach ((string key, TreeViewItem item, ContextMenu assigned) in cases)
+                {
+                    ContextMenu first = OpenTreeItemMenuByKeyboard(item, item, opened, closed);
+                    first.IsOpen = false;
+                    ContextMenu second = OpenTreeItemMenuByKeyboard(item, item, opened, closed);
+                    second.IsOpen = false;
+                    Assert.AreNotSame(first, second, key);
+                    CollectionAssert.AreEqual(DescribeMenuItems(assigned), DescribeMenuItems(first), key);
+                    CollectionAssert.AreEqual(DescribeMenuItems(assigned), DescribeMenuItems(second), key);
+                }
+                AwaitMenusClosed(closed);
+                foreach ((string key, TreeViewItem item, ContextMenu assigned) in cases)
+                {
+                    Assert.AreSame(assigned, item.ReadLocalValue(FrameworkElement.ContextMenuProperty), key);
+                }
+            }
+            finally
+            {
+                CloseMenus(opened);
+            }
+        }, allowStartupUiInteraction: true);
+    }
+
+    /// <summary>
+    /// 前回のメニューが閉じきる前に同じフォルダ・別のフォルダを開き直しても、毎回別の実体が対象の項目を基準に開き、
+    /// 次のメニューを開いた時点と全メニューが閉じた後の両方で、割当がスタイル由来の元の値へ戻ることを確認します。
+    /// 差し替え済みの実体を元の割当として戻す誤り、遅れて届いた終了通知による誤った復元、メニューのない項目での例外を検出します。
+    /// </summary>
+    /// <remarks>マウスと同じく見出し内の要素を発生元にした開き方も含みます。画面上の実際の位置は実機確認の分担です。</remarks>
+    [TestMethod]
+    public void TreeContextMenu_ReopenBeforePreviousClosedUsesFreshInstanceAndRestoresStyleAssignment()
+    {
+        MainWindowPresentationTestHarness.RunConstructorOnly(TestSettingsFactory.CreateIsolatedSettings(), (scope, viewModel, window) =>
+        {
+            MainWindowPresentationTestHarness.ShowCompiledContent(scope, viewModel, window);
+            var tree = (TreeView)window.FindName("treeView");
+            viewModel.LibraryFolderTree.BMSParentFolderList.Add(@"C:\Songs\A");
+            viewModel.LibraryFolderTree.BMSParentFolderList.Add(@"C:\Songs\B");
+            tree.UpdateLayout();
+            TestUiDispatcherHost.ProcessQueuedPresentation();
+            var folders = (TreeViewItem)FindElementWithBinding(tree, ItemsControl.ItemsSourceProperty, "LibraryFolderTree.BMSParentFolderList")!;
+            TreeViewItem first = RealizeChild(tree, folders, 0);
+            TreeViewItem second = RealizeChild(tree, folders, 1);
+            ContextMenu firstAssigned = first.ContextMenu;
+            ContextMenu secondAssigned = second.ContextMenu;
+            var opened = new List<ContextMenu>();
+            AssertStyleMenuAssignment(first, firstAssigned, opened);
+            AssertStyleMenuAssignment(second, secondAssigned, opened);
+            TextBlock header = FindVisualDescendants<TextBlock>(first).First();
+
+            var closed = new List<Task>();
+            try
+            {
+                ContextMenu initial = OpenTreeItemMenuByKeyboard(header, first, opened, closed);
+                initial.IsOpen = false;
+                Assert.IsFalse(closed[0].IsCompleted, "前回のメニューが閉じきる前に開き直す。");
+                ContextMenu reopened = OpenTreeItemMenuByKeyboard(header, first, opened, closed);
+                Assert.AreNotSame(initial, reopened);
+                reopened.IsOpen = false;
+                Assert.IsFalse(closed[1].IsCompleted, "前回のメニューが閉じきる前に別の項目を開く。");
+                ContextMenu other = OpenTreeItemMenuByKeyboard(second, second, opened, closed);
+                Assert.AreNotSame(initial, other);
+                Assert.AreNotSame(reopened, other);
+                AssertStyleMenuAssignment(first, firstAssigned, opened);
+                other.IsOpen = false;
+                AwaitMenusClosed(closed);
+                AssertStyleMenuAssignment(first, firstAssigned, opened);
+                AssertStyleMenuAssignment(second, secondAssigned, opened);
+
+                TreeViewItem withoutMenu = GetNamedElement<TreeViewItem>(window, "treeViewItemLibraryRoot");
+                Assert.IsNull(withoutMenu.ContextMenu);
+                Assert.IsFalse(SendMenuKey(withoutMenu).Handled, "メニューのない項目では何も開かない。");
+                Assert.IsFalse(SendMenuKey(tree).Handled, "ツリー自身では何も開かない。");
+                Assert.IsNull(withoutMenu.ContextMenu);
+            }
+            finally
+            {
+                CloseMenus(opened);
+            }
+        }, allowStartupUiInteraction: true);
+    }
+
+    /// <summary>WPF標準のメニューキーの経路で項目のメニューを開き、開いた実体を返します。終了通知の完了を <paramref name="closed"/> へ加えます。</summary>
+    internal static ContextMenu OpenTreeItemMenuByKeyboard(UIElement source, TreeViewItem item, List<ContextMenu> opened, List<Task> closed)
+    {
+        Assert.IsTrue(SendMenuKey(source).Handled, "メニューが開く。");
+        ContextMenu menu = item.ContextMenu;
+        ObserveOpenedTreeMenu(menu, item, opened, closed);
+        return menu;
+    }
+
+    /// <summary>項目に割り当てたメニューが、項目を基準に開いていることを確認し、終了通知の観測と後片付けの対象へ加えます。</summary>
+    internal static void ObserveOpenedTreeMenu(ContextMenu menu, TreeViewItem item, List<ContextMenu> opened, List<Task> closed)
+    {
+        opened.Add(menu);
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        menu.Closed += (_, _) => completion.TrySetResult();
+        closed.Add(completion.Task);
+        Assert.IsTrue(menu.IsOpen);
+        Assert.AreSame(item, menu.PlacementTarget);
+    }
+
+    /// <summary>項目のメニューの割当がスタイル由来で、元と同じ定義のままで、開いたメニューが残っていないことを確認します。</summary>
+    /// <remarks>共有しない資源を指すスタイルは、割当を評価し直すたびに新しい実体を返すため、元の実体との同一性は条件にしません。</remarks>
+    internal static void AssertStyleMenuAssignment(TreeViewItem item, ContextMenu expected, List<ContextMenu> opened)
+    {
+        Assert.IsNotNull(expected);
+        Assert.AreSame(DependencyProperty.UnsetValue, item.ReadLocalValue(FrameworkElement.ContextMenuProperty));
+        Assert.AreEqual(BaseValueSource.Style, DependencyPropertyHelper.GetValueSource(item, FrameworkElement.ContextMenuProperty).BaseValueSource);
+        CollectionAssert.DoesNotContain(opened, item.ContextMenu, "開いたメニューを項目に残さない。");
+        CollectionAssert.AreEqual(DescribeMenuItems(expected), DescribeMenuItems(item.ContextMenu));
+    }
+    /// <summary>開いたすべてのメニューの終了通知と、その後の復元処理を待ちます。</summary>
+    internal static void AwaitMenusClosed(List<Task> closed)
+    {
+        TestUiDispatcherHost.AwaitPresentationOnDispatcher(Task.WhenAll(closed), "tree context menus closed");
+        TestUiDispatcherHost.ProcessQueuedBackground();
+    }
+
+    internal static void CloseMenus(List<ContextMenu> opened)
+    {
+        foreach (ContextMenu menu in opened)
+        {
+            menu.IsOpen = false;
+        }
+        TestUiDispatcherHost.ProcessQueuedBackground();
+    }
+
+    private static KeyEventArgs SendMenuKey(UIElement source)
+    {
+        // イベントの直接発生ではWPFのメニュー処理を通らないため、入力管理へ渡します。
+        var args = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(source)!, Environment.TickCount, Key.Apps)
+        {
+            RoutedEvent = Keyboard.KeyUpEvent,
+            Source = source
+        };
+        InputManager.Current.ProcessInput(args);
+        return args;
+    }
+
+    private static string[] DescribeMenuItems(ItemsControl menu)
+    {
+        return menu.Items.OfType<Control>().SelectMany(item => new[]
+        {
+            item.GetType().Name + "|" + item.Name + "|" + BindingOperations.GetBinding(item, HeaderedItemsControl.HeaderProperty)?.Path?.Path
+        }.Concat(item is MenuItem child ? DescribeMenuItems(child).Select(text => ">" + text) : [])).ToArray();
+    }
+
+    private static IEnumerable<T> FindVisualDescendants<T>(DependencyObject root)
+        where T : DependencyObject
+    {
+        for (int index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, index);
+            if (child is T match) { yield return match; }
+            foreach (T descendant in FindVisualDescendants<T>(child)) { yield return descendant; }
+        }
+    }
     private static MouseButtonEventArgs RaiseMouse(UIElement element, RoutedEvent routedEvent, MouseButton button)
     {
         var args = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, button) { RoutedEvent = routedEvent, Source = element };

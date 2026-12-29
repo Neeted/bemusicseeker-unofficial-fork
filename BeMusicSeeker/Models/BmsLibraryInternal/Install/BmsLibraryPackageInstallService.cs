@@ -2129,17 +2129,6 @@ internal sealed partial class BmsLibraryPackageInstallService
         package.ReplaceChartEntries(entries.Select(entry => entry.Entry));
     }
 
-    private static PackageInstallExecutionResult CreatePackageInstallExecutionResult(ChartPackage package)
-    {
-        return CreatePackageInstallExecutionResult(package?.ChartEntries);
-    }
-
-    private static PackageInstallExecutionResult CreatePackageInstallExecutionResult(
-        IEnumerable<PackageChartEntry> packageEntries)
-    {
-        return CreatePackageInstallExecutionResult(packageEntries, null);
-    }
-
     private static PackageInstallExecutionResult CreatePackageInstallExecutionResult(
         IEnumerable<PackageChartEntry> packageEntries,
         IEnumerable<ChartFile> addedCharts)

@@ -478,9 +478,6 @@ public sealed class SettingDialogCustomFolderOutputBaseTests
             testSettings.LR2CustomFolderOutputBaseDirRootType = rootOutputBase;
             testSettings.LR2CustomFolderAdditionalOutputBaseDirs = "[]";
             testSettings.BMSInstallDir = parent;
-            testSettings.UsePlayeruBMplay = false;
-            testSettings.UsePlayerLR2body = false;
-            testSettings.UsePlayerBMIIDXView = false;
             MainWindowViewModel viewModel = CreateViewModel(config);
             using SettingsDialogViewModel dialogLifetime = viewModel.SettingDialog;
             SettingsDialogViewModel dialog = viewModel.SettingDialog;
@@ -767,9 +764,6 @@ public sealed class SettingDialogCustomFolderOutputBaseTests
             testSettings.LR2CustomFolderOutputBaseDirRootType = rootOutputBase;
             testSettings.LR2CustomFolderAdditionalOutputBaseDirs = "[]";
             testSettings.BMSInstallDir = manualBmsRoot;
-            testSettings.UsePlayeruBMplay = false;
-            testSettings.UsePlayerLR2body = false;
-            testSettings.UsePlayerBMIIDXView = false;
             MainWindowViewModel viewModel = CreateViewModel(config);
             using SettingsDialogViewModel dialogLifetime = viewModel.SettingDialog;
             SettingsDialogViewModel dialog = viewModel.SettingDialog;
@@ -817,9 +811,6 @@ public sealed class SettingDialogCustomFolderOutputBaseTests
             testSettings.LR2CustomFolderAdditionalOutputBaseDirs =
                 CustomFolderOutputBaseRegistry.SerializeBaseDirectories([previousAdditionalOutputBase]);
             testSettings.BMSInstallDir = manualBmsRoot;
-            testSettings.UsePlayeruBMplay = false;
-            testSettings.UsePlayerLR2body = false;
-            testSettings.UsePlayerBMIIDXView = false;
             var dialogs = new SettingsDialogHarness.RecordingDialogService { MessageResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.OK) };
             MainWindowViewModel viewModel = CreateViewModel(config, dialogs);
             using SettingsDialogViewModel dialogLifetime = viewModel.SettingDialog;
@@ -861,9 +852,6 @@ public sealed class SettingDialogCustomFolderOutputBaseTests
             testSettings.LR2CustomFolderOutputBaseDirRootType = previousRootOutputBasePath;
             testSettings.LR2CustomFolderAdditionalOutputBaseDirs = "[]";
             testSettings.BMSInstallDir = normalOutputBase;
-            testSettings.UsePlayeruBMplay = false;
-            testSettings.UsePlayerLR2body = false;
-            testSettings.UsePlayerBMIIDXView = false;
             var dialogs = new SettingsDialogHarness.RecordingDialogService { MessageResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.OK) };
             MainWindowViewModel viewModel = CreateViewModel(config, dialogs);
             using SettingsDialogViewModel dialogLifetime = viewModel.SettingDialog;

@@ -51,6 +51,7 @@ public partial class SettingsDialogViewModel
         RaisePropertyChanged(nameof(IsSettingsOperationAvailable));
         RaisePropertyChanged(nameof(IsEditCompletionEnabled));
         RaisePropertyChanged(nameof(CanUninstallApplicationData));
+        RaisePropertyChanged(nameof(CanCleanUpTemporaryFiles));
         RaisePropertyChanged(nameof(IsEditCancellationEnabled));
         RaisePropertyChanged(nameof(IsBmsSearchRootEditorEnabled));
         RaisePropertyChanged(nameof(IsAudioDeviceTestAvailable));

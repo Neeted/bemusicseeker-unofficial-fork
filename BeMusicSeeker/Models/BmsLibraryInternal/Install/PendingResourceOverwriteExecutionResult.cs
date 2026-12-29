@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
@@ -40,12 +39,6 @@ internal sealed class PendingResourceOverwriteExecutionResult
 
     /// <summary>operation-scoped install session の canonical terminal facts。</summary>
     internal LibraryMutationSessionReceipt SessionReceipt { get; set; }
-
-    /// <summary>
-    /// Deferred authoritative package/catalog publications.  The outer
-    /// overwrite command owns their invocation after its lease is released.
-    /// </summary>
-    public List<Action> PostLeaseEffects { get; } = [];
 
     public bool HasDurableCommit => SessionReceipt?.DurableCommit == true;
 

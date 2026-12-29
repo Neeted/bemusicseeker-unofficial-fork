@@ -27,6 +27,8 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
     [DataRow("preview-parent", false)]
     [DataRow("preview-rooted", false)]
     [DataRow("preview-invalid", false)]
+    [DataRow("preview-fullwidth-direct", false)]
+    [DataRow("preview-fullwidth-name", true)]
     public void PrepareAutoInstallWorkflow_SupplementEvidencePromotesOnlyActualAdjacentScope(string kind, bool promoted)
     {
         WithTemporaryDirectory(root =>
@@ -60,6 +62,9 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
                     _ => "trailer.wav"
                 };
                 directive = "  #pReViEw\t" + reference + "\n";
+                // 全角空白は区切りではなく、区切りの後の全角空白は名前に含みます。
+                if (kind == "preview-fullwidth-direct") { directive = "#PREVIEW\u3000trailer.wav\n"; }
+                if (kind == "preview-fullwidth-name") { directive = "#PREVIEW \u3000trailer.wav\n"; resource = "\u3000trailer.ogg"; }
                 if (kind == "preview-first") { directive = "#PREVIEW   \n" + directive + "#PREVIEW missing.wav\n"; }
                 if (kind == "preview-sub") { resource = Path.Combine("media", "trailer.mp3"); }
                 if (kind is "preview-cp932" or "preview-utf8") { resource = "試聴.flac"; }

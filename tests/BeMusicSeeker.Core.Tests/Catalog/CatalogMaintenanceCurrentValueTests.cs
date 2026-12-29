@@ -544,6 +544,214 @@ public sealed class CatalogMaintenanceCurrentValueTests
         Assert.AreEqual(fullReplacement, batch.ResetsPriorNotifications);
     }
 
+    /// <summary>初回に保存値が全件一致するとき、既存保守ハッシュの照合とBMSON補正を保ち、順序や別属性を巻き戻さず実変更を一回確定する。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Hydration_PreservesCurrentValuesAndCapturedOrder(bool warmDuplicates)
+    {
+        var observer = new HydrationSequenceObserver();
+        var publisher = new NormalLibraryRefreshPublisher();
+        var owner = new CatalogOwnedCollectionOwner(observer) { RefreshPublisher = publisher };
+        ChartFile first = Chart(10);
+        ChartFile second = first with
+        {
+            Path = Chart(2).Path,
+            Token = new OwnedChartToken(),
+            ResourceHealthMaintenanceSnapshot = new() { Hash = Chart(15).Md5 }
+        };
+        ChartFile bmson = Chart(12) with { Kind = ChartFileKind.Bmson, Path = @"C:\Library\z.bmson" };
+        owner.ReplaceCharts([first, second], [bmson]);
+        OwnedChartCollectionView captured = owner.Collection.CreateCollectionView();
+        owner.Commit(state => state.ApplyCurrentChartValue(first with { Title = "updated" }));
+        OwnedChartCollectionView before = owner.Collection.CreateCollectionView();
+        OwnedDuplicateChartRowSnapshot? duplicates = warmDuplicates ? owner.Collection.CreateDuplicateChartRowSnapshot() : null;
+        var result = new MaintenanceTableHydrationResult();
+        var stored = new ResourceHealthMaintenanceSnapshot
+        {
+            Path = first.Path,
+            Hash = first.Md5.ToUpperInvariant(),
+            Encoding = "shift_jis",
+            WavFilesDefined = 2,
+            WavFilesExisting = 1,
+            Lr2WarningFlags = (int)Lr2CompatibilityWarningFlags.ResourcePathTooLong,
+            Lr2ResourceMaxRelativeCp932Bytes = 300,
+            Lr2ResourceHasParentTraversal = true
+        };
+        result.MaintenanceMap.Add(first.Path, stored);
+        result.MaintenanceMap.Add(second.Path, stored with { Path = second.Path, Hash = Chart(15).Md5.ToUpperInvariant() });
+        result.MaintenanceMap.Add(bmson.Path, stored with { Path = bmson.Path.ToUpperInvariant(), Hash = bmson.Md5.ToUpperInvariant() });
+        int version = publisher.Version;
+        int revision = owner.CatalogRevision;
+        object membership = owner.Collection.MembershipOrderIdentity;
+        observer.Materializations = 0;
+        Assert.AreEqual("updated", before.BmsCharts[0].Title);
+        Assert.AreEqual(warmDuplicates, owner.Collection.IsDuplicateChartRowSnapshotInitialized);
+
+        CatalogMaintenanceOwner.AttachMaintenanceSnapshots(owner, captured, result, initial: true);
+
+        Assert.AreEqual(warmDuplicates ? 0 : 1, observer.Materializations);
+        Assert.AreEqual((2, 1, 3, 0), (result.AppliedBmsCount, result.AppliedBmsonCount, result.ValidSnapshotCount, result.PlaceholderCount));
+        CatalogCommitReceipt receipt = publisher.GetNotificationsAfter(version).CatalogCommits.Single();
+        Assert.AreEqual(revision + 1, receipt.Revision);
+        Assert.IsFalse(receipt.IsFullReplacement);
+        Assert.AreEqual(0, receipt.OrderChangedTokens.Count);
+        Assert.AreSame(membership, owner.Collection.MembershipOrderIdentity);
+        Assert.AreEqual(3, receipt.Changes.Count);
+        OwnedChartCollectionView after = owner.Collection.CreateCollectionView();
+        ChartFile[] expected = [first, second, bmson];
+        ChartFile[] rows = [.. after.BmsCharts, .. after.BmsonCharts];
+        for (int i = 0; i < expected.Length; i++)
+        {
+            ChartFile chart = expected[i];
+            Assert.IsTrue(before.TryGetChart(chart.Token, out ChartFile previous, out int oldPosition));
+            Assert.AreEqual(i, oldPosition);
+            Assert.AreSame(chart.ResourceHealthMaintenanceSnapshot, previous.ResourceHealthMaintenanceSnapshot);
+            Assert.IsTrue(after.TryGetChart(chart.Token, out ChartFile current, out int position));
+            Assert.AreEqual(i, position);
+            Assert.AreSame(rows[i], current);
+            Assert.IsTrue(after.TryGetToken(chart.Kind, chart.Path, out OwnedChartToken token));
+            Assert.AreSame(chart.Token, token);
+            CatalogChartChange change = receipt.Changes.Single(value => value.Token == chart.Token);
+            Assert.AreSame(previous, change.Before);
+            Assert.AreSame(current, change.After);
+            Assert.AreEqual(MaintenanceInfoOrigin.DbHydrated, current.ResourceHealthMaintenanceSnapshot.Origin);
+            Assert.AreEqual(50, current.WAVHealth);
+        }
+        Assert.AreEqual("updated", rows[0].Title);
+        Assert.AreEqual("original", captured.BmsCharts[0].Title);
+        Assert.IsTrue(rows[0].Warnings.Any(warning => warning.Category == ChartWarningCategory.Lr2Compatibility));
+        Assert.AreEqual("utf-8", rows[2].EncodingName);
+        Assert.AreEqual(stored with
+        {
+            Path = bmson.Path,
+            Hash = bmson.Md5,
+            Encoding = "utf-8",
+            Origin = MaintenanceInfoOrigin.DbHydrated,
+            Lr2WarningFlags = null,
+            Lr2ResourceMaxRelativeCp932Bytes = null,
+            Lr2ResourceHasParentTraversal = null
+        }, rows[2].ResourceHealthMaintenanceSnapshot);
+        Assert.IsFalse(rows[2].Warnings.Any(warning => warning.Category == ChartWarningCategory.Lr2Compatibility));
+        Assert.AreEqual(warmDuplicates, owner.Collection.IsDuplicateChartRowSnapshotInitialized);
+        if (duplicates != null)
+        {
+            Assert.IsNull(duplicates.DuplicateHashBuckets.Single().Rows[0].Chart.ResourceHealthMaintenanceSnapshot);
+            DuplicateHashBucket current = owner.Collection.CreateDuplicateChartRowSnapshot().DuplicateHashBuckets.Single();
+            Assert.AreSame(rows[0], current.Rows[0].Chart);
+            Assert.AreSame(rows[1], current.Rows[1].Chart);
+        }
+    }
+
+    /// <summary>保存値の不一致で計算済みを保持し、欠損だけを仮値にする。同値の再適用で版と譜面通知を増やさない。</summary>
+    [TestMethod]
+    public void Hydration_OnlyPublishesChangedRows()
+    {
+        var publisher = new NormalLibraryRefreshPublisher();
+        var owner = new CatalogOwnedCollectionOwner { RefreshPublisher = publisher };
+        ChartFile first = Chart(1);
+        ChartFile second = ChartFileProjection.WithMaintenance(Chart(2), new ResourceHealthMaintenanceSnapshot
+        {
+            Path = Chart(2).Path,
+            Hash = Chart(2).Md5,
+            Origin = MaintenanceInfoOrigin.Calculated,
+            Encoding = "utf-8"
+        });
+        ChartFile missing = Chart(3) with { Kind = ChartFileKind.Bmson, Path = @"C:\Library\missing.bmson", Banner = "banner.png" };
+        owner.ReplaceCharts([first, second], [missing]);
+        int version = publisher.Version;
+        MaintenanceTableHydrationResult Apply()
+        {
+            var result = new MaintenanceTableHydrationResult();
+            result.MaintenanceMap.Add(first.Path, new() { Path = first.Path, Hash = first.Md5 });
+            result.MaintenanceMap.Add(second.Path, new() { Path = second.Path, Hash = first.Md5 });
+            CatalogMaintenanceOwner.AttachMaintenanceSnapshots(owner, owner.Collection.CreateCollectionView(), result, initial: true);
+            return result;
+        }
+
+        MaintenanceTableHydrationResult result = Apply();
+
+        Assert.AreEqual((1, 1, 1, 2, 1), (result.AppliedBmsCount, result.DefaultBmsCount, result.DefaultBmsonCount, result.ValidSnapshotCount, result.PlaceholderCount));
+        CatalogCommitReceipt receipt = publisher.GetNotificationsAfter(version).CatalogCommits.Single();
+        CollectionAssert.AreEquivalent(new[] { first.Token, missing.Token }, receipt.Changes.Select(change => change.Token).ToArray());
+        Assert.AreSame(second, owner.BmsRows[1]);
+        Assert.AreEqual(new ResourceHealthMaintenanceSnapshot
+        {
+            Hash = missing.Md5,
+            Path = missing.Path,
+            Origin = MaintenanceInfoOrigin.Placeholder,
+            BannerDefined = true
+        }, owner.BmsonRows.Single().ResourceHealthMaintenanceSnapshot);
+        version = publisher.Version;
+        OwnedChartCollectionView before = owner.Collection.CreateCollectionView();
+        Apply();
+        Assert.AreEqual(receipt.Revision, owner.CatalogRevision);
+        Assert.AreEqual(version, publisher.Version);
+        Assert.AreSame(before, owner.Collection.CreateCollectionView());
+    }
+
+    /// <summary>同じパスを再登録した後の旧捕捉を渡しても、新識別には適用せず生存中の対象だけを照合する。</summary>
+    [TestMethod]
+    public void Hydration_SkipsReregisteredPath()
+    {
+        var owner = new CatalogOwnedCollectionOwner();
+        ChartFile first = Chart(1);
+        ChartFile second = Chart(2);
+        owner.ReplaceCharts([first, second], []);
+        OwnedChartCollectionView captured = owner.Collection.CreateCollectionView();
+        owner.ApplyCommittedChartUpsert([Chart(2)], out _);
+        Assert.AreNotSame(second.Token, owner.BmsRows[1].Token);
+        var result = new MaintenanceTableHydrationResult();
+
+        CatalogMaintenanceOwner.AttachMaintenanceSnapshots(owner, captured, result, initial: true);
+
+        Assert.AreEqual(1, result.PlaceholderCount);
+        Assert.AreEqual(MaintenanceInfoOrigin.Placeholder, owner.BmsRows[0].ResourceHealthMaintenanceSnapshot.Origin);
+        Assert.IsNull(owner.BmsRows[1].ResourceHealthMaintenanceSnapshot);
+    }
+
+    /// <summary>全件の準備後に例外や取消が発生しても旧列と版だけが残り、変更記録の先出しなしに次の適用で全件確定できる。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Hydration_PreparationFailureDoesNotPublishPartialChanges(bool canceled)
+    {
+        var observer = new HydrationSequenceObserver();
+        var publisher = new NormalLibraryRefreshPublisher();
+        var owner = new CatalogOwnedCollectionOwner(observer) { RefreshPublisher = publisher };
+        owner.ReplaceCharts([Chart(1), Chart(2)], []);
+        OwnedChartCollectionView before = owner.Collection.CreateCollectionView();
+        int revision = owner.CatalogRevision;
+        int version = publisher.Version;
+        observer.Failure = canceled ? new OperationCanceledException() : new InvalidOperationException();
+
+        Exception failure = Assert.Throws<Exception>(() =>
+            CatalogMaintenanceOwner.AttachMaintenanceSnapshots(owner, before, new(), initial: true));
+
+        Assert.AreSame(observer.Failure, failure);
+        Assert.AreSame(before, owner.Collection.CreateCollectionView());
+        Assert.AreEqual(revision, owner.CatalogRevision);
+        Assert.AreEqual(version, publisher.Version);
+        observer.Failure = null;
+        CatalogMaintenanceOwner.AttachMaintenanceSnapshots(owner, before, new(), initial: false);
+        Assert.AreEqual(2, publisher.GetNotificationsAfter(version).CatalogCommits.Single().Changes.Count);
+        Assert.IsTrue(before.BmsCharts.All(chart => chart.ResourceHealthMaintenanceSnapshot == null));
+    }
+
+    private sealed class HydrationSequenceObserver : ICatalogStorageSequenceWorkObserver
+    {
+        public int Materializations { get; set; }
+        public Exception? Failure { get; set; }
+        public void ObserveAccess() { }
+        public void ObserveEnumeration() { }
+        public void ObserveEntryVisit() { }
+        public void ObserveMaterialization(int count)
+        {
+            Materializations++;
+            if (Failure != null) { throw Failure; }
+        }
+    }
+
     private static ChartFile Chart(int index) => ChartTestValues.Empty() with
     {
         Token = new OwnedChartToken(),

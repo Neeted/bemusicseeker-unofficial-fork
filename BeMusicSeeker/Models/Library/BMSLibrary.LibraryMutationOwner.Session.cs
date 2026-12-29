@@ -5,6 +5,7 @@ using System.Linq;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Properties;
+using Ribbit.Logging;
 
 namespace BeMusicSeeker.Models;
 
@@ -437,10 +438,40 @@ internal sealed partial class LibraryMutationOwner
         /// 導入先の走査・逆引き反映の例外も必須反映失敗として保持し、依存する後処理と完全成功の公開を止めます。
         /// 成功した物理変更に必要な既存祖先は後片付け後に取得し、不完全取得でも索引全体を未公開のまま必須反映失敗にします。
         /// 必須祖先を要しない従来の任意走査はスキップ方針を維持し、その性能診断の失敗は確定結果へ加えません。
+        /// 最後に、確定したフォルダ変更へサウンドセットディレクトリの登録を追従させます。その保存の失敗は証票へ加えません。
         /// </summary>
         /// <param name="pendingInputPathsOnDbFailure">DB保存に失敗したときに、未登録のまま回収できるよう確認候補の先頭に残す入力パス。</param>
         /// <returns>この変更セッションの変更不能な終端事実。</returns>
         internal LibraryMutationSessionReceipt Commit(IEnumerable<string> pendingInputPathsOnDbFailure = null)
+        {
+            LibraryMutationSessionReceipt receipt = CommitCore(pendingInputPathsOnDbFailure);
+            RelocateSoundSetDirectories(receipt.DurableCommit);
+            return receipt;
+        }
+
+        /// <summary>
+        /// 確定したフォルダ変更へサウンドセットディレクトリの登録を追従させます。改名・移動はカタログ保存の成否によらずファイルが移動先に残るため常に、
+        /// 統合は統合元が残らない永続確定後だけ適用します。保存の失敗は案内とログに留め、確定済みの変更結果を変えません。
+        /// </summary>
+        private void RelocateSoundSetDirectories(bool durableCommit)
+        {
+            LibraryInstallDestinationChange[] changes = [.. successfulFolderChanges.Where(change =>
+                !string.IsNullOrWhiteSpace(change.DestinationFolderPath) && (durableCommit || !change.InvalidateCandidates))];
+            if (changes.Length == 0) { return; }
+            try { owner.bmsRootRegistrations.RelocateSoundSetDirectories(changes); }
+            catch (Exception exception)
+            {
+                NLogWrapper.FileLogger?.Warn(exception, "sound_set_directory_relocation_failed reason=" + reason);
+                foreach (string directory in owner.bmsRootRegistrations.CaptureSoundSetDirectories().Where(path =>
+                    Array.Exists(changes, change => LibraryInstallDestinationChange.IsUnderFolder(path, change.SourceFolderPath))))
+                {
+                    notices.Add(OperationNoticeGrouping.CreatePathNotice(Resources.Warn_SoundSetDirectoryRelocationFailed,
+                        Resources.MessageBoxTitle_Warning, UiDialogIcon.Exclamation, [directory]));
+                }
+            }
+        }
+
+        private LibraryMutationSessionReceipt CommitCore(IEnumerable<string> pendingInputPathsOnDbFailure)
         {
             EnsureOpen();
             committed = true;

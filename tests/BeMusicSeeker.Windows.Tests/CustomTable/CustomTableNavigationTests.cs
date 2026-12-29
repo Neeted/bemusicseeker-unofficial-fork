@@ -1301,6 +1301,46 @@ public sealed class CustomTableNavigationTests
         });
     }
 
+    /// <summary>
+    /// 保証：同じ一覧主体の行集合へ差し替えると、選択集合・主行・範囲基点が要素に追従し、主行が画面外へ移ってもスクロールしない。
+    /// 検出する誤り：位置での選択の保持、基点の喪失、復元だけを理由にした自動スクロール。
+    /// </summary>
+    [TestMethod]
+    public void ItemsSourceReplacement_FollowsSelectedElementsAndAnchorWithoutScrolling()
+    {
+        TestUiDispatcherHost.Invoke(() =>
+        {
+            const int count = 200;
+            var owner = new DuplicateMergeCandidateListOwner(_ => true, _ => { }, () => new DuplicateMergeOverwriteSettings(SmartOverwrite: true, KeepProtectedByRenaming: false));
+            DuplicateMergeCandidateListTestSupport.Adopt(owner, new object(),
+                Enumerable.Range(0, count).Select(index => DuplicateMergeCandidateListTestSupport.Group(@"C:\S\" + index.ToString("D3"))));
+            owner.RequestSort("Path", System.ComponentModel.ListSortDirection.Ascending);
+            CustomTableView table = CreateTable(CreateColumns(60));
+            try
+            {
+                table.ItemsSource = owner.RowSet;
+                table.UpdateLayout();
+                table.SelectedIndex = 1;
+                Assert.IsTrue(table.HandleKeyDown(Key.Up, ModifierKeys.Shift));
+                string primary = owner.RowSet[0].Path, anchor = owner.RowSet[1].Path;
+                CollectionAssert.AreEqual(new[] { primary, anchor }, SelectedPaths());
+                Assert.AreEqual((0, 0), (table.SelectedIndex, table.FirstVisibleRowIndex), "前提：先頭の行が見えている。");
+
+                owner.RequestSort("Path", System.ComponentModel.ListSortDirection.Descending);
+                table.ItemsSource = owner.RowSet;
+                table.UpdateLayout();
+
+                CollectionAssert.AreEqual(new[] { anchor, primary }, SelectedPaths());
+                Assert.AreEqual((count - 1, 0), (table.SelectedIndex, table.FirstVisibleRowIndex));
+                Assert.IsTrue(table.HandleKeyDown(Key.Up, ModifierKeys.Shift));
+                CollectionAssert.AreEqual(new[] { anchor }, SelectedPaths(), "基点から主行までの範囲が基点の1行になる。");
+            }
+            finally { table.ItemsSource = null; }
+
+            string[] SelectedPaths() => [.. table.GetSelectedRowsSnapshot().Cast<DuplicateMergeCandidateRow>().Select(row => row.Path)];
+        });
+    }
+
     /// <summary>OSの設定の行数です。-1（一画面ずつ）は完全表示行容量、0は動かしません。</summary>
     private static int ExpectedWheelLines(CustomTableView table)
     {

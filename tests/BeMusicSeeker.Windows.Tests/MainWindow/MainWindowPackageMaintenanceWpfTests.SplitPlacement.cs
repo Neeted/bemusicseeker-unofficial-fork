@@ -394,6 +394,10 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, duplicate.DeleteMethod, "重複の一覧の値は変わらない");
             Assert.AreEqual(1, dialogs.Messages.Count, "削除の切替えで案内は増えません。");
 
+            // 行の選択は重複と分裂配置の間で引き継がない。SELECTのチェックは一覧ごとに保つ。
+            table.SelectRowsByPredicate(_ => true);
+            Assert.AreEqual(2, table.GetSelectedRowsSnapshot().Count, "前提：分裂配置の一覧で2行を選択している。");
+
             // 重複の一覧へ切り替える：重複の一覧主体の値（独立した状態）が現れ、分裂配置の一覧の値は変わらない。
             SelectCandidateListAndAwaitView(viewModel, navigation, RealizeCandidateListNode(duplicateRoot));
             TestUiDispatcherHost.ProcessQueuedPresentation();
@@ -414,6 +418,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             Assert.AreEqual(DuplicateOrganizeDeleteMethod.DeletePermanently, deleteMode.SelectedValue, "重複へ切り替えると完全に削除");
             Assert.AreEqual(DuplicateOrganizeDeleteMethod.MoveToRecycleBin, split.DeleteMethod, "分裂配置の削除は変わらない");
             Assert.AreEqual(4, table.ItemsSource.Count);
+            Assert.AreEqual((0, -1), (table.GetSelectedRowsSnapshot().Count, table.SelectedIndex), "分裂配置の行の選択を位置で引き継がない");
             Assert.AreEqual(string.Format(Resources.Duplicate_merge_candidate_summary, 2, 0), summary.Text, "重複の一覧の件数");
             Click(table, 2, "Select");
             Assert.AreEqual(1, duplicate.SelectedGroupCount);
@@ -441,6 +446,18 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             Assert.AreEqual(0, duplicate.PreferredDestinations.Count);
             Assert.IsFalse(duplicate.QuickCompareEnabled);
             Assert.AreEqual(1, dialogs.Messages.Count, "切替えでは警告を出しません。");
+            Assert.AreEqual((0, -1), (table.GetSelectedRowsSnapshot().Count, table.SelectedIndex), "重複の一覧を経ると、以前の行の選択は戻らない");
+
+            // 重複・分裂配置以外の画面へ移っても共用の表は分裂配置の側を保ち、戻ると同じ行を選択し続ける。
+            table.SelectedIndex = 1;
+            string selectedPath = split.RowSet[1].Path;
+            DuplicateGroup selectedGroup = split.RowSet[1].State.Group;
+            SelectPlayHistoryAndAwaitView(viewModel, (TreeViewItem)window.FindName("treeViewItemPlayHistory"));
+            Assert.AreSame(split, viewModel.DisplayedCandidateList);
+            Assert.AreSame(split, table.DataContext);
+            SelectSplitPlacementCandidateList(viewModel, splitRoot, searchFirst: false);
+            var keptRow = (DuplicateMergeCandidateRow)table.GetSelectedRowsSnapshot().Single();
+            Assert.AreEqual((selectedGroup, selectedPath), (keptRow.State.Group, keptRow.Path));
 
             // ライブラリの交換：分裂配置の一覧のグループの状態も破棄される。
             DuplicateGroup group = library.SplitPlacementGroups![0];

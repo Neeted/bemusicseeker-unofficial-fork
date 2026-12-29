@@ -160,28 +160,6 @@ Notice Summary: third_party/licenses/01b-BASS_FX-NOTICE.txt
 - リリース用アーティファクトで再配布する際は MIT ライセンスの本文を残してください。
 
 ================================================================================
-16) Everything SDK
-================================================================================
-コンポーネント: Everything3_x64.dll
-著作権所有者: voidtools / David Carpenter
-ライセンス: MIT
-ソース: https://www.voidtools.com/support/everything/sdk/
-ライセンス本文: third_party/licenses/16-Everything3-MIT.txt
-再配布時の注意事項:
-- ライセンスヘッダーは Everything3 SDK のソースコードおよびヘッダファイルに含まれています。
-
-================================================================================
-17) EverythingBridge
-================================================================================
-コンポーネント: EverythingBridge_x64.dll（追跡済みソースからローカルでビルドする必須資産）
-著作権所有者: ﾏﾝﾊｯﾀﾝｶﾞｯﾌｪ@CyanHowan
-ライセンス: MIT (本プロジェクトの LICENSEに準拠)
-ソース: native/EverythingBridge
-ライセンス本文: LICENSE
-再配布時の注意事項:
-- native/EverythingBridge ソースコードからビルドされ、Everything3_x64.dll と同じ場所に配置する必須のファーストパーティ製ブリッジDLLです。
-
-================================================================================
 19) Xiph.org libogg と libvorbis（ネイティブ静的依存）
 ================================================================================
 コンポーネント: bms_vorbis.dll (x64、libogg・libvorbis・libvorbisfileを静的リンク)

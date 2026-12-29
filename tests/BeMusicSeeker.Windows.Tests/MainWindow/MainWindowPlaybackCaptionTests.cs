@@ -54,9 +54,6 @@ public sealed class MainWindowPlaybackCaptionTests
             {
                 values.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
                 values.PlayerPanelExpandedView = PlayerPanelExpandedView.SOUND_ONLY;
-                values.UsePlayerBMIIDXView = false;
-                values.UsePlayeruBMplay = false;
-                values.UsePlayerLR2body = false;
                 values.SinglePlayMode = true;
                 values.StartupSelectInstallPending = false;
             });
@@ -84,9 +81,9 @@ public sealed class MainWindowPlaybackCaptionTests
 
             // テスト基盤が残留 HWND を強制回収する前に、実 Closed による破棄を確認します。
             Assert.AreNotEqual(0, closedProjection);
-            Assert.IsFalse(ExternalPlayerHostObservation.IsWindow(closedProjection));
+            Assert.IsFalse(PlaybackWindowObservation.IsWindow(closedProjection));
             Assert.AreNotEqual(0, closedViewer);
-            Assert.IsFalse(ExternalPlayerHostObservation.IsWindow(closedViewer));
+            Assert.IsFalse(PlaybackWindowObservation.IsWindow(closedViewer));
 
             void ExerciseMainWindow()
             {
@@ -104,7 +101,7 @@ public sealed class MainWindowPlaybackCaptionTests
                 viewModel.MainChartList.SelectedIndex = 0;
 
                 (InternalBMSAutoPlayerSoundOnly? player, PlaybackPracticeTestSupport.SeekClockPlayer _) = PlaybackPracticeTestSupport.CreateSeekPlayer(path);
-                TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.PlaybackPanel.ReplacePlayerAsync(player), "caption-attach-internal-player");
+                ((ISettingsDialogPlaybackRuntimePort)viewModel.PlaybackPanel).UsePlayerForNextPlayback(() => player);
                 MainWindowViewHostTests.ShowMainWindow(scope, owner);
                 owner.Width = 1000;
                 owner.Height = 720;
@@ -131,7 +128,7 @@ public sealed class MainWindowPlaybackCaptionTests
                 Assert.AreEqual(0, GetProjectedWindows(ownerHandle).Count);
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(owner.RequestPlaybackFromTable(0, row), "caption-ready-internal-player");
                 Assert.IsTrue(viewModel.PlaybackPanel.HasNowPlayingChart);
-                Assert.IsTrue(viewModel.PlaybackPanel.SupportsAbsoluteSeek);
+                Assert.IsTrue(viewModel.PlaybackPanel.CanControlPlaybackSession);
 
                 // 再生要求の終端と、譜面を受け取った画面が面切替を有効にする通知は別に届きます。
                 if (!surface.IsEnabled)
@@ -168,13 +165,13 @@ public sealed class MainWindowPlaybackCaptionTests
                 Assert.AreEqual(projection, AssertProjection(ownerHandle, presenter, original, frame));
                 AssertHits(ownerHandle, viewer, original);
 
-                Rect previous = ExternalPlayerHostObservation.GetRectangle(projection);
+                Rect previous = PlaybackWindowObservation.GetRectangle(projection);
                 owner.Left += 32;
                 owner.Top += 21;
                 owner.Width += 83;
                 owner.Height += 31;
                 Assert.AreEqual(projection, AssertProjection(ownerHandle, presenter, original, frame));
-                Assert.AreNotEqual(previous.TopLeft, ExternalPlayerHostObservation.GetRectangle(projection).TopLeft);
+                Assert.AreNotEqual(previous.TopLeft, PlaybackWindowObservation.GetRectangle(projection).TopLeft);
                 AssertLayout();
 
                 InvokeButton(GetCaptionButton("1"));
@@ -217,7 +214,6 @@ public sealed class MainWindowPlaybackCaptionTests
                         Assert.IsTrue(activeSettings.IsVisible);
                         Assert.AreSame(owner, activeSettings.Owner);
                         Assert.IsFalse(IsWindowEnabled(ownerHandle));
-                        Assert.AreEqual(Visibility.Visible, panel.ModalWindowVisibility);
                         Assert.AreNotEqual(Visibility.Visible, panel.OverlayVisibility);
                         Assert.IsTrue(IsWindowVisible(viewer), "設定の背後でも譜面を退避しません。");
                         Assert.AreEqual(viewer, AwaitProjectedChart(owner, panel, projection));
@@ -233,7 +229,6 @@ public sealed class MainWindowPlaybackCaptionTests
                 if (modalFailure != null) { throw new AssertFailedException($"設定表示中の譜面・投影の確認に失敗しました。{modalFailure.Message}", modalFailure); }
                 Assert.IsTrue(observedModal);
                 Assert.IsTrue(IsWindowEnabled(ownerHandle));
-                Assert.AreEqual(Visibility.Collapsed, panel.ModalWindowVisibility);
                 Assert.AreEqual(projection, AssertProjection(ownerHandle, presenter, original, frame));
 
                 owner.Hide();
@@ -248,7 +243,7 @@ public sealed class MainWindowPlaybackCaptionTests
                 void AssertRemoved(nint handle)
                 {
                     TestUiDispatcherHost.ProcessQueuedPresentation();
-                    Assert.IsFalse(ExternalPlayerHostObservation.IsWindow(handle));
+                    Assert.IsFalse(PlaybackWindowObservation.IsWindow(handle));
                     Assert.AreEqual(0, GetProjectedWindows(ownerHandle).Count);
                     Assert.AreEqual(1d, presenter.Opacity);
                 }
@@ -356,7 +351,7 @@ public sealed class MainWindowPlaybackCaptionTests
         Assert.IsTrue(IsWindowVisible(projection));
         Assert.AreEqual(0d, presenter.Opacity);
 
-        Rect actual = ExternalPlayerHostObservation.GetRectangle(projection);
+        Rect actual = PlaybackWindowObservation.GetRectangle(projection);
         Point origin = original.PointToScreen(new Point());
         Point end = original.PointToScreen(new Point(original.ActualWidth, original.ActualHeight));
         DpiScale dpi = VisualTreeHelper.GetDpi(frame);
@@ -382,7 +377,7 @@ public sealed class MainWindowPlaybackCaptionTests
         Assert.IsNotNull(root);
         root.UpdateLayout();
         DpiScale dpi = VisualTreeHelper.GetDpi(root);
-        Rect rect = ExternalPlayerHostObservation.GetRectangle(projection);
+        Rect rect = PlaybackWindowObservation.GetRectangle(projection);
         int width = (int)rect.Width;
         int height = (int)rect.Height;
         var bitmap = new RenderTargetBitmap(width, height, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
@@ -425,10 +420,10 @@ public sealed class MainWindowPlaybackCaptionTests
         finally { panel.ViewerFramePresented -= OnPresented; }
 
         nint viewer = ((HwndHost)panel.FindName("viewerHwndHost")).Handle;
-        ExternalPlayerHostObservation.AssertOwnedChild(viewer, owner);
+        PlaybackWindowObservation.AssertOwnedChild(viewer, owner);
         Assert.IsTrue(IsWindowVisible(viewer));
         Assert.IsTrue(IsWindowVisible(projection));
-        Assert.IsTrue(ExternalPlayerHostObservation.GetRectangle(viewer).Contains(ExternalPlayerHostObservation.GetRectangle(projection)),
+        Assert.IsTrue(PlaybackWindowObservation.GetRectangle(viewer).Contains(PlaybackWindowObservation.GetRectangle(projection)),
             "投影の背後を実際に譜面を提示した子ウィンドウが覆います。");
         return viewer;
     }
@@ -452,7 +447,7 @@ public sealed class MainWindowPlaybackCaptionTests
         {
             Point point = original.PointToScreen(new Point(x, y));
             int packed = ((ushort)(short)Math.Round(point.Y) << 16) | (ushort)(short)Math.Round(point.X);
-            Assert.IsTrue(ExternalPlayerHostObservation.GetRectangle(viewer).Contains(point));
+            Assert.IsTrue(PlaybackWindowObservation.GetRectangle(viewer).Contains(point));
             Assert.AreEqual(-1, (int)SendMessage(viewer, 0x0084, 0, packed), "描画子は同じ座標の入力を親へ通します。");
             return (int)SendMessage(owner, 0x0084, 0, packed); // WM_NCHITTEST
         }
@@ -490,7 +485,7 @@ public sealed class MainWindowPlaybackCaptionTests
             TestUiDispatcherHost.AwaitPresentationOnDispatcher(
                 TestUiDispatcherHost.AwaitNotificationAsync(hidden.Task, owner.CloseCompletion, "caption-hide-viewer"), "caption-hide-viewer");
             TestUiDispatcherHost.ProcessQueuedPresentation();
-            Assert.IsTrue(ExternalPlayerHostObservation.IsWindow(viewer));
+            Assert.IsTrue(PlaybackWindowObservation.IsWindow(viewer));
             Assert.IsTrue(panel.CaptureViewerFrameAsync().IsFaulted, "終了待ちに入った再生面は新規採取を受け付けません。");
             Assert.IsFalse(shutdownRequested.IsCompleted);
             Assert.IsFalse(owner.CloseCompletion.IsCompleted);

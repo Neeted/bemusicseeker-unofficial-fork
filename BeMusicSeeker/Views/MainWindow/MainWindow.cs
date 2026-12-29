@@ -117,13 +117,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }));
     }
 
-    /// <summary>所有モーダル窓の表示中に埋め込み外部プレイヤーを退避するための依存関係プロパティです。</summary>
-    public static readonly DependencyProperty PlaybackOverlayVisibilityProperty = DependencyProperty.Register(
-        nameof(PlaybackOverlayVisibility),
-        typeof(Visibility),
-        typeof(MainWindow),
-        new PropertyMetadata(Visibility.Collapsed));
-
     private static readonly Logger installPerformanceLogger = NLogWrapper.GetLogger("InstallPerformance.MainWindow");
 
     private static readonly bool installPerformanceLoggingEnabled = CommandLineSwitches.IsInfoLoggingEnabled;
@@ -230,13 +223,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
 
     private PerformanceInteraction lastPlaylistSummaryFirstVisibleInteraction;
 
-    /// <summary>独立したモーダル窓の表示状態です。画面内の重ね合わせとは異なり、背後の内蔵譜面は隠しません。</summary>
-    public Visibility PlaybackOverlayVisibility
-    {
-        get => (Visibility)GetValue(PlaybackOverlayVisibilityProperty);
-        private set => SetValue(PlaybackOverlayVisibilityProperty, value);
-    }
-
     /// <summary>Gets the owner-scoped manager for modeless playlist lamp viewers.</summary>
     internal PlaylistLampViewerWindowManager PlaylistLampViewerWindows => playlistLampViewerWindowManager;
 
@@ -247,16 +233,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
 
     /// <summary>このメイン画面から開く独立プロパティ窓と実読取りの所有者です。</summary>
     internal ChartPropertiesWindowManager ChartPropertiesWindows => chartPropertiesWindowManager;
-
-    private static void ThrowIfPickerFailed(UiDialogStatus status, Exception exception, string routeName)
-    {
-        if (status is UiDialogStatus.Accepted or UiDialogStatus.CancelledByUser)
-        {
-            return;
-        }
-
-        throw new InvalidOperationException(routeName + " failed: " + status, exception);
-    }
 
     private static void ThrowIfWindowDialogFailed(UiDialogStatus status, Exception exception, string routeName)
     {
@@ -686,7 +662,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         viewModel.DuplicateMergeCandidateList.AttachKeywordSearchPresentation();
         viewModel.SplitPlacementMergeCandidateList.AttachKeywordSearchPresentation();
         viewModel.AudioDuplicateCandidateList.AttachKeywordSearchPresentation();
-        viewModel.RequiredStartupUiApplying += ApplyRequiredStartupPlayerHost;
         playlistWorkspaceTerminals.UrlInstallTreeExpansionEventSource
             .Subscribe(MainWindow_PlaylistUrlInstallTreeExpansionRequested);
         viewModel.PlaylistWorkspace.PlaylistLampNavigationRequested += MainWindow_PlaylistLampNavigationRequested;
@@ -714,7 +689,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         subscribedViewModel.DuplicateMergeCandidateList.DetachKeywordSearchPresentation();
         subscribedViewModel.SplitPlacementMergeCandidateList.DetachKeywordSearchPresentation();
         subscribedViewModel.AudioDuplicateCandidateList.DetachKeywordSearchPresentation();
-        subscribedViewModel.RequiredStartupUiApplying -= ApplyRequiredStartupPlayerHost;
         subscribedViewModel.SettingDialog.DetachPresentationPort(this);
         playlistWorkspaceTerminals.UrlInstallTreeExpansionEventSource
             .Unsubscribe(MainWindow_PlaylistUrlInstallTreeExpansionRequested);
@@ -733,22 +707,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
     private void MainWindowViewModel_FolderAutoRenameTerminalPublished()
     {
         RefreshCustomTableViewDisplayAsync();
-    }
-
-    private void ApplyRequiredStartupPlayerHost()
-    {
-        if (IsShellClosingOrClosed() || subscribedViewModel == null)
-        {
-            return;
-        }
-        Dispatcher.VerifyAccess();
-        IntPtr playerHostHandle = playbackPanelView.PlayerHostHandle;
-        if (playerHostHandle == IntPtr.Zero)
-        {
-            throw new InvalidOperationException(BeMusicSeeker.Properties.Resources.Msg_error_unexpected);
-        }
-        subscribedViewModel.PlaybackPanel.AttachWindowHost(new Win32ExternalPlayerWindowHost(playerHostHandle));
-        playbackPanelView.EnsureSelectedSurfaceAvailable();
     }
 
     private void MainWindowViewModel_ElevatedProcessWarningPresentationRequested(ElevatedProcessWarningPresentationRequest request)
@@ -996,8 +954,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
             throw new InvalidOperationException("Another overlay dialog is already visible: " + activeOverlayDialog.GetType().Name);
         }
 
-        Visibility previousPlaybackOverlayVisibility = PlaybackOverlayVisibility;
-        PlaybackOverlayVisibility = Visibility.Visible;
         try
         {
             UiWindowDialogResult<SettingsWindowCloseReason> result = await ((MainWindowViewModel)DataContext).SettingsDialogService
@@ -1015,7 +971,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         finally
         {
             settingsWindow = null;
-            PlaybackOverlayVisibility = previousPlaybackOverlayVisibility;
         }
     }
 
@@ -1486,7 +1441,6 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-        playbackPanelView.EnsureSelectedSurfaceAvailable();
         try
         {
             if (DataContext is not MainWindowViewModel viewModel)
@@ -2116,8 +2070,8 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
     private void customTableView_RowActivated(object sender, CustomTableRowRequestedEventArgs e) =>
         RequestPlaybackFromTable(e.RowIndex, e.Row).ObserveFault("MainWindow.ActivatePlaybackRow");
 
-    /// <summary>構成済み表の行をそのまま再生ownerへ渡し、受付後の面要求を現在のView接続へ向けます。</summary>
-    /// <returns>転送した再生要求の実終端。面要求のUI配送は別に進みます。</returns>
+    /// <summary>構成済み表の行をそのまま再生ownerへ渡します。</summary>
+    /// <returns>転送した再生要求の実終端。</returns>
     /// <param name="receipt">当該入力だけの受取先。通常入力では省略し、再生・通知・停止の所有は変えません。</param>
     internal Task RequestPlaybackFromTable(int rowIndex, object row, PlaybackInputReceipt receipt = null)
     {
@@ -2126,8 +2080,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         {
             return Task.CompletedTask;
         }
-        return playbackTerminal.HandleTableRowActivation(rowIndex, row,
-            playbackPanelView.CaptureBmsPlayerSurfaceRequest(), receipt);
+        return playbackTerminal.HandleTableRowActivation(rowIndex, row, receipt);
     }
 
     /// <summary>構成済み再生面の通常開始入力を転送します。</summary>
@@ -4276,11 +4229,9 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         PlaylistPropertyDialogViewModel dialog)
     {
         PlaylistPropertyDialog window = null;
-        Visibility previousPlaybackOverlayVisibility = PlaybackOverlayVisibility;
         var cleanupCompletion = new TaskCompletionSource<object>(
             TaskCreationOptions.RunContinuationsAsynchronously);
         playlistPropertyDialogCleanupTask = cleanupCompletion.Task;
-        PlaybackOverlayVisibility = Visibility.Visible;
         try
         {
             UiWindowDialogResult<object> result = await playlistWorkspaceDialogService
@@ -4352,7 +4303,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
             {
                 try
                 {
-                    RestorePlaylistDialogUiState(previousPlaybackOverlayVisibility, refreshFolderPath: true);
+                    RestorePlaylistDialogUiState(refreshFolderPath: true);
                 }
                 catch (Exception exception)
                 {
@@ -4382,11 +4333,9 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         PlaylistWorkspaceViewModel.PlaylistSummaryBulkEditDialogViewModel dialog)
     {
         PlaylistSummaryBulkEditDialog window = null;
-        Visibility previousPlaybackOverlayVisibility = PlaybackOverlayVisibility;
         var cleanupCompletion = new TaskCompletionSource<object>(
             TaskCreationOptions.RunContinuationsAsynchronously);
         playlistSummaryBulkEditDialogCleanupTask = cleanupCompletion.Task;
-        PlaybackOverlayVisibility = Visibility.Visible;
         try
         {
             UiWindowDialogResult<object> result = await playlistWorkspaceDialogService
@@ -4447,7 +4396,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
             {
                 try
                 {
-                    RestorePlaylistDialogUiState(previousPlaybackOverlayVisibility, refreshFolderPath: false);
+                    RestorePlaylistDialogUiState(refreshFolderPath: false);
                 }
                 catch (Exception exception)
                 {
@@ -4473,9 +4422,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }
     }
 
-    private void RestorePlaylistDialogUiState(
-        Visibility previousPlaybackOverlayVisibility,
-        bool refreshFolderPath)
+    private void RestorePlaylistDialogUiState(bool refreshFolderPath)
     {
         try
         {
@@ -4483,16 +4430,9 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }
         finally
         {
-            try
+            if (refreshFolderPath)
             {
-                if (refreshFolderPath)
-                {
-                    BindingOperations.GetMultiBindingExpression(gridBMSPlayerControlsFolderPath, TextBlock.TextProperty)?.UpdateTarget();
-                }
-            }
-            finally
-            {
-                PlaybackOverlayVisibility = previousPlaybackOverlayVisibility;
+                BindingOperations.GetMultiBindingExpression(gridBMSPlayerControlsFolderPath, TextBlock.TextProperty)?.UpdateTarget();
             }
         }
     }
@@ -5189,19 +5129,21 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
 
     private async Task ShowPlaylistImportDialogAsync()
     {
-        if (activePlaylistImportDialog != null || IsShellClosingOrClosed()
+        if (!playlistImportDialogCleanupTask.IsCompleted || IsShellClosingOrClosed()
             || DataContext is not MainWindowViewModel viewModel)
         {
             return;
         }
 
-        PlaylistImportDialogViewModel session = viewModel.PlaylistWorkspace.CreatePlaylistImportDialogSession();
+        PlaylistImportDialogViewModel session = null;
         var cleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         playlistImportDialogCleanupTask = cleanup.Task;
-        Visibility previousOverlay = PlaybackOverlayVisibility;
-        PlaybackOverlayVisibility = Visibility.Visible;
         try
         {
+            await viewModel.PlaylistWorkspace.WaitForExternalTableCollectionCacheAsync();
+            if (IsShellClosingOrClosed()) { return; }
+
+            session = viewModel.PlaylistWorkspace.CreatePlaylistImportDialogSession();
             UiWindowDialogResult<object> result = await playlistWorkspaceDialogService.ShowWindowAsync(
                 new UiWindowDialogRequest<PlaylistImportDialog, object>(
                     () => activePlaylistImportDialog = new PlaylistImportDialog(session, playlistWorkspaceDialogService),
@@ -5216,8 +5158,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
             }
 
             activePlaylistImportDialog = null;
-            session.Dispose();
-            PlaybackOverlayVisibility = previousOverlay;
+            session?.Dispose();
             cleanup.TrySetResult();
         }
     }
@@ -6592,7 +6533,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
     /// </summary>
     private void OpenDuplicateFolderContextMenu(TreeViewItem folderItem)
     {
-        ContextMenu contextMenu = folderItem.ContextMenu;
+        ContextMenu contextMenu = UseFreshTreeItemContextMenu(folderItem);
         if (contextMenu == null)
         {
             return;
@@ -7648,9 +7589,9 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
 
     private void progressRowActionClick(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: OperationProgressRow row })
+        if (!IsShellClosingOrClosed() && sender is Button button && progressRows.GetCancellationRow(button) is { } row)
         {
-            progressStatusBarTerminals.Invoke(row.Action);
+            progressStatusBarTerminals.Invoke(row);
         }
     }
 

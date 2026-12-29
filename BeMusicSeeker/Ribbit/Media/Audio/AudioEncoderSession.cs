@@ -242,9 +242,6 @@ internal sealed class AudioEncoderSession : IDisposable
     /// <summary>このsessionが所有するencoder typeを取得します。</summary>
     internal EncoderType EncoderType => request.EncoderType;
 
-    /// <summary>BASSencへ渡すsource channelを取得します。</summary>
-    internal int SourceChannel => sourceChannel;
-
     /// <summary>このsessionが所有する出力pathを取得します。</summary>
     internal string OutputFile => request.OutputFile;
 

@@ -131,11 +131,6 @@ internal sealed class AutoRenameBatchResult
     internal ExceptionDispatchInfo PrimaryFailure { get; }
 
     /// <summary>
-    /// Gets whether the operation failed after producing this partial result.
-    /// </summary>
-    internal bool HasOperationFailure => PrimaryFailure != null;
-
-    /// <summary>
     /// Gets whether at least one filesystem/catalog mutation reached the
     /// durable commit point.
     /// </summary>

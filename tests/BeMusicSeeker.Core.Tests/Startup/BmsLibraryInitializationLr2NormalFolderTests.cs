@@ -64,7 +64,7 @@ public sealed class BmsLibraryInitializationLr2NormalFolderTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot
                 {
                     OperationModeLR2DB = true,
@@ -167,7 +167,7 @@ public sealed class BmsLibraryInitializationLr2NormalFolderTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot
                 {
                     OperationModeLR2DB = true,
@@ -263,7 +263,7 @@ public sealed class BmsLibraryInitializationLr2NormalFolderTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot
                 {
                     OperationModeLR2DB = true,
@@ -512,7 +512,7 @@ public sealed class BmsLibraryInitializationLr2NormalFolderTests
             }
             var logs = new List<string>();
             SongTableFileCheckResult Apply(Lr2FolderTableSnapshot prefetched, IEnumerable<ChartFile> current) => service.ApplyFileScanDiff(gateway,
-                new EverythingNative(ApplicationPathPolicy.Current), options, current,
+                TestEverythingClients.Unavailable, options, current,
                 new ChartScanExecutionResult { Success = true, Result = scan }, 0L, () => null,
                 logInstallPerformance: logs.Add, currentBmsonSongs: [], lr2NormalFolderSyncRootDirectories: [root], folderTableSnapshot: prefetched, generatedAtUtc: generatedAt,
                 lr2FolderDiscoveryRootDirectories: deleteChart ? [root] : [], rootFileEnumerator: new FastRootFileEnumerator());
@@ -633,7 +633,7 @@ public sealed class BmsLibraryInitializationLr2NormalFolderTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot
                 {
                     OperationModeLR2DB = true,
@@ -701,7 +701,7 @@ public sealed class BmsLibraryInitializationLr2NormalFolderTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot
                 {
                     OperationModeLR2DB = true,
@@ -796,7 +796,7 @@ public sealed class BmsLibraryInitializationLr2NormalFolderTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot
                 {
                     OperationModeLR2DB = true,
@@ -903,7 +903,7 @@ public sealed class BmsLibraryInitializationLr2NormalFolderTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot
                 {
                     OperationModeLR2DB = true,
@@ -993,7 +993,7 @@ public sealed class BmsLibraryInitializationLr2NormalFolderTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot
                 {
                     OperationModeLR2DB = true,
@@ -1087,7 +1087,7 @@ public sealed class BmsLibraryInitializationLr2NormalFolderTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot
                 {
                     OperationModeLR2DB = true,
@@ -1152,7 +1152,7 @@ public sealed class BmsLibraryInitializationLr2NormalFolderTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot
                 {
                     OperationModeLR2DB = false,
@@ -1213,7 +1213,7 @@ public sealed class BmsLibraryInitializationLr2NormalFolderTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot
                 {
                     OperationModeLR2DB = true,
@@ -1304,7 +1304,7 @@ public sealed class BmsLibraryInitializationLr2NormalFolderTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot
                 {
                     OperationModeLR2DB = true,
@@ -1394,7 +1394,7 @@ public sealed class BmsLibraryInitializationLr2NormalFolderTests
             var service = new BmsLibraryInitializationService(fileDiffParserDegreeOverride: 1);
             SongTableFileCheckResult result = service.ApplyFileScanDiff(
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                new EverythingNative(ApplicationPathPolicy.Current),
+                TestEverythingClients.Unavailable,
                 new BmsLibraryOptionsSnapshot
                 {
                     OperationModeLR2DB = true,

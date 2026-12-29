@@ -458,26 +458,36 @@ internal sealed class ChartMaintenanceWorkflowOwner
         }
     }
 
-    internal void Cancel()
+    /// <summary>現在の保守実行に取消を要求します。</summary>
+    internal void Cancel() => CancelCore(null);
+
+    /// <summary>表示した世代が実行中で、取消可能な場合に取消を要求します。</summary>
+    internal void Cancel(long expectedGeneration) => CancelCore(expectedGeneration);
+
+    private void CancelCore(long? expectedGeneration)
     {
-        InvokeObserverSafely(() => CancellationRequested?.Invoke());
+        if (!expectedGeneration.HasValue) { InvokeObserverSafely(() => CancellationRequested?.Invoke()); }
         RunContext run;
         MaintenanceWorkflowProgress progress;
         long progressStatusVersion;
         lock (syncRoot)
         {
             run = activeRun;
-            if (run == null)
+            if (run == null || (expectedGeneration.HasValue && (expectedGeneration.Value != run.Generation
+                || !IsCurrentGenerationUnsafe(run) || run.TerminalStarted || run.CancelRequested
+                || run.LastProgress is { IsCompleted: true } or { IsCanceled: true })))
             {
                 return;
             }
             run.CancelRequested = true;
             progress = CloneProgress(run.LastProgress ?? new MaintenanceWorkflowProgress { TotalCount = 1 });
+            progress.ExecutionGeneration = run.Generation;
             progress.IsCanceled = true;
             progress.IsCompleted = false;
             statusVersion++;
             progressStatusVersion = statusVersion;
         }
+        if (expectedGeneration.HasValue) { InvokeObserverSafely(() => CancellationRequested?.Invoke()); }
         // Cancellation callbacks may synchronously re-enter this owner.  Invoke
         // them outside syncRoot so a library progress callback cannot deadlock
         // the lifecycle lock while the UI requests cancellation.
@@ -581,6 +591,7 @@ internal sealed class ChartMaintenanceWorkflowOwner
                 return;
             }
             snapshot = CloneProgress(progress);
+            snapshot.ExecutionGeneration = run.Generation;
             if (run.CancelRequested)
             {
                 snapshot.IsCanceled = true;
@@ -620,8 +631,13 @@ internal sealed class ChartMaintenanceWorkflowOwner
 
     private async Task FinishRunAsync(RunContext run)
     {
-        if (Interlocked.Exchange(ref run.TerminalStarted, 1) != 0) { return; }
-        bool canceled = run.Canceled || run.CancelRequested || run.CancellationTokenSource.IsCancellationRequested;
+        bool canceled;
+        lock (syncRoot)
+        {
+            if (run.TerminalStarted) { return; }
+            run.TerminalStarted = true;
+            canceled = run.Canceled || run.CancelRequested || run.CancellationTokenSource.IsCancellationRequested;
+        }
         try
         {
             bool publish;
@@ -813,6 +829,7 @@ internal sealed class ChartMaintenanceWorkflowOwner
         lock (syncRoot)
         {
             MaintenanceWorkflowProgress progress = CloneProgress(run.LastProgress ?? new MaintenanceWorkflowProgress { TotalCount = 1 });
+            progress.ExecutionGeneration = run.Generation;
             progress.IsCompleted = true;
             progress.IsCanceled = canceled;
             progress.CurrentPath = string.Empty;
@@ -923,6 +940,7 @@ internal sealed class ChartMaintenanceWorkflowOwner
     {
         return new MaintenanceWorkflowProgress
         {
+            ExecutionGeneration = source?.ExecutionGeneration ?? 0,
             TotalCount = source?.TotalCount ?? 0,
             ProcessedCount = source?.ProcessedCount ?? 0,
             EvaluatedCount = source?.EvaluatedCount ?? 0,
@@ -999,7 +1017,7 @@ internal sealed class ChartMaintenanceWorkflowOwner
         internal Exception Failure { get; set; }
         internal bool Canceled { get; set; }
         internal bool Stale { get; set; }
-        internal int TerminalStarted;
+        internal bool TerminalStarted;
         internal int WorkerStarted;
 
         internal long Generation { get; }

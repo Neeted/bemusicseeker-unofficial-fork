@@ -99,8 +99,8 @@ internal sealed class BmsLibraryMaintenanceService
             visualExisting = placement.CountExisting(resources.VisualReferences, ChartResourceKind.Image);
             movieExisting = placement.CountExisting(resources.MovieReferences, ChartResourceKind.Movie);
         }
-        Lr2ChartPathEvaluation path = chart.Kind == ChartFileKind.Bms
-            ? Lr2CompatibilityEvaluator.EvaluateChartPath(chart.Path) : default;
+        Lr2CompatibilityWarningFlags pathFlags = chart.Kind == ChartFileKind.Bms
+            ? Lr2CompatibilityEvaluator.EvaluateChartPathWarnings(chart.Path) : default;
         Lr2ResourceReferenceEvaluation resource = chart.Kind == ChartFileKind.Bms
             ? Lr2CompatibilityEvaluator.EvaluateResourceReferences(chart) : default;
         return new ResourceHealthMaintenanceSnapshot
@@ -122,7 +122,7 @@ internal sealed class BmsLibraryMaintenanceService
             BannerDefined = IsOptionalImageDefined(resources.GetOptionalImage(ChartResourceUsage.Banner)),
             BannerExisting = GetOptionalImageExisting(resources.GetOptionalImage(ChartResourceUsage.Banner), placement, counts.BannerExisting),
             FilesWarningIgnored = chart.ResourceHealthWarningsIgnored,
-            Lr2WarningFlags = chart.Kind == ChartFileKind.Bms ? (int)(path.WarningFlags | resource.WarningFlags) : null,
+            Lr2WarningFlags = chart.Kind == ChartFileKind.Bms ? (int)(pathFlags | resource.WarningFlags) : null,
             Lr2ResourceMaxRelativeCp932Bytes = chart.Kind == ChartFileKind.Bms ? resource.MaxRelativeCp932Bytes : null,
             Lr2ResourceHasParentTraversal = chart.Kind == ChartFileKind.Bms ? resource.HasParentTraversal : null
         };
@@ -380,7 +380,7 @@ internal sealed class BmsLibraryMaintenanceService
         ResourceHealthLookupContext lookupContext,
         ref ResourceHealthLookupCounters counters)
     {
-        if (string.IsNullOrWhiteSpace(normalizedPath))
+        if (string.IsNullOrEmpty(normalizedPath))
         {
             return false;
         }
@@ -410,7 +410,7 @@ internal sealed class BmsLibraryMaintenanceService
 
     private static string NormalizeLookupDirectory(string chartDirectory)
     {
-        // 正規化済みnative索引のdrive rootをC:へ落とさず、既存UNCの末尾なしキーも維持する。
+        // 走査索引のdrive rootのキーをC:へ落とさず、既存UNCの末尾なしキーも維持する。
         string directory = chartDirectory ?? string.Empty;
         return directory.StartsWith(@"\\", StringComparison.Ordinal)
             ? directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)

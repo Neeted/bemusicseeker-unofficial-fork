@@ -66,17 +66,12 @@ internal static class VerificationRunner
             Console.WriteLine("full --distribution-catalog <絶対catalogパス>");
             Console.WriteLine("prepare-candidate --output <新規絶対dir> [--include-metadata] [--metadata-source <path>]");
             Console.WriteLine("format [--scope Changed|All] [--no-restore]");
-            Console.WriteLine("native-query [--build-path-identity-fixture]");
             return 0;
         }
         try
         {
             bool prepareCandidate = args[0] == "prepare-candidate";
-            bool nativeQuery = args[0] == "native-query";
-            bool buildPathIdentityFixture = nativeQuery && args.Length == 2 && args[1] == "--build-path-identity-fixture";
-            if (nativeQuery && args.Length != 1 && !buildPathIdentityFixture)
-            { throw new ArgumentException("利用方法: native-query [--build-path-identity-fixture]"); }
-            VerificationPlan? plan = args[0] == "format" || nativeQuery || prepareCandidate ? null : VerificationPlan.Parse(args, Environment.ProcessorCount);
+            VerificationPlan? plan = args[0] == "format" || prepareCandidate ? null : VerificationPlan.Parse(args, Environment.ProcessorCount);
             bool allSources = false, noRestore = false, scopeSeen = false;
             string? output = null, metadataSource = null;
             bool includeMetadata = false;
@@ -92,7 +87,7 @@ internal static class VerificationRunner
                 if (output is null || !Path.IsPathFullyQualified(output) || (metadataSource is not null && !includeMetadata))
                 { throw new ArgumentException("prepare-candidateには絶対outputが必要です。metadata-sourceはinclude-metadataと併用します。"); }
             }
-            if (plan is null && !nativeQuery && !prepareCandidate)
+            if (plan is null && !prepareCandidate)
             {
                 for (int index = 1; index < args.Length; index++)
                 {
@@ -103,8 +98,7 @@ internal static class VerificationRunner
                 }
             }
             string repository = FindRepository();
-            string runRoot = nativeQuery ? Path.Combine(repository, "native", "EverythingBridge", "obj", "query-tests")
-                : Path.Combine(repository, "artifacts", "verification", "mtp-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8]);
+            string runRoot = Path.Combine(repository, "artifacts", "verification", "mtp-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8]);
             using var canceled = new CancellationTokenSource();
             ConsoleCancelEventHandler cancel = (_, eventArgs) => { eventArgs.Cancel = true; canceled.Cancel(); };
             Console.CancelKeyPress += cancel;
@@ -112,7 +106,6 @@ internal static class VerificationRunner
             {
                 var run = new VerificationRun(repository, runRoot);
                 return prepareCandidate ? await PrepareCandidateAsync(run, output ?? throw new ArgumentException("outputがありません。"), includeMetadata, metadataSource, canceled.Token)
-                    : nativeQuery ? await NativeQueryAsync(run, buildPathIdentityFixture, canceled.Token)
                     : plan is null ? await FormatAsync(run, allSources, noRestore, canceled.Token)
                     : (await ExecuteAsync(plan, run, canceled.Token)).ExitCode;
             }
@@ -165,27 +158,6 @@ internal static class VerificationRunner
             {
                 return await ExecuteToolCommandAsync(run, stage, executable, arguments, $"format-{++index:D3}");
             }, stage.ExecutionDeadline, allSources, restore: !noRestore);
-            stage.ThrowIfCannotStart();
-            return 0;
-        }
-        catch (Exception error)
-        {
-            Console.Error.WriteLine(error);
-            return 1;
-        }
-    }
-
-    /// <summary>追加native試験だけを180秒・失敗回収10秒の既存準備境界へ接続します。</summary>
-    internal static async Task<int> NativeQueryAsync(VerificationRun run, bool buildPathIdentityFixture,
-        CancellationToken cancellationToken = default)
-    {
-        using var stage = new RunnerStage(TimeSpan.FromSeconds(180), TimeSpan.FromSeconds(10), cancellationToken);
-        int index = 0;
-        try
-        {
-            Directory.CreateDirectory(run.RunRoot);
-            await NativeQueryVerification.ExecuteAsync(run.Repository, buildPathIdentityFixture,
-                (executable, arguments, _) => ExecuteToolCommandAsync(run, stage, executable, arguments, $"native-{++index:D3}"), stage.ExecutionDeadline);
             stage.ThrowIfCannotStart();
             return 0;
         }

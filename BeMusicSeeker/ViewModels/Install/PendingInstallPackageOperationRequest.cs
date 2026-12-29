@@ -32,8 +32,6 @@ internal sealed class PendingInstallPackageOperationRequest
 
     internal int SelectedRowCount => Targets.Count;
 
-    internal bool IsForceInstall => Kind == PendingInstallPackageOperationKind.ForceInstall;
-
     internal bool IsManualInstall => Kind == PendingInstallPackageOperationKind.ManualInstall;
 
     internal static PendingInstallPackageOperationRequest CreateForceInstall(IEnumerable<ChartOperationTarget> targets)

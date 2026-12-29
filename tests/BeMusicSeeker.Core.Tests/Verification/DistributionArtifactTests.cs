@@ -88,21 +88,15 @@ public sealed class DistributionArtifactTests
             artifact.PackagePath, fixture.App("v"), fixture.PathFor("v/updater"), artifact.Version, Deadline(), default));
     }
 
-    /// <summary>Everything二資産と映像bridge・代表FFmpegライブラリの欠落・SHA-256不一致・誤アーキテクチャを、manifest自体は整合したZIPでそれぞれの理由により拒否します。</summary>
+    /// <summary>映像bridgeと代表FFmpegライブラリの欠落・SHA-256不一致・誤アーキテクチャを、manifest自体は整合したZIPでそれぞれの理由により拒否します。</summary>
     [TestMethod]
-    [DataRow("native/Everything3_x64.dll", "missing")]
-    [DataRow("native/Everything3_x64.dll", "hash")]
-    [DataRow("native/Everything3_x64.dll", "machine")]
-    [DataRow("native/EverythingBridge_x64.dll", "missing")]
-    [DataRow("native/EverythingBridge_x64.dll", "hash")]
-    [DataRow("native/EverythingBridge_x64.dll", "machine")]
     [DataRow("libs/x64/bms_video.dll", "missing")]
     [DataRow("libs/x64/bms_video.dll", "hash")]
     [DataRow("libs/x64/bms_video.dll", "machine")]
     [DataRow("libs/x64/avformat-63.dll", "missing")]
     [DataRow("libs/x64/avformat-63.dll", "hash")]
     [DataRow("libs/x64/avformat-63.dll", "machine")]
-    public async Task EverythingAndVideoAssetsAreRequiredWithTheirPinnedHashAndAmd64(string name, string mutation)
+    public async Task VideoAssetsAreRequiredWithTheirPinnedHashAndAmd64(string name, string mutation)
     {
         using var fixture = new DistributionFixture();
         DistributionArtifact artifact = fixture.Create("v");
@@ -632,12 +626,6 @@ internal sealed class DistributionFixture : IDisposable
         foreach (string file in Directory.EnumerateFiles(System.IO.Path.Combine(repo, "vendor", "native", "x64"), "*.dll"))
         {
             File.Copy(file, System.IO.Path.Combine(native, System.IO.Path.GetFileName(file)));
-        }
-        string everything = System.IO.Path.Combine(app, "native");
-        Directory.CreateDirectory(everything);
-        foreach (string name in new[] { "Everything3_x64.dll", "EverythingBridge_x64.dll" })
-        {
-            File.Copy(System.IO.Path.Combine(repo, "native", name), System.IO.Path.Combine(everything, name));
         }
         File.WriteAllText(System.IO.Path.Combine(app, "payload.txt"), "payload");
         File.WriteAllText(System.IO.Path.Combine(app, "README.html"), "<html>Readme</html>");

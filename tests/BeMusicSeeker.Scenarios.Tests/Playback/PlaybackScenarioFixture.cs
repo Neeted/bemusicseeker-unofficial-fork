@@ -74,7 +74,6 @@ internal sealed class PlaybackScenarioFixture : IAsyncDisposable
         DestinationBytes = CaptureFiles(Destination);
         startup = ScenarioStartupFixture.Create(Path.Combine(Profile, "config", "user.config"), Root, settings =>
         {
-            settings.UsePlayeruBMplay = settings.UsePlayerBMIIDXView = settings.UsePlayerLR2body = false;
             if (!temporaryPlayback)
             {
                 settings.PlayerPanelState = PlayerPanelState.TITLE_LARGE;

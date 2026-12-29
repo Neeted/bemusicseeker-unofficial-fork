@@ -53,12 +53,7 @@
       "PowerShell(pwsh -NoProfile -File .\\scripts\\format-code.ps1 *)",
       "PowerShell(pwsh -NoProfile -File .claude/scripts/print-sections.ps1 *)",
       "PowerShell(uv run scripts/build-doc-html.py *)",
-      "PowerShell(pwsh -NoProfile -File scripts/lang/convert-resx-to-json.ps1 *)",
-      "PowerShell(pwsh native/EverythingBridge/build-x64.ps1 *)",
-      "PowerShell(pwsh -NoProfile -File native/EverythingBridge/build-x64.ps1 *)",
-      "PowerShell(pwsh -NoProfile -File .\\native\\EverythingBridge\\build-x64.ps1 *)",
-      "PowerShell(pwsh -NoProfile -File .\\native\\EverythingBridge\\test-x64.ps1 *)",
-      "PowerShell(pwsh -NoProfile -File native/EverythingBridge/test-x64.ps1 *)"
+      "PowerShell(pwsh -NoProfile -File scripts/lang/convert-resx-to-json.ps1 *)"
     ],
     "ask": [
       "PowerShell(git push *)",

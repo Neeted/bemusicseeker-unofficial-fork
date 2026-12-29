@@ -7,6 +7,7 @@ using System.Text.Json;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.Update;
+using BeMusicSeeker.Models.Utils;
 
 namespace BeMusicSeeker.Runtime;
 
@@ -106,7 +107,7 @@ internal static class ApplicationRuntimeOptionsParser
                 }
             }
         }
-        return new ApplicationRuntimeOptions(paths, BmsDatabaseLoadOptions.CaptureEnvironment(), session, updateUrl,
+        return new ApplicationRuntimeOptions(paths, BmsDatabaseLoadOptions.CaptureEnvironment(), EverythingClient.CreateForNamedPipes(), session, updateUrl,
             restartArguments, ApplicationLoggingOptions.Parse(rawLogLevel));
     }
 

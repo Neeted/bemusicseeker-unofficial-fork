@@ -74,7 +74,7 @@ public sealed class Lr2SongDbSyncInputBuilderTests
             CreateDirectoryEntryMap(root), [info], CreateFileEntryMap(info), [], [root], [], new Dictionary<string, RootFileEnumerationEntry>(), true) : null;
         IReadOnlyList<string> builtinSources = hasBuiltinPrepared ? [builtinRoot] : [];
         var builtinSettings = new Lr2BuiltinCustomFolderSettings(0, 24, false);
-        var builder = new Lr2SongDbSyncInputBuilder(_ => { }, _ => { }, new EverythingNative(TestBmsFactory.MissingEverythingBridge), enumerator);
+        var builder = new Lr2SongDbSyncInputBuilder(_ => { }, _ => { }, TestEverythingClients.Unavailable, enumerator);
         Lr2SongDbSyncInput input = builder.Create(new([], []), new(DateTime.UtcNow, [root], [root, .. builtinSources], hasBuiltinPrepared ? lr2Directory : null),
             new(builtinSettings, builtinSources, null, [], null, []),
             new(scan, hasScanSurface ? "scan" : "no_scan"), new(prepared), new([], [], [], true),

@@ -38,11 +38,6 @@ internal static class ChartInfoBuildTargetMapper
         return chart?.Kind == ChartFileKind.Bms && string.IsNullOrWhiteSpace(chart.Sha256);
     }
 
-    internal static bool HasChartValue(ChartFile chart)
-    {
-        return chart != null;
-    }
-
     private static string BuildDefaultKey(string sha256, string md5, string path)
     {
         if (!string.IsNullOrWhiteSpace(sha256))

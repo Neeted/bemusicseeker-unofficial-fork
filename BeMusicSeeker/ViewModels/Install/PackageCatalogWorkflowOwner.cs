@@ -5,7 +5,9 @@ using System.Runtime.ExceptionServices;
 using System.Threading.Tasks;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
+using BeMusicSeeker.Runtime;
 using BeMusicSeeker.Views.Dialogs;
+using Ribbit.Logging;
 using MessageBoxButton = BeMusicSeeker.Models.UiDialogButton;
 using MessageBoxImage = BeMusicSeeker.Models.UiDialogIcon;
 using MessageBoxResult = BeMusicSeeker.Models.UiDialogDefaultResult;
@@ -120,6 +122,7 @@ internal sealed class PackageCatalogWorkflowOwner
     private readonly IUiDialogService dialogs;
     private readonly Func<Func<Task<PackageCatalogMutationResult>>, Task<PackageCatalogMutationResult>> backgroundMutationRunner;
     private readonly IPackageCatalogStore store;
+    private readonly IChartMutationPlaybackPort playback;
 
     internal event EventHandler<PackageCatalogMutationPhaseEventArgs> MutationPhasePublished;
 
@@ -139,7 +142,7 @@ internal sealed class PackageCatalogWorkflowOwner
         this.dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
         this.backgroundMutationRunner = backgroundMutationRunner
             ?? throw new ArgumentNullException(nameof(backgroundMutationRunner));
-        ArgumentNullException.ThrowIfNull(playback);
+        this.playback = playback ?? throw new ArgumentNullException(nameof(playback));
         this.store = store ?? new BmsLibraryPackageCatalogStore(playback.StopPlaybackForMutationAsync);
     }
 
@@ -228,6 +231,75 @@ internal sealed class PackageCatalogWorkflowOwner
                 return operationStore.RemovePackagesAsync(library, request.Section, packages);
             }, operationGate));
     }
+
+    /// <summary>
+    /// 保留が参照しない一時ファイルを、確認の承認後に完全に削除します。共通受付Lを確認の前に取得して削除の終端まで保持し、
+    /// 解放後に結果（対象なし・保留の復元前・失敗を含む）を一度だけ案内します。取消と終了要求の後は案内しません。
+    /// </summary>
+    /// <returns>結果の案内が閉じるまでのTask。案内や確認を表示できなかった失敗は呼出元へ伝えます。</returns>
+    internal async Task CleanUpTemporaryFilesAsync()
+    {
+        if (!TryEnterOperation(PackageCatalogSection.Pending, out IDisposable operationGate))
+        {
+            if ((await RejectAdmissionAsync()).Failure is { } rejectionFailure) { ExceptionDispatchInfo.Capture(rejectionFailure).Throw(); }
+            return;
+        }
+        UiMessageRequest report;
+        using (operationGate)
+        {
+            BMSLibrary library = libraryProvider();
+            if (library?.ArePendingPackagesRestored != true)
+            {
+                report = CreateReport(BeMusicSeeker.Properties.Resources.TempDirectory_cleanup_not_ready, MessageBoxImage.Exclamation);
+            }
+            else
+            {
+                PackageCatalogMutationResult confirmation = await ConfirmRemovalAsync(
+                    BeMusicSeeker.Properties.Resources.TempDirectory_cleanup_confirm, "Temporary file cleanup confirmation");
+                if (confirmation.Failure is { } confirmationFailure) { ExceptionDispatchInfo.Capture(confirmationFailure).Throw(); }
+                if (!confirmation.Succeeded) { return; }
+                report = await DeleteTemporaryFilesAsync(library, operationGate);
+            }
+        }
+        if (chartFileOperations.IsAdmissionClosed) { return; }
+        UiDialogRoute.ThrowIfNotShown(await dialogs.ShowMessageAsync(report), "Temporary file cleanup report");
+    }
+
+    private async Task<UiMessageRequest> DeleteTemporaryFilesAsync(BMSLibrary library, IDisposable operationGate)
+    {
+        TemporaryFolderCleanupResult result = null;
+        try
+        {
+            using LibraryFileMutationCapability capability = chartFileOperations.CreateMutationCapability(operationGate);
+            using IDisposable activity = chartMutationActivity.Enter();
+            await backgroundMutationRunner(async () =>
+            {
+                result = await library.CleanUpTemporaryFilesAsync(playback.StopPlaybackForMutationAsync, capability).ConfigureAwait(false);
+                return PackageCatalogMutationResult.Completed;
+            });
+        }
+        catch (Exception exception)
+        {
+            NLogWrapper.FileLogger?.Warn(exception, "temp_manual_cleanup_failed");
+            return CreateReport(string.Format(BeMusicSeeker.Properties.Resources.TempDirectory_cleanup_failed_format, exception.Message), MessageBoxImage.Hand);
+        }
+        if (result.Failures.Count > 0)
+        {
+            // 失敗が多くても案内を読める大きさに保つ。すべての失敗はログに残る。
+            const int DisplayedFailureLimit = 5;
+            string details = string.Join(Environment.NewLine, result.Failures.Take(DisplayedFailureLimit)
+                .Select(failure => failure.Path + ": " + failure.Failure.Message));
+            if (result.Failures.Count > DisplayedFailureLimit) { details += Environment.NewLine + "..."; }
+            return CreateReport(string.Format(BeMusicSeeker.Properties.Resources.TempDirectory_cleanup_partial_format,
+                result.DeletedCount, result.Failures.Count, details), MessageBoxImage.Exclamation);
+        }
+        return CreateReport(result.DeletedCount == 0
+            ? BeMusicSeeker.Properties.Resources.TempDirectory_cleanup_none
+            : string.Format(BeMusicSeeker.Properties.Resources.TempDirectory_cleanup_done_format, result.DeletedCount), MessageBoxImage.Information);
+    }
+
+    private static UiMessageRequest CreateReport(string message, MessageBoxImage icon)
+        => new(message, BeMusicSeeker.Properties.Resources.TempDirectory_settings_section, MessageBoxButton.OK, icon, MessageBoxResult.OK);
 
     private async Task<PackageCatalogMutationResult> ExecuteAsync(
         PackageCatalogSection section,

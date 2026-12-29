@@ -32,7 +32,6 @@ internal static class Program
     {
         switch (args[0])
         {
-            case "native-query":
             case "format":
                 // 手動PS入口のliteral引数・作業場所・非zero透過だけを観測する固定modeです。
                 string output = Environment.GetEnvironmentVariable("BMS_TEST_FORMAT_ADAPTER_OUTPUT")

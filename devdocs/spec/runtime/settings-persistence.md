@@ -87,6 +87,12 @@ LR2のXMLの検索登録は、共有する所有者の採用済みの正本に�
 - 利用者の登録と管理の登録の双方で、確認したルート全体の接頭辞だけを適用し、通常・ROOT・追加の出力基点も同じ根拠の範囲へそろえます。未確認の後半部分と兄弟の基点には波及させず、物理的な移行は行いません。
 - 保存直前のXMLの正本と設定の現在値を対象にするため、別の場所へ進んだ値を、古い操作の入力から再追加しません。公開済みの登録と既存の適用済みの配置は、それぞれの現在値へ同じ接頭辞だけを適用し、保存済みで未公開の配置を再捕捉しません。
 
+#### サウンドセットディレクトリの登録
+
+`SoundSetDirectories` は、[関連性がなくても導入先候補に残すフォルダ](../library/install-estimation.md#サウンドセットディレクトリ)を登録順に改行区切りで保存します。既定は空で、キーのない旧設定も空として読みます。消失したフォルダの登録も保持します。
+
+読取りと更新は `BmsRootRegistrationStore` だけが行います。設定画面の編集、[ライブラリ変更に伴う追従](../library/mutations.md#サウンドセットディレクトリの登録の追従)、走査で確認したルートの表記訂正は、最新の登録を読み取ってから保存するまでを一つの更新として扱い、互いの変更を失いません。値が変わらなければ保存も通知もしません。通知は保存に成功した後、更新の排他を解放してから行います。保存に失敗した場合は公開値と保存値を変えません。
+
 #### LR2連携での媒体の順序と失敗
 
 LR2連携でBMS登録や走査時の表記訂正を行うときは、XMLの差分、必要な設定項目の順に保存します。すべて成功してから、対象項目、LR2の所有者の登録と配置、構成の適用済み配置の順に今回の差分だけを公開します。
@@ -124,7 +130,7 @@ LR2連携でBMS登録や走査時の表記訂正を行うときは、XMLの差�
 | --- | --- |
 | スコアとプレイログの取得元 | 旧 `UseBeatorajaScoreDb` のみが保存されていれば、ONを `ScoreSource` の `Beatoraja`、OFFを `Lr2` へ移す。両方があれば新しい設定を優先し、旧キーを取り除く。どちらもない環境ではLR2が既定。 |
 | 再生パネルの開閉に含まれたプレイヤー面の指定 | `PlayerPanelState` から `BMS_PLAYER` と旧 `MOVIE_PLAYER` のビット（列挙子名と数値のどちらでも）を取り除き、小型表示や未知のビットは保持する。拡大時の表示 `PlayerPanelExpandedView` へは移さず、項目がなければ既定の `BMS_PLAYER` を使う。保存値はどちらも `BeMusicSeeker.Models` の列挙子名または数値の文字列で、型の完全名を含まない。[再生パネルの保存状態](../ui/playback-panel.md#保存状態と有効な表示) |
-| 廃止済みのブラウザー設定、一覧列設定キー | 既知の不要キーを削除する。 |
+| 廃止済みのブラウザー設定、一覧列設定、uBMplay・BMIIDXView2015・LR2による一覧再生の設定キー | 既知の不要キーを削除する。内蔵のマスター音量 `uBMplayVolume` は現行の設定として保つ。 |
 | 古い既定URL | 移入時に、対応する現行既定値へ置き換える。独自設定は対象外とする。 |
 | LR2ルートが未設定の旧設定 | 設定XMLとsong DBの配置およびLR2本体を確認できる場合だけ補う。 |
 | 対象となる旧版の言語設定 | 対応するOS文化圏を使い、非対応の場合は英語を使う。 |
@@ -133,9 +139,11 @@ LR2連携でBMS登録や走査時の表記訂正を行うときは、XMLの差�
 
 [通信設定](settings.md#通信設定)の整数項目は表の下限・上限を含めて保存・復元します。`BmsSearchRequestIntervalMilliseconds` は0も有効で、他は正の整数です。ファイル・キーの欠損、範囲外・整数以外の保存値は項目ごとに既定値で読み込みます。他の項目と未知のキーを保ち、起動失敗やファイル全体の初期化にはしません。
 
-`TempDirectoryPath` は一時フォルダ（管理ルートの親）の絶対パスを文字列で保存し、キー欠損時と未指定は空文字列（既定の場所）です。ほかの文字列設定と同じ保存・復元を使い、保存の層は値を加工しません。前後の空白は設定画面の確定と起動時の確定が除きます。保存値の検査は設定画面が行い、読込みでは検査しません。使えない値は起動時に既定の場所へ退避します（[一時フォルダの設定](../core/managed-temp-files.md#一時フォルダの設定)）。
+`TempDirectoryPath` は一時フォルダ（管理ルートの親）の絶対パスを文字列で保存し、キー欠損時と未指定は空文字列（既定の場所）です。ほかの文字列設定と同じ保存・復元を使い、保存の層は値を加工しません。前後の空白は設定画面の確定と起動時の確定が除きます。保存値の検査は設定画面が行い、読込みでは検査しません。使えない値は起動時に既定の場所へ退避します（[一時フォルダの設定](../core/managed-temp-files.md#一時フォルダの設定)）。`AutoCleanTempDirectory` は真偽値で、キー欠損時はオンです。
 
 `BmsCollectionSources` は収集元の識別子（`GingerRush`、`Konmai`、`Urls`、`BmsSearch`、`Lr2Ir`）を優先順にカンマで区切り、無効な値に `-` を付けます。キー欠損時の値は `GingerRush,-Konmai,Urls,BmsSearch,Lr2Ir` です。キーがある場合は認識できる最初の指定を収集元ごとに採用し、指定のない収集元を無効のまま初期の相対順で末尾に補います。空値や全無効の指定は、全ての収集元を無効として読み込みます。
+
+`AudioCandidateOrder` は音源ファイルを試す順を、`Written`（譜面に書かれた名前）、`Ogg`、`Wav`、`Flac`、`Mp3` のカンマ区切りで保存します。キー欠損時の値は `Written,Ogg,Wav,Flac,Mp3` です。五つを一度ずつ含まない値は、一部だけを採用せず全体を既定の順序として使い、読込みでは保存値を書き換えません。
 
 ### 保存失敗と実行中の設定
 
@@ -155,13 +163,15 @@ BMTの出力先が物理的に変わる場合は、新しい出力先のファ�
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
 | 通常項目の保存間隔、書込み中の再変更、差分保存と失敗からの回復 | [`DeferredSettingsWriter`](../../../BeMusicSeeker/Properties/DeferredSettingsWriter.cs)、[`Settings`](../../../BeMusicSeeker/Properties/Settings.cs)、[`PortableSettingsProvider`](../../../BeMusicSeeker/Properties/PortableSettingsProvider.cs) | [`DeferredSettingsWriterTests`](../../../tests/BeMusicSeeker.Core.Tests/Settings/DeferredSettingsWriterTests.cs) は制御時計で1秒・5秒を検証し、書込みを保留して先行の成否と最新の変更の保持を区別する。失敗後は時間の経過だけでは再試行せず、新しい変更や書込み中の変更を起点に、失敗した差分も含めて自動保存することを確認する。実ファイルで無関係な最新の値・未知キー、失敗時の保全と再試行後の復元を確認する。 |
-| 一時フォルダの保存値の既定と往復 | [`Settings`](../../../BeMusicSeeker/Properties/Settings.cs)（`TempDirectoryPath`） | `PortableSettingsPersistenceTests.MissingFileAndIndividualKeyUseDefaults` が欠損時の空文字列、保存の往復の確認が空白と日本語を含むパスの復元を確認する。 |
+| 一時フォルダと自動整理の保存値の既定と往復 | [`Settings`](../../../BeMusicSeeker/Properties/Settings.cs)（`TempDirectoryPath`、`AutoCleanTempDirectory`） | `PortableSettingsPersistenceTests.MissingFileAndIndividualKeyUseDefaults` が欠損時の空文字列と自動整理のオン、保存の往復の確認が空白と日本語を含むパスと自動整理のオフの復元を確認する。 |
 | 通信設定の既定・範囲外の既定化・保存と操作値への写像 | [`Settings`](../../../BeMusicSeeker/Properties/Settings.cs)（`IntegerRange`、通信設定の各項目） | `PortableSettingsPersistenceTests.MissingFileAndIndividualKeyUseDefaults` は欠損時の既定、`NetworkSettingsInvalidFileValuesUseDefaultsAndBoundariesAreKept` は不正値の既定化と下限・上限・未知キーの保持、`NetworkSettingsRoundTripAndMapToOperationValues` は保存・新しい読取り口とファイル上限（long）・配布ページの解析上限のバイト数およびTimeSpanへの写像、同時取得数と照会間隔のスナップショットへの写像と作成後の不変 |
 | 手動URL取り込み並列数・ホスト別同時取得数・BMS SEARCH 照会間隔の型付き取得 | `Settings.PlaylistUrlImportConcurrency`、`Settings.UrlDownloadHostConcurrency`、`Settings.BmsSearchRequestIntervalMilliseconds` | `PortableSettingsPersistenceTests.IntegerSettingTypedReadNormalizesOnlyOutOfRangeValues` は設定のインデクサーに直接入れた整数の範囲外を既定値にし、範囲の両端（照会間隔の0を含む）を保持することを確認する。 |
 | 自動収集元の優先順・全無効の保存と破損した値の読込み | [`BmsCollectionSource`](../../../BeMusicSeeker/Models/Settings/BmsCollectionSource.cs)、[`PlaylistUrlAcquisitionOptionsSnapshot`](../../../BeMusicSeeker/Models/Playlist/PlaylistUrlAcquisitionOptionsSnapshot.cs) | `PortableSettingsPersistenceTests.CollectionSettingsRoundTripPreservesDisabledOrderAndOperationSnapshot` と `InvalidOrPartialCollectionSettingDoesNotEnableUnspecifiedSources` は無効行の順序・全無効の保持、保存値の一部欠損・破損での読込み、操作開始時の収集順と並列数の固定 |
 | 確認済み登録の差分保存・同所導入先・通知 | `BmsRootRegistrationStore.SaveRootChanges`、`Lr2RootChange` | `BmsRootRegistrationTests.RootSpellingChange_PreservesOtherRegistrationsAndPublishesAfterAllMedia` が両modeの登録・三種管理基点・関連/無関係導入先、XML/Settingsの部分失敗、未知属性保持と通知失敗を実媒体で確認する。`RootSpellingChange_DoesNotReAddReplacedSavedRootOrPublishUnrelatedPlacement` が保存済みB/公開Aの分離を確認する。`SettingsDialogBehaviorTests.FileDiffRootSpelling_PublishesConfirmedSettingsAndKeepsNextOutputPlacement` が標準compositionの既定provider・実file diff・次の再出力/差分、確定表示と候補・score取得世代/履歴の保持を確認する。`Lr2ConfigOwnerTests.CaseOnlyRootChange_ReplacesInPlaceAndPublishesOnlyItsDelta` が元順序と限定公開を確認する。 |
+| 音源ファイルの照合順の既定・往復と不正値の既定化 | [`AudioCandidateOrder`](../../../BeMusicSeeker/Ribbit/BMS/AudioCandidateOrder.cs)、[`Settings`](../../../BeMusicSeeker/Properties/Settings.cs) | `PortableSettingsPersistenceTests.MissingFileAndIndividualKeyUseDefaults` が欠損時の既定、[`AudioCandidateOrderTests`](../../../tests/BeMusicSeeker.Core.Tests/Playback/AudioCandidateOrderTests.cs) が値の往復と、欠落・重複・未知の名前を含む値の既定化を確認する。 |
 | 未設定LR2へのモード選択の限定保存 | [モード選択](../../../BeMusicSeeker/ViewModels/Settings/SettingsDialogViewModel.Confirmation.cs)、[終了受付](../../../BeMusicSeeker/ViewModels/MainWindow/ShellShutdownWorkflowOwner.cs) | `SettingsDialogBehaviorTests.OperationModeWithoutActiveProfile_PreservesRawPathsAndAllowsExplicitSaveAfterFailure` が未設定・不正な生パス保持、実保存失敗と明示再操作、未知キー・別wrapperの無関係確定値を確認する。`MainWindowViewHostTests.MainWindowOperationModeRestart*` が実Close・プレイヤーの回収・後継起動を、既存の `PortableSettingsPersistenceTests` がprovider自体の限定公開を分担する。 |
 | 確定BMS登録の共通保存・限定公開 | [`BmsRootRegistrationStore`](../../../BeMusicSeeker/Models/Settings/BmsRootRegistrationStore.cs) | `BmsRootRegistrationTests` が実config/XMLの片側失敗・最新/同値明示保存・未知XML・roots-only保存を、`SettingsDialogBehaviorTests.Lr2BmsConfirmation_PartialSaveCloseKeepsPublishedInputsUntilExplicitSave` が候補・通常Close/reopen・必要差分終端を分担する。 |
+| サウンドセットディレクトリの保存・追従・通知 | `BmsRootRegistrationStore` の `AddSoundSetDirectories`、`RemoveSoundSetDirectory`、`RelocateSoundSetDirectories`、`SaveRootChanges` | `PortableSettingsPersistenceTests.SoundSetDirectoriesRoundTripIncludingMissingFolders` が欠損キーと往復、`BmsRootRegistrationTests` の `SoundSetDirectories_RelocateFollowsOrderedChangesOnce`、`SoundSetDirectories_SaveFailureKeepsPublishedAndSavedValues`、`SoundSetDirectories_ConcurrentUpdatesAreNotLostAndNotificationRunsOutsideGate` が連続する追従・保存失敗・並行更新、`RootSpellingChange_PreservesOtherRegistrationsAndPublishesAfterAllMedia` が表記訂正を確認する。 |
 | 既存内容の保全と実際のI/O失敗 | [`PortableSettingsProvider`](../../../BeMusicSeeker/Properties/PortableSettingsProvider.cs) | [`PortableSettingsPersistenceTests`](../../../tests/BeMusicSeeker.Core.Tests/Settings/PortableSettingsPersistenceTests.cs) |
 | 型付きdouble・floatの地域非依存な保存精度 | `PortableSettingsProvider`、[`Settings`](../../../BeMusicSeeker/Properties/Settings.cs) | `PortableSettingsPersistenceTests.SaveRoundTripsThroughFreshGeneratedSettingsAndPreservesUnknownKeys` は異文化で実保存後、新しいproviderからdouble・floatのbit一致、既存の有効値・未知キーと一時ファイル回収を確認する。 |
 | 共通整数と管理名の地域非依存 | `LR2Config`、`PortableSettingsStartupFile`、`TempDirectoryPublisher` | `LR2ConfigTests.EnsureDatabaseAutoReloadManualOnly_ChangesExistingAutoReloadMode` は異文化の実XML整数・手動専用保存・新しい文書の読戻し、`PortableSettingsPersistenceTests.StartupCorruptionWarnsWithPreservedBackupBeforeCreatingDefaultsAndNeverImportsLegacy` はGregorian保全名と原文・警告順、`TempDirectoryPublisherTests.GetCreatesManagedDirectory` はsession名と実ディレクトリの所有・回収を確認する。 |

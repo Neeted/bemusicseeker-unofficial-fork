@@ -24,7 +24,7 @@
 | --- | --- |
 | 画面 | WPFと、Win32の子ウィンドウのホスト。MVVMにはLivetCaskを使う。 |
 | 保存 | SQLite。 |
-| ファイル検索 | Everything SDK 3とのネイティブ連携。 |
+| ファイル検索 | Everything 1.5の名前付きパイプによる検索。 |
 | 音声 | ManagedBassと、libogg・libvorbisを静的リンクしたプロセス所有のネイティブ連携。 |
 | ログ | NLog（[ログ出力](logging.md)）。 |
 | アーカイブ | SevenZipExtractor。 |
@@ -40,7 +40,6 @@
 | `BeMusicSeeker.Models` | カタログ、プレイリスト、導入、保守、リソース健全性、スコア、LR2同期の判断と状態。 |
 | `BeMusicSeeker.Models.BmsLibraryInternal` | 保存、変更、走査、パッケージ、ファイル操作、投影、ネイティブ実行の管理主体とDB窓口。 |
 | `BeMusicSeeker.Models.Utils` | 走査、パス、ハッシュ、設定などの共通処理。 |
-| `native/EverythingBridge` | Everything SDK 3のx64連携。管理側のコードと同じ配布契約で扱う。 |
 
 `BeMusicSeeker.Models` と `BeMusicSeeker.Properties` は、`BeMusicSeeker.Views` と `BeMusicSeeker.ViewModels` に依存しません。モデルと画面が共有する永続設定の型（`PlayerPanelState`、`CustomTableColumnSettings`、`PlaylistSummaryColumnSettings` など）は `Models` に置きます。ダイアログなどが必要な場合も、モデルは窓口の型だけを持ち、構成が `Views` の実装を注入します。
 
@@ -82,7 +81,7 @@ flowchart TB
 | `CatalogChartInfoOwner`、`CatalogMaintenanceOwner` | 譜面情報の詳細・解析失敗と、保守の専門状態とその寿命。保存行を所持項目の正本にしない。 |
 | `PackageChartEntry` | 導入項目の安定した排他境界と、現在の共通譜面・導入状態。 |
 | `BmsLibraryDbGateway` | 楽曲・スコアDBの読取りとトランザクション。 |
-| `EverythingNative` | ネイティブ取得結果の復号と、リソース索引への入力。 |
+| `EverythingClient`、`EverythingFileScanner` | Everythingへの接続と問い合わせ、応答からのリソース索引の構築。 |
 
 所持譜面の現在値、`CatalogRevision`、変更不能な確定結果は、`CatalogOwnedCollectionOwner` が同時に確定します。候補索引は識別と順序、リソース健全性は検査事実だけを所有し、表示・操作に使う現在値は同じカタログの捕捉口から取得します。依存と局所更新は[データと索引](data-and-indexes.md#共通変更と派生索引)に従います。
 
@@ -139,11 +138,9 @@ flowchart TB
 
 モデルのロック、DBトランザクション、排他権を保持したまま、UI、ダイアログ、通知先、別の管理主体を同期的に待ちません。単発の必須処理は管理主体が明示的に待ち、破棄してよい高頻度の表示だけを既存の表示識別で集約します。終了まで追跡できない非同期処理を増やしません。詳細は[ワークフローと並行性](workflow-concurrency.md)を参照します。
 
-### ネイティブ連携
+### Everything連携
 
-外部プレイヤーの埋込み面は、`PlaybackPanelView` の専用の `ExternalPlayerHwndHost` がUIスレッド上で所有するWin32の子ウィンドウです。WPFへの接続時に生成し、プレイヤーの終了が実際に完了した後の、最終の `MainWindow.Closed` で解放します。表示・寿命・物理寸法は[再生パネル](../ui/playback-panel.md#外部プレイヤーのホスト)に従います。
-
-Everythingを利用できる通常の走査は `EBridge_ScanChartAndResources` を使い、譜面相対のリソースキーと逆引き用の情報も受け取ります。Everythingを利用できない場合は、規定の管理側の走査を使います。古いネイティブABIや契約の不一致を、互換経路で救済しません。入力の完全性は[長いパスとファイル入出力](path-length-and-io.md#完全な走査だけを反映する)、識別規則は[データと索引](data-and-indexes.md#リソース索引と所有関係)を参照します。
+通常の走査は、C#からEverything 1.5へ名前付きパイプで直接問い合わせ、応答を読みながら譜面・資源・テキストを集め、譜面相対のリソースキーの索引と逆引きを作ります。追加のネイティブDLLは使いません。Everythingを利用できない場合と問い合わせが失敗した場合は、理由によらず規定の管理側の走査へ切り替えます。接続先の選択と応答の検査は[Everythingへの接続と応答の検査](path-length-and-io.md#everythingへの接続と応答の検査)、入力の完全性は[完全な走査だけを反映する](path-length-and-io.md#完全な走査だけを反映する)、識別規則は[データと索引](data-and-indexes.md#リソース索引と所有関係)を参照します。
 
 ### ソースと配布物の配置
 
@@ -203,7 +200,7 @@ Everythingを利用できる通常の走査は `EBridge_ScanChartAndResources` �
 | `IncludeAllContentForSelfExtract` | `false` |
 | `EnableCompressionInSingleFile` | `false` |
 
-BASS・7zは `libs/x64/`、Everything連携は `native/`、言語ファイルは `lang/`、`test.mp3` は実行ファイルと同じ場所に置きます。配布形式の選定基準と測定条件は[配布性能資料](../../acceptance/net10-distribution-performance.md)に示し、アプリ全体の退行許容値には使いません。
+BASS・7zは `libs/x64/`、言語ファイルは `lang/`、`test.mp3` は実行ファイルと同じ場所に置きます。配布形式の選定基準と測定条件は[配布性能資料](../../acceptance/net10-distribution-performance.md)に示し、アプリ全体の退行許容値には使いません。
 
 `System.Resources.Extensions` と `System.Configuration.ConfigurationManager` は、WindowsDesktopランタイムが供給します。アプリの直接依存や中央バージョンへ追加せず、ロックファイルに偶然現れる項目を構成の契約として固定しません。設定と実配布物の動作は、それぞれの境界で確認します。
 
@@ -213,13 +210,12 @@ BASS・7zは `libs/x64/`、Everything連携は `native/`、言語ファイルは
 | --- | --- | --- |
 | BMS登録の保存・走査・確定表示の接続 | `BmsRootRegistrationStore`、`LibraryFileScanPipelineOwner`、`BMSLibrary`、`SettingsDialogViewModel` | 登録の実媒体は `BmsRootRegistrationTests`、同じ入力と失敗の終端は `LibraryFileScanPipelineOwnerTests`、標準構成での確定表示は `SettingDialogEditCompletionTests.BmsConfirmation_CompletesRealFileDiffBeforeClosing` が確認する。親候補のルート・要素境界は `LongPathFileSystemTests.NormalizedDirectoryContainment_RespectsRootAndElementBoundaries`、所持BMS・BMSONと管理外の `lr2folder` の共存は `BmsLibraryParentFolderCacheServiceTests`、ツリーと移動の共通の接続は `LibraryFolderTreeViewModelTests` が担う。 |
 | 共通の確定登録の読取りと保存の責務 | [`BmsRootRegistrationStore`](../../../BeMusicSeeker/Models/Settings/BmsRootRegistrationStore.cs) | `BmsRootRegistrationTests` が、欠落・親子・順序・限定公開を確認する。設定の実差分・起動・LR2系列の既存テストが、同じ読取りと管理主体への接続を分担する。可変な旧一覧がないことは差分レビューで確認する。 |
-| LR2設定の全文の所有と構成の寿命 | [`Lr2ConfigOwner`](../../../BeMusicSeeker/Models/LR2/Lr2ConfigOwner.cs)、[`ApplicationComposition`](../../../BeMusicSeeker/ViewModels/MainWindow/ApplicationComposition.cs) | [`Lr2ConfigOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Lr2/Lr2ConfigOwnerTests.cs) が、全文と公開入力の区別を確認する。`ApplicationCompositionTests` の部分クラス（[`ApplicationCompositionLr2OwnerTests.cs`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ApplicationCompositionLr2OwnerTests.cs)）が、スタンドアロンのLR2プレイヤーの再生成を確認する。 |
+| LR2設定の全文の所有と構成の寿命 | [`Lr2ConfigOwner`](../../../BeMusicSeeker/Models/LR2/Lr2ConfigOwner.cs)、[`ApplicationComposition`](../../../BeMusicSeeker/ViewModels/MainWindow/ApplicationComposition.cs) | [`Lr2ConfigOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Lr2/Lr2ConfigOwnerTests.cs) が、全文と公開入力の区別を確認する。 |
 | 再構築前後のプレイリストの受付と、個別の保存先の分離 | `ApplicationComposition`、`BMSLibrary`、`BmsPlaylistLibraryBindings` | [`ApplicationCompositionTests.CompositionCreatesPlaylistWithTypedLibraryBindings`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/ApplicationCompositionTests.cs) が、同じ構成でのPの共有、Lとの分離、個別の管理主体・DB・終了状態、旧モデルの終了後も生存中の権限を借用できること、別の構成の権限を拒否することを確認する。 |
 | 構成が共有する受付と、背景の入力更新の順序 | [`ApplicationComposition`](../../../BeMusicSeeker/ViewModels/MainWindow/ApplicationComposition.cs)、[`ChartFileOperationSynchronizer`](../../../BeMusicSeeker/Models/BmsLibraryInternal/ChartFileOperationSynchronizer.cs) | [導入先推定の対応表](../library/install-estimation.md#実装とテストの対応)の、標準構成での接続と、本番の変更口・実際の背景更新の回帰で確認する。 |
 | 設定保存の型と互換性 | [`Settings.cs`](../../../BeMusicSeeker/Properties/Settings.cs)、[`PortableSettingsProvider.cs`](../../../BeMusicSeeker/Properties/PortableSettingsProvider.cs) | [`PortableSettingsPersistenceTests.SaveRoundTripsThroughFreshGeneratedSettingsAndPreservesUnknownKeys`](../../../tests/BeMusicSeeker.Core.Tests/Settings/PortableSettingsPersistenceTests.cs) が、新しい設定インスタンスでの再読込みと未知キーの保持を確認する。 |
 | 管理依存の配置と配布構成 | [`BeMusicSeeker.csproj`](../../../BeMusicSeeker/BeMusicSeeker.csproj)、[`publish.ps1`](../../../scripts/publish.ps1) の `Invoke-SelfContainedPublish` | [`ManagedDependencyOutputPolicyTests.ApplicationProjectUsesHostManagedDependencyLayout`](../../../tests/BeMusicSeeker.Core.Tests/Verification/ManagedDependencyOutputPolicyTests.cs) と、[`full` 検証](../development/testing.md)の実配布物の起動・更新。 |
 | 中央バージョン、復元した依存と実出力の一致 | [`Directory.Packages.props`](../../../Directory.Packages.props)、各プロジェクトの `packages.lock.json` と復元・ビルド出力 | `ManagedDependencyOutputPolicyTests.PackageVersionsAreCentrallyOwnedAndRetiredAssembliesStayOutOfRuntimeOutput` が、中央指定と評価済みの指定、ロックファイル・選択された資産・依存記述の依存集合を照合し、アプリとテストの実行時DLLとパッケージ資産のバイト列の一致、退役済み資産の不在を確認する。ManagedBassのABI固定版は独立に確認し、通常依存の現行版の一覧は期待値に複写しない。`LockOwningProjectsDeclareCanonicalWinX64RestoreGraph` が、ロックファイルを持つ各プロジェクトの基本・`win-x64` の依存グラフとSQLite資産の一致を確認する。テストホストの実起動と終端は標準検証で確認する。 |
-| WPFとWin32による外部プレイヤーの接続と寿命 | [`ExternalPlayerHwndHost`](../../../BeMusicSeeker/Views/Playback/ExternalPlayerHwndHost.cs)、[`MainWindow`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs) | [再生パネルの対応表](../ui/playback-panel.md#実装とテストの対応)の、初期生成・接続・終了待ち。 |
 | `Models` と `Properties` が `Views` と `ViewModels` に依存しない層の向き | [層と責務](#層と責務) | [`ModelLayerArchitectureTests`](../../../tests/BeMusicSeeker.Core.Tests/Dialogs/ModelLayerArchitectureTests.cs) が、`Models` 配下と `Properties` 配下のソースの `Views`・`ViewModels` への参照を検査する。窓口の実装と注入は[ダイアログの対応表](../ui/dialogs.md#実装とテストの対応)に従う。 |
 | 機能ごとの責務・起動・変更 | 各領域の管理主体 | [起動](../runtime/startup.md)、[ライブラリ変更](../library/mutations.md)、[画面](../ui/README.md)の対応表。 |
 

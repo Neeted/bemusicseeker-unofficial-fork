@@ -13,9 +13,4 @@ public static class ReaderWriterLockSlimExt
     {
         return new WriterGuard(rwlock);
     }
-
-    public static UpgradeableGuard UpgradeableGuard(this ReaderWriterLockSlim rwlock)
-    {
-        return new UpgradeableGuard(rwlock);
-    }
 }

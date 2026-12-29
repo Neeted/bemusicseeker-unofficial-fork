@@ -1,8 +1,13 @@
+using System;
+
 namespace BeMusicSeeker.ViewModels;
 
 internal sealed class DropInstallQueueStatusSnapshot
 {
     public long Sequence { get; set; }
+
+    /// <summary>表示している稼働中または待機中の導入バッチです。</summary>
+    internal Guid BatchId { get; set; }
 
     public bool IsActive { get; set; }
 

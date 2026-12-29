@@ -123,7 +123,7 @@ public sealed class ManagedPlaylistOutputPlacementTests
             var playlist = new TestBmsPlaylist(databaseScope, songDb, lr2PlaylistFolderSynchronization: new TestLr2PlaylistFolderSynchronizationPort(databaseScope, songDb), uiScheduler: new TestUiScheduler(() => null), settings: settings)
             { BMSTables = new ObservableCollection<BMSTable>(edit == "draft" ? [first] : [first, edited]) };
             playlist.CommitBMSTableHeadersToDB(playlist.BMSTables);
-            var service = new PlaylistPropertySaveService(() => playlist, () => null!, () => null!,
+            var service = new PlaylistPropertySaveService(() => playlist, () => null!,
                 () => CustomFolderOutputSettingsSnapshot.CreateCurrent(settings));
             using PlaylistPropertyEditSession session = await service.CreateEditSessionAsync(edited, edit == "draft")
                 ?? throw new AssertFailedException("編集対象がありません。");

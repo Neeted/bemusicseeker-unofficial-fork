@@ -2251,7 +2251,7 @@ public sealed class PlaylistWorkspacePersistenceCommandTests
             PlaylistPersistenceRepository.EnsureSchema(databaseScope, songDbPath);
             var outputAdmission = new ChartFileOperationSynchronizer();
             Settings librarySettings = TestSettingsFactory.CreateIsolatedSettings();
-            var library = new TestBmsLibrary(databaseScope, songDbPath, getLR2Config: null, _lr2ScoreDB: null, startupRequiredFileScanReason: null, optionsSnapshotProvider: () => BmsLibraryOptionsSnapshot.CreateCurrent(librarySettings), playlistOperationAdmission: outputAdmission, applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge, uiScheduler: new TestUiScheduler(() => null));
+            var library = new TestBmsLibrary(databaseScope, songDbPath, getLR2Config: null, _lr2ScoreDB: null, startupRequiredFileScanReason: null, optionsSnapshotProvider: () => BmsLibraryOptionsSnapshot.CreateCurrent(librarySettings), playlistOperationAdmission: outputAdmission, applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths, uiScheduler: new TestUiScheduler(() => null));
             libraryForCleanup = library;
             int lr2SyncProbeCount = 0;
             int lr2SyncProbeLeaseUnavailableCount = 0;

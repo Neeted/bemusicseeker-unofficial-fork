@@ -450,6 +450,22 @@ internal sealed partial class PackageInstallWorkflowOwner
         queue.Processor.CancelAll();
     }
 
+    /// <summary>表示したバッチが現在の導入行を所有する場合に、一括取消を受け付けます。</summary>
+    internal void CancelDisplayedBatch(Guid batchId)
+    {
+        Action publishCancellation;
+        lock (syncRoot)
+        {
+            if (shutdownState != 0) { return; }
+            publishCancellation = queueProcessors[queueProcessors.Count - 1].Processor.ReserveCancellation(batchId);
+        }
+        if (publishCancellation != null)
+        {
+            NotifyCancelAllRequested();
+            publishCancellation();
+        }
+    }
+
     private void NotifyCancelAllRequested()
     {
         try

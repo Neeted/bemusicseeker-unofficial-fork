@@ -382,17 +382,18 @@ public class BMSAutoPlayer : BMSPlayer<NullImageLoader>
             linkSpeedAndPitch: playbackPitch.LinkSpeedAndPitch);
     }
 
-    /// <summary>再生に使う音源を事前に復号します。</summary>
+    /// <summary>再生に使う音源を、既定の照合順で事前に復号します。</summary>
     public override void LoadResources()
     {
-        LoadResources(CancellationToken.None);
+        LoadResources(AudioCandidateOrder.Default);
     }
 
-    /// <summary>再生に使う音源を、取消トークンを確認しながら事前に復号します。</summary>
+    /// <summary>再生に使う音源を、指定した照合順で、取消トークンを確認しながら事前に復号します。</summary>
+    /// <param name="candidateOrder">操作の開始時に捕捉した音源の照合順です。</param>
     /// <param name="cancellationToken">音源の探索・復号と短い発音の波形の作成の境界で確認します。取消時は <see cref="OperationCanceledException"/> を返し、曲の状態を採用しません。</param>
-    public void LoadResources(CancellationToken cancellationToken)
+    internal virtual void LoadResources(AudioCandidateOrder candidateOrder, CancellationToken cancellationToken = default)
     {
-        AdoptPreparedSong(PreparedBmsSong.Prepare(base.Chart, ResourceSourceGain, cancellationToken), cancellationToken);
+        AdoptPreparedSong(PreparedBmsSong.Prepare(base.Chart, ResourceSourceGain, candidateOrder, cancellationToken), cancellationToken);
     }
 
     /// <summary>解析済み譜面とPCMを一回採用し、現在の実効出力レートでscheduleを構築します。</summary>

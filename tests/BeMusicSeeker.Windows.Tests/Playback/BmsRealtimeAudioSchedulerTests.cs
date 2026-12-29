@@ -17,9 +17,7 @@ using IAudioPlaybackRuntime = BeMusicSeeker.Models.IAudioPlaybackRuntime;
 using InternalBMSAutoPlayerSoundOnly = BeMusicSeeker.Models.InternalBMSAutoPlayerSoundOnly;
 using IPlayerSettingsGateway = BeMusicSeeker.Models.IPlayerSettingsGateway;
 using PlaybackStartOperation = BeMusicSeeker.Models.PlaybackStartOperation;
-using PlayerResolution = BeMusicSeeker.Models.PlayerResolution;
 using PlayerSettingsSnapshot = BeMusicSeeker.Models.PlayerSettingsSnapshot;
-using WindowPlacement = BeMusicSeeker.Models.Utils.WindowPlacement;
 
 namespace BeMusicSeeker.Tests;
 
@@ -3585,14 +3583,7 @@ public sealed partial class BmsRealtimeAudioSchedulerTests
             SampleFormat.AUTO,
             0f,
             false,
-            50,
-            new PlayerResolution(800, 600),
-            false,
-            default);
-
-        public void UpdateWindowPlacement(WindowPlacement windowPlacement)
-        {
-        }
+            50);
     }
 
     private sealed class RealtimeTestPlaybackRuntime : IAudioPlaybackRuntime

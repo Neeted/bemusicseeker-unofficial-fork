@@ -368,23 +368,6 @@ public sealed class LibraryChartRowSortEngineTests
         Assert.AreEqual(MainViewDataDependency.Warning, MainViewRefreshDecisionService.GetSortColumnDependency(nameof(LibraryChartRow.WarningDigestText)));
     }
 
-    /// <summary>題名・パス・source同一性の変更だけでsource cacheを捨て、警告や補完だけで不要な全件構築を増やしません。</summary>
-    [TestMethod]
-    [TestCategory("SortEngine")]
-    public void NormalLibrarySortKeyInvalidationReasons_ClearSourceRowsOnlyForSourceIdentityChanges()
-    {
-        Assert.IsTrue(MainViewRefreshDecisionService.ShouldClearSourceRowsForSortKeyChange("bms_title_changed"));
-        Assert.IsTrue(MainViewRefreshDecisionService.ShouldClearSourceRowsForSortKeyChange("bms_path_changed"));
-        Assert.IsTrue(MainViewRefreshDecisionService.ShouldClearSourceRowsForSortKeyChange("bmson_path_changed"));
-        Assert.IsTrue(MainViewRefreshDecisionService.ShouldClearSourceRowsForSortKeyChange("bmson_source_identity_changed"));
-
-        Assert.IsFalse(MainViewRefreshDecisionService.ShouldClearSourceRowsForSortKeyChange("bmson_sort_key_changed"));
-        Assert.IsFalse(MainViewRefreshDecisionService.ShouldClearSourceRowsForSortKeyChange("maintenance_changed"));
-        Assert.IsFalse(MainViewRefreshDecisionService.ShouldClearSourceRowsForSortKeyChange("warning_changed"));
-        Assert.IsFalse(MainViewRefreshDecisionService.ShouldClearSourceRowsForSortKeyChange("chart_info_digest_backfilled"));
-        Assert.IsFalse(MainViewRefreshDecisionService.ShouldClearSourceRowsForSortKeyChange("ref_tables_changed"));
-    }
-
     /// <summary>BMSとbmsonのパス変更の有無を独立に無効化理由へ反映し、片方の変更を落としたり未変更を追加しません。</summary>
     [TestMethod]
     [TestCategory("SortEngine")]

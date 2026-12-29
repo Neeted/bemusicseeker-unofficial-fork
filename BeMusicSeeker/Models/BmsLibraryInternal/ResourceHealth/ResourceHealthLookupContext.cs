@@ -363,7 +363,8 @@ internal sealed class ResourceHealthLookupContext
             List<string> pathList = [];
             foreach (string path in paths)
             {
-                if (!string.IsNullOrWhiteSpace(path))
+                // 空白だけのキーも実在する資源名です。除くと、そのキーを持たない集合と存在数を共有します。
+                if (!string.IsNullOrEmpty(path))
                 {
                     pathList.Add(path);
                 }

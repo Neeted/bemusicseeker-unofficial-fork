@@ -24,7 +24,7 @@ internal sealed class Lr2FolderFileDiffOwner
 
     private readonly BMSLibrary.Lr2SynchronizationOwner lr2Synchronization;
 
-    private readonly EverythingNative everythingNative;
+    private readonly EverythingClient everythingClient;
 
     private readonly IRootFileEnumerator rootFileEnumerator;
 
@@ -34,7 +34,7 @@ internal sealed class Lr2FolderFileDiffOwner
         Func<Exception, string> getDisplayedExceptionMessage,
         Action<string> logEverythingScan,
         BMSLibrary.Lr2SynchronizationOwner lr2Synchronization,
-        EverythingNative everythingNative,
+        EverythingClient everythingClient,
         IRootFileEnumerator rootFileEnumerator = null)
     {
         this.logInstallPerformance = logInstallPerformance ?? throw new ArgumentNullException(nameof(logInstallPerformance));
@@ -42,7 +42,7 @@ internal sealed class Lr2FolderFileDiffOwner
         this.getDisplayedExceptionMessage = getDisplayedExceptionMessage ?? throw new ArgumentNullException(nameof(getDisplayedExceptionMessage));
         this.logEverythingScan = logEverythingScan ?? throw new ArgumentNullException(nameof(logEverythingScan));
         this.lr2Synchronization = lr2Synchronization ?? throw new ArgumentNullException(nameof(lr2Synchronization));
-        this.everythingNative = everythingNative ?? throw new ArgumentNullException(nameof(everythingNative));
+        this.everythingClient = everythingClient ?? throw new ArgumentNullException(nameof(everythingClient));
         this.rootFileEnumerator = rootFileEnumerator;
     }
 
@@ -270,7 +270,7 @@ internal sealed class Lr2FolderFileDiffOwner
                     currentSettings.LR2RootPath,
                     lr2Synchronization.CreateCurrentLr2BuiltinCustomFolderSettings(DateTime.UtcNow, options),
                     logEverythingScan,
-                    everythingNative,
+                    everythingClient,
                     appManagedOutputScope.Directories);
             }
             else
@@ -302,7 +302,7 @@ internal sealed class Lr2FolderFileDiffOwner
                     currentSettings.LR2RootPath,
                     lr2Synchronization.CreateCurrentLr2BuiltinCustomFolderSettings(DateTime.UtcNow, options),
                     logEverythingScan,
-                    everythingNative,
+                    everythingClient,
                     rootFileEnumerator: rootFileEnumerator);
             fileDiffCandidates = Lr2FolderFileDiscoveryService.ExcludeAppManagedOutputCandidates(
                 scanCandidates.Paths,
@@ -398,7 +398,7 @@ internal sealed class Lr2FolderFileDiffOwner
             request.DirectoryEntries,
             request.Lr2FolderDiscoveryDirectories,
             parentDirectoryTargets,
-            everythingNative);
+            everythingClient);
         long entryMs = RestartElapsed(stopwatchStage);
         request.DirectoryEntries = MergeMissingLr2DirectoryEntrySurface(
             request.DirectoryEntries,
@@ -425,7 +425,7 @@ internal sealed class Lr2FolderFileDiffOwner
                 []);
         }
 
-        return CreateLr2SongDbSyncTextMetadataCandidates(rootDirectories, targetDirectories, everythingNative, rootFileEnumerator);
+        return CreateLr2SongDbSyncTextMetadataCandidates(rootDirectories, targetDirectories, everythingClient, rootFileEnumerator);
     }
 
     private static void ApplyLr2SyncRequestSurfaceToFileCheckResult(

@@ -143,6 +143,12 @@ internal sealed partial class CatalogOwnedCollectionOwner
                 candidateOrderKeyTokens.UnionWith(reorderedTokens);
                 ChartFile[] candidateOrderKeyCharts = [.. candidateOrderKeyTokens.Select(token => currentView.TryGetChart(token, out ChartFile chart, out _) ? chart : null)
                     .Where(chart => chart != null)];
+                CatalogChartChange[] candidates = [.. actual.Where(change => change.ChangesCandidate)];
+                // 明示置換は同値でも捕捉を失効させる。ほかの索引の反映が失敗した場合にも、古い候補を設置させない。
+                if (isFullReplacement || candidates.Length > 0 || candidateOrderKeyCharts.Length > 0)
+                {
+                    lock (lockPlaylistLibraryResolveIndexSnapshot) { playlistResolvePrewarm = null; }
+                }
                 bool orderChanged = false;
                 if (isFullReplacement && actual.Length == 0)
                 {
@@ -153,7 +159,7 @@ internal sealed partial class CatalogOwnedCollectionOwner
                 if (actual.Length == 0 && reorderedCharts.Length == 0 && !orderChanged)
                 {
                     // 途中の故障等で値・位置が変わらなくても、採用済みcaptured pathとwarm候補のキーは揃えます。
-                    if (candidateOrderKeyCharts.Length > 0) { ApplyCommitIndexes(actual, candidateOrderKeyCharts, false, baseRevision); }
+                    if (candidateOrderKeyCharts.Length > 0) { ApplyCommitIndexes(candidates, candidateOrderKeyCharts, false, baseRevision); }
                     failure?.Throw();
                     return new(baseRevision, baseRevision, [], false, CaptureSnapshot());
                 }
@@ -166,7 +172,7 @@ internal sealed partial class CatalogOwnedCollectionOwner
                 {
                     // 本体候補の索引は、確定結果の登録より前に、この確定の変更を同じ排他の中で反映する。
                     UpdateBaseCandidateIndex(actual, isFullReplacement);
-                    ApplyCommitIndexes(actual, candidateOrderKeyCharts, isFullReplacement, revision);
+                    ApplyCommitIndexes(candidates, candidateOrderKeyCharts, isFullReplacement, revision);
                     UpdateSpecializedDependencies(actual, isFullReplacement);
                     receipt = new CatalogCommitReceipt(baseRevision, revision, actual, isFullReplacement, CaptureSnapshot(revision: revision),
                         reorderedCharts.Select(chart => chart.Token));
@@ -247,9 +253,28 @@ internal sealed partial class CatalogOwnedCollectionOwner
         }
     }
 
-    private void ApplyCommitIndexes(IReadOnlyList<CatalogChartChange> changes, IReadOnlyList<ChartFile> candidateOrderKeyCharts, bool isFullReplacement, int revision)
+    private void ApplyCommitIndexes(CatalogChartChange[] candidates, IReadOnlyList<ChartFile> candidateOrderKeyCharts, bool isFullReplacement, int revision)
     {
-        CatalogChartChange[] candidates = [.. changes.Where(change => change.ChangesCandidate)];
+        // 差分走査も集合全体を置換する。既知の主索引には実際に変わったMD5だけをその場で反映する。
+        if (installedPrimaryHashLookupInitialized && candidates.Length > 0)
+        {
+            var md5Deltas = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (CatalogChartChange candidate in candidates)
+            {
+                string before = candidate.Before?.Md5;
+                string after = candidate.After?.Md5;
+                if (!string.Equals(before, after, StringComparison.OrdinalIgnoreCase))
+                {
+                    // 別の所持識別への置換は削除と追加の二件になるため、同じ確定内で相殺する。
+                    OwnedChartHashIndexRoot.AddDelta(md5Deltas, before, -1);
+                    OwnedChartHashIndexRoot.AddDelta(md5Deltas, after, 1);
+                }
+            }
+            foreach ((string md5, int delta) in md5Deltas)
+            {
+                installedPrimaryHashLookup.ApplyPrimaryHashDelta(md5, delta);
+            }
+        }
         if (isFullReplacement)
         {
             ClearHashIndexUnsafe();

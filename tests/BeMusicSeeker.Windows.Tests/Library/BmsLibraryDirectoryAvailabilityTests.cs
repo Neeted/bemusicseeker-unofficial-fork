@@ -54,7 +54,7 @@ public sealed class BmsLibraryDirectoryAvailabilityTests
             _lr2ScoreDB: null,
             startupRequiredFileScanReason: null,
             optionsSnapshotProvider: () => options,
-            applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+            applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
             chartFileScanner: chartFileScanner, settings: TestBmsFactory.CreateRootSettings([rootDirectoryA, rootDirectoryB]))
         {
 
@@ -149,7 +149,7 @@ public sealed class BmsLibraryDirectoryAvailabilityTests
             _lr2ScoreDB: null,
             startupRequiredFileScanReason: null,
             optionsSnapshotProvider: () => options,
-            applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+            applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
             chartFileScanner: chartFileScanner, settings: TestBmsFactory.CreateRootSettings([rootDirectoryA, rootDirectoryB]))
         {
 
@@ -236,7 +236,7 @@ public sealed class BmsLibraryDirectoryAvailabilityTests
             _lr2ScoreDB: null,
             startupRequiredFileScanReason: null,
             optionsSnapshotProvider: () => options,
-            applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge,
+            applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths,
             chartFileScanner: chartFileScanner, settings: TestBmsFactory.CreateRootSettings([rootDirectoryA, rootDirectoryB]))
         {
 

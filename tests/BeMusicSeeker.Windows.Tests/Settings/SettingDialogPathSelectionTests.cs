@@ -458,7 +458,6 @@ public sealed class SettingDialogPathSelectionTests
                 nameof(draft.LR2RootPath),
                 nameof(draft.LR2SongDBPath),
                 nameof(draft.LR2ConfigXmlPath),
-                nameof(draft.LR2bodyPath),
                 nameof(draft.Lr2SongDbPathStatusIcon),
                 nameof(draft.Lr2SongDbPathStatusKind),
                 nameof(draft.Lr2SongDbPathStatusText),

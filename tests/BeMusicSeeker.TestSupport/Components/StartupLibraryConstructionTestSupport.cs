@@ -49,9 +49,6 @@ internal static class StartupLibraryConstructionTestSupport
             searchRoots: searchRoots,
             lr2ConfigOwner: lr2ConfigOwner,
             lr2ScoreDbPath: null,
-            canWriteLr2Config: false,
-            canOutputLr2Folders: false,
-            canUseLr2Backup: false,
             startupRequiredFileScanReason: "startup-owner-test");
     }
 

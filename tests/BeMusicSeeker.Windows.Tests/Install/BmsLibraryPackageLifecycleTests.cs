@@ -40,7 +40,7 @@ public sealed class BmsLibraryPackageLifecycleTests
             var library = new TestBmsLibrary(databaseScope, database, getLR2Config: null, _lr2ScoreDB: null,
                 startupRequiredFileScanReason: null, optionsSnapshotProvider: () => new BmsLibraryOptionsSnapshot
                 { OperationModeLR2DB = false, BMSInstallDir = settings.BMSInstallDir, PendingInstallEstimateMaxParallelPackages = 1 },
-                applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge, chartFileScanner: scanner,
+                applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths, chartFileScanner: scanner,
                 dialogService: new BmsLibraryInitializationTestSupport.RecordingDialogService(), settings: settings,
                 uiScheduler: new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher))
             {

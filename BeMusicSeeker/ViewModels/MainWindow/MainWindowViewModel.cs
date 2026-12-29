@@ -225,14 +225,14 @@ public partial class MainWindowViewModel : ViewModel,
         => DisplaysAudioDuplicateCandidateList ? AudioDuplicateCandidateList : DisplayedCandidateList;
 
     /// <summary>
-    /// 現在の画面種別が分裂配置かです。統合候補一覧の共用の表と操作の行き先を、重複と分裂配置のどちらの管理主体にするかを決めます。
-    /// 新しい独立した状態は持たず、画面種別から導きます。
+    /// 統合候補一覧の共用の表と操作の行き先が、分裂配置の管理主体かです。重複か分裂配置の画面種別を選んだときに決まり、
+    /// その他の画面種別では最後に選んだ側を保ちます。離れている間に共用の表の行集合を差し替えて、行の選択を失わないためです。
     /// </summary>
     public bool DisplaysSplitPlacementCandidateList
     {
         get
         {
-            lock (playHistoryViewRequestLock) { return treeViewFilterTypeSelected == MainViewUpdateMode.SplitPlacementFilterSelected; }
+            lock (playHistoryViewRequestLock) { return displaysSplitPlacementCandidateList; }
         }
     }
 
@@ -260,10 +260,6 @@ public partial class MainWindowViewModel : ViewModel,
         PlaylistTree = 8,
         DuplicateTree = 16
     }
-
-    private const UiRefreshChannel StartupBasicPresentationChannels =
-        UiRefreshChannel.LibraryFolderTree
-        | UiRefreshChannel.PlaylistTree;
 
 
 
@@ -346,6 +342,8 @@ public partial class MainWindowViewModel : ViewModel,
     Task ISettingsDialogStatePort.PresentLibraryDirectoryWarningAsync(LibraryDirectoryPreflightException failure)
         => PresentLibraryDirectoryWarningAsync(failure, LibraryDirectoryWarningPhase.Late, "Settings reload directory preflight warning");
 
+    Task ISettingsDialogStatePort.CleanUpTemporaryFilesAsync() => PackageCatalog.CleanUpTemporaryFilesAsync();
+
     event EventHandler ISettingsDialogStatePort.LibraryOperationAvailabilityChanged
     {
         add => libraryOperationAvailabilityChanged += value;
@@ -364,10 +362,8 @@ public partial class MainWindowViewModel : ViewModel,
     internal IUiDialogService DialogService => applicationComposition.DialogService;
 
     /// <summary>元ファイルを読む間は既存のライブラリ変更受付を共有し、指定移動元だけの所持譜面を同じ索引から捕捉します。</summary>
-    internal DuplicateAudioPreview CreateAudioInspectionPreview(DuplicateAudioTemporaryStorage storage) => new(applicationComposition.OperationAdmission,
-        createTemporaryWorkspace: (target, budget) => DuplicateAudioTemporaryWorkspace.ForApplication(
-            target, applicationComposition.BmsRootRegistrations.CaptureUserRoots, budget),
-        captureMergeInputs: files.CaptureDuplicateAudioMergeInputs, temporaryStorage: storage);
+    internal DuplicateAudioPreview CreateAudioInspectionPreview() => new(applicationComposition.OperationAdmission,
+        captureMergeInputs: files.CaptureDuplicateAudioMergeInputs);
 
     /// <summary>仮想整理用の上書き設定と内蔵再生の確定値を捕捉します。設定を変更しません。</summary>
     internal (PlayerSettingsSnapshot Player, bool Smart, bool KeepProtected) CaptureAudioInspectionSettings()
@@ -674,8 +670,6 @@ public partial class MainWindowViewModel : ViewModel,
 
     private PropertyChangedEventListener listenerForBMSLibrary;
 
-    private readonly object lockThis = new();
-
     private static readonly SemaphoreSlim _semaphore = new(1, 1);
 
     private readonly ChartFileOperationSynchronizer chartFileOperations;
@@ -683,6 +677,9 @@ public partial class MainWindowViewModel : ViewModel,
     private static readonly Logger installPerformanceLogger = NLogWrapper.GetLogger("InstallPerformance.MainWindowViewModel");
 
     private static readonly bool installPerformanceLoggingEnabled = CommandLineSwitches.IsInfoLoggingEnabled;
+
+    /// <summary>設定修復後の再試行を含め、起動前半の性能記録を試行ごとに識別する通番です。</summary>
+    private static long startupPreparationAttemptSeed;
 
     private int suppressUiUpdateDepth;
 
@@ -753,6 +750,8 @@ public partial class MainWindowViewModel : ViewModel,
 
     private MainViewUpdateMode treeViewFilterTypeSelected;
     private object treeViewFilterParameterSelected;
+    // 重複・分裂配置のどちらを最後に選んだか。共用の統合候補一覧の行き先で、画面種別と同じ排他区間で更新する。
+    private bool displaysSplitPlacementCandidateList;
     // UIへ適用した画面対象と受付参照を対応付け、依存更新で旧対象を後発要求へ付け替えないようにする。
     private RegularChartNavigationRequest appliedNavigation;
 
@@ -868,15 +867,6 @@ public partial class MainWindowViewModel : ViewModel,
     }
 
     /// <summary>
-    /// playlist build request / worker の制御ログを出力します。
-    /// </summary>
-    /// <param name="message">出力するログ本文。</param>
-    private static void LogPlaylistWorker(string message)
-    {
-        LogMainViewBuild(message);
-    }
-
-    /// <summary>
     /// playlist reload operation と cleanup の診断ログを出力します。
     /// </summary>
     private static void LogPlaylistReload(string message)
@@ -908,17 +898,6 @@ public partial class MainWindowViewModel : ViewModel,
     private static bool IsPlaylistViewMode(MainViewUpdateMode mode)
     {
         return mode == MainViewUpdateMode.PlaylistFilterSelected || mode == MainViewUpdateMode.PlaylistNotOwnedFilterSelected;
-    }
-
-    /// <summary>
-    /// 現在の更新要求がプレイリスト詳細ビューの再描画経路を使うべきかを判定します。
-    /// </summary>
-    /// <param name="mode">今回の更新モード。</param>
-    /// <param name="currentTreeMode">現在選択中の tree モード。</param>
-    /// <returns>プレイリスト詳細ビューの再描画経路を使う場合は <see langword="true"/>。</returns>
-    private static bool IsPlaylistTreeActive(MainViewUpdateMode mode, MainViewUpdateMode currentTreeMode)
-    {
-        return ChartListRefreshCoordinator.IsPlaylistTreeActive(mode, currentTreeMode);
     }
 
     /// <summary>
@@ -999,26 +978,6 @@ public partial class MainWindowViewModel : ViewModel,
 
     private bool IsPlaylistDetailWorkflowActive =>
         PlaylistWorkspace.IsPlaylistDetailViewActive && !PlaylistWorkspace.IsPlaylistSummaryMode;
-
-    private static bool IsSameReferenceSequence<T>(List<T> left, List<T> right) where T : class
-    {
-        if (ReferenceEquals(left, right))
-        {
-            return true;
-        }
-        if (left == null || right == null || left.Count != right.Count)
-        {
-            return false;
-        }
-        for (int i = 0; i < left.Count; i++)
-        {
-            if (!ReferenceEquals(left[i], right[i]))
-            {
-                return false;
-            }
-        }
-        return true;
-    }
 
     private void BeginUiUpdateSuppression(UiRefreshChannel mask)
     {
@@ -1331,11 +1290,6 @@ public partial class MainWindowViewModel : ViewModel,
         startupReadyDataLogged = true;
     }
 
-    private void TryLogStartupReadyUi(UiRefreshChannel mask)
-    {
-        TryLogStartupReadyUi(mask, startupProgressWorkflowOwner.GetActiveStartupProgressOperationToken());
-    }
-
     private void TryLogStartupReadyUi(UiRefreshChannel mask, long operationToken)
     {
         if (!IsStartupReadyUiMaskSatisfied(mask))
@@ -1366,11 +1320,6 @@ public partial class MainWindowViewModel : ViewModel,
     private static bool IsStartupReadyUiMaskSatisfied(UiRefreshChannel mask)
     {
         return (mask & UiRefreshChannel.InstallTree) != 0;
-    }
-
-    private void TryLogStartupReadyInstall(UiRefreshChannel mask)
-    {
-        TryLogStartupReadyInstall(mask, startupProgressWorkflowOwner.GetActiveStartupProgressOperationToken());
     }
 
     private void TryLogStartupReadyInstall(UiRefreshChannel mask, long operationToken)
@@ -1596,11 +1545,6 @@ public partial class MainWindowViewModel : ViewModel,
         {
             RefreshLibraryMainViewForCurrentFilter().ObserveFault("audioDuplicatePresentation");
         }
-    }
-
-    private void FlushPendingUiRefresh(UiRefreshChannel mask)
-    {
-        FlushPendingUiRefresh(mask, startupProgressWorkflowOwner.GetActiveStartupProgressOperationToken());
     }
 
     private void FlushPendingUiRefresh(UiRefreshChannel mask, long operationToken)
@@ -1887,89 +1831,18 @@ public partial class MainWindowViewModel : ViewModel,
         });
     }
 
-    private void IncrementNormalLibrarySourceGenerationForBmsonSync(
-        BmsonLibraryRowCacheSyncResult result,
-        string reasonPrefix)
-    {
-        ConsumeNormalLibrarySourceChangeForBmsonSync(result, reasonPrefix, out _);
-    }
-
-    private bool ConsumeNormalLibrarySourceChangeForBmsonSync(
-        BmsonLibraryRowCacheSyncResult result,
-        string reasonPrefix,
-        out bool sourceGenerationChanged)
-    {
-        sourceGenerationChanged = false;
-        if (!result.SourceChanged)
-        {
-            return false;
-        }
-
-        if (regularChartListOwner.TryInvalidateSourceForCatalogRevision(
-            files?.CatalogRevision ?? 0,
-            out int cacheCount))
-        {
-            sourceGenerationChanged = true;
-            LogNormalLibrarySortCacheInvalidation(
-                "source",
-                ResolveBmsonSourceGenerationReason(result, reasonPrefix),
-                cacheCount);
-            return true;
-        }
-
-        regularChartListOwner.InvalidateVirtualSourceRows();
-        return true;
-    }
-
-    private void InvalidateNormalLibraryIdentitySortKeys(string reason)
-    {
-        bool clearSourceRows = ShouldClearVirtualNormalLibrarySourceRowsForSortKeyChange(reason);
-        int cacheCount = regularChartListOwner.InvalidateIdentitySortKeys(clearSourceRows);
-        LogNormalLibrarySortCacheInvalidation("sort_key", reason, cacheCount);
-    }
-
     private void InvalidateNormalLibrarySortDependency(MainViewDataDependency dependency, string reason)
     {
         int removedCount = regularChartListOwner.InvalidateSortCacheByDependency(dependency, out int cacheCount);
         LogNormalLibrarySortCacheInvalidation("dependency", reason, cacheCount, dependency, removedCount);
     }
 
-    private void InvalidateNormalLibrarySortKeysForBmsonSync(BmsonLibraryRowCacheSyncResult result, string reason = null)
-    {
-        if (!result.SortKeyChanged)
-        {
-            return;
-        }
-
-        InvalidateNormalLibraryIdentitySortKeys(result.SourceIdentityChanged
-            ? NormalLibraryBmsonSourceIdentityChangedReason
-            : (string.IsNullOrWhiteSpace(reason) ? NormalLibraryBmsonSortKeyChangedReason : reason));
-    }
-
-    private const string NormalLibraryBmsonSortKeyChangedReason = "bmson_sort_key_changed";
-
 
     private const string NormalLibraryInstallDestinationChangedReason = "install_destination_changed";
 
     private const string NormalLibraryWarningChangedReason = "warning_changed";
 
-    private const string NormalLibraryBmsonSourceIdentityChangedReason = "bmson_source_identity_changed";
 
-
-
-    private static bool ShouldClearVirtualNormalLibrarySourceRowsForSortKeyChange(string reason)
-    {
-        return MainViewRefreshDecisionService.ShouldClearSourceRowsForSortKeyChange(reason);
-    }
-
-    private void LogNormalLibrarySortCacheInvalidation(string reason, string detail, int cacheCountBefore)
-    {
-        LogMainViewBuild("normal_library_sort_cache_invalidate reason=" + (reason ?? string.Empty)
-            + " detail=" + (detail ?? string.Empty)
-            + " cacheCountBefore=" + cacheCountBefore
-            + " sourceGeneration=" + regularChartListOwner.SourceGeneration
-            + " sortKeyGeneration=" + regularChartListOwner.SortKeyGeneration);
-    }
 
     private void LogNormalLibrarySortCacheInvalidation(string reason, string detail, int cacheCountBefore, MainViewDataDependency dependency, int removedCount)
     {
@@ -2050,27 +1923,6 @@ public partial class MainWindowViewModel : ViewModel,
             ? null
             : new MainChartListSortPresentation(sortParameters.ColumnsName, sortParameters.Direction);
     }
-
-    /// <summary>
-    /// 最新の一覧更新要求を識別するIDを返します。
-    /// MainWindow 側の描画遅延計測ログを main_view_build と突き合わせるために使用します。
-    /// </summary>
-    public long LastMainViewBuildRequestId => MainChartList.LastCompletion.RequestId;
-
-    /// <summary>
-    /// 最新の main_view_build 完了時刻 (Stopwatch タイムスタンプ) を返します。
-    /// </summary>
-    public long LastMainViewBuildEndTimestamp => MainChartList.LastCompletion.EndTimestamp;
-
-    /// <summary>
-    /// 最新の main_view_build を実行したスレッドIDを返します。
-    /// </summary>
-    public int LastMainViewBuildThreadId => MainChartList.LastCompletion.ThreadId;
-
-    /// <summary>
-    /// 最新の main_view_build 実行時モードを int 値で返します。
-    /// </summary>
-    public int LastMainViewBuildMode => (int)MainChartList.LastCompletion.Mode;
 
     /// <summary>実必須UIの成功公開前と変更作業中だけ操作を抑止します。完了表示・通知・任意通信の寿命は含めません。</summary>
     public bool IsLibraryOperationInProgress
@@ -2220,8 +2072,6 @@ public partial class MainWindowViewModel : ViewModel,
             : PlaylistWorkspace.GetPlaylistKeywordValueCandidates();
         ChartFilters.UpdateKeywordSearchContext(context, playlistNameCandidates);
     }
-
-    public bool IS_WIN8OR10 => Environment.OSVersion.IsLaterOrEqual(OperatingSystemExt.WindowsProductName.WindowsServer2012);
 
     /// <summary>
     /// Initializes the shell ViewModel with its explicit application and startup-library boundaries.
@@ -2544,12 +2394,12 @@ public partial class MainWindowViewModel : ViewModel,
                 lease,
                 reason,
                 cancellationToken,
-                (library, stageReason) => library.WarmInstalledPrimaryHashLookup(stageReason)),
+                (library, stageReason) => library.WarmInstalledPrimaryHashLookup(stageReason, warmOwnedHashIfCold: true, cancellationToken)),
             (lease, reason, cancellationToken) => RunStartupPostInitializationWarmupStage(
                 lease,
                 reason,
                 cancellationToken,
-                (library, stageReason) => library.WarmOwnedChartHashIndexSnapshot(stageReason)),
+                (library, stageReason) => library.WarmOwnedChartHashIndexSnapshot(stageReason, cancellationToken)),
             (lease, reason) =>
             {
                 IReadOnlyList<VirtualNormalLibrarySortDescriptor> descriptors =
@@ -3112,11 +2962,6 @@ public partial class MainWindowViewModel : ViewModel,
         return (value ?? string.Empty).Replace(Environment.NewLine, " | ");
     }
 
-    private static string FormatBool(bool value)
-    {
-        return value.ToString().ToLowerInvariant();
-    }
-
     /// <summary>
     /// 対象解決前にPを非待機取得し、DB一覧・必須項目読込み・外部同期・出力と参照公開の実終端を同じ権限で待ちます。
     /// 対象ごとの保存済みサマリーは全件の終端を待たずに公開し、操作全体の受付・進捗・必須処理の寿命とは分離します。
@@ -3154,7 +2999,7 @@ public partial class MainWindowViewModel : ViewModel,
         await CompleteLimitedInitializationAsync(result);
     }
 
-    /// <summary>スコアのみの明示要求をLで受け付け、受付外で必要表示を完了します。ファイル・表・hostを再初期化しません。</summary>
+    /// <summary>スコアのみの明示要求をLで受け付け、受付外で必要表示を完了します。ファイルと表は再初期化しません。</summary>
     internal Task ReloadScoresOnlyAsync()
         => RunLibraryInputOperationAsync(ReloadScoresOnlyUnderAdmissionAsync, "ReloadScoresOnly");
 
@@ -3329,15 +3174,6 @@ public partial class MainWindowViewModel : ViewModel,
         }
     }
 
-    private Lr2ConfigOwner CreateLR2PlayerConfig(StartupSettingsSnapshot startupSettings)
-    {
-        if (startupSettings.OperationModeLR2DB && lr2config != null)
-        {
-            return lr2config;
-        }
-        return applicationComposition.ResolveLr2Config(startupSettings.LR2ConfigXmlPath);
-    }
-
     /// <summary>
     /// 起動・受理済み再構築の共通受付を取得または借用してライブラリを画面の各管理主体へ接続し、
     /// 一時導入試聴の参照交換にも同ownerの生存権限を渡します。
@@ -3389,7 +3225,6 @@ public partial class MainWindowViewModel : ViewModel,
         files.StartupProgressRequestFactory = startupBackgroundTaskScheduler.CaptureProgressRequest;
         files.StartupRequestProgressReporter = startupBackgroundTaskScheduler.ReportRequestProgress;
         files.AttachStartupRequestProgressSources();
-        files.StartupBackgroundWorkSnapshotProvider = startupBackgroundTaskScheduler.CaptureWorkSnapshot;
         tables.StartupBackgroundTaskScheduler = (name, reason, dependency, work) => startupBackgroundTaskScheduler.Queue(name, reason, dependency, work);
         tables.ProgressRequestFactory = startupBackgroundTaskScheduler.CaptureProgressRequest;
         tables.RequestProgressReporter = startupBackgroundTaskScheduler.ReportRequestProgress;
@@ -3418,9 +3253,6 @@ public partial class MainWindowViewModel : ViewModel,
     private Task<StartupInitializationResult> InitializeRenderedShellAsync()
         => InitializeLibraryAsync(isNormalStartup: true);
 
-    /// <summary>親L/P解放後の必須UIで実hostを接続する画面境界です。成功property通知を接続開始の根拠にしません。</summary>
-    internal event Action RequiredStartupUiApplying;
-
     /// <summary>
     /// 採用済みスコアの取得失敗を、親L/P解放後にスコアの公開の後・失敗の終端や完了の前の位置で表示し、利用者の応答まで待ちます。
     /// 終了の要求の後は表示せず診断へ残します。表示の失敗は診断だけに残し、起動の結果と完了の公開を変えません。
@@ -3442,7 +3274,7 @@ public partial class MainWindowViewModel : ViewModel,
         }
     }
 
-    /// <summary>親L/P解放後に必須UI・hostを直接待ち、同じ操作の成功公開・解禁・任意登録閉鎖と開始を順に終えます。</summary>
+    /// <summary>親L/P解放後に必須UIを直接待ち、同じ操作の成功公開・解禁・任意登録閉鎖と開始を順に終えます。</summary>
     /// <remarks>ScoreOnlyはプレイリスト入力を変えないためURL補完を予約せず、起動・全再初期化等の既存契機を維持します。</remarks>
     private async Task<StartupInitializationResult> CompleteRequiredInitializationAfterAdmissionAsync(StartupInitializationResult result, bool isNormalStartup = false)
     {
@@ -3525,17 +3357,6 @@ public partial class MainWindowViewModel : ViewModel,
             });
             if (IsRequiredInitializationShutdownRequested) { throw new OperationCanceledException(); }
             if (!IsStartupCompletionTokenCurrent(operationToken)) { return result; }
-            if (result.OperationKind == StartupProgressOperationKind.Startup)
-            {
-                await uiScheduler.InvokeAsync(() =>
-                {
-                    if (IsRequiredInitializationShutdownRequested) { throw new OperationCanceledException(); }
-                    if (IsStartupCompletionTokenCurrent(operationToken)) { RequiredStartupUiApplying?.Invoke(); }
-                    return Task.CompletedTask;
-                });
-                if (IsRequiredInitializationShutdownRequested) { throw new OperationCanceledException(); }
-                if (!IsStartupCompletionTokenCurrent(operationToken)) { return result; }
-            }
             if (result.RequiredResult?.CatalogConvergenceReady == true) { files.MarkCatalogPathConvergenceCompleted(); }
             startupReadyUiReached = true;
             startupProgressWorkflowOwner.MarkStartupProgressPhaseCompleted(StartupProgressPhase.StartupReadyUi, operationToken);
@@ -3543,6 +3364,10 @@ public partial class MainWindowViewModel : ViewModel,
             startupReadyOperableReached = true;
             bool firstStartup = result.OperationKind == StartupProgressOperationKind.Startup && applicationLifetime.IsFirstStartup;
             if (firstStartup) { applicationLifetime.CompleteFirstStartup(); }
+            if (result.OperationKind == StartupProgressOperationKind.Startup)
+            {
+                PlaylistWorkspace.PrepareExternalTableCollection(result.Settings.TableListURL);
+            }
             initializationCompleted = true;
             hasActiveLibraryProfile = true;
             RaisePropertyChanged(nameof(IsInitializationCompleted));
@@ -3579,7 +3404,7 @@ public partial class MainWindowViewModel : ViewModel,
                 {
                     // 未開始要求には取得資源がないため、終了受付はShellShutdownの通知でだけ閉じます。
                     startupBackgroundTaskScheduler.Queue("external_table_catalog", "Initialize", null,
-                        () => PlaylistWorkspace.LoadExternalTableCollectionAsync(result.Settings.TableListURL, BMSPlaylist.GetBMSTableInfoAsync));
+                        () => PlaylistWorkspace.LoadExternalTableCollectionAsync(result.Settings.TableListURL, BMSPlaylist.GetBMSTableInfoJsonAsync));
                     if (!result.Settings.SkipInitPlaylistLoad) { PlaylistWorkspace.QueueExternalPlaylistSync("Initialize", false, true, 0); }
                 }
                 startupBackgroundTaskScheduler.MarkRequiredInitializationSchedulingComplete();
@@ -3685,7 +3510,7 @@ public partial class MainWindowViewModel : ViewModel,
                     settings => initializedSettings = settings, capability, exception => constructionFailure = exception, leapYearRepairApproval,
                     notification => { repairNotification = notification; repairNotificationObserver?.Invoke(notification); },
                     warning => scanWarnings.TryAdd(warning.Kind, warning), notification => scoreNotification = notification, forceBeatorajaBmtProjection,
-                    initializationCommitted);
+                    isNormalStartup, initializationCommitted);
                 outcome = initializationResult.Outcome;
             }
         }
@@ -3776,7 +3601,7 @@ public partial class MainWindowViewModel : ViewModel,
         Action<StartupSettingsSnapshot> recordStartupSettings, LibraryFileMutationCapability capability,
         Action<Exception> recordLibraryConstructionFailure, LeapYearFolderRepairApproval leapYearRepairApproval,
         Action<LeapYearFolderRepairNotification> repairNotificationObserver, Action<LibraryScanWarning> warningObserver, Action<ScoreAdoptionNotification> scoreNotificationObserver, bool forceBeatorajaBmtProjection,
-        Action initializationCommitted = null)
+        bool isNormalStartup, Action initializationCommitted = null)
     {
         if (IsRequiredInitializationShutdownRequested) { throw new OperationCanceledException(); }
         if (capability == null && (!chartFileOperations.CanEnter || !applicationComposition.PlaylistOperationAdmission.CanEnter))
@@ -3786,6 +3611,9 @@ public partial class MainWindowViewModel : ViewModel,
         }
         startupProgressWorkflowOwner.SetStartupUiInteractionBlocked(true);
         LogInitStage("start", "Initialize");
+        StartupPreparationTrace preparationTrace = installPerformanceLoggingEnabled
+            ? new(installPerformanceLogger.Info, "attempt=" + Interlocked.Increment(ref startupPreparationAttemptSeed))
+            : StartupPreparationTrace.Disabled;
         initializationCompleted = false;
         startupReadyOperableReached = false;
         RaisePropertyChanged(nameof(IsInitializationCompleted));
@@ -3812,13 +3640,22 @@ public partial class MainWindowViewModel : ViewModel,
                 startupCustomFolderSettings = customFolderOutputSettingsProvider()
                     ?? throw new InvalidOperationException("Custom-folder output settings provider returned null during startup.");
             }
-            (bool configValid, Lr2ConfigOwner config) = await StartupLibraryConstructionOwner.PrepareDirectoriesAsync(
-                startupSettings,
-                startupCustomFolderSettings, applicationComposition.Lr2ConfigSession);
-            startupLr2Config = config;
+            bool configValid;
+            using (StartupPreparationTrace.Span span = preparationTrace.Begin("directory_preflight"))
+            {
+                (configValid, startupLr2Config) = await StartupLibraryConstructionOwner.PrepareDirectoriesAsync(
+                    startupSettings,
+                    startupCustomFolderSettings, applicationComposition.Lr2ConfigSession);
+                span?.Complete();
+            }
             // 起動時検査の一覧をそのまま設定画面へ公開し、警告の行・案内欄・開始ボタンを食い違わせません。
             // 設定XMLを解決できない場合は、一覧が同じ解決を検査できなくても一般／LR2環境の項目を必ず含めます。
-            IReadOnlyList<SettingsDeficiency> deficiencies = SettingDialog.RefreshStartupDeficiencies(configValid);
+            IReadOnlyList<SettingsDeficiency> deficiencies;
+            using (StartupPreparationTrace.Span span = preparationTrace.Begin("settings_check"))
+            {
+                deficiencies = SettingDialog.RefreshStartupDeficiencies(configValid);
+                span?.Complete(result: "deficiencies=" + deficiencies.Count);
+            }
             if (deficiencies.Count > 0)
             {
                 return new(StartupInitializationOutcome.SettingsRequired, startupSettings, Deficiencies: deficiencies);
@@ -3845,7 +3682,7 @@ public partial class MainWindowViewModel : ViewModel,
             if (startupSettings.OperationModeLR2DB)
             {
                 (AppSchemaPreflightResult approval, bool exitRequested) = await startupLibraryInitializationWorkflowOwner.PrepareSchemaAsync(startupSettings, FileDbMutationDialogs,
-                    () => IsRequiredInitializationShutdownRequested);
+                    () => IsRequiredInitializationShutdownRequested, preparationTrace);
                 if (exitRequested) { return new(StartupInitializationOutcome.ExitRequested, startupSettings); }
                 schemaApproval = approval;
             }
@@ -3862,7 +3699,7 @@ public partial class MainWindowViewModel : ViewModel,
             leapYearRepairApproval = await startupLibraryInitializationWorkflowOwner.PrepareLeapYearFolderRepairAsync(
                 startupSettings.OperationModeLR2DB ? startupSettings.LR2SongDBPath : applicationComposition.ApplicationPathSnapshot.StandaloneSongDbPath,
                 BmsLibraryInitializationService.GetLr2TableNormalizationRoot(startupSettings.OperationModeLR2DB, startupSettings.LR2RootPath),
-                FileDbMutationDialogs, () => IsRequiredInitializationShutdownRequested);
+                FileDbMutationDialogs, () => IsRequiredInitializationShutdownRequested, preparationTrace);
         }
         ArgumentNullException.ThrowIfNull(leapYearRepairApproval);
         using StartupRequiredOperationLease requiredOperation = startupLibraryInitializationWorkflowOwner.AcquireRequiredOperation(
@@ -3872,7 +3709,13 @@ public partial class MainWindowViewModel : ViewModel,
         {
             // 読取り専用の準備がすべて終わった位置です。呼出元はここで画面を閉じ、通知が例外なら最初の書込みを始めず構築失敗と同じ経路で返します。
             initializationCommitted?.Invoke();
-            if (schemaApproval != null) { await startupLibraryInitializationWorkflowOwner.ApplyPreparedSchemaAsync(startupSettings, schemaApproval); }
+            if (schemaApproval != null)
+            {
+                using StartupPreparationTrace.Span schemaSpan = preparationTrace.Begin("schema_apply");
+                await startupLibraryInitializationWorkflowOwner.ApplyPreparedSchemaAsync(startupSettings, schemaApproval);
+                schemaSpan?.Complete();
+            }
+            using StartupPreparationTrace.Span modelSpan = preparationTrace.Begin("model_construction");
             StartupLibraryConstructionOwner.RepairCustomFolderSearchRoots(startupSettings, startupLr2Config);
             LibraryProfile libraryProfile = StartupLibraryConstructionOwner.CreateProfile(applicationComposition.DatabaseScope, startupSettings, startupLr2Config, applicationComposition.ApplicationPathSnapshot);
             lr2config = startupLr2Config;
@@ -3888,13 +3731,6 @@ public partial class MainWindowViewModel : ViewModel,
             DuplicateMergeCandidateList.AttachLibrary(files);
             SplitPlacementMergeCandidateList.AttachLibrary(files);
             AudioDuplicateCandidateList.AttachLibrary(files);
-            IBMSPlayer configuredBmsPlayer = applicationComposition.CreateBmsPlayer(
-                startupSettings,
-                () => CreateLR2PlayerConfig(startupSettings));
-            if (configuredBmsPlayer != null)
-            {
-                await PlaybackPanel.ReplacePlayerAsync(configuredBmsPlayer, deferWindowHostAttachment: true);
-            }
             if (startupSettings.ExternalPlaybackProgram is { } externalProgram)
             {
                 PlaybackPanel.UseExternalProgramForNextPlayback(externalProgram);
@@ -3902,6 +3738,8 @@ public partial class MainWindowViewModel : ViewModel,
             if (IsRequiredInitializationShutdownRequested) { throw new OperationCanceledException(); }
             operationToken = startupProgressWorkflowOwner.StartStartupProgressOperation(
                 StartupProgressOperationKind.Startup);
+            // 以後のライブラリ側の記録は操作トークンで識別するため、ここで試行と対応付けます。
+            modelSpan?.Complete(result: "operationToken=" + operationToken);
         }
         catch (LibraryDirectoryPreflightException failure)
         {
@@ -3972,7 +3810,13 @@ public partial class MainWindowViewModel : ViewModel,
             UpdateInstallEstimationProgressStatus(files.GetInstallEstimationProgressSnapshot());
         });
         UpdateInstallEstimationProgressStatus(files.GetInstallEstimationProgressSnapshot());
-        IReadOnlyList<UiMessageRequest> backupNotifications = await StartupLibraryConstructionOwner.PrepareBackupAsync(applicationComposition.DatabaseScope, startupSettings);
+        IReadOnlyList<UiMessageRequest> backupNotifications = await StartupLibraryConstructionOwner.PrepareBackupAsync(applicationComposition.DatabaseScope, startupSettings,
+            notification => startupProgressWorkflowOwner.UpdateStartupProgressBackupStage(operationToken, notification), preparationTrace);
+        // 必須初期化の要求から、作業スレッドでの library_directory_preflight 開始までが引渡しの待ちです。
+        if (preparationTrace.IsEnabled)
+        {
+            preparationTrace.WriteStart("required_initialization_handoff", "operationToken=" + operationToken);
+        }
         Thread.Yield();
         startupReadyInstallStopwatch = Stopwatch.StartNew();
         startupReadyOperableStopwatch = Stopwatch.StartNew();
@@ -4002,7 +3846,7 @@ public partial class MainWindowViewModel : ViewModel,
                 () => startupLibraryInitializationWorkflowOwner.InitializeRequiredAsync(
                     files, tables, Lr2SongDbSyncWorkflow, startupPerformanceInteraction, capability, FileDbMutationDialogs,
                     new(startupBackgroundTaskScheduler.CurrentGeneration, operationToken, "required_initialization", operationToken),
-                    startupCustomFolderSettings, leapYearRepairApproval, repairNotificationObserver, warningObserver, scoreNotificationObserver, forceBeatorajaBmtProjection, () => IsRequiredInitializationShutdownRequested));
+                    startupCustomFolderSettings, leapYearRepairApproval, repairNotificationObserver, warningObserver, scoreNotificationObserver, forceBeatorajaBmtProjection, () => IsRequiredInitializationShutdownRequested, isNormalStartup));
         }
         catch (Exception failure)
         {
@@ -4156,8 +4000,7 @@ public partial class MainWindowViewModel : ViewModel,
             if (PlayHistory.SelectedDisplayTarget.UsesProjection)
             {
                 playHistoryWorkflowOwner.QueueDisplayTargetRefresh(
-                    PlayHistory.SelectedDisplayTarget?.Identity ?? string.Empty,
-                    preserveSelection: true);
+                    PlayHistory.SelectedDisplayTarget?.Identity ?? string.Empty);
             }
         }
         if (e?.CompletionReceipt != null)
@@ -4523,6 +4366,10 @@ public partial class MainWindowViewModel : ViewModel,
                 treeViewFilterTypeSelected = mode;
                 treeViewFilterParameterSelected = parameter;
                 appliedNavigation = navigation;
+                if (mode is MainViewUpdateMode.DuplicateFilterSelected or MainViewUpdateMode.SplitPlacementFilterSelected)
+                {
+                    displaysSplitPlacementCandidateList = mode == MainViewUpdateMode.SplitPlacementFilterSelected;
+                }
             }
         });
         MainChartList.SetScoreViewerViewSelected(mode == MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected);
@@ -4551,35 +4398,6 @@ public partial class MainWindowViewModel : ViewModel,
     internal PlaylistLampHistoricalScoreSourceContext ResolvePlaylistLampHistoricalScoreSourceContext(BMSLibrary.ScoreSnapshot snapshot)
         => PlaylistLampHistoricalScoreSourceContext.FromSnapshot(snapshot);
 
-    private static PlayHistoryDiagnostic CreatePlayHistoryDiagnostic(
-        PlayHistoryDiagnosticSeverity severity,
-        string stage,
-        string code,
-        string message,
-        string sourcePath)
-    {
-        return CreatePlayHistoryDiagnostic(PlayHistoryProvider.Lr2, severity, stage, code, message, sourcePath);
-    }
-
-    private static PlayHistoryDiagnostic CreatePlayHistoryDiagnostic(
-        PlayHistoryProvider provider,
-        PlayHistoryDiagnosticSeverity severity,
-        string stage,
-        string code,
-        string message,
-        string sourcePath)
-    {
-        return new PlayHistoryDiagnostic
-        {
-            Provider = provider,
-            Stage = stage ?? string.Empty,
-            Severity = severity,
-            Code = code ?? string.Empty,
-            Message = message ?? string.Empty,
-            SourcePath = sourcePath ?? string.Empty
-        };
-    }
-
     private static bool ShouldIncludeBmsonLibraryRowsInMainView(MainViewUpdateMode mode, MainViewUpdateMode currentTreeMode)
     {
         return ChartListRefreshCoordinator.ShouldIncludeBmsonLibraryRows(mode, currentTreeMode);
@@ -4597,20 +4415,6 @@ public partial class MainWindowViewModel : ViewModel,
         return RefreshChartRowsViewCaptured(MainViewUpdateMode.DuplicateFilterSelected, context, navigation: navigation,
             confirmedUnresolvedDuplicateSource: RegularChartListSubsetSource.ForCharts([], "duplicate_unresolved",
                 ChartListSourceProjectionMode.DuplicateCurrent, applyResourceHealthProjection: true));
-    }
-
-    private static string ResolveBmsonSourceGenerationReason(BmsonLibraryRowCacheSyncResult result, string reasonPrefix)
-    {
-        string prefix = string.IsNullOrWhiteSpace(reasonPrefix) ? "bmson" : reasonPrefix;
-        if (result.MembershipChanged)
-        {
-            return prefix + "_membership_changed";
-        }
-        if (result.SourceIdentityChanged)
-        {
-            return NormalLibraryBmsonSourceIdentityChangedReason;
-        }
-        return prefix + "_source_reference_changed";
     }
 
     private static void ReportMaintenanceRescanWorkflowNotificationFailure(Exception exception)
@@ -4715,15 +4519,6 @@ public partial class MainWindowViewModel : ViewModel,
         {
             RefreshNormalLibraryAfterWarningChanged(refreshReason);
         }
-    }
-
-    private void RefreshNormalLibraryAfterInstallDestinationChanged(string reason)
-    {
-        if (TrySuppress(UiRefreshChannel.LibraryMainView))
-        {
-            return;
-        }
-        RefreshLibraryMainViewForDataDependency(MainViewDataDependency.InstallDestination, reason);
     }
 
     private bool TryDispatchPackageInstallUi(Action action)

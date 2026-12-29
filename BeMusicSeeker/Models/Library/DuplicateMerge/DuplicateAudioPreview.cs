@@ -78,15 +78,10 @@ internal sealed record DuplicateAudioPreviewPair(DuplicateAudioPreviewSide A, Du
 
 /// <summary>選択中の素材または一譜面を読み取り専用で準備します。完成PCMだけ必要に応じて管理一時領域へ置きます。</summary>
 internal sealed class DuplicateAudioPreview(ChartFileOperationSynchronizer libraryAdmission, long memoryBudget = 256L * 1024 * 1024,
-    Func<DuplicateAudioInspectionTarget, DuplicateAudioTemporaryStorage, DuplicateAudioTemporaryWorkspace>? createTemporaryWorkspace = null,
-    Func<IReadOnlyList<string>, DuplicateAudioMergeInputs>? captureMergeInputs = null, DuplicateAudioTemporaryStorage? temporaryStorage = null,
+    Func<DuplicateAudioTemporaryWorkspace>? createTemporaryWorkspace = null,
+    Func<IReadOnlyList<string>, DuplicateAudioMergeInputs>? captureMergeInputs = null,
     Func<string, bool, string>? resolvePhysicalDirectory = null)
 {
-    private readonly DuplicateAudioTemporaryStorage storage = temporaryStorage ?? new();
-
-    /// <summary>この機能の前の操作で削除を確認できなかった領域だけを再確認します。</summary>
-    internal void RetryTemporaryCleanup() => storage.RetryPending();
-
     /// <summary>選択ペアの実パスを直接開き、通常の復号器で試聴用PCMを取得します。</summary>
     internal DuplicateAudioPreviewPair ReadPair(DuplicateMergeAudioPairDiagnostic pair, int srcQuality, CancellationToken token)
     {
@@ -108,8 +103,7 @@ internal sealed class DuplicateAudioPreview(ChartFileOperationSynchronizer libra
     internal DuplicateAudioPreviewPair RenderChart(DuplicateAudioInspectionTarget target, string chartPath, bool smartOverwrite,
         bool keepProtected, PlayerSettingsSnapshot settings, CancellationToken token, Action<bool, double>? progress = null)
     {
-        DuplicateAudioTemporaryWorkspace temporary = createTemporaryWorkspace?.Invoke(target, storage)
-            ?? DuplicateAudioTemporaryWorkspace.ForApplication(target, storage: storage);
+        DuplicateAudioTemporaryWorkspace temporary = createTemporaryWorkspace?.Invoke() ?? DuplicateAudioTemporaryWorkspace.ForApplication();
         bool transferred = false;
         try
         {
@@ -126,10 +120,10 @@ internal sealed class DuplicateAudioPreview(ChartFileOperationSynchronizer libra
                 (a, b) = WithNullMixer(settings.SampleRateConversionQuality, session =>
                 {
                     progress?.Invoke(false, 0);
-                    DuplicateAudioPreviewSide wav = RenderSide(chart, basePath, placement, true, session, memoryBudget, temporary, token,
+                    DuplicateAudioPreviewSide wav = RenderSide(chart, basePath, placement, true, settings.AudioCandidateOrder, session, memoryBudget, temporary, token,
                         value => progress?.Invoke(false, value));
                     progress?.Invoke(true, 0);
-                    DuplicateAudioPreviewSide ogg = RenderSide(chart, basePath, placement, false, session,
+                    DuplicateAudioPreviewSide ogg = RenderSide(chart, basePath, placement, false, settings.AudioCandidateOrder, session,
                         memoryBudget - (wav.Audio?.Memory?.PcmByteCount ?? 0), temporary, token, value => progress?.Invoke(true, value));
                     return (wav, ogg);
                 });
@@ -224,7 +218,7 @@ internal sealed class DuplicateAudioPreview(ChartFileOperationSynchronizer libra
     }
 
     private static DuplicateAudioPreviewSide RenderSide(PlaybackChart chart, string basePath, DuplicateAudioPreviewPlacement placement,
-        bool keepWav, BassAudioSession session, long budget, DuplicateAudioTemporaryWorkspace temporary,
+        bool keepWav, AudioCandidateOrder candidateOrder, BassAudioSession session, long budget, DuplicateAudioTemporaryWorkspace temporary,
         CancellationToken token, Action<double> progress)
     {
         FloatPcmFile? file = null;
@@ -235,7 +229,7 @@ internal sealed class DuplicateAudioPreview(ChartFileOperationSynchronizer libra
         {
             token.ThrowIfCancellationRequested();
             var issues = new HashSet<DuplicateAudioInputIssue>();
-            BmsAudioResourceLoadResult loaded = BmsAudioResourceLoader.Load(chart, basePath, 1f, token, session,
+            BmsAudioResourceLoadResult loaded = BmsAudioResourceLoader.Load(chart, basePath, 1f, candidateOrder, token, session,
                 candidate => placement.ReadInput(candidate, keepWav), observeCandidate: attempt =>
                 {
                     if (attempt.Omission is { } omitted)

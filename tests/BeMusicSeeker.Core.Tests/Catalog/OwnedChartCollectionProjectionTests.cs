@@ -155,44 +155,74 @@ public sealed class OwnedChartCollectionProjectionTests
     }
 
     /// <summary>
-    /// 通常一覧では形式別の捕捉順とtokenを保ち、移転後の新値と捕捉済み旧値を混在させず、BMS専用ではBMSONを含めない。
+    /// 初回全置換は欠落と重複を形式別に数え、BMS優先の採用行だけを入力順で一度確定する。
+    /// 移転後も順序と識別、旧い捕捉値を保ち、BMS専用ではBMSONを含めない。
     /// </summary>
     [TestMethod]
     public void CaptureSnapshot_PreservesCatalogOrderAndExcludesPathlessRows()
     {
 
         ChartFile bmsFile = CreateFile("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Path.Combine("C:\\Installed", "Bms", "chart.bms"), new string('b', 64));
-        ChartFile secondBms = CreateFile("ffffffffffffffffffffffffffffffff", Path.Combine("C:\\Installed", "Bms", "a.bms"), new string('1', 64));
+        ChartFile secondBms = CreateFile(bmsFile.Md5, Path.Combine("C:\\Installed", "Bms", "a.bms"), new string('1', 64));
         ChartFile lateBmson = CreateBmsonSong(Path.Combine("C:\\Installed", "Bmson", "z.bmson"), "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
         ChartFile earlyBmson = CreateBmsonSong(Path.Combine("C:\\Installed", "Bmson", "a.bmson"), "cccccccccccccccccccccccccccccccc");
         ChartFile pathlessBms = CreateFile("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", string.Empty, new string('f', 64));
         ChartFile pathlessBmson = CreateBmsonSong(null, "dddddddddddddddddddddddddddddddd");
-        var owner = new CatalogOwnedCollectionOwner();
-        owner.ReplaceCharts([bmsFile, pathlessBms, secondBms], [lateBmson, pathlessBmson, earlyBmson]);
-        OwnedChartCollectionState state = owner.Collection;
+        ChartFile caseVariant = CreateBmsonSong(bmsFile.Path.ToUpperInvariant(), lateBmson.Md5);
+        var publisher = new NormalLibraryRefreshPublisher();
+        var owner = new CatalogOwnedCollectionOwner { RefreshPublisher = publisher };
+        CatalogChartCollectionSnapshot empty = owner.CaptureSnapshot();
+        owner.ReplaceCharts(
+            [bmsFile, pathlessBms, CreateFile(null, @"C:\missing.bms"), CreateFile(secondBms.Md5, bmsFile.Path), secondBms],
+            [lateBmson, pathlessBmson, CreateBmsonSong(@"C:\missing.bmson", null), CreateBmsonSong(bmsFile.Path, lateBmson.Md5),
+                CreateBmsonSong(lateBmson.Path, earlyBmson.Md5), earlyBmson, caseVariant]);
 
         CatalogChartCollectionSnapshot view = owner.CaptureSnapshot();
 
-        Assert.AreEqual(4, view.BmsRows.Count + view.BmsonRows.Count);
+        OwnedChartStorageRowFilterSummary skipped = owner.Collection.FilterSummary;
+        Assert.AreEqual((1, 1, 1), (skipped.PathlessBmsCount, skipped.Md5lessBmsCount, skipped.DuplicatePathBmsCount));
+        Assert.AreEqual((1, 1, 2), (skipped.PathlessBmsonCount, skipped.Md5lessBmsonCount, skipped.DuplicatePathBmsonCount));
+        ChartFile[] accepted = [bmsFile, secondBms, lateBmson, earlyBmson, caseVariant];
+        CatalogCommitReceipt initial = publisher.GetNotificationsAfter(0).CatalogCommits.Single();
+        Assert.AreEqual((0, 1, 1, 1), (initial.BaseRevision, initial.Revision, initial.Snapshot.CatalogRevision, view.CatalogRevision));
+        Assert.IsTrue(initial.IsFullReplacement);
+        Assert.IsTrue(initial.Changes.All(change => change.Before == null));
+        CollectionAssert.AreEquivalent(accepted.Select(chart => chart.Token).ToArray(), initial.Changes.Select(change => change.After.Token).ToArray());
+        Assert.AreEqual(0, empty.BmsRows.Count + empty.BmsonRows.Count);
+        Assert.IsFalse(owner.IsHashIndexWarm());
+        for (int i = 0; i < accepted.Length; i++)
+        {
+            ChartFile expected = accepted[i];
+            Assert.IsTrue(initial.Snapshot.TryGetToken(expected.Kind, expected.Path, out OwnedChartToken token));
+            Assert.AreSame(expected.Token, token);
+            Assert.IsTrue(initial.Snapshot.TryGetChart(token, out ChartFile actual, out int position));
+            Assert.AreEqual((expected.Path, i), (actual.Path, position));
+        }
+
+        Assert.AreEqual(5, view.BmsRows.Count + view.BmsonRows.Count);
         CollectionAssert.AreEqual(new[] { bmsFile.Path, secondBms.Path }, view.BmsRows.Select(chart => chart.Path).ToArray());
         Assert.IsTrue(view.BmsRows.All(chart => chart.Token != null));
-        CollectionAssert.AreEqual(new[] { lateBmson.Path, earlyBmson.Path }, view.BmsonRows.Select(chart => chart.Path).ToArray());
+        CollectionAssert.AreEqual(new[] { lateBmson.Path, earlyBmson.Path, caseVariant.Path }, view.BmsonRows.Select(chart => chart.Path).ToArray());
 
 
         ChartFile capturedEarly = view.BmsonRows[1];
         string movedPath = Path.Combine("C:\\Installed", "Bmson", "zz.bmson");
-        state.ApplyPathChanges([new LibraryChartPathChange
+        CatalogCommitReceipt move = owner.ApplyMutation([], [new LibraryChartPathChange
         {
             Chart = capturedEarly,
             OldPath = capturedEarly.Path,
             NewPath = movedPath
         }]);
-        CatalogChartCollectionSnapshot movedView = owner.CaptureSnapshot();
-        CollectionAssert.AreEqual(new[] { lateBmson.Path, movedPath }, movedView.BmsonRows.Select(chart => chart.Path).ToArray());
+        CatalogChartCollectionSnapshot movedView = move.Snapshot;
+        Assert.AreEqual((1, 2), (move.BaseRevision, move.Revision));
+        Assert.IsFalse(movedView.TryGetToken(ChartFileKind.Bmson, earlyBmson.Path, out _));
+        Assert.IsTrue(movedView.TryGetToken(ChartFileKind.Bmson, movedPath, out OwnedChartToken movedToken));
+        Assert.AreSame(capturedEarly.Token, movedToken);
+        CollectionAssert.AreEqual(new[] { lateBmson.Path, movedPath, caseVariant.Path }, movedView.BmsonRows.Select(chart => chart.Path).ToArray());
         CollectionAssert.AreEqual(new[] { bmsFile.Path, secondBms.Path }, movedView.BmsRows.Select(chart => chart.Path).ToArray());
         Assert.AreEqual(earlyBmson.Path, capturedEarly.Path);
         Assert.AreSame(capturedEarly.Token, movedView.BmsonRows[1].Token);
-        CollectionAssert.AreEqual(new[] { lateBmson.Path, earlyBmson.Path }, view.BmsonRows.Select(chart => chart.Path).ToArray());
+        CollectionAssert.AreEqual(new[] { lateBmson.Path, earlyBmson.Path, caseVariant.Path }, view.BmsonRows.Select(chart => chart.Path).ToArray());
 
         CatalogChartCollectionSnapshot bmsOnlyView = owner.CaptureSnapshot(includeBmsonRows: false);
         CollectionAssert.AreEqual(new[] { bmsFile.Path, secondBms.Path }, bmsOnlyView.BmsRows.Select(chart => chart.Path).ToArray());

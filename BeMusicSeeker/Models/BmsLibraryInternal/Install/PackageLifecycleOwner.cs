@@ -356,24 +356,6 @@ internal sealed partial class PackageLifecycleOwner
         return stateMutationApplier.ApplyPackageReferenceFacts(facts, committedRemovalFacts, protectedPathFacts);
     }
 
-    internal void AddPendingPackages(IEnumerable<ChartPackage> packages)
-    {
-        if (packages == null)
-        {
-            throw new ArgumentNullException(nameof(packages));
-        }
-        List<ChartPackage> packageList = [.. packages.Where(package => package != null)];
-        bool changed;
-        lock (packageCollectionStateLock)
-        {
-            changed = ReplacePendingPackagesCore(CreatePackageCollection(pendingPackages.Concat(packageList)));
-        }
-        if (changed)
-        {
-            RaisePendingPackagesChanged();
-        }
-    }
-
     internal void AddInstalledPackages(IEnumerable<ChartPackage> packages)
     {
         if (packages == null)

@@ -287,8 +287,7 @@ public sealed class AudioDeviceListRefreshTests
             session ?? new NoOpSettingsEditSession(settings), new ApplicationDataUninstallWorkflowOwner(schemaDialogs, new Lr2ApplicationDataUninstallStore(MainWindowViewModelTestFactory.GetComposition(owner).DatabaseScope)), schemaDialogs: schemaDialogs,
             applicationLifetime: TestApplicationContext.CreateLifetime(),
             cultureCatalog: TestApplicationContext.CreateCultureCatalog(), audioDeviceTestWorkflow: workflow,
-            externalShellGateway: ExternalShellGatewayPolicy.Current,
-            applicationPathSnapshot: ApplicationPathPolicy.Current, audioDeviceCatalog: catalog,
+            externalShellGateway: ExternalShellGatewayPolicy.Current, audioDeviceCatalog: catalog,
             audioSettingsGateway: new SettingsAudioGateway(() => settings), uiScheduler: BeMusicSeeker.TestSupport.Components.TestUiScheduler.CreateDefault());
     }
 }

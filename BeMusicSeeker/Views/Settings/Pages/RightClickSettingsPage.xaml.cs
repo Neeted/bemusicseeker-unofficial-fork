@@ -46,7 +46,9 @@ public partial class RightClickSettingsPage : UserControl
 
     private void moveProgramActionDownButtonClicked(object sender, RoutedEventArgs e) => GetSettings().CommitRightClickRecord(false, "down");
 
-    private async void restoreDefaultsButtonClicked(object sender, RoutedEventArgs e) => await CommitConfirmedRecordAsync(true, "defaults");
+    private async void restoreWebDefaultsButtonClicked(object sender, RoutedEventArgs e) => await CommitConfirmedRecordAsync(true, "defaults");
+
+    private async void restoreProgramDefaultsButtonClicked(object sender, RoutedEventArgs e) => await CommitConfirmedRecordAsync(false, "defaults");
 
     /// <summary>確認を伴う削除・既定値への復帰を実行し、確認の表示失敗などを設定画面の失敗の経路へ渡します。</summary>
     private async Task CommitConfirmedRecordAsync(bool web, string operation)

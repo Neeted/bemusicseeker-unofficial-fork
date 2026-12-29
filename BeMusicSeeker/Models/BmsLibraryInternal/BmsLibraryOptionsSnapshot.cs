@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Linq;
 using BeMusicSeeker.Properties;
@@ -18,6 +19,18 @@ internal sealed record BmsLibraryOptionsSnapshot
         get => standaloneBmsRootPaths;
         init => standaloneBmsRootPaths = Array.AsReadOnly((value ?? []).ToArray());
     }
+
+    private FrozenSet<string> soundSetDirectories = FrozenSet<string>.Empty;
+
+    /// <summary>関連性がなくても導入先候補に残す登録フォルダを、操作開始時の値で固定します。</summary>
+    internal IReadOnlyCollection<string> SoundSetDirectories
+    {
+        get => soundSetDirectories;
+        init => soundSetDirectories = (value ?? []).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>フォルダ自身が登録されているかを大小文字を無視して判定します。登録フォルダの親や配下は対象にしません。</summary>
+    internal bool IsSoundSetDirectory(string directory) => directory != null && soundSetDirectories.Contains(directory);
 
     /// <summary>実効LR2ルートです。設定の保存値ではなく、<see cref="BeMusicSeeker.Models.LR2.Lr2EffectiveRoot"/> が決めた値を運びます。決められなければ空です。</summary>
     public string LR2RootPath { get; init; }
@@ -51,6 +64,9 @@ internal sealed record BmsLibraryOptionsSnapshot
 
     public bool KeepInstallablePackagesPending { get; init; }
 
+    /// <summary>保留の解除時に、一時領域の入力を削除するかです。偽なら残し、利用者の手動削除の対象にします。</summary>
+    public bool AutoCleanTempDirectory { get; init; } = true;
+
     /// <summary>取り込み時に、音源が見つからない0ノーツのサブフォルダ譜面を無効化するかを固定します。</summary>
     public bool DisableZeroNoteNestedCharts { get; init; }
 
@@ -83,8 +99,6 @@ internal sealed record BmsLibraryOptionsSnapshot
 
     /// <summary>取得を始めるときに捕捉したBMZ Playerの確定プロファイルIDです。</summary>
     public string BmzProfileId { get; init; } = string.Empty;
-
-    public bool EnableReadOptimizedPragmas { get; init; }
 
     public bool ScanBmsFilesOnStartup { get; init; }
 
@@ -180,6 +194,7 @@ internal sealed record BmsLibraryOptionsSnapshot
             DeletePendingPackageSourceAfterInstall = settings.DeletePendingPackageSourceAfterInstall,
             ShowNewPackageInstallConfirmMsg = settings.ShowNewPackageInstallConfirmMsg,
             KeepInstallablePackagesPending = settings.KeepInstallablePackagesPending,
+            AutoCleanTempDirectory = settings.AutoCleanTempDirectory,
             DisableZeroNoteNestedCharts = settings.DisableZeroNoteNestedCharts,
             MoveNestedChartsWithMissingAudio = settings.MoveNestedChartsWithMissingAudio,
             RequireCompleteUsedResourcesForAutoInstall = settings.RequireCompleteUsedResourcesForAutoInstall,
@@ -194,11 +209,11 @@ internal sealed record BmsLibraryOptionsSnapshot
             BeatorajaScoreDbPath = BeatorajaConfigService.IsBeatorajaRootPathValid(settings.BeatorajaRootPath)
                 ? BeatorajaConfigService.GetScoreDbPath(settings.BeatorajaRootPath, settings.BeatorajaPlayerId)
                 : settings.BeatorajaScoreDbPath,
-            EnableReadOptimizedPragmas = settings.EnableReadOptimizedPragmas,
             ScanBmsFilesOnStartup = settings.ScanBmsFilesOnStartup,
             FolderNameFormat = settings.FolderNameFormat,
             UseOnlyShiftJISChars = settings.UseOnlyShiftJISChars,
             BMSInstallDir = settings.BMSInstallDir,
+            SoundSetDirectories = StandaloneBmsRootPathSettings.Deserialize(settings.SoundSetDirectories),
             PendingInstallEstimateMaxParallelPackages = settings.PendingInstallEstimateMaxParallelPackages
         };
     }

@@ -93,7 +93,7 @@ public sealed class RegularChartNavigationTests
             var options = new BmsLibraryOptionsSnapshot { OperationModeLR2DB = false, ScanBmsFilesOnStartup = true };
             var synchronizer = new ChartFileOperationSynchronizer();
             TestBmsLibrary CreateLibrary(ChartFileOperationSynchronizer admission) => new TestBmsLibrary(databaseScope, songDb, getLR2Config: null, _lr2ScoreDB: null, startupRequiredFileScanReason: null,
-                optionsSnapshotProvider: () => options, applicationPathSnapshot: TestBmsFactory.MissingEverythingBridge, chartFileScanner: scanner,
+                optionsSnapshotProvider: () => options, applicationPathSnapshot: TestBmsFactory.IsolatedApplicationPaths, chartFileScanner: scanner,
                 operationAdmission: admission, settings: TestBmsFactory.CreateRootSettings([root]))
             { StartupBackgroundTaskScheduler = (_, _, _, _) => false };
             TestBmsLibrary library = CreateLibrary(synchronizer);

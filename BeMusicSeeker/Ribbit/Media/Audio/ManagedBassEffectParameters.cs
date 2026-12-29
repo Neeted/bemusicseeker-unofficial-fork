@@ -589,13 +589,6 @@ internal sealed class ManagedBassBfxVolumeEnvelopeParameters : ManagedBassCustom
         NodeCount = nodes.Length;
     }
 
-    /// <summary>Gets or sets the native BASS channel mask.</summary>
-    internal int ChannelMask
-    {
-        get => Channel;
-        set => Channel = value;
-    }
-
     /// <summary>Gets or sets whether the envelope follows the channel position.</summary>
     internal bool Follow
     {

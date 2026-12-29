@@ -36,11 +36,20 @@
         <settings:SettingsCheckBoxOption Margin="0" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Details_test_delete_pending_source_after_install_description, Mode=OneWay}"><CheckBox IsChecked="{Binding DeletePendingPackageSourceAfterInstall}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Details_test_delete_pending_source_after_install, Mode=OneWay}" /></settings:SettingsCheckBoxOption>
       </StackPanel>
     </settings:SettingsSection>
-    <settings:SettingsSection Margin="0" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_install_confirmation_section, Mode=OneWay}">
+    <settings:SettingsSection Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_install_confirmation_section, Mode=OneWay}">
       <StackPanel>
         <CheckBox IsChecked="{Binding ShowDiffBMSInstallConfirmMsg}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Details_show_diag_diff_install, Mode=OneWay}" />
         <settings:SettingsCheckBoxOption Margin="0" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Details_show_diag_new_install_description, Mode=OneWay}"><CheckBox IsChecked="{Binding ShowNewPackageInstallConfirmMsg}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Details_show_diag_new_install, Mode=OneWay}" /></settings:SettingsCheckBoxOption>
       </StackPanel>
+    </settings:SettingsSection>
+    <settings:SettingsSection Margin="0" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_sound_set_directories, Mode=OneWay}" Description="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_sound_set_directories_description, Mode=OneWay}">
+      <settings:SettingsListEditor IsHeaderVisible="False" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_sound_set_directories, Mode=OneWay}" IsEnabled="{Binding IsSettingsOperationAvailable, Mode=OneWay}">
+        <Grid><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+          <ListBox x:Name="soundSetDirectoryListBox" MinHeight="112" ItemsSource="{Binding SoundSetDirectories, Mode=OneWay}" SelectedItem="{Binding SelectedSoundSetDirectory, Mode=TwoWay}" AllowDrop="True" Drop="soundSetDirectoryListBoxDrop" PreviewDragEnter="soundSetDirectoryListBoxDragOver" PreviewDragOver="soundSetDirectoryListBoxDragOver" />
+          <StackPanel Grid.Column="1" Margin="8,0,0,0"><Button x:Name="addSoundSetDirectoryButton" MinWidth="88" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Add_BMSDirectory, Mode=OneWay}" AutomationProperties.AutomationId="SettingsAddSoundSetDirectory" Click="addSoundSetDirectoriesButtonClick" /><Button x:Name="removeSoundSetDirectoryButton" MinWidth="88" Margin="0,8,0,0" Style="{StaticResource SettingsQuietButtonStyle}" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Remove_BMSDirectory, Mode=OneWay}" AutomationProperties.AutomationId="SettingsRemoveSoundSetDirectory" Click="removeSoundSetDirectoryButtonClick" /></StackPanel>
+          <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Margin="0,4,0,0" Foreground="{DynamicResource App.DisabledTextBrush}" Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Settings_list_drag_drop_hint, Mode=OneWay}" TextWrapping="Wrap" />
+        </Grid>
+      </settings:SettingsListEditor>
     </settings:SettingsSection>
   </StackPanel>
 </UserControl>

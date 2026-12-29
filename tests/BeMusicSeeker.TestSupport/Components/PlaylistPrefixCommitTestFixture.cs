@@ -89,7 +89,7 @@ internal sealed class PlaylistPrefixCommitTestFixture : IAsyncDisposable
             };
             Playlist.BMSTables = new ObservableCollection<BMSTable>([Table]);
             Playlist.CommitBMSTableWithEntriesToDB(Table);
-            Service = new PlaylistPropertySaveService(() => Playlist, () => Library, () => null!, () => new CustomFolderOutputSettingsSnapshot());
+            Service = new PlaylistPropertySaveService(() => Playlist, () => null!, () => new CustomFolderOutputSettingsSnapshot());
             Workspace = SharedPlaylistWorkspaceFixture.CreateDetailWorkspace(out _, playlistStoreProvider: () => Playlist,
                 playlistLibraryProvider: () => Library, propertySaveService: Service, dispatchPresentation: action => action(),
                 playlistWorkspaceDialogService: playlistWorkspaceDialogService);

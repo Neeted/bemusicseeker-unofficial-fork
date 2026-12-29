@@ -91,8 +91,6 @@ public partial class SettingsDialogViewModel : ViewModel
 
     private readonly IExternalShellGateway externalShellGateway;
 
-    private readonly ApplicationPathSnapshot applicationPathSnapshot;
-
     /// <summary>
     /// Gets the command used by views to request the settings dialog.
     /// </summary>
@@ -122,6 +120,7 @@ public partial class SettingsDialogViewModel : ViewModel
             RaisePropertyChanged(nameof(IsEditCompletionInProgress));
             RaisePropertyChanged(nameof(IsEditCompletionEnabled));
             RaisePropertyChanged(nameof(CanUninstallApplicationData));
+            RaisePropertyChanged(nameof(CanCleanUpTemporaryFiles));
             RaisePropertyChanged(nameof(IsEditCancellationEnabled));
             RaisePropertyChanged(nameof(IsAudioOutputSelectionEnabled));
             RaisePropertyChanged(nameof(IsBmsSearchRootEditorEnabled));
@@ -331,62 +330,6 @@ public partial class SettingsDialogViewModel : ViewModel
     private bool isPresentationActive;
 
     private readonly PropertyChangedEventListener resourceServiceEventListener;
-
-    private readonly Dictionary<string, PlayerResolution> lr2bodyResolutions = new()
-        {
-            {
-                "  320x180 (16:9)",
-                new PlayerResolution(320.0, 180.0)
-            },
-            {
-                "  480x270 (16:9)",
-                new PlayerResolution(480.0, 270.0)
-            },
-            {
-                "  640x360 (16:9)",
-                new PlayerResolution(640.0, 360.0)
-            },
-            {
-                "  960x540 (16:9)",
-                new PlayerResolution(960.0, 540.0)
-            },
-            {
-                " 1280x720 (16:9)",
-                new PlayerResolution(1280.0, 720.0)
-            },
-            {
-                "1920x1080 (16:9)",
-                new PlayerResolution(1920.0, 1080.0)
-            },
-            {
-                "  320x240 (4:3)",
-                new PlayerResolution(320.0, 240.0)
-            },
-            {
-                "  480x360 (4:3)",
-                new PlayerResolution(480.0, 360.0)
-            },
-            {
-                "  640x480 (4:3)",
-                new PlayerResolution(640.0, 480.0)
-            },
-            {
-                "  960x720 (4:3)",
-                new PlayerResolution(960.0, 720.0)
-            },
-            {
-                " 1280x960 (4:3)",
-                new PlayerResolution(1280.0, 960.0)
-            },
-            {
-                "1600x1200 (4:3)",
-                new PlayerResolution(1600.0, 1200.0)
-            }
-        };
-
-
-
-
 
     private Lr2PlayHistorySchemaStatusSnapshot lr2PlayHistorySchemaStatusSnapshot;
 
@@ -631,6 +574,7 @@ public partial class SettingsDialogViewModel : ViewModel
         RaisePropertyChanged(nameof(PlaylistMd5UrlMappingTsvUriValidationMessage));
         RaisePropertyChanged(nameof(PlaylistMd5UrlMappingTsvUriValidationStatus));
         RaiseNetworkFieldValidationChanged();
+        RaiseAudioCandidateNamesChanged();
         RaiseTempDirectoryValidationChanged();
         RaiseFieldReasonsChanged();
     }
@@ -652,6 +596,7 @@ public partial class SettingsDialogViewModel : ViewModel
         RaisePropertyChanged(nameof(CanUseLr2Features));
         RaisePropertyChanged(nameof(ShowLr2ScoreSourceGuidance));
         RaisePropertyChanged(nameof(CanUninstallApplicationData));
+        RaisePropertyChanged(nameof(CanCleanUpTemporaryFiles));
         RaiseBmsListPropertyChanged(nameof(AvailableBMSDirectories));
         RaisePropertyChanged(nameof(SelectedBmsSearchRootPath));
         RaisePropertyChanged(nameof(IsBmsSearchRootEditorEnabled));
@@ -660,9 +605,6 @@ public partial class SettingsDialogViewModel : ViewModel
         RaiseLr2SongDbSyncDataResyncAvailabilityChanged();
         ResetLr2PlayHistorySchemaStatus();
     }
-
-    /// <summary>再生に使う実行ファイルを確定環境から導出します。</summary>
-    public string LR2bodyPath => StartupSettingsSnapshot.CreateCurrent(ApplicationSettings).LR2bodyPath;
 
     public string LR2RootPath
     {
@@ -689,24 +631,9 @@ public partial class SettingsDialogViewModel : ViewModel
             RaisePropertyChanged("LR2RootPath");
             RaisePropertyChanged(nameof(LR2SongDBPath));
             RaisePropertyChanged(nameof(LR2ConfigXmlPath));
-            RaisePropertyChanged(nameof(LR2bodyPath));
             RaiseLr2PathPresentationChanged();
             RaiseValidationStateChanged();
             ResetLr2PlayHistorySchemaStatus();
-        }
-    }
-
-    public Dictionary<string, PlayerResolution> LR2bodyResolutions => lr2bodyResolutions;
-
-    public PlayerResolution LR2bodyResolution
-    {
-        get
-        {
-            return PlayerResolutionSettingsAdapter.FromSettings(ApplicationSettings);
-        }
-        set
-        {
-            ApplySetting((nameof(Settings.LR2bodyResolution), new System.Windows.Point(value.Width, value.Height)));
         }
     }
 
@@ -984,14 +911,6 @@ public partial class SettingsDialogViewModel : ViewModel
                 "LR2 play history schema install failure notification");
         }
         return null;
-    }
-
-    /// <summary>管理データ撤去の確認をL/Pで受理し、通常終了への要求受理だけを待って受付を解放します。削除の完了は待ちません。</summary>
-    internal async Task<ApplicationDataUninstallResult> UninstallApplicationDataAsync(Func<ApplicationDataUninstallWorkflowOwner, string, Task<bool>> requestShutdown)
-    {
-        ApplicationDataUninstallResult result = ApplicationDataUninstallResult.Blocked;
-        await RunSettingsOperationAsync(async () => result = await UninstallApplicationDataCoreAsync(requestShutdown), requiresPresentation: true);
-        return result;
     }
 
     /// <summary>受理済み撤去を通常終了へ渡し、要求元自身の終了完了は待ちません。</summary>
@@ -1450,7 +1369,6 @@ public partial class SettingsDialogViewModel : ViewModel
             }
             RaisePropertyChanged("LR2ConfigXmlPath");
             RaiseLr2PathPresentationChanged();
-            RaisePropertyChanged(nameof(LR2bodyPath));
             RaiseBmsListPropertyChanged(nameof(AvailableBMSDirectories));
             RaisePropertyChanged(nameof(SelectedBmsSearchRootPath));
             RaisePropertyChanged(nameof(BMSInstallDir));
@@ -1544,7 +1462,7 @@ public partial class SettingsDialogViewModel : ViewModel
         songDbPath = string.Empty;
         configPath = string.Empty;
         parsedConfig = null;
-        if (!IsLR2PlayerRootPathValid(rootPath))
+        if (!IsLR2EnvironmentRootSelectable(rootPath))
         {
             return false;
         }
@@ -1804,66 +1722,8 @@ public partial class SettingsDialogViewModel : ViewModel
         lr2PathSelectionError = value;
     }
 
-    public string uBMplayPath
-    {
-        get => externalPlayeruBMplayPath;
-        set
-        {
-            if (externalPlayeruBMplayPath == value) { return; }
-            if (IsuBMplayPathValid(value))
-            {
-                externalPlayeruBMplayPath = value;
-                CommitExternalPlayerSettings();
-            }
-            RaisePropertyChanged(nameof(uBMplayPath));
-            RaiseValidationStateChanged();
-        }
-    }
-
-    public string BMIIDXViewPath
-    {
-        get => externalPlayerBMIIDXViewPath;
-        set
-        {
-            if (externalPlayerBMIIDXViewPath == value) { return; }
-            if (IsBMIIDXViewPathValid(value))
-            {
-                externalPlayerBMIIDXViewPath = value;
-                CommitExternalPlayerSettings();
-            }
-            RaisePropertyChanged(nameof(BMIIDXViewPath));
-            RaiseValidationStateChanged();
-        }
-    }
-
-    public bool IsSaveLR2bodyWindowPosition
-    {
-        get
-        {
-            return ApplicationSettings.IsSaveLR2bodyWindowPosition;
-        }
-        set
-        {
-            if (ApplicationSettings.IsSaveLR2bodyWindowPosition != value)
-            {
-                ApplySetting((nameof(Settings.IsSaveLR2bodyWindowPosition), value));
-                RaisePropertyChanged("IsSaveLR2bodyWindowPosition");
-            }
-        }
-    }
-
     /// <summary>両モードで共有する、管理登録を含めないユーザー編集候補です。</summary>
     public List<string> LR2ConfigBMSDirectories => [.. BmsRootPathList];
-
-    internal bool IsManagedCustomFolderSearchRootPath(string path)
-    {
-        return IsUserVisibleBmsSearchRootExcludedPath(path);
-    }
-
-    private bool IsUserVisibleBmsSearchRootExcludedPath(string path)
-    {
-        return ContainsSameOrChildDirectory(GetUserVisibleBmsSearchRootExcludedDirectories(), path);
-    }
 
     private IReadOnlyList<string> GetUserVisibleBmsSearchRootExcludedDirectories()
     {
@@ -2205,16 +2065,6 @@ public partial class SettingsDialogViewModel : ViewModel
         string[] savedSearchRoots = GetConfirmedBmsRoots().ToArray();
         return CustomFolderOutputBaseRegistry.NormalizeBaseDirectories(
             savedSearchRoots.Concat(config.RegisteredRoots));
-    }
-
-    private IReadOnlyList<CustomFolderOutputBaseJukeboxAdoptionConflict> CollectCustomFolderOutputBaseJukeboxAdoptionConflicts(
-        IEnumerable<string> jukeboxRoots)
-    {
-        return CollectCustomFolderOutputBaseJukeboxAdoptionConflicts(
-            CreateCurrentCustomFolderOutputBaseCandidates(),
-            jukeboxRoots,
-            GetPreviousNonNormalManagedCustomFolderSearchRootDirectories(),
-            ApplicationSettings.LR2CustomFolderOutputBaseDir);
     }
 
     internal static IReadOnlyList<NestedBmsSearchRootConflict> CollectNestedBmsSearchRootConflicts(IEnumerable<string> roots)
@@ -3048,22 +2898,6 @@ public partial class SettingsDialogViewModel : ViewModel
         }
     }
 
-    public bool EnableReadOptimizedPragmas
-    {
-        get
-        {
-            return ApplicationSettings.EnableReadOptimizedPragmas;
-        }
-        set
-        {
-            if (ApplicationSettings.EnableReadOptimizedPragmas != value)
-            {
-                ApplySetting((nameof(Settings.EnableReadOptimizedPragmas), value));
-                RaisePropertyChanged("EnableReadOptimizedPragmas");
-            }
-        }
-    }
-
     public bool UpdateLr2IrRankingCacheOnStartup
     {
         get
@@ -3765,7 +3599,6 @@ public partial class SettingsDialogViewModel : ViewModel
         IApplicationLifetimePort applicationLifetime = null,
         ICultureCatalog cultureCatalog = null,
         IExternalShellGateway externalShellGateway = null,
-        ApplicationPathSnapshot applicationPathSnapshot = null,
         IAudioDeviceCatalog audioDeviceCatalog = null,
         IAudioSettingsGateway audioSettingsGateway = null,
         Func<OperationModeRestartRequest, Task<bool>> requestOperationModeRestart = null,
@@ -3803,8 +3636,6 @@ public partial class SettingsDialogViewModel : ViewModel
             ?? throw new ArgumentNullException(nameof(cultureCatalog));
         this.externalShellGateway = externalShellGateway
             ?? throw new ArgumentNullException(nameof(externalShellGateway));
-        this.applicationPathSnapshot = applicationPathSnapshot
-            ?? throw new ArgumentNullException(nameof(applicationPathSnapshot));
         this.audioDeviceCatalog = audioDeviceCatalog
             ?? throw new ArgumentNullException(nameof(audioDeviceCatalog));
         this.audioSettingsGateway = audioSettingsGateway
@@ -3916,41 +3747,11 @@ public partial class SettingsDialogViewModel : ViewModel
         this.customFolderOutputPort.OutputOperationAvailabilityChanged += SettingsOperationAvailabilityChanged;
         // 候補と表示状態の構築成功後だけ接続し、未完成の画面を共有storeへ残しません。
         this.bmsRootRegistrations.Published += BmsRootRegistrationsPublished;
+        this.bmsRootRegistrations.SoundSetDirectoriesPublished += SoundSetDirectoriesPublished;
     }
 
-    private bool IsLR2RootPathValid()
-    {
-        return IsLR2RootPathValid(environmentLR2RootPath);
-    }
-
-    private bool IsLR2RootPathValid(string value)
-    {
-        if (value == null)
-        {
-            return false;
-        }
-        string path = Path.Combine(value, "LR2body.exe");
-        string path2 = Path.Combine(value, "LRHbody.exe");
-        string value2 = Path.Combine(value, "LR2files\\Database\\song.db");
-        string value3 = Path.Combine(value, "LR2files\\Config\\config.xml");
-        string value4 = Path.Combine(value, "LR2files\\Config\\config.xmh");
-        if (Directory.Exists(value) && IsLR2SongDBPathValid(value2) && (IsLR2ConfigXmlPathValid(value3) || IsLR2ConfigXmlPathValid(value4)))
-        {
-            if (!File.Exists(path))
-            {
-                return File.Exists(path2);
-            }
-            return true;
-        }
-        return false;
-    }
-
-    private bool IsLR2PlayerRootPathValid()
-    {
-        return IsLR2PlayerRootPathValid(environmentLR2RootPath);
-    }
-
-    private bool IsLR2PlayerRootPathValid(string value)
+    /// <summary>LR2の本体と設定XMLがあり、LR2環境として選択できるフォルダかを示します。</summary>
+    private bool IsLR2EnvironmentRootSelectable(string value)
     {
         if (value == null)
         {
@@ -3964,13 +3765,6 @@ public partial class SettingsDialogViewModel : ViewModel
             && (File.Exists(path) || File.Exists(path2))
             && (CustomFolderOutputBaseSearchRootSyncService.IsSameDirectory(value, ConfirmedEffectiveLr2RootPath) && GetConfirmedLr2Owner() != null
                 || IsLR2ConfigXmlPathValid(value2) || IsLR2ConfigXmlPathValid(value3));
-    }
-
-    private IReadOnlyList<string> GetStandaloneBmsRootPathsForCurrentSession()
-    {
-        return StandaloneBmsRootPathSettings.Deserialize(
-            ApplicationSettings.StandaloneBmsRootPaths,
-            ApplicationSettings.BMSRootPath);
     }
 
     public static IReadOnlyList<string> DeserializeStandaloneBmsRootPaths(string serializedPaths, string legacyBmsRootPath = null)
@@ -4149,6 +3943,7 @@ public partial class SettingsDialogViewModel : ViewModel
         {
             ClearTransientPlaylistUriValidationState();
             ClearNetworkFieldInputState();
+            ClearAudioCandidateRows();
             ClearTempDirectoryInputState();
             ObservePlaylistCatalogVersion(workspacePort.PlaylistCatalogVersion);
             PublishPlaylistCatalogPresentationIfNeeded();
@@ -4482,21 +4277,6 @@ public partial class SettingsDialogViewModel : ViewModel
         scoreBeatorajaScoreDbPath = BeatorajaConfigService.GetScoreDbPath(ApplicationSettings.BeatorajaRootPath, scoreBeatorajaPlayerId);
     }
 
-    private bool IsuBMplayPathValid(string value)
-    {
-        return File.Exists(value);
-    }
-
-    private bool IsBMIIDXViewPathValid(string value)
-    {
-        return File.Exists(value);
-    }
-
-    private bool IsLR2CustomFolderOutputDirValid(string value)
-    {
-        return ValidateCustomFolderOutputBaseDir(value, out _);
-    }
-
     private bool IsBMSInstallDirValid(string value)
     {
         if (value == null)
@@ -4504,16 +4284,6 @@ public partial class SettingsDialogViewModel : ViewModel
             return false;
         }
         return NormalizeStandaloneBmsRootPaths(GetConfirmedBmsRoots()).Contains(value, StringComparer.OrdinalIgnoreCase);
-    }
-
-    private bool IsLR2CustomFolderAsRootOutputDirValid()
-    {
-        return IsLR2CustomFolderAsRootOutputDirValid(outputLR2CustomFolderOutputBaseDirRootType);
-    }
-
-    private bool IsLR2CustomFolderAsRootOutputDirValid(string value)
-    {
-        return ValidateCustomFolderAsRootOutputBaseDir(value, out _);
     }
 
     private bool IsTableListURLValid(Uri value)
@@ -5406,6 +5176,7 @@ public partial class SettingsDialogViewModel : ViewModel
         {
             RaisePropertyChanged(nameof(IsEditCompletionEnabled));
             RaisePropertyChanged(nameof(CanUninstallApplicationData));
+            RaisePropertyChanged(nameof(CanCleanUpTemporaryFiles));
             RaisePropertyChanged(nameof(IsEditCancellationEnabled));
             RaisePropertyChanged(nameof(IsIndependentSectionEnabled));
             RaisePropertyChanged(nameof(IsBmsSearchRootEditorEnabled));
@@ -5424,6 +5195,7 @@ public partial class SettingsDialogViewModel : ViewModel
         if (disposing)
         {
             bmsRootRegistrations.Published -= BmsRootRegistrationsPublished;
+            bmsRootRegistrations.SoundSetDirectoriesPublished -= SoundSetDirectoriesPublished;
             operationAdmission.AvailabilityChanged -= SettingsOperationAvailabilityChanged;
             customFolderOutputPort.OutputOperationAvailabilityChanged -= SettingsOperationAvailabilityChanged;
             audioDeviceTestWorkflow.PropertyChanged -= AudioSettingsPropertyChanged;

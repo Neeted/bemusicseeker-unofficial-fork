@@ -72,7 +72,6 @@ internal static class PlaylistWorkspaceFixturePorts
         new PlaylistPropertySaveService(
             () => null!,
             () => null!,
-            () => null!,
             () => new CustomFolderOutputSettingsSnapshot());
 
     internal sealed class InMemoryKeywordSearchHistorySettingsStore : IKeywordSearchHistorySettingsStore

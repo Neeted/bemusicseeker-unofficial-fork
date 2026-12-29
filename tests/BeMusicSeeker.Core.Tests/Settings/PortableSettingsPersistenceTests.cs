@@ -126,6 +126,7 @@ public sealed class PortableSettingsPersistenceTests
             // 空白と非ASCIIを含む絶対パスも、一時フォルダの指定として加工なしで往復する。
             const string tempDirectoryPath = @"C:\Temp Folder\一時 フォルダ";
             settings.TempDirectoryPath = tempDirectoryPath;
+            settings.AutoCleanTempDirectory = false;
             // 有効な 1〜4 thread の利用者値をすべて保持し、同じ値への正規化で隠さないことを確認します。
             foreach (int threadCount in Enumerable.Range(1, 4))
             {
@@ -143,6 +144,7 @@ public sealed class PortableSettingsPersistenceTests
                 Assert.AreEqual(4, loaded.PlayerResamplingQuality, "既存の有効な品質4は新しい既定値2へ移行せず保持します。");
                 Assert.AreEqual(threadCount, loaded.PlayerMixerThreadCount);
                 Assert.AreEqual(tempDirectoryPath, loaded.TempDirectoryPath);
+                Assert.IsFalse(loaded.AutoCleanTempDirectory);
             }
             settings.ShowNewPackageInstallConfirmMsg = true;
             settings.AutoInstallAfterAutomaticEstimation = false;
@@ -209,10 +211,14 @@ public sealed class PortableSettingsPersistenceTests
         Assert.AreEqual(99, TestSettingsFactory.OpenSettings(files.Path).InstallDestinationAutoApplyMinAudioHealth);
         Assert.AreEqual(99, TestSettingsFactory.OpenSettings(files.Path).AutoNewInstallMinAudioHealth);
         Assert.AreEqual(string.Empty, TestSettingsFactory.OpenSettings(files.Path).TempDirectoryPath, "旧設定のキー欠損では一時フォルダは既定（空文字、nullではない）です。");
+        Assert.IsTrue(TestSettingsFactory.OpenSettings(files.Path).AutoCleanTempDirectory, "旧設定のキー欠損では従来どおり自動で整理します。");
         AssertNetworkDefaults(TestSettingsFactory.OpenSettings(files.Path), "旧設定のキー欠損");
+        Assert.AreEqual("Written,Ogg,Wav,Flac,Mp3", TestSettingsFactory.OpenSettings(files.Path).AudioCandidateOrder, "旧設定のキー欠損では既定の照合順です。");
         File.Delete(files.Path);
         Assert.AreEqual(string.Empty, TestSettingsFactory.OpenSettings(files.Path).TempDirectoryPath, "ファイルなしでは一時フォルダは既定（空文字、nullではない）です。");
+        Assert.IsTrue(TestSettingsFactory.OpenSettings(files.Path).AutoCleanTempDirectory);
         AssertNetworkDefaults(TestSettingsFactory.OpenSettings(files.Path), "ファイルなし");
+        Assert.AreEqual("Written,Ogg,Wav,Flac,Mp3", TestSettingsFactory.OpenSettings(files.Path).AudioCandidateOrder, "ファイルなしでは既定の照合順です。");
     }
 
     /// <summary>通信設定の既定値を、実装の定数ではなく仕様の数値と収集元で確認します。</summary>
@@ -484,6 +490,26 @@ public sealed class PortableSettingsPersistenceTests
         Assert.IsFalse(after.MoveNestedChartsWithMissingAudio);
         Assert.IsFalse(before.DisableZeroNoteNestedCharts);
         Assert.IsTrue(before.MoveNestedChartsWithMissingAudio);
+    }
+
+    /// <summary>条件：サウンドセットディレクトリのキーがない旧設定を開き、消失したフォルダを含む二件を保存する。旧設定は空で読み、二件は新しいreaderと操作スナップショットへそのまま渡り、捕捉済みの値は変わりません。</summary>
+    [TestMethod]
+    public void SoundSetDirectoriesRoundTripIncludingMissingFolders()
+    {
+        using var files = new SettingsFiles();
+        File.WriteAllText(files.Path, Config());
+        Settings settings = TestSettingsFactory.OpenSettings(files.Path);
+        Assert.AreEqual(string.Empty, settings.SoundSetDirectories);
+        var before = BmsLibraryOptionsSnapshot.CreateCurrent(settings);
+        string[] directories = [Path.Combine(Path.GetTempPath(), "missing-" + Guid.NewGuid().ToString("N")), @"C:\Songs\Music Box"];
+        settings.SoundSetDirectories = StandaloneBmsRootPathSettings.Serialize(directories);
+        settings.Save();
+
+        Settings fresh = TestSettingsFactory.OpenSettings(files.Path);
+        CollectionAssert.AreEqual(directories, new BmsRootRegistrationStore(fresh, () => null).CaptureSoundSetDirectories().ToArray());
+        var after = BmsLibraryOptionsSnapshot.CreateCurrent(fresh);
+        Assert.IsTrue(directories.All(after.IsSoundSetDirectory));
+        Assert.IsFalse(directories.Any(before.IsSoundSetDirectory));
     }
 
     /// <summary>新規と旧設定の欠如は既定の99%で読み、有効な90/97/100と範囲外の保存値を実保存・新reader・操作snapshotへそのまま渡し、黙った丸めと、導入先の自動設定と自動新規インストールの二つの閾値の相互影響を検出します。</summary>

@@ -56,9 +56,6 @@
   <data name="Remove_ignore" xml:space="preserve">
     <value>無視リストから削除</value>
   </data>
-  <data name="Load_Url" xml:space="preserve">
-    <value>URLを指定して読み込む</value>
-  </data>
   <data name="Original_URL" xml:space="preserve">
     <value>本体URL</value>
   </data>
@@ -76,9 +73,6 @@
   </data>
   <data name="Details_test_startup_select_install_pending" xml:space="preserve">
     <value>起動時の初期選択を インストール &gt; 保留 にする</value>
-  </data>
-  <data name="Details_test_db_read_optimized_pragmas" xml:space="preserve">
-    <value>song.dbアクセス最適化PRAGMAを有効にする</value>
   </data>
   <data name="Details_update_lr2ir_ranking_cache_on_startup" xml:space="preserve">
     <value>起動時にLR2IRランキングキャッシュを更新する</value>
@@ -129,11 +123,6 @@ RANKINGとRANK UPDATEの表示を更新できますが、
   <data name="Backup_and_restore" xml:space="preserve">
     <value>データのバックアップと復元</value>
   </data>
-  <data name="Msg_warn_preview" xml:space="preserve">
-    <value>プレビュー機能の準備中に下記の警告が発生しました。
-ファイルへのアクセスが可能か確認してください。
-プレビューが不完全となる場合があります。</value>
-  </data>
   <data name="Msg_init_settings" xml:space="preserve">
     <value>初回起動時は設定画面で言語と動作モードを選び、環境・BMSディレクトリ・新規インストール先をそれぞれ確定してください。LR2連携ではカスタムフォルダ出力先も確定します。
 保存済みの必須項目を確認して「この環境で開始」を押すと、初期化とスキャンを開始します。</value>
@@ -161,9 +150,6 @@ RANKINGとRANK UPDATEの表示を更新できますが、
   </data>
   <data name="PlaylistProp_asc" xml:space="preserve">
     <value>昇順</value>
-  </data>
-  <data name="Not_use_LR2DB" xml:space="preserve">
-    <value>スタンドアローン(LR2と連携しない)</value>
   </data>
   <data name="Artist" xml:space="preserve">
     <value>アーティスト</value>
@@ -245,15 +231,6 @@ RANKINGとRANK UPDATEの表示を更新できますが、
   </data>
   <data name="Directory" xml:space="preserve">
     <value>ディレクトリ</value>
-  </data>
-  <data name="Unregistered" xml:space="preserve">
-    <value>未登録です</value>
-  </data>
-  <data name="Msg_error_preview" xml:space="preserve">
-    <value>プレビュー機能の一時ファイル削除中に下記のエラーが発生しました。
-ファイルへのアクセスが可能か確認してください。
-手動でファイル削除をお願いします。
-この問題が一時的でない場合、開発者へ報告頂けると改善される場合があります。</value>
   </data>
   <data name="Import" xml:space="preserve">
     <value>インポート</value>
@@ -474,12 +451,6 @@ title:re:^alpha
   <data name="Maintenance_rescan_progress_label_format" xml:space="preserve">
     <value>メンテナンス情報の再検査 {0}/{1}</value>
   </data>
-  <data name="Maintenance_rescan_complete" xml:space="preserve">
-    <value>再スキャン完了</value>
-  </data>
-  <data name="Maintenance_rescan_canceled" xml:space="preserve">
-    <value>再スキャン中断</value>
-  </data>
   <data name="Record" xml:space="preserve">
     <value>録音</value>
   </data>
@@ -646,12 +617,6 @@ title:re:^alpha
   <data name="Device_setting_resampling_parallelism_desc" xml:space="preserve">
     <value>内蔵プレイヤーの再生ミキサーで使う並列数です。既定は1です。2～4は処理が速くなる場合がありますが、BASSmixには複数スレッド使用時に有限音源の末尾がごく短く欠ける既知の問題があります。音声ファイルへの変換は1スレッド固定です。次回の再生開始から適用され、現在の再生は切り替わりません。</value>
   </data>
-  <data name="Error_InvalidAudioResamplingQuality" xml:space="preserve">
-    <value>サンプルレート変換品質は2～6で指定してください。</value>
-  </data>
-  <data name="Error_InvalidAudioMixerThreadCount" xml:space="preserve">
-    <value>再生時SRC並列度は1～4で指定してください。</value>
-  </data>
   <data name="Msg_error_unexpected" xml:space="preserve">
     <value>予期しないエラーが発生しました。</value>
   </data>
@@ -666,9 +631,6 @@ title:re:^alpha
   </data>
   <data name="Language" xml:space="preserve">
     <value>言語</value>
-  </data>
-  <data name="Player_LR2_savewpos" xml:space="preserve">
-    <value>ウィンドウ位置を保存</value>
   </data>
   <data name="Details_show_diag_diff_install" xml:space="preserve">
     <value>差分インストール時に確認メッセージを表示する</value>
@@ -727,9 +689,6 @@ title:re:^alpha
   <data name="Record_setting_encoder_dir_dialog" xml:space="preserve">
     <value>エンコーダの保存されているフォルダを選択</value>
   </data>
-  <data name="Player_BMIIDXView_desc" xml:space="preserve">
-    <value>※連続再生はできません</value>
-  </data>
   <data name="Msg_conversion_completed" xml:space="preserve">
     <value>変換が完了しました</value>
   </data>
@@ -739,18 +698,12 @@ title:re:^alpha
   <data name="Device_setting_test" xml:space="preserve">
     <value>テスト再生 &amp; レイテンシ計測</value>
   </data>
-  <data name="Operation_Mode" xml:space="preserve">
-    <value>動作モード</value>
-  </data>
   <data name="Msg_failed_remove_playlist_folder" xml:space="preserve">
     <value>プレイリストが外部同期モードになっているため
 フォルダを削除することはできません。</value>
   </data>
   <data name="Num_chart" xml:space="preserve">
     <value>譜面</value>
-  </data>
-  <data name="Remarks_URL" xml:space="preserve">
-    <value>備考URL</value>
   </data>
   <data name="Num_songs" xml:space="preserve">
     <value>曲</value>
@@ -760,9 +713,6 @@ title:re:^alpha
   </data>
   <data name="Download" xml:space="preserve">
     <value>ダウンロード</value>
-  </data>
-  <data name="Use_LR2_DB" xml:space="preserve">
-    <value>LR2と連携する</value>
   </data>
   <data name="PlayerNameLr2" xml:space="preserve">
     <value>Lunatic Rave 2</value>
@@ -964,9 +914,6 @@ BeMusicSeeker にのみ存在するプレイリストの BMT SORT は最後尾�
   </data>
   <data name="Beatoraja_table_url_import_no_urls" xml:space="preserve">
     <value>config_sys.json に Table URL が登録されていません。</value>
-  </data>
-  <data name="Beatoraja_table_url_import_already_running" xml:space="preserve">
-    <value>beatoraja の Table URL インポートは既に実行中です。</value>
   </data>
   <data name="Clear_reinstall_estimation" xml:space="preserve">
     <value>再インストール先をクリア</value>
@@ -1203,9 +1150,6 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="DirPath_LR2" xml:space="preserve">
     <value>LR2 ディレクトリ: </value>
   </data>
-  <data name="DirPath_BMS" xml:space="preserve">
-    <value>BMS ディレクトリ: </value>
-  </data>
   <data name="Standalone_BMSDirectories" xml:space="preserve">
     <value>BMS ディレクトリ: </value>
   </data>
@@ -1254,9 +1198,6 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   </data>
   <data name="Msg_success_playlist_backup" xml:space="preserve">
     <value>バックアップファイルの保存に成功しました。</value>
-  </data>
-  <data name="Now_searching" xml:space="preserve">
-    <value>検索中...</value>
   </data>
   <data name="Library" xml:space="preserve">
     <value>ライブラリ</value>
@@ -1361,9 +1302,6 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="PlaylistProp_ftype_etc_tooltip" xml:space="preserve">
     <value>MY BEST、NEW SONGS、REMOVED SONGS の各フォルダを出力します。</value>
   </data>
-  <data name="Player_uBMplay_desc" xml:space="preserve">
-    <value>※Windows 8 以降では別ウィンドウで再生します</value>
-  </data>
   <data name="Failure" xml:space="preserve">
     <value>失敗</value>
   </data>
@@ -1372,9 +1310,6 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   </data>
   <data name="Record_setting_quality" xml:space="preserve">
     <value>クオリティ:</value>
-  </data>
-  <data name="Player_LR2_wsize" xml:space="preserve">
-    <value>ウィンドウサイズ:</value>
   </data>
   <data name="PlaylistProp_playlist_name" xml:space="preserve">
     <value>プレイリスト名: </value>
@@ -1387,12 +1322,6 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   </data>
   <data name="FilePath_configXml" xml:space="preserve">
     <value>config.xml パス: </value>
-  </data>
-  <data name="Open_scoreDB" xml:space="preserve">
-    <value>score.db を開く</value>
-  </data>
-  <data name="FileDialogFilter_scoreDB" xml:space="preserve">
-    <value>score.db (*.db)|*.db|すべてのファイル(*.*)|*.*</value>
   </data>
   <data name="Ignore_list" xml:space="preserve">
     <value>無視リスト</value>
@@ -1584,6 +1513,15 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Statusbar_progress_phase_ui_prepare" xml:space="preserve">
     <value>画面準備</value>
   </data>
+  <data name="Statusbar_progress_phase_lr2_backup_save" xml:space="preserve">
+    <value>LR2のバックアップ</value>
+  </data>
+  <data name="Statusbar_progress_phase_lr2_backup_vacuum" xml:space="preserve">
+    <value>LR2データベースの最適化（領域の整理）</value>
+  </data>
+  <data name="Statusbar_progress_phase_lr2_backup_reindex" xml:space="preserve">
+    <value>LR2データベースの最適化（索引の再構築）</value>
+  </data>
   <data name="Statusbar_progress_phase_playlist_ref" xml:space="preserve">
     <value>プレイリスト参照の反映</value>
   </data>
@@ -1625,9 +1563,6 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   </data>
   <data name="Lr2_song_db_sync_status_incomplete" xml:space="preserve">
     <value>LR2楽曲DBの同期が未完了です</value>
-  </data>
-  <data name="Lr2_song_db_sync_retry" xml:space="preserve">
-    <value>再試行</value>
   </data>
   <data name="Lr2_song_db_sync_data_resync" xml:space="preserve">
     <value>LR2 song.db データを再同期</value>
@@ -1868,9 +1803,6 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Merge_to" xml:space="preserve">
     <value>マージ先</value>
   </data>
-  <data name="Not_found" xml:space="preserve">
-    <value>見つかりません</value>
-  </data>
   <data name="PlaylistProp_ftype_clear" xml:space="preserve">
     <value>クリア</value>
   </data>
@@ -1978,10 +1910,6 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   </data>
   <data name="Install_desc" xml:space="preserve">
     <value>使用可能文字をShift_JISに制限する</value>
-  </data>
-  <data name="Msg_unregister_root_folder" xml:space="preserve">
-    <value>ルートフォルダの登録解除を行います。
-よろしいですか？</value>
   </data>
   <data name="Playlist_output" xml:space="preserve">
     <value>通常出力先: </value>
@@ -2246,26 +2174,14 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="WarningDigest_ImageMissing" xml:space="preserve">
     <value>画像不足</value>
   </data>
-  <data name="WarningDigest_Other" xml:space="preserve">
-    <value>その他</value>
-  </data>
-  <data name="Warning_InstallEstimationAmbiguousPrefix" xml:space="preserve">
-    <value>インストール先推定候補が複数あるため自動確定していません。</value>
-  </data>
   <data name="Warning_InstallEstimationAmbiguous" xml:space="preserve">
     <value>インストール先推定候補が複数あるため自動確定していません。
 第1候補: {0}
 第2候補: {1}</value>
   </data>
-  <data name="Warning_InstallEstimationMetadataMismatchPrefix" xml:space="preserve">
-    <value>TITLE / ARTIST の一致を十分に確認できないため自動確定していません。</value>
-  </data>
   <data name="Warning_InstallEstimationMetadataMismatch" xml:space="preserve">
     <value>TITLE / ARTIST の一致を十分に確認できないため自動確定していません。
 候補: {0}</value>
-  </data>
-  <data name="Warning_InstallEstimationReinstallNotImprovedPrefix" xml:space="preserve">
-    <value>現在の配置より健康度が改善しないため自動確定していません。</value>
   </data>
   <data name="Warning_InstallEstimationReinstallNotImproved" xml:space="preserve">
     <value>現在の配置より健康度が改善しないため自動確定していません。
@@ -2336,9 +2252,6 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Error_FileNotFound" xml:space="preserve">
     <value>ファイルが見つかりませんでした</value>
   </data>
-  <data name="Error_DirectoryNotFound" xml:space="preserve">
-    <value>ディレクトリが見つかりませんでした: </value>
-  </data>
   <data name="NewFolderName" xml:space="preserve">
     <value>新しいフォルダ</value>
   </data>
@@ -2347,9 +2260,6 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   </data>
   <data name="Error_LR2ScoreDBNotFound" xml:space="preserve">
     <value>LR2スコアDBが見つかりませんでした。パス: {0}</value>
-  </data>
-  <data name="Error_PathTooLong" xml:space="preserve">
-    <value>パスが長過ぎます: {0}</value>
   </data>
   <data name="Error_InvalidBeatorajaScoreDbPath" xml:space="preserve">
     <value>beatoraja score.db のパスが正しくありません</value>
@@ -2376,15 +2286,6 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Warn_LR2LeapYearBugDetected" xml:space="preserve">
     <value>LR2の閏年(2/29)バグを検出しました
 修正を行ったため一部の楽曲でリロードが発生する場合があります</value>
-  </data>
-  <data name="Error_InitializationFailed" xml:space="preserve">
-    <value>初期化中に下記のエラーが発生しました。
-ファイルへのアクセスが可能か確認してください。
-対象ファイル: {0}
-
-アプリケーションの動作が不安定になる場合があります。
-
-{1}</value>
   </data>
   <data name="Error_BmsLoadFailedSkip" xml:space="preserve">
     <value>BMSファイルの読み込みに失敗しました。
@@ -2428,13 +2329,6 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
 インストール先: {1}
 
 {2}</value>
-  </data>
-  <data name="Error_FolderDeleteFailed" xml:space="preserve">
-    <value>フォルダの削除に失敗しました。
-正常にアクセスできるか確認してください。
-{0}
-
-{1}</value>
   </data>
   <data name="Confirm_NormalInstallOverride" xml:space="preserve">
     <value>インストール先が設定されていますが、新規としてインストールしようとしています。
@@ -2657,11 +2551,6 @@ BMS SEARCH が有効な場合は、必要に応じて曲名と、分かる場合
 
 {2}</value>
   </data>
-  <data name="Warn_RenameDestAlreadyExists" xml:space="preserve">
-    <value>変更先ファイルが既に存在するため中止しました。
-変更元: {0}
-変更先: {1}</value>
-  </data>
   <data name="Warn_EverythingFallbackScanUsed" xml:space="preserve">
     <value>Everything 連携に失敗したため、通常のファイル列挙へ切り替えます。
 大規模なライブラリでは初期化やリロードに時間がかかる場合があります。
@@ -2848,9 +2737,6 @@ Everything を使用している場合は、楽曲フォルダが Everything 1.5
     <value>カスタムフォルダ出力先ディレクトリの不正を検出しました。
 正しく出力先が指定されているか確認してください。</value>
   </data>
-  <data name="Error_InstallComponentFileNotFound" xml:space="preserve">
-    <value>ファイルが見つかりませんでした</value>
-  </data>
   <data name="Msg_merge_bms_completed" xml:space="preserve">
     <value>「{0}」を「{1}」へマージしました</value>
   </data>
@@ -2902,9 +2788,6 @@ Everything を使用している場合は、楽曲フォルダが Everything 1.5
   <data name="Validation_OutputBaseNameDuplicateFormat" xml:space="preserve">
     <value>通常出力先または追加出力先に同じフォルダ名があります: {0}</value>
   </data>
-  <data name="Label_NormalOutputBaseFolder" xml:space="preserve">
-    <value>通常出力先フォルダ</value>
-  </data>
   <data name="Label_AdditionalOutputBaseFolder" xml:space="preserve">
     <value>追加出力先フォルダ</value>
   </data>
@@ -2926,9 +2809,6 @@ Everything を使用している場合は、楽曲フォルダが Everything 1.5
   </data>
   <data name="Label_PreviousAdditionalOutputBase" xml:space="preserve">
     <value>変更前の追加出力先</value>
-  </data>
-  <data name="Label_RootOutputBaseFolder" xml:space="preserve">
-    <value>ルートフォルダ出力先フォルダ</value>
   </data>
   <data name="Validation_RootOutputBaseNameEmpty" xml:space="preserve">
     <value>ルートフォルダ出力先のフォルダ名が空です</value>
@@ -2978,9 +2858,6 @@ BMS ディレクトリ一覧を見直し、親子関係になっている登録�
   <data name="Error_ManagedCustomFolderOutputCannotBeAddedAsBmsRoot" xml:space="preserve">
     <value>BeMusicSeeker管理のカスタムフォルダ出力先はBMSディレクトリとして追加できません</value>
   </data>
-  <data name="Error_CannotRemoveBmsInstallDir" xml:space="preserve">
-    <value>BMSインストール先ディレクトリの登録解除はできません</value>
-  </data>
   <data name="Error_CannotRemoveCustomFolderOutputDir" xml:space="preserve">
     <value>カスタムフォルダ出力ディレクトリの登録解除はできません</value>
   </data>
@@ -3003,29 +2880,14 @@ BMS ディレクトリ一覧を見直し、親子関係になっている登録�
   <data name="Error_InvalidStagefilePath" xml:space="preserve">
     <value>パネル画像のファイルパスが正しくありません</value>
   </data>
-  <data name="Error_InvalidUBMPlayExecutablePath" xml:space="preserve">
-    <value>uBMplay実行ファイルのパスが正しくありません</value>
-  </data>
   <data name="Error_InvalidLR2RootPath" xml:space="preserve">
     <value>LR2ディレクトリのパスが正しくありません</value>
-  </data>
-  <data name="Error_LR2ExecutableNotFoundFormat" xml:space="preserve">
-    <value>LR2実行ファイルが見つかりません: {0}</value>
-  </data>
-  <data name="Error_InvalidLR2WindowSize" xml:space="preserve">
-    <value>LR2ウィンドウサイズが正しくありません</value>
-  </data>
-  <data name="Error_InvalidBMIIDXViewPath" xml:space="preserve">
-    <value>BMIIDXViewのパスが正しくありません</value>
   </data>
   <data name="Error_CustomFolderOutputPathNotSet" xml:space="preserve">
     <value>通常出力先が設定されていません</value>
   </data>
   <data name="Error_CustomFolderRootOutputPathNotSet" xml:space="preserve">
     <value>ルートフォルダ出力先が設定されていません</value>
-  </data>
-  <data name="Error_TableListUrlNotSet" xml:space="preserve">
-    <value>難易度表リスト取得URIが設定されていません</value>
   </data>
   <data name="Error_LR2BackupPathNotSet" xml:space="preserve">
     <value>LR2バックアップ出力先が設定されていません</value>
@@ -3187,12 +3049,10 @@ BMS ディレクトリ一覧を見直し、親子関係になっている登録�
   <data name="AudioSampleFormatFloat32" xml:space="preserve"><value>32-bit IEEE浮動小数点</value></data>
   <data name="Operation_Mode_Standalone" xml:space="preserve"><value>スタンドアローン</value></data>
   <data name="Operation_Mode_LR2" xml:space="preserve"><value>LR2 連携</value></data>
-  <data name="LR2_integration" xml:space="preserve"><value>LR2 連携</value></data>
   <data name="Settings_appearance_theme_description" xml:space="preserve"><value>設定画面を含むアプリケーション全体の配色を選びます。選択時に保存して反映します。</value></data>
   <data name="Settings_appearance_font_description" xml:space="preserve"><value>ツリー、メニュー、ダイアログなどに使うフォントを選びます。</value></data>
   <data name="Settings_appearance_table_description" xml:space="preserve"><value>譜面、プレイリスト、統合候補の一覧に使うフォントと行の密度を調整します。</value></data>
   <data name="Settings_player_executable_path" xml:space="preserve"><value>プレイヤー実行ファイル</value></data>
-  <data name="Settings_player_lr2_description" xml:space="preserve"><value>LR2 の実行ファイルで譜面を再生します。</value></data>
   <data name="Settings_audio_output_description" xml:space="preserve"><value>再生に使用するドライバー、デバイス、音声形式を選択します。</value></data>
   <data name="Settings_audio_advanced" xml:space="preserve"><value>詳細な音声設定</value></data>
   <data name="Settings_recording_format_description" xml:space="preserve"><value>録音ファイルの形式、品質、正規化、ゲインを設定します。</value></data>
@@ -3298,7 +3158,6 @@ BMS ディレクトリ一覧を見直し、親子関係になっている登録�
   <data name="PlaylistLampViewer_selected" xml:space="preserve"><value>選択中</value></data>
   <data name="PlaylistLampViewer_not_selected" xml:space="preserve"><value>未選択</value></data>
   <data name="PlaylistLampViewer_statistic_detail_format" xml:space="preserve"><value>{0}: {1}</value></data>
-  <data name="PlaylistLampViewer_segment_detail_format" xml:space="preserve"><value>{0}: {1} ({2})</value></data>
   <data name="PlaylistLampViewer_segment_detail_adaptive_format" xml:space="preserve"><value>{0}: {1} ({2})</value></data>
   <data name="PlaylistLampViewer_segment_unavailable_detail_format" xml:space="preserve"><value>{0}: {1}（{2}）</value></data>
   <data name="PlaylistLampViewer_percentage_format" xml:space="preserve"><value>{0:F2}%</value></data>
@@ -3308,9 +3167,7 @@ BMS ディレクトリ一覧を見直し、親子関係になっている登録�
   <data name="PlaylistLampViewer_source_none" xml:space="preserve"><value>なし</value></data>
   <data name="PlaylistLampViewer_source_status_format" xml:space="preserve"><value>{0}（{1}）</value></data>
   <data name="PlaylistLampViewer_source_failed" xml:space="preserve"><value>スコアデータの読み込みに失敗</value></data>
-  <data name="PlaylistLampViewer_initial_failure" xml:space="preserve"><value>ランプビューアの初回集計に失敗しました。</value></data>
   <data name="PlaylistLampViewer_initial_deleted" xml:space="preserve"><value>対象のプレイリストが見つからないため、ランプビューアを開けません。</value></data>
-  <data name="PlaylistLampViewer_live_failure" xml:space="preserve"><value>ランプビューアの更新に失敗したため、ビューアを閉じます。</value></data>
   <data name="PlaylistLampViewer_failure_title" xml:space="preserve"><value>ランプビューア</value></data>
   <data name="PlaylistLampViewer_clear_max" xml:space="preserve"><value>MAX</value></data>
   <data name="PlaylistLampViewer_clear_perfect" xml:space="preserve"><value>PERFECT</value></data>
@@ -3435,26 +3292,11 @@ BMS ディレクトリ一覧を見直し、親子関係になっている登録�
   <data name="Error_BmsSearchDirectoriesOverlap" xml:space="preserve">
     <value>登録済みディレクトリまたはその親・子ディレクトリは追加できません。</value>
   </data>
-  <data name="Error_PositiveValueRequired" xml:space="preserve">
-    <value>値は0より大きい必要があります。</value>
-  </data>
-  <data name="Error_NonNegativeValueRequired" xml:space="preserve">
-    <value>値は0以上である必要があります。</value>
-  </data>
-  <data name="Error_ValueMustNotExceedFormat" xml:space="preserve">
-    <value>値は{0}以下である必要があります。</value>
-  </data>
   <data name="Error_InvalidLR2SongDbFile" xml:space="preserve">
     <value>ファイルが見つからないか、song.db ではありません。</value>
   </data>
   <data name="Error_InvalidLR2ScoreDbFile" xml:space="preserve">
     <value>ファイルが見つからないか、拡張子が .db ではありません。</value>
-  </data>
-  <data name="Error_InvalidPlayerExecutableFormat" xml:space="preserve">
-    <value>実行ファイルが見つからないか、{0} ではありません。</value>
-  </data>
-  <data name="Error_ExecutableNotFound" xml:space="preserve">
-    <value>実行ファイルが見つかりません。</value>
   </data>
   <data name="Error_InvalidBmsonInputFormat" xml:space="preserve">
     <value>bmson 入力が不正です: {0}</value>
@@ -3483,34 +3325,6 @@ BMS ディレクトリ一覧を見直し、親子関係になっている登録�
   </data>
   <data name="Error_PlaylistDataParseFailed" xml:space="preserve">
     <value>データの解析に失敗しました。</value>
-  </data>
-  <data name="Error_PlayerMainWindowTimeoutFormat" xml:space="preserve">
-    <value>{0}のメインウィンドウ待機がタイムアウトしました。</value>
-  </data>
-  <data name="Error_PlayerStartupTimeoutFormat" xml:space="preserve">
-    <value>{0}の起動がタイムアウトしました。</value>
-  </data>
-  <data name="Error_PlayerStartupFailedFormat" xml:space="preserve">
-    <value>{0}の起動に失敗しました。</value>
-  </data>
-  <data name="Error_PlayerFocusTimeoutFormat" xml:space="preserve">
-    <value>{0}の操作対象ウィンドウへのフォーカス待機がタイムアウトしました。</value>
-  </data>
-  <data name="Error_PlayerForegroundRestoreAfterOperationTimeoutFormat" xml:space="preserve">
-    <value>{0}操作後の前面ウィンドウの復元がタイムアウトしました。</value>
-  </data>
-  <data name="Error_LR2WindowStyleTimeout" xml:space="preserve">
-    <value>LR2のウィンドウスタイル適用がタイムアウトしました。</value>
-  </data>
-  <data name="Error_UbmplayStartupFailed" xml:space="preserve">
-    <value>uBMplayを起動できませんでした。
-uBMplayが正常に動作するか確認してください。</value>
-  </data>
-  <data name="Error_UbmplayPlaybackRequestTimeout" xml:space="preserve">
-    <value>uBMplayの再生要求の受付待機がタイムアウトしました。</value>
-  </data>
-  <data name="Error_UbmplayChartLoadTimeout" xml:space="preserve">
-    <value>uBMplayの譜面読込み待機がタイムアウトしました。</value>
   </data>
   <data name="Open_file_title_format" xml:space="preserve">
     <value>{0} を開く</value>
@@ -3745,12 +3559,6 @@ uBMplayが正常に動作するか確認してください。</value>
   </data>
   <data name="Statusbar_progress_task_bmt_output" xml:space="preserve">
     <value>beatoraja BMTの出力</value>
-  </data>
-  <data name="Statusbar_progress_task_gc" xml:space="preserve">
-    <value>起動後のメモリ整理</value>
-  </data>
-  <data name="Statusbar_progress_task_lr2_sync_enrollment" xml:space="preserve">
-    <value>LR2楽曲DB同期の準備</value>
   </data>
   <data name="Statusbar_progress_startup_additional" xml:space="preserve">
     <value>起動に伴う追加処理</value>
@@ -4037,6 +3845,25 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="WarningDigest_InstallEstimationUnrelated" xml:space="preserve">
     <value>作品との関連性なし</value>
   </data>
+  <data name="Settings_sound_set_directories" xml:space="preserve">
+    <value>サウンドセットディレクトリ</value>
+  </data>
+  <data name="Settings_sound_set_directories_description" xml:space="preserve">
+    <value>MUSIC BOXなど、汎用音源とその音源用の譜面があるフォルダを指定します。通常の導入先候補にはTITLE/ARTISTの一定以上の類似が必要ですが、ここで指定したフォルダは類似していなくても、音源が一致すれば候補に残ります。</value>
+  </data>
+  <data name="Warning_InstallEstimationSoundSet" xml:space="preserve">
+    <value>候補 {0} は作品との関連性を確認できませんが、サウンドセットディレクトリに登録されているため候補に残しました。自動設定は行いません。</value>
+  </data>
+  <data name="WarningDigest_InstallEstimationSoundSet" xml:space="preserve">
+    <value>サウンドセットの候補</value>
+  </data>
+  <data name="Error_SoundSetDirectoryNotInBmsDirectories" xml:space="preserve">
+    <value>BMSディレクトリ内に存在するフォルダだけを登録できます。次のフォルダは登録できません。</value>
+  </data>
+  <data name="Warn_SoundSetDirectoryRelocationFailed" xml:space="preserve">
+    <value>サウンドセットディレクトリの登録を更新できませんでした。設定のインストール画面で登録し直してください。
+{0}</value>
+  </data>
   <data name="WarningDigest_InstallEstimationMetadataUnavailable" xml:space="preserve">
     <value>作品情報の比較不能</value>
   </data>
@@ -4083,10 +3910,10 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
     <value>選択: {0} 件 · 実行候補: {1} 件 · 同URL: {2} 件</value>
   </data>
   <data name="Playlist_import_catalog_not_started" xml:space="preserve">
-    <value>難易度表リストは準備中です。</value>
+    <value>難易度表リストの準備が始まる前に画面を開きました。しばらくしてから開き直してください。</value>
   </data>
   <data name="Playlist_import_catalog_loading" xml:space="preserve">
-    <value>難易度表リストを取得中です…</value>
+    <value>画面を開いた時点では難易度表リストを取得中でした。取得後に開き直してください。</value>
   </data>
   <data name="Playlist_import_catalog_failed" xml:space="preserve">
     <value>難易度表リストを取得できませんでした。</value>
@@ -4379,7 +4206,13 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Error_InstallDestinationMissing" xml:space="preserve"><value>導入先フォルダーが見つかりません。INSTL DSTを選び直してください。</value></data>
   <data name="DatabaseConnectionCloseFailed" xml:space="preserve"><value>データベース接続の終了処理でエラーが発生しました。</value></data>
   <data name="Error_AdditionalOutputBaseRejectedHeading" xml:space="preserve"><value>次のフォルダは追加出力先に追加しませんでした。</value></data>
-  <data name="Confirm_RightClickRestoreDefaults" xml:space="preserve"><value>右クリック設定のWeb項目とプログラム項目を既定値に置き換えて保存します。登録済みの項目と未確定の入力は失われます。
+  <data name="Confirm_RightClickRestoreWebDefaults" xml:space="preserve"><value>「Webページを開く」の項目を既定値に置き換えて保存します。登録済みのWeb項目と、その未確定の入力は失われます。
+
+続行しますか？</value></data>
+  <data name="Confirm_RightClickRestoreProgramDefaults" xml:space="preserve"><value>「プログラムから開く」の項目を既定値（登録なし）に戻して保存します。登録済みのプログラム項目はすべて削除され、その未確定の入力も失われます。
+
+続行しますか？</value></data>
+  <data name="Confirm_RightClickRestoreInvalidDefaults" xml:space="preserve"><value>保存済みの右クリック設定を読み取れないため、「Webページを開く」と「プログラムから開く」の両方を既定値に置き換えて保存します。登録済みの項目と未確定の入力は失われます。
 
 続行しますか？</value></data>
   <data name="Confirm_RightClickDeleteActionFormat" xml:space="preserve"><value>右クリック項目「{0}」を削除して保存します。
@@ -5132,6 +4965,18 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Network_bmssearch_interval_warning" xml:space="preserve">
     <value>サーバー負荷を避けるため、600ミリ秒以上を推奨します。</value>
   </data>
+  <data name="AudioCandidateOrder_section" xml:space="preserve">
+    <value>音源ファイルの照合順</value>
+  </data>
+  <data name="AudioCandidateOrder_description" xml:space="preserve">
+    <value>譜面が指定する音源のファイルを探す順番です。上の行から試し、最初に読み込めたファイルを使います。内蔵プレイヤーと録音の両方に影響し、重複音源の「音声の比較」でも同じ順番を使います。変更は次に始める再生・録音から適用されます。mBMplay と任意の外部プレイヤーには影響しません。</value>
+  </data>
+  <data name="AudioCandidateOrder_written" xml:space="preserve">
+    <value>譜面に書かれたファイル名</value>
+  </data>
+  <data name="AudioCandidateOrder_reset" xml:space="preserve">
+    <value>既定の順番に戻す</value>
+  </data>
   <data name="TempDirectory_settings_section" xml:space="preserve">
     <value>一時フォルダ</value>
   </data>
@@ -5166,6 +5011,40 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
     <value>指定した一時フォルダ（{0}）を使用できないため、既定の場所（{1}）を使用します。
 原因: {2}</value>
   </data>
+  <data name="TempDirectory_auto_clean" xml:space="preserve">
+    <value>一時フォルダを自動で整理する</value>
+  </data>
+  <data name="TempDirectory_auto_clean_description" xml:space="preserve">
+    <value>オフにすると、アプリを終了しても、保留画面の一覧から削除しても、一時フォルダのファイルを残します。不要になったファイルは下のボタンで削除してください。オンに戻すと、残っているファイルを次回起動時に削除します。一時フォルダに展開した保留中のパッケージも削除されます。</value>
+  </data>
+  <data name="TempDirectory_cleanup_button" xml:space="preserve">
+    <value>一時ファイルを削除...</value>
+  </data>
+  <data name="TempDirectory_cleanup_confirm" xml:space="preserve">
+    <value>保留画面に入っていない一時ファイルを完全に削除します。ごみ箱には入らず、元に戻せません。
+別の song.db で保留しているパッケージのファイルも削除されます。
+
+続行しますか？</value>
+  </data>
+  <data name="TempDirectory_cleanup_not_ready" xml:space="preserve">
+    <value>保留画面の一覧を読み込み終えていないため、一時ファイルを削除できません。
+ライブラリの読み込みが終わってから、もう一度お試しください。</value>
+  </data>
+  <data name="TempDirectory_cleanup_none" xml:space="preserve">
+    <value>削除できる一時ファイルはありませんでした。</value>
+  </data>
+  <data name="TempDirectory_cleanup_done_format" xml:space="preserve">
+    <value>一時ファイルを削除しました（作業フォルダ {0} 個）。</value>
+  </data>
+  <data name="TempDirectory_cleanup_partial_format" xml:space="preserve">
+    <value>一部の一時ファイルを削除できませんでした（削除した作業フォルダ {0} 個、削除できなかったもの {1} 個）。
+
+{2}</value>
+  </data>
+  <data name="TempDirectory_cleanup_failed_format" xml:space="preserve">
+    <value>一時ファイルを削除できませんでした。
+原因: {0}</value>
+  </data>
   <data name="Network_integer_increase" xml:space="preserve">
     <value>1増やす</value>
   </data>
@@ -5191,8 +5070,6 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
     <value>{0}～{1}の整数で入力してください。</value>
   </data>
   <data name="Settings_playback_custom_player" xml:space="preserve"><value>任意の外部プレイヤー</value></data>
-  <data name="Settings_playback_legacy_players" xml:space="preserve"><value>プレイヤー (レガシー)</value></data>
-  <data name="Settings_playback_legacy_players_description" xml:space="preserve"><value>レガシープレイヤーは非推奨です。潜在的な不具合を今後修正する予定はありません。可能であれば、mBMplayなどへの移行をおすすめします。</value></data>
   <data name="Settings_playback_install_notice" xml:space="preserve"><value>保留譜面を INSTL DST に仮配置して試聴できるのは、内蔵プレイヤーだけです。</value></data>
   <data name="Settings_playback_bms_timing" xml:space="preserve"><value>譜面解釈</value></data>
   <data name="Settings_playback_bms_timing_description" xml:space="preserve"><value>BMS系譜面の音声・曲長・シークに使う時刻を、再生開始時に決めます。LR2風は負のSTOPでスキップし、負のBPMで逆走し、SCROLLとSPEEDを無視します。bmsonは対象外です。</value></data>

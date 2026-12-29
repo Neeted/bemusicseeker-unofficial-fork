@@ -179,8 +179,6 @@ public partial class BMSLibrary : ObservableObject
         }
     }
 
-    internal Func<StartupBackgroundWorkSnapshot> StartupBackgroundWorkSnapshotProvider { get; set; }
-
     /// <summary>
     /// score/ranking要求の受付時に表示先を捕捉します。返るcallbackには各周で捕捉したモデル要求版と実行中かを渡します。
     /// 同じworkerが後続要求を処理しても、worker開始時の表示世代を流用しません。捕捉・通知の失敗は処理結果を変えません。
@@ -204,9 +202,6 @@ public partial class BMSLibrary : ObservableObject
 
     /// <summary>現在受け付けた導入可能譜面保守要求の表示識別です。</summary>
     internal OperationProgressRequest InstallableMaintenanceProgressRequest => packageLifecycleOwner.InstallableMaintenanceProgressRequest;
-
-    /// <summary>現在受け付けた譜面情報要求の表示識別です。</summary>
-    internal OperationProgressRequest ChartInfoBackfillProgressRequest => catalogChartInfoOwner.BackfillProgressRequest;
 
     /// <summary>現在受け付けた譜面情報読込み要求の表示識別です。</summary>
     internal OperationProgressRequest ChartInfoHydrationProgressRequest => catalogChartInfoOwner.HydrationProgressRequest;
@@ -408,6 +403,9 @@ public partial class BMSLibrary : ObservableObject
         internal long ElapsedMs { get; set; }
 
         internal long BuildMs { get; set; }
+
+        /// <summary>主索引の準備で所持ハッシュ索引も構築したかを示します。</summary>
+        internal bool BuiltOwnedHash { get; set; }
 
         internal int PrimaryHashCount { get; set; }
 
@@ -663,7 +661,7 @@ public partial class BMSLibrary : ObservableObject
 
     private readonly ApplicationPathSnapshot applicationPathSnapshot;
 
-    private readonly EverythingNative everythingNative;
+    private readonly EverythingClient everythingClient;
 
     private readonly string lr2ScoreDBPath;
 
@@ -686,8 +684,6 @@ public partial class BMSLibrary : ObservableObject
         LibraryResourceIndex.CreateFromScanResult(new ChartScanResult()));
 
 
-
-    private readonly object lockRankingScores = new();
 
     private readonly object lockParentFolderList = new();
 
@@ -792,75 +788,13 @@ public partial class BMSLibrary : ObservableObject
 
     private readonly ReaderWriterLockSlimWrapper rwlockSongDBInstall = new();
 
-    private object lockChartInfoBackfill => catalogChartInfoOwner.BackfillGate;
-
-    private List<ChartInfoBackfillRequest> chartInfoBackfillRequests => catalogChartInfoOwner.BackfillRequests;
-
-    private object lockChartInfoHydration => catalogChartInfoOwner.HydrationGate;
-
-    private bool chartInfoHydrationRunning
-    {
-        get => catalogChartInfoOwner.HydrationRunningState;
-        set => catalogChartInfoOwner.HydrationRunningState = value;
-    }
-
-    private bool chartInfoHydrationPending
-    {
-        get => catalogChartInfoOwner.HydrationPending;
-        set => catalogChartInfoOwner.HydrationPending = value;
-    }
-
-    private string chartInfoHydrationPendingReason
-    {
-        get => catalogChartInfoOwner.HydrationPendingReason;
-        set => catalogChartInfoOwner.HydrationPendingReason = value;
-    }
-
-    private bool chartInfoHydrationPendingQueueBackfill
-    {
-        get => catalogChartInfoOwner.HydrationPendingQueueBackfill;
-        set => catalogChartInfoOwner.HydrationPendingQueueBackfill = value;
-    }
-
     private object lockChartInfoIndex => catalogChartInfoOwner.IndexGate;
-
-    private object lockChartInfoLazyDisplayIndexLoad => catalogChartInfoOwner.LazyDisplayIndexGate;
-
-    private Dictionary<string, BeMusicSeeker.Models.ChartDetails> chartInfoIndexBySha256
-    {
-        get => catalogChartInfoOwner.IndexBySha256;
-        set => catalogChartInfoOwner.IndexBySha256 = value;
-    }
-
-    private Dictionary<string, SortedDictionary<string, BeMusicSeeker.Models.ChartDetails>> chartInfoIndexByMd5
-    {
-        get => catalogChartInfoOwner.IndexByMd5;
-        set => catalogChartInfoOwner.IndexByMd5 = value;
-    }
-
-    private bool chartInfoDisplayIndexLoaded
-    {
-        get => catalogChartInfoOwner.DisplayIndexLoaded;
-        set => catalogChartInfoOwner.DisplayIndexLoaded = value;
-    }
 
     private readonly object lockScoreSnapshot = new();
 
     private ScoreSnapshot scoreSnapshot;
 
     private int scoreSnapshotVersion;
-
-    private int chartInfoBackfillRequestedVersion
-    {
-        get => catalogChartInfoOwner.ChartInfoBackfillRequestedVersionState;
-        set => catalogChartInfoOwner.ChartInfoBackfillRequestedVersionState = value;
-    }
-
-    private int chartInfoBackfillCompletedVersion
-    {
-        get => catalogChartInfoOwner.ChartInfoBackfillCompletedVersionState;
-        set => catalogChartInfoOwner.ChartInfoBackfillCompletedVersionState = value;
-    }
 
     private readonly Lr2SynchronizationOwner lr2SynchronizationOwner;
 
@@ -871,12 +805,6 @@ public partial class BMSLibrary : ObservableObject
     internal Lr2SynchronizationOwner Lr2Synchronization => lr2SynchronizationOwner;
 
     internal ILr2PlaylistFolderSynchronizationPort Lr2PlaylistFolderSynchronization => lr2SynchronizationOwner;
-
-    private int chartInfoHydrationRequestedVersion
-    {
-        get => catalogChartInfoOwner.HydrationRequestedVersionState;
-        set => catalogChartInfoOwner.HydrationRequestedVersionState = value;
-    }
 
     private readonly object lockDeferredScoreHydration = new();
 
@@ -911,8 +839,6 @@ public partial class BMSLibrary : ObservableObject
     private readonly PropertyChangedSubscription listenerForRwlockBMSFiles;
 
     private IReadOnlyList<ChartFile> _BMSFiles => catalogOwnedCollectionOwner.BmsRows;
-
-    private IReadOnlyList<ChartFile> _BmsonSongs => catalogOwnedCollectionOwner.BmsonRows;
 
     private readonly NormalLibraryRefreshPublisher normalLibraryRefreshPublisher = new();
 
@@ -1014,12 +940,6 @@ public partial class BMSLibrary : ObservableObject
     {
         get => catalogChartInfoOwner.ChartInfoBackfillCurrentPath;
         set => catalogChartInfoOwner.ChartInfoBackfillCurrentPath = value;
-    }
-
-    private ChartInfoHydrationAllCurrentSnapshot chartInfoHydrationAllCurrentSnapshot
-    {
-        get => catalogChartInfoOwner.HydrationAllCurrentSnapshot;
-        set => catalogChartInfoOwner.HydrationAllCurrentSnapshot = value;
     }
 
     private bool _ChartInfoHydrationRunning
@@ -2667,6 +2587,7 @@ public partial class BMSLibrary : ObservableObject
     /// <param name="installEstimationExecutionObserver">任意の診断観測。本番ではnullです。</param>
     /// <param name="chartFileScanner">固定入力を使う任意の譜面走査境界。本番ではnullです。</param>
     /// <param name="rootFileEnumerator">固定入力を使う任意のグループ列挙境界。本番ではnullです。</param>
+    /// <param name="everythingClient">起動構成が所有するEverythingへの問い合わせの入口。必須で、既定の接続先を持ちません。</param>
     /// <param name="bmsRootRegistrations">構成の確定登録readerと保存主体。standaloneの別可変一覧を持ちません。</param>
     /// <param name="operationAdmission">構成で共有するL受付。独立した内部利用では専用受付を作ります。</param>
     /// <param name="playlistOperationAdmission">再構築前後で構成が共有するP受付。独立構成は専用受付を作り、DB・処理・終了状態はこのライブラリへ個別に所有します。</param>
@@ -2684,6 +2605,7 @@ public partial class BMSLibrary : ObservableObject
         Func<BmsLibraryOptionsSnapshot> optionsSnapshotProvider,
         IUiScheduler uiScheduler,
         ApplicationPathSnapshot applicationPathSnapshot,
+        EverythingClient everythingClient,
         BmsRootRegistrationStore bmsRootRegistrations,
         IInstallEstimationExecutionObserver installEstimationExecutionObserver = null,
         IChartFileScanner chartFileScanner = null,
@@ -2721,7 +2643,7 @@ public partial class BMSLibrary : ObservableObject
             ?? throw new ArgumentNullException(nameof(applicationPathSnapshot));
         this.installEstimationExecutionObserver = installEstimationExecutionObserver;
         OperationAdmission = operationAdmission ?? new ChartFileOperationSynchronizer();
-        everythingNative = new EverythingNative(this.applicationPathSnapshot);
+        this.everythingClient = everythingClient ?? throw new ArgumentNullException(nameof(everythingClient));
         audioDuplicateRootFileEnumerator = rootFileEnumerator;
         this.fileMutationService = fileMutationService ?? new ResilientFileMutationService();
         this.dialogService = dialogService;
@@ -2741,11 +2663,9 @@ public partial class BMSLibrary : ObservableObject
             lr2config,
             () => CurrentOptionsSnapshot);
         Lr2SynchronizationDataPort lr2SynchronizationDataPort = new(
-            dbGateway,
             catalogMutationOwner,
             lr2ChartInfoCapability,
-            catalogOwnedCollectionOwner,
-            everythingNative,
+            everythingClient,
             () => CurrentOptionsSnapshot,
             lr2SearchRootSnapshotOwner,
             lr2config);
@@ -2781,7 +2701,6 @@ public partial class BMSLibrary : ObservableObject
             dbGateway,
             resourceHealthOwner,
             catalogOwnedCollectionOwner,
-            () => CurrentOptionsSnapshot,
             CreateOwnedChartCollectionViewUnsafe,
             CreateFullOwnedResourceMaintenanceTargetSet,
             catalogMutationOwner.EnterStorageRowsWriteGuard,
@@ -2879,7 +2798,7 @@ public partial class BMSLibrary : ObservableObject
             libraryMutationOwner.ApplyFileScanCatalogReplacement,
             libraryMutationOwner.ApplyFileScanCatalogResidualForScan,
             initializationService,
-            everythingNative,
+            everythingClient,
             chartFileScanner,
             rootFileEnumerator,
             directoryPreflightService, this.bmsRootRegistrations);
@@ -3154,30 +3073,6 @@ public partial class BMSLibrary : ObservableObject
         using (rwlockBMSScores.GetReaderGuard())
         {
             return activeScoreSource;
-        }
-    }
-
-    /// <summary>
-    /// 現在の score source のロード状態を返します。
-    /// </summary>
-    /// <returns>score source のロード状態。</returns>
-    internal ScoreTableLoadStatus GetScoreTableLoadStatusForDiagnostics()
-    {
-        using (rwlockBMSScores.GetReaderGuard())
-        {
-            return scoreTableLoadStatus;
-        }
-    }
-
-    /// <summary>
-    /// score source のロード失敗理由を返します。
-    /// </summary>
-    /// <returns>失敗時の診断メッセージ。失敗していない場合は空文字列。</returns>
-    internal string GetScoreTableLoadFailureMessageForDiagnostics()
-    {
-        using (rwlockBMSScores.GetReaderGuard())
-        {
-            return scoreTableLoadFailureMessage ?? string.Empty;
         }
     }
 
@@ -4107,9 +4002,7 @@ public partial class BMSLibrary : ObservableObject
                 + " packages=" + packageList.Count
                 + " roots=" + candidateSnapshot.RootCount
                 + " chunks=" + candidateSnapshot.ChunkCount
-                + " nativeBridgeMs=" + candidateSnapshot.NativeBridgeMs
-                + " managedDecodeMs=" + candidateSnapshot.ManagedDecodeMs
-                + " managedMaterializeMs=" + candidateSnapshot.ManagedMaterializeMs
+                + " materializeMs=" + candidateSnapshot.MaterializeMs
                 + " trackedFiles=" + candidateSnapshot.TrackedFileCount
                 + " resourceFiles=" + candidateSnapshot.ResourceFileCount
                 + " scanLimitExceeded=" + candidateSnapshot.ScanLimitExceeded.ToString().ToLowerInvariant()
@@ -4148,9 +4041,7 @@ public partial class BMSLibrary : ObservableObject
         {
             RootCount = candidateSnapshot.RootCount,
             ChunkCount = candidateSnapshot.ChunkCount,
-            NativeBridgeMs = candidateSnapshot.NativeBridgeMs,
-            ManagedDecodeMs = candidateSnapshot.ManagedDecodeMs,
-            ManagedMaterializeMs = candidateSnapshot.ManagedMaterializeMs,
+            MaterializeMs = candidateSnapshot.MaterializeMs,
             TrackedFileCount = candidateSnapshot.TrackedFileCount,
             ResourceFileCount = candidateSnapshot.ResourceFileCount,
             ScanLimitExceeded = candidateSnapshot.ScanLimitExceeded,
@@ -4337,7 +4228,7 @@ public partial class BMSLibrary : ObservableObject
             sourceSurfaceByRoot[root] = view;
             snapshot.TrackedFileCount += view.TrackedFileCount;
             snapshot.ResourceFileCount += view.ResourceFileCount;
-            snapshot.ManagedMaterializeMs += view.HashMaterializeMs;
+            snapshot.MaterializeMs += view.HashMaterializeMs;
             snapshot.VisitedFileSystemEntryCount += view.VisitedFileSystemEntryCount;
             snapshot.MaxVisitedFileSystemEntryCount = Math.Max(snapshot.MaxVisitedFileSystemEntryCount, view.MaxVisitedFileSystemEntryCount);
             snapshot.ScanLimitExceeded = snapshot.ScanLimitExceeded || view.ScanLimitExceeded;
@@ -5063,18 +4954,32 @@ public partial class BMSLibrary : ObservableObject
         LeapYearFolderRepairResult leapYearRepairResult = new();
         LeapYearFolderRepairNotification repairNotification = null;
         bool initializationFailed = false;
+        // init_library_enter より前の直列区間だけを、起動時に限って記録します。並行する走査本体は含みません。
+        StartupPreparationTrace preparationTrace = isStartup && installPerformanceLoggingEnabled
+            ? new(LogInstallPerformance, "operationToken=" + (originatingRequest?.OperationToken ?? 0L)) : StartupPreparationTrace.Disabled;
         try
         {
             if (!isScoreOnly)
             {
-                directoryPreflightRequest = CaptureDirectoryPreflightRequest(options);
-                directoryPreflightService.EnsureAvailable(
-                    directoryPreflightRequest);
-                leapYearRepairResult = initializationService.RepairLeapYearFolderTimestamps(dbGateway, leapYearRepairApproval.ApprovedCandidates,
-                    fileMutationService, targetOnlyFileMutationOptions, GetDisplayedExceptionMessage);
+                using (StartupPreparationTrace.Span span = preparationTrace.Begin("library_directory_preflight"))
+                {
+                    directoryPreflightRequest = CaptureDirectoryPreflightRequest(options);
+                    directoryPreflightService.EnsureAvailable(
+                        directoryPreflightRequest);
+                    span?.Complete();
+                }
+                // 承認した候補がなければ修復は行われないため、区間として記録しません。
+                using (StartupPreparationTrace.Span span = leapYearRepairApproval.ApprovedCandidates.Count > 0
+                    ? preparationTrace.Begin("library_leap_year_repair") : null)
+                {
+                    leapYearRepairResult = initializationService.RepairLeapYearFolderTimestamps(dbGateway, leapYearRepairApproval.ApprovedCandidates,
+                        fileMutationService, targetOnlyFileMutationOptions, GetDisplayedExceptionMessage);
+                    span?.Complete();
+                }
             }
             if (songTblFileCheck)
             {
+                using StartupPreparationTrace.Span span = preparationTrace.Begin("library_scan_request");
                 List<string> fileCheckPrefetchDirectories =
                     [.. directoryPreflightRequest.ScanRootDirectories];
                 fileScanGeneration = libraryFileScanPipelineOwner.BeginFileScanRequest(
@@ -5087,12 +4992,17 @@ public partial class BMSLibrary : ObservableObject
                         force: true),
                     directoryPreflightRequest, warningObserver);
                 fileScanLifecycleStarted = true;
+                span?.Complete();
             }
             // 外部DBの取得を局所結果へ集めてから、既存の確定区間で一組を採用します。
-            ScoreTableLoadResult scoreAttempt = isStartup || isScoreOnly
-                ? initializationService.LoadScoreTable(dbGateway, options) : null;
+            ScoreTableLoadResult scoreAttempt = null;
+            if (isStartup || isScoreOnly)
             {
-                NLogWrapper.DebuggerLogger?.Trace("hazimari: " + GC.GetTotalMemory(forceFullCollection: false));
+                using StartupPreparationTrace.Span span = preparationTrace.Begin("library_score_load");
+                scoreAttempt = initializationService.LoadScoreTable(dbGateway, options);
+                span?.Complete();
+            }
+            {
                 LogInstallPerformance("init_library_enter mode=" + mode + " songTblLoad=" + songTblLoad.ToString().ToLowerInvariant() + " songTblFileCheck=" + songTblFileCheck.ToString().ToLowerInvariant() + " installTblCheck=" + flag.ToString().ToLowerInvariant() + " rwlockInitAll currentRead=" + rwlockBMSFilesInitializedAll.CurrentReadCount + " lockingRead=" + rwlockBMSFilesInitializedAll.LockingReadCount + " lockingWrite=" + rwlockBMSFilesInitializedAll.LockingWriteCount + " waitingWrite=" + rwlockBMSFilesInitializedAll.WaitingWriteCount);
                 if (isStartup)
                 {
@@ -5346,121 +5256,6 @@ public partial class BMSLibrary : ObservableObject
         {
             QueueDeferredRankingRefresh(followUp.Reason);
         }
-        QueuePostInitializeGarbageCollection(followUp.Reason);
-    }
-
-    private long postInitializeGcGeneration;
-
-    private void QueuePostInitializeGarbageCollection(string reason)
-    {
-        if (TrySkipForShutdown("post_initialize_gc", reason))
-        {
-            return;
-        }
-        long generation = Interlocked.Increment(ref postInitializeGcGeneration);
-        var performanceInteraction =
-            PerformanceInteraction.Existing("post_initialize_gc", generation, generation);
-        if (Net10PerformanceLog.IsEnabled)
-        {
-            Net10PerformanceLog.Write(
-                performanceInteraction,
-                "owner_queued",
-                "reason=" + (reason ?? "unknown")
-                + " owner=required_scheduler_idle"
-                + FormatStartupBackgroundWorkSnapshot());
-        }
-
-        Task Work()
-        {
-            string terminalStage = null;
-            string terminalFields = null;
-            try
-            {
-                if (IsShutdownRequested)
-                {
-                    LogInstallPerformance("post_initialize_gc skipped reason=shutdown_requested requestReason=" + (reason ?? "unknown"));
-                    terminalStage = "terminal_skipped";
-                    terminalFields = "reason=shutdown_requested";
-                    return Task.CompletedTask;
-                }
-                long managedBytesBefore = GC.GetTotalMemory(forceFullCollection: false);
-                int gen0Before = GC.CollectionCount(0);
-                int gen1Before = GC.CollectionCount(1);
-                int gen2Before = GC.CollectionCount(2);
-                if (Net10PerformanceLog.IsEnabled)
-                {
-                    Net10PerformanceLog.Write(
-                        performanceInteraction,
-                        "owner_started",
-                        "owner=required_scheduler_idle"
-                        + FormatStartupBackgroundWorkSnapshot()
-                        + " managedBytesBefore=" + managedBytesBefore
-                        + " gen0Before=" + gen0Before
-                        + " gen1Before=" + gen1Before
-                        + " gen2Before=" + gen2Before);
-                }
-                var stopwatch = Stopwatch.StartNew();
-                GC.Collect();
-                stopwatch.Stop();
-                long managedBytesAfter = GC.GetTotalMemory(forceFullCollection: false);
-                NLogWrapper.DebuggerLogger?.Trace("owari: " + managedBytesAfter);
-                LogInstallPerformance("post_initialize_gc done"
-                    + " reason=" + (reason ?? "unknown")
-                    + " elapsedMs=" + stopwatch.ElapsedMilliseconds
-                    + " managedBytes=" + managedBytesAfter);
-                terminalStage = "terminal_applied";
-                terminalFields = "elapsedMs=" + stopwatch.ElapsedMilliseconds
-                    + " managedBytesBefore=" + managedBytesBefore
-                    + " managedBytesAfter=" + managedBytesAfter
-                    + " reclaimedManagedBytes=" + Math.Max(0L, managedBytesBefore - managedBytesAfter)
-                    + " gen0Delta=" + (GC.CollectionCount(0) - gen0Before)
-                    + " gen1Delta=" + (GC.CollectionCount(1) - gen1Before)
-                    + " gen2Delta=" + (GC.CollectionCount(2) - gen2Before);
-            }
-            catch (Exception ex)
-            {
-                LogInstallPerformanceWarn("post_initialize_gc failed"
-                    + " reason=" + (reason ?? "unknown")
-                    + " message=" + GetDisplayedExceptionMessage(ex).Replace(Environment.NewLine, " | "));
-                terminalStage = "terminal_failed";
-                terminalFields = "exception=" + ex.GetType().Name;
-            }
-            finally
-            {
-                if (Net10PerformanceLog.IsEnabled && terminalStage != null)
-                {
-                    Net10PerformanceLog.Write(
-                        performanceInteraction,
-                        terminalStage,
-                        terminalFields
-                        + FormatStartupBackgroundWorkSnapshot());
-                }
-            }
-            return Task.CompletedTask;
-        }
-
-        if (StartupBackgroundTaskScheduler != null)
-        {
-            if (!StartupBackgroundTaskScheduler("post_initialize_gc", reason ?? "queue", null, Work))
-            {
-                LogInstallPerformance("post_initialize_gc skipped reason=scheduler_rejected requestReason=" + (reason ?? "unknown"));
-            }
-            return;
-        }
-        LogInstallPerformance("post_initialize_gc skipped reason=no_scheduler requestReason=" + (reason ?? "unknown"));
-    }
-
-    private string FormatStartupBackgroundWorkSnapshot()
-    {
-        Func<StartupBackgroundWorkSnapshot> provider = StartupBackgroundWorkSnapshotProvider;
-        if (provider == null)
-        {
-            return " startupBacklogState=unavailable";
-        }
-        StartupBackgroundWorkSnapshot snapshot = provider();
-        return " startupQueued=" + snapshot.QueuedCount
-            + " startupRunning=" + snapshot.RunningCount
-            + " startupBacklog=" + snapshot.BacklogCount;
     }
 
     private void TryImportChartInfoMetadataBundleAtStartup()
@@ -5907,22 +5702,6 @@ public partial class BMSLibrary : ObservableObject
         catalogFileMutationReadinessOwner.MarkConverged();
     }
 
-    private static bool ArePathSetsEqual(IEnumerable<string> first, IEnumerable<string> second)
-    {
-        return new HashSet<string>(
-            (first ?? []).Where(path => !string.IsNullOrWhiteSpace(path)).Select(SafeFullPathOrOriginal),
-            StringComparer.OrdinalIgnoreCase)
-            .SetEquals((second ?? []).Where(path => !string.IsNullOrWhiteSpace(path)).Select(SafeFullPathOrOriginal));
-    }
-
-    private static bool AreLr2BuiltinCustomFolderConfigurationEqual(
-        Lr2BuiltinCustomFolderSettings first,
-        Lr2BuiltinCustomFolderSettings second)
-    {
-        return (first?.CustomFolderMask ?? 0) == (second?.CustomFolderMask ?? 0)
-            && (first?.TitleFlashHours ?? 24) == (second?.TitleFlashHours ?? 24);
-    }
-
     private static string SafeFullPathOrOriginal(string path)
     {
         if (string.IsNullOrWhiteSpace(path))
@@ -6128,13 +5907,6 @@ public partial class BMSLibrary : ObservableObject
             CreateLr2SongDbSyncBuiltinFolderSourceDirectories(options));
     }
 
-    private static Lr2FolderFileCandidateSnapshot MergeLr2FolderFileCandidateSurface(
-        Lr2FolderFileCandidateSnapshot baseCandidates,
-        Lr2SongDbSyncPreparedDataSurface preparedSurface)
-    {
-        return Lr2FolderFileDiscoveryService.MergeCandidateSurface(baseCandidates, preparedSurface);
-    }
-
     private static Lr2FolderFileCandidateSnapshot CreateIncompleteLr2FolderCandidateSnapshot()
     {
         return new Lr2FolderFileCandidateSnapshot(
@@ -6150,11 +5922,6 @@ public partial class BMSLibrary : ObservableObject
             .Concat(options.LR2CustomFolderAdditionalOutputBaseDirs)
             .Where(path => !string.IsNullOrWhiteSpace(path))
             .Distinct(StringComparer.OrdinalIgnoreCase)];
-    }
-
-    private static List<string> CreateLr2BuiltinCustomFolderPruneDirectories()
-    {
-        return Lr2FolderFileDiscoveryService.CreateBuiltinCustomFolderPruneDirectories();
     }
 
     private List<string> CreateLr2SongDbSyncBuiltinFolderSourceDirectories(BmsLibraryOptionsSnapshot options = null)
@@ -6180,11 +5947,6 @@ public partial class BMSLibrary : ObservableObject
     internal BeMusicSeeker.Models.ChartDetails ResolveChartInfo(string sha256, string md5)
     {
         return catalogChartInfoOwner.ResolveChartInfo(sha256, md5);
-    }
-
-    private static bool IsCurrentChartInfoRow(BeMusicSeeker.Models.ChartDetails row)
-    {
-        return row != null && row.parser_version >= BmsLibraryDbGateway.CurrentChartInfoParserVersion;
     }
 
     /// <summary>
@@ -6367,11 +6129,6 @@ public partial class BMSLibrary : ObservableObject
     internal Dictionary<string, BeMusicSeeker.Models.ChartDetails> LoadChartInfoMapSnapshot()
     {
         return catalogChartInfoOwner.LoadChartInfoMap(dbGateway);
-    }
-
-    private Dictionary<string, BeMusicSeeker.Models.ChartDetails> CreateHydratedChartInfoIndexSha256Snapshot()
-    {
-        return catalogChartInfoOwner.CreateSha256Snapshot();
     }
 
     internal Dictionary<string, BeMusicSeeker.Models.ChartDetails> LoadChartInfosBySha256(IEnumerable<string> sha256s)
@@ -6997,11 +6754,12 @@ public partial class BMSLibrary : ObservableObject
         set => catalogOwnedCollectionOwner.InstalledChartLookupStoreWorkObserver = value;
     }
 
-    internal OwnedHashIndexWarmupResult WarmOwnedChartHashIndexSnapshot(string reason)
+    /// <summary>先行する主索引の準備後に失効した場合も含め、現在の所持ハッシュ索引を取得して利用状況を記録します。</summary>
+    internal OwnedHashIndexWarmupResult WarmOwnedChartHashIndexSnapshot(string reason, CancellationToken cancellationToken = default)
     {
         var stopwatch = Stopwatch.StartNew();
         OwnedChartHashIndexVersionedSnapshot snapshot = catalogOwnedCollectionOwner.GetHashIndexSnapshot(
-            CancellationToken.None,
+            cancellationToken,
             out bool cacheHit,
             out int staleRetryCount);
         stopwatch.Stop();
@@ -7050,6 +6808,11 @@ public partial class BMSLibrary : ObservableObject
             out cacheHit,
             out staleRetryCount);
     }
+
+    /// <summary>事前準備の候補表をカタログ排他の外で構築し、設置済みなら再利用します。失効による同期再構築だけを再試行に数えます。</summary>
+    internal PlaylistLibraryResolveIndexSnapshot PrewarmPlaylistLibraryResolveIndex(
+        CancellationToken cancellationToken, out bool cacheHit, out int staleRetryCount)
+        => catalogOwnedCollectionOwner.PrewarmPlaylistLibraryResolveIndex(cancellationToken, out cacheHit, out staleRetryCount);
 
     /// <summary>履歴の出所に応じて、取得済みのMD5またはSHA-256を共通のカタログ索引へ照合します。</summary>
     internal PlayHistoryProjectionIndex CreatePlayHistoryProjectionIndex(
@@ -7209,15 +6972,6 @@ public partial class BMSLibrary : ObservableObject
         return installDestinationStateOwner.OverlayRuntimeStates(CreateOwnedChartInfoFullBackfillTargetSnapshot());
     }
 
-    private ILibraryChartCanonicalLookup CreateOwnedCanonicalChartLookupUnsafe()
-    {
-
-        lock (lockOwnedChartCollection)
-        {
-            return catalogOwnedCollectionOwner.Collection.CreateCanonicalChartLookupSnapshot();
-        }
-    }
-
     private List<LibraryChartRef> CreateOwnedRealPathChartRefsUnsafe(string directoryPath)
     {
 
@@ -7304,37 +7058,32 @@ public partial class BMSLibrary : ObservableObject
         return result;
     }
 
-    /// <summary>
-    /// duplicate merge / install state 判定用の primary md5 lookup を readiness 外で温めます。
-    /// full directory lookup は構築しません。
-    /// </summary>
-    /// <param name="reason">warmup を要求した理由。</param>
-    /// <returns>warmup 結果。</returns>
-    internal InstalledPrimaryHashWarmupResult WarmInstalledPrimaryHashLookup(string reason)
+    /// <summary>主索引を準備し、通常一覧の起動準備でのみ未構築の所持索引との初期集計を共用します。</summary>
+    internal InstalledPrimaryHashWarmupResult WarmInstalledPrimaryHashLookup(
+        string reason, bool warmOwnedHashIfCold = false, CancellationToken cancellationToken = default)
     {
         var stopwatch = Stopwatch.StartNew();
-        bool built = EnsureInstalledPrimaryHashLookupBuiltUnsafe(
-            out long buildMs,
-            out int bmsCount,
-            out int bmsonCount);
-        int primaryHashCount = catalogOwnedCollectionOwner.GetInstalledPrimaryHashCount();
+        CatalogOwnedCollectionOwner.PrimaryHashBuildResult build = catalogOwnedCollectionOwner.EnsureInstalledPrimaryHashLookupBuilt(
+            LogInstallPerformance, warmOwnedHashIfCold, cancellationToken);
         bool fullDirectoryLookupInitialized = libraryMutationOwner.IsInstalledChartLookupIndexInitializedForDiagnostics();
         stopwatch.Stop();
         var result = new InstalledPrimaryHashWarmupResult
         {
             IndexName = "installed_primary_hash",
-            Status = built ? "built" : "cached",
+            Status = build.Built ? "built" : "cached",
             ElapsedMs = stopwatch.ElapsedMilliseconds,
-            BuildMs = buildMs,
-            PrimaryHashCount = primaryHashCount,
-            BmsCount = bmsCount,
-            BmsonCount = bmsonCount,
+            BuildMs = build.BuildMs,
+            BuiltOwnedHash = build.BuiltOwnedHash,
+            PrimaryHashCount = build.PrimaryHashCount,
+            BmsCount = build.BmsCount,
+            BmsonCount = build.BmsonCount,
             FullDirectoryLookupInitialized = fullDirectoryLookupInitialized
         };
         LogInstallPerformance("owned_adjacent_index_warmup index=" + result.IndexName
             + " reason=" + (reason ?? string.Empty)
             + " status=" + result.Status
             + " elapsedMs=" + result.ElapsedMs
+            + " builtOwnedHash=" + result.BuiltOwnedHash
             + " buildMs=" + result.BuildMs
             + " primaryHashes=" + result.PrimaryHashCount
             + " files=" + result.BmsCount
@@ -7366,48 +7115,6 @@ public partial class BMSLibrary : ObservableObject
             {
                 return catalogOwnedCollectionOwner.Collection.CountLibraryChartRefsUnderRealPath(directoryPath) > 0;
             }
-        }
-    }
-
-    private List<string> CreateOwnedRealPathChartDirectoriesUnsafe(string directoryPath)
-    {
-
-        lock (lockOwnedChartCollection)
-        {
-            return catalogOwnedCollectionOwner.Collection.CreateChartDirectoriesUnderRealPath(directoryPath);
-        }
-    }
-
-    /// <summary>
-    /// optional ref indexを構築せず、owned collectionのexact path索引からcanonical順の既存refを取得します。
-    /// </summary>
-    /// <param name="paths">照合するexact path。</param>
-    /// <param name="chartRefs">一致した現在owner ref。</param>
-    /// <returns>owned collectionが初期化済みで取得できた場合はtrue。</returns>
-    private bool TryCreateOwnedCanonicalChartRefsForPathsUnsafe(
-        IEnumerable<string> paths,
-        out List<LibraryChartRef> chartRefs)
-    {
-        lock (lockOwnedChartCollection)
-        {
-            chartRefs = catalogOwnedCollectionOwner.Collection.CreateLibraryChartRefsForCanonicalPaths(paths);
-            return true;
-        }
-    }
-
-    private List<ChartFile> CreateOwnedDirectChildChartFilesUnsafe(
-        IEnumerable<string> directoryPaths,
-        bool includeWarningSnapshot,
-        bool includeResourceReferences)
-    {
-
-        lock (lockOwnedChartCollection)
-        {
-            return catalogOwnedCollectionOwner.Collection.CreateSnapshotForDirectChildDirectories(
-                directoryPaths,
-                includeWarningSnapshot: includeWarningSnapshot,
-                includeResourceReferences: includeResourceReferences,
-                includeScoreSnapshot: false);
         }
     }
 
@@ -7487,11 +7194,6 @@ public partial class BMSLibrary : ObservableObject
         }
     }
 
-    private void DispatchWarningPresentationChanged(string reason)
-    {
-        libraryMutationOwner.DispatchWarningPresentationChanged(reason);
-    }
-
     private void HandleCatalogChartInfoOwnerEvent(CatalogChartInfoOwnerEvent ownerEvent)
     {
         if (ownerEvent == null)
@@ -7510,20 +7212,6 @@ public partial class BMSLibrary : ObservableObject
                 libraryMutationOwner.DispatchWarningPresentationChanged(ownerEvent.Reason, ownerEvent.ChangedMd5s, ownerEvent.ChangedSha256s, ownerEvent.ChangedCharts, basicValuesChanged: ownerEvent.ChangedCharts.Count > 0);
                 break;
         }
-    }
-
-    private bool EnsureInstalledPrimaryHashLookupBuiltUnsafe(
-        out long buildMs,
-        out int bmsCount,
-        out int bmsonCount,
-        Action<string> logOverride = null)
-    {
-        return catalogOwnedCollectionOwner.EnsureInstalledPrimaryHashLookupBuilt(
-            catalogOwnedCollectionOwner,
-            out buildMs,
-            out bmsCount,
-            out bmsonCount,
-            logOverride ?? LogInstallPerformance);
     }
 
     /// <summary>
@@ -7732,9 +7420,6 @@ public partial class BMSLibrary : ObservableObject
             throw new OperationCanceledException();
         }
     }
-
-    private static List<ChartFile> CreateBmsChartSubsetSnapshot(IEnumerable<ChartFile> charts) =>
-        [.. (charts ?? []).Where(chart => chart?.Kind == ChartFileKind.Bms)];
 
     private static List<ChartFile> NormalizeResourceMaintenanceTargetCharts(IEnumerable<ChartFile> charts)
     {
@@ -8755,6 +8440,7 @@ public partial class BMSLibrary : ObservableObject
                     or ChartWarningKind.InstallEstimationMetadataMismatch
                     or ChartWarningKind.InstallEstimationUnrelated
                     or ChartWarningKind.InstallEstimationMetadataUnavailable
+                    or ChartWarningKind.InstallEstimationSoundSet
                     or ChartWarningKind.InstallEstimationReinstallNotImproved
                     or ChartWarningKind.InstalledDestinationAmbiguous
                     or ChartWarningKind.InstalledDestinationAutoAppliedAmbiguous
@@ -9499,14 +9185,6 @@ public partial class BMSLibrary : ObservableObject
     internal string NormalizeAutoRenameFolderName(string folderName)
         => libraryMutationOwner.NormalizeAutoRenameFolderName(folderName);
 
-    private List<ChartFile> CreateDirectLibraryChartSnapshotsInFolders(IReadOnlyCollection<string> folderPaths)
-    {
-        return CreateOwnedDirectChildChartFilesUnsafe(
-            folderPaths,
-            includeWarningSnapshot: true,
-            includeResourceReferences: false);
-    }
-
     /// <summary>実変更範囲が保存済みLR2管理出力へ交差する場合だけPを非待機取得します。呼出元は停止・物理変更前に呼び、公開・通知・cleanup終端まで保持します。</summary>
     /// <param name="paths">固定した実sourceとdestination。全件譜面の走査は行いません。</param>
     /// <param name="recursive">祖先フォルダ全体の移動・削除も交差に含めるか。</param>
@@ -9635,16 +9313,6 @@ public partial class BMSLibrary : ObservableObject
             targetOnlyFileMutationOptions,
             info => NLogWrapper.FileLogger?.Info(info),
             (ex, message) => NLogWrapper.FileLogger?.Warn(ex, message));
-    }
-
-    private string GetNonConflictingPathWithSuffix(string requestedPath)
-    {
-        return libraryFileOperationsService.GetNonConflictingPathWithSuffix(requestedPath);
-    }
-
-    private string TryComputeFileMd5ForPath(string filePath, string logCategory = null)
-    {
-        return libraryFileOperationsService.TryComputeFileMd5ForPath(filePath, logCategory, info => NLogWrapper.FileLogger?.Info(info));
     }
 
     internal void RenameBMSFilesExtensions(IEnumerable<ChartFile> charts, string newExt, LibraryOperationNotices notices, bool? unregister = false)

@@ -88,7 +88,7 @@ internal sealed class LibraryFileScanPipelineOwner
 
     private readonly BmsLibraryInitializationService initializationService;
 
-    private readonly EverythingNative everythingNative;
+    private readonly EverythingClient everythingClient;
 
     private readonly IChartFileScanner chartFileScanner;
 
@@ -133,7 +133,7 @@ internal sealed class LibraryFileScanPipelineOwner
         Func<FileScanCatalogReplacementEvent, Action> publishCatalogReplacement,
         Func<FileScanCatalogResidualEvent, Action> publishCatalogResidual,
         BmsLibraryInitializationService initializationService,
-        EverythingNative everythingNative,
+        EverythingClient everythingClient,
         IChartFileScanner chartFileScanner = null,
         IRootFileEnumerator rootFileEnumerator = null,
         LibraryDirectoryPreflightService directoryPreflightService = null, BmsRootRegistrationStore bmsRootRegistrations = null)
@@ -164,10 +164,10 @@ internal sealed class LibraryFileScanPipelineOwner
             getDisplayedExceptionMessage,
             logEverythingScan,
             lr2Synchronization,
-            everythingNative,
+            everythingClient,
             rootFileEnumerator);
         this.initializationService = initializationService ?? throw new ArgumentNullException(nameof(initializationService));
-        this.everythingNative = everythingNative ?? throw new ArgumentNullException(nameof(everythingNative));
+        this.everythingClient = everythingClient ?? throw new ArgumentNullException(nameof(everythingClient));
         this.chartFileScanner = chartFileScanner;
         this.rootFileEnumerator = rootFileEnumerator;
         this.directoryPreflightService = directoryPreflightService ?? new LibraryDirectoryPreflightService();
@@ -356,11 +356,11 @@ internal sealed class LibraryFileScanPipelineOwner
     {
         if (!IsAuthoritativeChartScan(scan)) { return roots.ToList(); }
         ChartScanResult surface = scan.Result;
-        bool native = scan.ScanSource == ChartScanSource.Everything;
-        IEnumerable<string> observed = native ? surface.ChartDirectories : [];
+        bool fromEverything = scan.ScanSource == ChartScanSource.Everything;
+        IEnumerable<string> observed = fromEverything ? surface.ChartDirectories : [];
         // Fastのroot自身のEntryは入力から作られます。実際に列挙した子要素だけを補助の根拠にします。
         observed = observed.Concat(surface.DirectoryEntriesByPath.Values.Select(entry => entry.Path)
-            .Where(path => (native && scan.DirectoryQueryHitCount > 0)
+            .Where(path => (fromEverything && scan.DirectoryQueryHitCount > 0)
                 || !roots.Any(root => CustomFolderOutputBaseSearchRootSyncService.IsSameDirectory(path, root))))
             .Concat(surface.ChartFilePaths).Concat(surface.TextFileEntriesByPath.Values.Select(entry => entry.Path));
         var confirmed = new List<string>(roots.Count);
@@ -507,7 +507,7 @@ internal sealed class LibraryFileScanPipelineOwner
         Func<bool> isActive,
         Action<string> queueFallbackWarning)
     {
-        IChartFileScanner scanner = chartFileScanner ?? new EverythingFileScanner(everythingNative);
+        IChartFileScanner scanner = chartFileScanner ?? new EverythingFileScanner(everythingClient);
         void ReportScanner(string label)
         {
             if (isActive())
@@ -529,7 +529,7 @@ internal sealed class LibraryFileScanPipelineOwner
             queueFallbackWarning(reason);
         }
 
-        ReportScanner("Native");
+        ReportScanner("Everything");
         bool verboseLog = everythingScanLoggingEnabled();
         ChartScanExecutionResult scanResult;
         try
@@ -550,15 +550,9 @@ internal sealed class LibraryFileScanPipelineOwner
             return scanResult;
         }
 
-        string nativeFailureReason = scanResult?.ErrorReason ?? "unknown";
-        if (IsNativeBridgeContractFailure(nativeFailureReason))
-        {
-            LogEverythingScan("chart native file scan failed reason=" + nativeFailureReason);
-            return scanResult;
-        }
-
-        LogEverythingScan("chart native file scan unavailable reason=" + nativeFailureReason + " fallback=managed");
-        QueueEverythingFallbackWarning(nativeFailureReason);
+        string everythingFailureReason = scanResult?.ErrorReason ?? "unknown";
+        LogEverythingScan("chart everything file scan unavailable reason=" + everythingFailureReason + " fallback=managed");
+        QueueEverythingFallbackWarning(everythingFailureReason);
         ReportScanner("Fallback");
         ChartScanExecutionResult fallbackResult;
         try
@@ -577,22 +571,23 @@ internal sealed class LibraryFileScanPipelineOwner
         if (!IsAuthoritativeChartScan(fallbackResult))
         {
             string fallbackFailureReason = GetChartScanFailureReason(fallbackResult);
-            LogEverythingScan("chart fallback file scan failed nativeReason=" + nativeFailureReason + " fallbackReason=" + fallbackFailureReason);
+            string combinedReason = fallbackFailureReason + " (everything: " + everythingFailureReason + ")";
+            LogEverythingScan("chart fallback file scan failed everythingReason=" + everythingFailureReason + " fallbackReason=" + fallbackFailureReason);
             return new ChartScanExecutionResult
             {
                 ScanSource = ChartScanSource.Fallback,
                 Success = false,
                 IsComplete = false,
-                ErrorReason = "chart_fallback_file_scan_failed:" + fallbackFailureReason + " (native: " + nativeFailureReason + ")",
-                IncompleteReason = fallbackFailureReason,
+                ErrorReason = "chart_fallback_file_scan_failed:" + combinedReason,
+                IncompleteReason = combinedReason,
                 FallbackUsed = true,
-                FallbackReason = nativeFailureReason
+                FallbackReason = everythingFailureReason
             };
         }
         fallbackResult.ScanSource = ChartScanSource.Fallback;
         fallbackResult.FallbackUsed = true;
-        fallbackResult.FallbackReason = nativeFailureReason;
-        LogEverythingScan("chart fallback file scan succeeded nativeReason=" + nativeFailureReason + " charts=" + fallbackResult.Result.ChartFilePaths.Count + " dirs=" + fallbackResult.Result.ChartDirectories.Count);
+        fallbackResult.FallbackReason = everythingFailureReason;
+        LogEverythingScan("chart fallback file scan succeeded everythingReason=" + everythingFailureReason + " charts=" + fallbackResult.Result.ChartFilePaths.Count + " dirs=" + fallbackResult.Result.ChartDirectories.Count);
         return fallbackResult;
     }
 
@@ -766,7 +761,7 @@ internal sealed class LibraryFileScanPipelineOwner
             IReadOnlyList<ChartFile> currentBmsonRows = catalogOwnedCollectionOwner.BmsonRows;
             SongTableFileCheckResult fileCheckResult = initializationService.ApplyFileScanDiff(
                 dbGateway,
-                everythingNative,
+                everythingClient,
                 options,
                 currentBmsRows,
                 resolvedChartScanPrefetchInfo.ScanResult,
@@ -1122,19 +1117,6 @@ internal sealed class LibraryFileScanPipelineOwner
             return "scan_result_missing";
         }
         return scanResult.Success ? "scan_incomplete" : "scan_failed";
-    }
-
-    private static bool IsNativeBridgeContractFailure(string reason)
-    {
-        if (string.IsNullOrWhiteSpace(reason))
-        {
-            return false;
-        }
-        if (reason.StartsWith("directory_surface_failed:", StringComparison.OrdinalIgnoreCase))
-        {
-            return RootFileEnumerationService.IsBridgeContractFailure(reason.Substring("directory_surface_failed:".Length));
-        }
-        return RootFileEnumerationService.IsBridgeContractFailure(reason);
     }
 
     private void LogFileScanFailures(SongTableFileCheckResult result, string reason)

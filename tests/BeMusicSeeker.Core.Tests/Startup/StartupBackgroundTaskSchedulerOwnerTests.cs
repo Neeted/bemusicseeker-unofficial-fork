@@ -11,6 +11,69 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed class StartupBackgroundTaskSchedulerOwnerTests
 {
+    /// <summary>追加枠を一つずつ空け、保守・一覧・補完の選択、導入保守の依存、索引の実終端までの追跡を確認します。</summary>
+    [TestMethod]
+    public async Task AdditionalProgress_ChoosesListAfterMaintenanceBeforeBackfillAndAwaitsIndex()
+    {
+        StartupBackgroundTaskSchedulerOwner owner = CreateOwner();
+        owner.Reset(false);
+        long generation = owner.CurrentGeneration;
+        owner.BeginAdditionalProgress(19, generation);
+        const string list = StartupPostInitializationWarmupOwner.SchedulerTaskName;
+        string[] names = ["chart_info_backfill", list, "installable_maintenance",
+            "maintenance_hydration", "playlist_url_completion", "library_folder_tree_refresh", "playlist_library_index_prewarm", "external_table_catalog"];
+        Dictionary<string, TaskCompletionSource> releases = names.ToDictionary(name => name, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        var starts = System.Threading.Channels.Channel.CreateUnbounded<string>();
+        using (owner.BeginAdmissionScope(19, generation))
+        {
+            owner.RegisterAdditionalWarmup(19, generation);
+            foreach (string name in names)
+            {
+                string? dependency = name == "installable_maintenance" ? "chart_info_backfill,maintenance_hydration" : null;
+                owner.Queue(name, "startup", dependency, async () =>
+                {
+                    starts.Writer.TryWrite(name);
+                    await releases[name].Task;
+                    if (name == list) { owner.CompleteAdditionalWarmup(19, generation); }
+                });
+            }
+        }
+        owner.MarkRequiredInitializationSchedulingComplete();
+        owner.MarkPostInitializationSchedulingComplete();
+        owner.Start();
+        Task idle = owner.WaitForFullyIdleAsync();
+        async Task<string> NextAsync()
+        {
+            Task<string> arrival = starts.Reader.ReadAsync().AsTask();
+            await TestUiDispatcherHost.AwaitNotificationAsync(arrival, idle, "追加処理の次の実行枠");
+            return await arrival;
+        }
+        try
+        {
+            CollectionAssert.AreEquivalent(new[] { "external_table_catalog", "playlist_library_index_prewarm", "library_folder_tree_refresh" },
+                new[] { await NextAsync(), await NextAsync(), await NextAsync() });
+            releases["library_folder_tree_refresh"].SetResult();
+            foreach (string expected in new[] { "playlist_url_completion", "maintenance_hydration", list, "chart_info_backfill", "installable_maintenance" })
+            {
+                Assert.AreEqual(expected, await NextAsync());
+                releases[expected].SetResult();
+            }
+            releases["external_table_catalog"].SetResult();
+            await WaitUntilAsync(owner, () => owner.CaptureAdditionalProgressSnapshot().Terminated == names.Length - 1);
+            Assert.IsFalse(starts.Reader.TryPeek(out _));
+            Assert.IsFalse(owner.CaptureAdditionalProgressSnapshot().IsComplete);
+            Assert.IsFalse(idle.IsCompleted);
+            releases["playlist_library_index_prewarm"].SetResult();
+            await idle;
+            Assert.IsTrue(owner.CaptureAdditionalProgressSnapshot().IsComplete);
+        }
+        finally
+        {
+            foreach (TaskCompletionSource? release in releases.Values) { release.TrySetResult(); }
+            await idle;
+        }
+    }
+
     /// <summary>実受付の置換を一件に集約し、失敗・破棄・同じ起動からの派生を実終端で数えます。受付scope外の手動仕事は集計せず、独立仕事が残っていても追加親は終端します。</summary>
     [TestMethod]
     public async Task AdditionalProgress_CountsLogicalWorkAndTerminalStatesWithoutLeakingScope()
@@ -73,9 +136,9 @@ public sealed class StartupBackgroundTaskSchedulerOwnerTests
         finally { independentRelease.TrySetResult(); await WaitForFullyIdleAsync(owner); }
     }
 
-    /// <summary>同じ起動識別の順位を保持しても、必須入力と起動仕事の実終端後にメンテナンス・GC・追加集計を終えます。独立順位は全体終端に残し、必要な依存を飛ばしません。</summary>
+    /// <summary>同じ起動識別の順位を保持しても、必須入力と起動仕事の実終端後にメンテナンス・追加集計を終えます。独立順位は全体終端に残し、必要な依存を飛ばしません。</summary>
     [TestMethod]
-    public async Task AdditionalProgress_GarbageCollectionIgnoresIndependentRankingButWaitsForStartupAndRequiredWork()
+    public async Task AdditionalProgress_IgnoresIndependentRankingButWaitsForStartupAndRequiredWork()
     {
         StartupBackgroundTaskSchedulerOwner owner = CreateOwner();
         owner.Reset(false);
@@ -90,7 +153,7 @@ public sealed class StartupBackgroundTaskSchedulerOwnerTests
         var startupRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var additionalTerminal = new TaskCompletionSource<StartupAdditionalProgressSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
         owner.AdditionalProgressChanged += snapshot => { if (snapshot.IsComplete) { additionalTerminal.TrySetResult(snapshot); } };
-        int maintenanceRuns = 0, gcRuns = 0;
+        int maintenanceRuns = 0;
         using (owner.BeginAdmissionScope(token, generation))
         {
             owner.Queue("ranking_refresh_deferred", "startup", null, async () =>
@@ -114,11 +177,6 @@ public sealed class StartupBackgroundTaskSchedulerOwnerTests
                 Interlocked.Increment(ref maintenanceRuns);
                 return Task.CompletedTask;
             });
-            owner.Queue("post_initialize_gc", "startup", null, () =>
-            {
-                Interlocked.Increment(ref gcRuns);
-                return Task.CompletedTask;
-            });
         }
         owner.MarkRequiredInitializationSchedulingComplete();
         owner.MarkPostInitializationSchedulingComplete();
@@ -129,15 +187,13 @@ public sealed class StartupBackgroundTaskSchedulerOwnerTests
             Assert.AreEqual(token, rankingEntered.Task.Result.OperationToken);
             Assert.AreEqual(generation, rankingEntered.Task.Result.Generation);
             Assert.AreEqual(0, Volatile.Read(ref maintenanceRuns));
-            Assert.AreEqual(0, Volatile.Read(ref gcRuns));
             requiredRelease.TrySetResult();
             startupRelease.TrySetResult();
             await TestUiDispatcherHost.AwaitNotificationAsync(additionalTerminal.Task, WaitForFullyIdleAsync(owner), "startup additional terminal before ranking");
             StartupAdditionalProgressSnapshot completed = await additionalTerminal.Task;
-            Assert.AreEqual(4, completed.Total);
-            Assert.AreEqual(4, completed.Terminated);
+            Assert.AreEqual(3, completed.Total);
+            Assert.AreEqual(3, completed.Terminated);
             Assert.AreEqual(1, maintenanceRuns);
-            Assert.AreEqual(1, gcRuns);
             Assert.IsFalse(rankingRelease.Task.IsCompleted);
             Assert.IsFalse(owner.IsIdle);
             Assert.IsFalse(owner.IsFullyIdle);
@@ -151,9 +207,9 @@ public sealed class StartupBackgroundTaskSchedulerOwnerTests
         }
     }
 
-    /// <summary>HTTP・両索引準備の実workerを同時保持し、追加3/全体4/各レーン1を超えず、全対象終端後だけGCを開始します。実DBの排他は別の受付回帰が担います。</summary>
+    /// <summary>HTTP・両索引準備の実workerを同時保持し、追加3/全体4/各レーン1を超えず、全対象の実終端まで追跡します。実DBの排他は別の受付回帰が担います。</summary>
     [TestMethod]
-    public async Task AdditionalProgress_IndependentLanesRunTogetherAndGcWaitsForActualTerminals()
+    public async Task AdditionalProgress_IndependentLanesRunTogetherAndTrackActualTerminals()
     {
         StartupBackgroundTaskSchedulerOwner owner = CreateOwner();
         owner.Reset(false);
@@ -161,8 +217,7 @@ public sealed class StartupBackgroundTaskSchedulerOwnerTests
         owner.BeginAdditionalProgress(18, generation);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var allEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        int active = 0, maximum = 0, postActive = 0, postMaximum = 0, entered = 0, gcRuns = 0;
-        int activeAtGcStart = -1;
+        int active = 0, maximum = 0, postActive = 0, postMaximum = 0, entered = 0;
         var activeByName = new ConcurrentDictionary<string, int>();
         var maximumByName = new ConcurrentDictionary<string, int>();
         void Queue(string name, bool additional)
@@ -187,12 +242,6 @@ public sealed class StartupBackgroundTaskSchedulerOwnerTests
             Queue("external_table_catalog", true);
             Queue("playlist_library_index_prewarm", true);
             Queue(StartupPostInitializationWarmupOwner.SchedulerTaskName, true);
-            owner.Queue("post_initialize_gc", "last", null, () =>
-            {
-                activeAtGcStart = Volatile.Read(ref active);
-                Interlocked.Increment(ref gcRuns);
-                return Task.CompletedTask;
-            });
         }
         Queue("required", false);
         owner.MarkRequiredInitializationSchedulingComplete();
@@ -203,22 +252,21 @@ public sealed class StartupBackgroundTaskSchedulerOwnerTests
             await TestUiDispatcherHost.AwaitNotificationAsync(allEntered.Task, WaitForFullyIdleAsync(owner), "all independent lanes");
             Assert.AreEqual(3, Volatile.Read(ref postActive));
             Assert.AreEqual(4, Volatile.Read(ref active));
-            Assert.AreEqual(0, Volatile.Read(ref gcRuns));
+            Assert.IsFalse(owner.CaptureAdditionalProgressSnapshot().IsComplete);
             using (owner.BeginAdmissionScope(18, generation))
             {
                 Queue("external_table_catalog", true);
                 Queue("playlist_library_index_prewarm", true);
             }
-            Assert.AreEqual(new StartupBackgroundWorkSnapshot(3, 4), owner.CaptureWorkSnapshot());
+            Assert.AreEqual(new StartupBackgroundWorkSnapshot(2, 4), owner.CaptureWorkSnapshot());
             release.TrySetResult();
             await WaitForFullyIdleAsync(owner);
-            Assert.AreEqual(1, gcRuns);
-            Assert.AreEqual(0, activeAtGcStart);
+            Assert.IsTrue(owner.CaptureAdditionalProgressSnapshot().IsComplete);
             Assert.IsTrue(maximumByName.Values.All(value => value == 1), "同じレーンの実workerを重ねて開始しません。");
             Assert.AreEqual(4, maximum);
             Assert.AreEqual(3, postMaximum);
-            Assert.AreEqual(6, owner.CaptureAdditionalProgressSnapshot().Total);
-            Assert.AreEqual(6, owner.CaptureAdditionalProgressSnapshot().Terminated);
+            Assert.AreEqual(5, owner.CaptureAdditionalProgressSnapshot().Total);
+            Assert.AreEqual(5, owner.CaptureAdditionalProgressSnapshot().Terminated);
         }
         finally { release.TrySetResult(); await WaitForFullyIdleAsync(owner); }
     }
@@ -938,93 +986,6 @@ public sealed class StartupBackgroundTaskSchedulerOwnerTests
     }
 
     /// <summary>
-    /// 後続GCは実行中の必須処理が終端へ到達してから開始し、必須処理と同時に実行しない。
-    /// </summary>
-    [TestMethod]
-    public async Task PostInitializationGarbageCollectionWaitsForRequiredWorkToBecomeIdle()
-    {
-        var requiredEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var requiredRelease = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var postEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        StartupBackgroundTaskSchedulerOwner owner = CreateOwner();
-        try
-        {
-            owner.Queue("chart_info_hydration", "required", null, async () =>
-            {
-                requiredEntered.TrySetResult(true);
-                await requiredRelease.Task.ConfigureAwait(false);
-            });
-            owner.Queue("post_initialize_gc", "post", null, () =>
-            {
-                postEntered.TrySetResult(true);
-                return Task.CompletedTask;
-            });
-            owner.MarkRequiredInitializationSchedulingComplete();
-            owner.MarkPostInitializationSchedulingComplete();
-            owner.Start();
-
-            await TestUiDispatcherHost.AwaitNotificationAsync(requiredEntered.Task, WaitForFullyIdleAsync(owner), nameof(owner));
-            Assert.IsFalse(postEntered.Task.IsCompleted);
-            Assert.IsFalse(owner.IsIdle);
-
-            requiredRelease.SetResult(true);
-            await TestUiDispatcherHost.AwaitNotificationAsync(postEntered.Task, WaitForFullyIdleAsync(owner), nameof(owner));
-            await WaitForFullyIdleAsync(owner);
-        }
-        finally
-        {
-            requiredRelease.TrySetResult(true);
-            if (!owner.IsStarted) { owner.RequestShutdown("test_cleanup"); }
-            await WaitForFullyIdleAsync(owner);
-        }
-    }
-
-    /// <summary>
-    /// 後続GCは必須登録の終了と遅れて登録した必須処理の終端を待ち、登録途中の空queueを完了として扱わない。
-    /// </summary>
-    [TestMethod]
-    public async Task PostInitializationGarbageCollectionWaitsForRequiredSchedulingClosure()
-    {
-        var requiredEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var requiredRelease = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var postEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        StartupBackgroundTaskSchedulerOwner owner = CreateOwner();
-        try
-        {
-            owner.Queue("post_initialize_gc", "post", null, () =>
-            {
-                postEntered.TrySetResult(true);
-                return Task.CompletedTask;
-            });
-            owner.Start();
-            owner.MarkPostInitializationSchedulingComplete();
-
-            Assert.IsFalse(postEntered.Task.IsCompleted);
-
-            owner.Queue("chart_info_hydration", "required", null, async () =>
-            {
-                requiredEntered.TrySetResult(true);
-                await requiredRelease.Task.ConfigureAwait(false);
-            });
-            Assert.IsFalse(postEntered.Task.IsCompleted);
-
-            owner.MarkRequiredInitializationSchedulingComplete();
-            await TestUiDispatcherHost.AwaitNotificationAsync(requiredEntered.Task, WaitForFullyIdleAsync(owner), nameof(owner));
-            Assert.IsFalse(postEntered.Task.IsCompleted);
-
-            requiredRelease.SetResult(true);
-            await TestUiDispatcherHost.AwaitNotificationAsync(postEntered.Task, WaitForFullyIdleAsync(owner), nameof(owner));
-            await WaitForFullyIdleAsync(owner);
-        }
-        finally
-        {
-            requiredRelease.TrySetResult(true);
-            if (!owner.IsStarted) { owner.RequestShutdown("test_cleanup"); }
-            await WaitForFullyIdleAsync(owner);
-        }
-    }
-
-    /// <summary>
     /// 導入済み保守は必須登録が閉じるまで開始せず、遅れて追加した必須処理の終端後に開始する。
     /// </summary>
     [TestMethod]
@@ -1301,15 +1262,15 @@ public sealed class StartupBackgroundTaskSchedulerOwnerTests
     }
 
     /// <summary>
-    /// 古い世代の必須登録終了は新世代のGCを開始させず、現世代の終了通知だけで実行を許す。
+    /// 古い世代の必須登録終了は新世代の導入保守を開始させず、現世代の終了通知だけで実行を許す。
     /// </summary>
     [TestMethod]
-    public async Task StaleRequiredSchedulingClosureCannotReleaseNewGenerationGarbageCollection()
+    public async Task StaleRequiredSchedulingClosureCannotReleaseNewGenerationInstallableMaintenance()
     {
         var postEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         StartupBackgroundTaskSchedulerOwner owner = CreateOwner();
 
-        owner.Queue("post_initialize_gc", "post", null, () =>
+        owner.Queue("installable_maintenance", "post", null, () =>
         {
             postEntered.TrySetResult(true);
             return Task.CompletedTask;
@@ -1327,27 +1288,27 @@ public sealed class StartupBackgroundTaskSchedulerOwnerTests
     }
 
     /// <summary>
-    /// 旧世代GCの実行中はreset後の必須処理も開始せず、世代変更で実行中の排他を失わない。
+    /// 旧世代の導入保守の実行中はreset後の必須処理も開始せず、世代変更で実行中の排他を失わない。
     /// </summary>
     [TestMethod]
-    public async Task RunningGarbageCollectionBlocksRequiredWorkAfterGenerationReset()
+    public async Task RunningInstallableMaintenanceBlocksRequiredWorkAfterGenerationReset()
     {
-        var garbageCollectionEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var garbageCollectionRelease = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var maintenanceEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var maintenanceRelease = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var requiredEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         StartupBackgroundTaskSchedulerOwner owner = CreateOwner();
         try
         {
-            owner.Queue("post_initialize_gc", "post", null, async () =>
+            owner.Queue("installable_maintenance", "post", null, async () =>
             {
-                garbageCollectionEntered.TrySetResult(true);
-                await garbageCollectionRelease.Task.ConfigureAwait(false);
+                maintenanceEntered.TrySetResult(true);
+                await maintenanceRelease.Task.ConfigureAwait(false);
             });
             owner.MarkRequiredInitializationSchedulingComplete();
             owner.MarkPostInitializationSchedulingComplete();
             owner.Start();
 
-            await TestUiDispatcherHost.AwaitNotificationAsync(garbageCollectionEntered.Task, WaitForFullyIdleAsync(owner), nameof(owner));
+            await TestUiDispatcherHost.AwaitNotificationAsync(maintenanceEntered.Task, WaitForFullyIdleAsync(owner), nameof(owner));
 
             owner.Reset(startImmediately: true);
             owner.Queue("chart_info_hydration", "required", null, () =>
@@ -1358,16 +1319,16 @@ public sealed class StartupBackgroundTaskSchedulerOwnerTests
             owner.MarkRequiredInitializationSchedulingComplete();
             owner.MarkPostInitializationSchedulingComplete();
 
-            // 旧世代のGC gateを保持している間、新しい必須処理が開始しないことを否定観測する。
-            Assert.IsFalse(requiredEntered.Task.Wait(TimeSpan.FromMilliseconds(250)), owner.DescribeWaitState());
+            // 旧世代の導入保守が実行枠を保持し、新世代の必須処理は待機列に残る。
+            Assert.AreEqual(new StartupBackgroundWorkSnapshot(1, 1), owner.CaptureWorkSnapshot());
 
-            garbageCollectionRelease.SetResult(true);
+            maintenanceRelease.SetResult(true);
             await TestUiDispatcherHost.AwaitNotificationAsync(requiredEntered.Task, WaitForFullyIdleAsync(owner), nameof(owner));
             await WaitForFullyIdleAsync(owner);
         }
         finally
         {
-            garbageCollectionRelease.TrySetResult(true);
+            maintenanceRelease.TrySetResult(true);
             if (!owner.IsStarted) { owner.RequestShutdown("test_cleanup"); }
             await WaitForFullyIdleAsync(owner);
         }

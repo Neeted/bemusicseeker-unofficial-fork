@@ -49,12 +49,6 @@ public sealed class PlaylistFolderNode
     public bool IsEditable => !IsSpecial;
 
     /// <summary>
-    /// このノードがドロップ先として利用可能かどうかを取得します。
-    /// 特殊ノードはドロップ不可です。
-    /// </summary>
-    public bool IsDroppable => !IsSpecial;
-
-    /// <summary>
     /// ツリー上に表示する文字列を取得します。
     /// 通常フォルダでは原値を返し、空文字だけを <c>(フォルダ名なし)</c> へ変換します。保存済みの非空の空白名はそのまま表示します。
     /// 特殊ノードでは種別に対応する表示名を返します。

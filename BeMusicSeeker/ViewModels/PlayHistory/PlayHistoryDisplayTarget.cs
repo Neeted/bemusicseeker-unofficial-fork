@@ -182,36 +182,6 @@ internal static class PlayHistoryDisplayTargetSetStore
             : JsonConvert.SerializeObject(normalized, Formatting.None);
     }
 
-    /// <summary>
-    /// 設定ダイアログの draft 変更検知用に、無効な行も落とさず安定した JSON へ変換します。
-    /// 保存形式の正規化は validation 後だけに限定し、invalid draft を「変更なし」と誤判定しないために分けています。
-    /// </summary>
-    /// <param name="targetSets">設定ダイアログ上の未保存 target set。</param>
-    /// <returns>変更検知用 JSON。draft が空の場合は空文字列。</returns>
-    internal static string SerializeDraftsForChangeTracking(IEnumerable<PlayHistoryDisplayTargetSet> targetSets)
-    {
-        List<PlayHistoryDisplayTargetSet> drafts =
-        [
-            .. (targetSets ?? [])
-                .Select(targetSet => new PlayHistoryDisplayTargetSet
-                {
-                    Name = targetSet?.Name ?? string.Empty,
-                    Targets =
-                    [
-                        .. (targetSet?.Targets ?? [])
-                            .Where(reference => reference != null)
-                            .Select(reference => new PlayHistoryDisplayTargetReference
-                            {
-                                PlaylistId = reference.PlaylistId
-                            })
-                    ]
-                })
-        ];
-        return drafts.Count == 0
-            ? string.Empty
-            : JsonConvert.SerializeObject(drafts, Formatting.None);
-    }
-
     private static IReadOnlyList<PlayHistoryDisplayTargetSet> Normalize(IEnumerable<PlayHistoryDisplayTargetSet> targetSets)
     {
         var result = new List<PlayHistoryDisplayTargetSet>();

@@ -543,7 +543,7 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
             if (kind != RequestKind.Play)
             {
                 listening = null;
-                if (!await TryStageAsync(deck, () => RetryOutputReleaseAsync(retryTemporary: kind == RequestKind.PrepareChart))) { return; }
+                if (!await TryStageAsync(deck, RetryOutputReleaseAsync)) { return; }
             }
             deck.ClearActionError();
             if (action != null)
@@ -681,10 +681,9 @@ public partial class DuplicateAudioInspectionWindow : ThemedWindow
     }
 
     /// <summary>出力を解放した後に、一時PCMの旧結果を回収します。閉鎖後の再試行にも使います。</summary>
-    internal async Task RetryOutputReleaseAsync(bool retryTemporary = false)
+    internal async Task RetryOutputReleaseAsync()
     {
         await RunOutputAsync(output.StopAsync);
-        if (retryTemporary) { await Task.Run(maker.RetryTemporaryCleanup); }
         await ReleaseRetiredSongPcmAsync(Task.CompletedTask);
     }
 

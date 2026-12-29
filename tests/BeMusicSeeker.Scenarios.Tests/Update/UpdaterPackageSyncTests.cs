@@ -972,7 +972,7 @@ public sealed class UpdaterPackageSyncTests
             WriteTextFile(packageSourceDirectoryPath, "OggVorbis.NET64.dll", "new-ogv");
             WriteTextFile(packageSourceDirectoryPath, "libs/x64/7z.dll", "new-7z-native");
             WriteTextFile(packageSourceDirectoryPath, "e_sqlite3.dll", "new-e-sqlite3");
-            WriteTextFile(packageSourceDirectoryPath, "native/EverythingBridge_x64.dll", "new-bridge");
+            WriteTextFile(packageSourceDirectoryPath, "native/component.dll", "new-component");
             WriteTextFile(packageSourceDirectoryPath, "lang/ja-JP.json", "{}");
             WriteTextFile(packageSourceDirectoryPath, "update-managed-files.txt", string.Join(Environment.NewLine, new[]
             {
@@ -984,7 +984,7 @@ public sealed class UpdaterPackageSyncTests
                 "OggVorbis.NET64.dll",
                 "libs/x64/7z.dll",
                 "e_sqlite3.dll",
-                "native/EverythingBridge_x64.dll",
+                "native/component.dll",
                 "lang/ja-JP.json"
             }));
             ZipFile.CreateFromDirectory(packageSourceDirectoryPath, packagePath);
@@ -1651,7 +1651,51 @@ public sealed class UpdaterPackageSyncTests
     }
 
     /// <summary>
-    /// 共有ディレクトリの管理ファイル適用後に再起動が失敗しても未管理の兄弟を残して復元し、復元範囲の過剰な削除を検出する。
+    /// 新しい一覧から外れた管理ファイルだけを退役し、同じディレクトリの一覧外のファイルを残すことで、退役漏れとディレクトリごとの削除を検出する。
+    /// </summary>
+    [TestMethod]
+    public void ApplyUpdate_RetiresFilesDroppedFromManifestAndKeepsSiblings()
+    {
+        WithTemporaryDirectory(delegate (string tempDirectoryPath)
+        {
+            string appDirectoryPath = Path.Combine(tempDirectoryPath, "app");
+            string packageSourceDirectoryPath = Path.Combine(tempDirectoryPath, "package-source");
+            string packagePath = Path.Combine(tempDirectoryPath, "app", "update_work", "downloads", "package.zip");
+            string backupDirectoryPath = Path.Combine(appDirectoryPath, "update_backup");
+
+            WriteTextFile(appDirectoryPath, "native/retired-1.dll", "old-1");
+            WriteTextFile(appDirectoryPath, "native/retired-2.dll", "old-2");
+            WriteTextFile(appDirectoryPath, "native/user.dll", "user-file");
+            CopyRestartExecutable(appDirectoryPath);
+            WriteTextFile(appDirectoryPath, "update-managed-files.txt", string.Join(Environment.NewLine, new[]
+            {
+                "native/retired-1.dll",
+                "native/retired-2.dll",
+                "restart.json",
+                "restart.exe"
+            }));
+            WriteTextFile(packageSourceDirectoryPath, "BeMusicSeeker.Updater.exe", "new-updater");
+            CopyRestartExecutable(packageSourceDirectoryPath);
+            WriteTextFile(packageSourceDirectoryPath, "update-managed-files.txt", string.Join(Environment.NewLine, new[]
+            {
+                "BeMusicSeeker.Updater.exe",
+                "restart.json",
+                "restart.exe"
+            }));
+            ZipFile.CreateFromDirectory(packageSourceDirectoryPath, packagePath);
+
+            Commands.RunUpdater(appDirectoryPath, packagePath, backupDirectoryPath);
+
+            Assert.AreEqual("new-updater", File.ReadAllText(Path.Combine(appDirectoryPath, "BeMusicSeeker.Updater.exe")));
+            CollectionAssert.AreEqual(
+                new[] { "user.dll" },
+                Directory.GetFiles(Path.Combine(appDirectoryPath, "native")).Select(Path.GetFileName).ToArray());
+            Assert.AreEqual("user-file", File.ReadAllText(Path.Combine(appDirectoryPath, "native", "user.dll")));
+        });
+    }
+
+    /// <summary>
+    /// 共有ディレクトリの管理ファイルの適用と退役の後に再起動が失敗しても、未管理の兄弟を残して両方を復元し、復元漏れと過剰な削除を検出する。
     /// </summary>
     /// <remarks>実ファイルの確定・復元と元の再起動失敗を観測するため、managed buildの既存callback境界を使用する。ほかのツール起動ケースが実配布プロセスを分担する。</remarks>
     [TestMethod]
@@ -1665,12 +1709,14 @@ public sealed class UpdaterPackageSyncTests
             string backupDirectoryPath = Path.Combine(appDirectoryPath, "update_backup");
 
             WriteTextFile(appDirectoryPath, "docs/a.txt", "old-managed");
+            WriteTextFile(appDirectoryPath, "docs/retired.txt", "old-retired");
             WriteTextFile(appDirectoryPath, "docs/user.txt", "user-file");
             WriteTextFile(appDirectoryPath, "zz", "blocking-file");
             CopyRestartExecutable(appDirectoryPath);
             WriteTextFile(appDirectoryPath, "update-managed-files.txt", string.Join(Environment.NewLine, new[]
             {
                 "docs/a.txt",
+                "docs/retired.txt",
                 "restart.json",
                 "restart.exe"
             }));
@@ -1687,6 +1733,7 @@ public sealed class UpdaterPackageSyncTests
             Commands.ApplyUpdateExpectRestartFailure(appDirectoryPath, packagePath, backupDirectoryPath);
 
             Assert.AreEqual("old-managed", File.ReadAllText(Path.Combine(appDirectoryPath, "docs", "a.txt")));
+            Assert.AreEqual("old-retired", File.ReadAllText(Path.Combine(appDirectoryPath, "docs", "retired.txt")));
             Assert.AreEqual("user-file", File.ReadAllText(Path.Combine(appDirectoryPath, "docs", "user.txt")));
             Assert.AreEqual("blocking-file", File.ReadAllText(Path.Combine(appDirectoryPath, "zz")));
         });

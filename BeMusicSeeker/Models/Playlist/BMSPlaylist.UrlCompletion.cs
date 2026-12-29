@@ -21,19 +21,15 @@ public partial class BMSPlaylist
 
     private static readonly AppHttpClient playlistUrlCompletionStellaHttpClient = AppHttpClient.Create(PlaylistUrlCompletionTimeoutMs);
 
+    private static readonly Uri playlistUrlCompletionStellaUri = new(PlaylistUrlCompletionSupport.StellaScoreUploadFullJsonUri);
+
+    private readonly ExternalDataCache externalDataCache;
+
     private readonly object playlistUrlCompletionSnapshotLock = new();
 
     private readonly SemaphoreSlim playlistUrlCompletionRefreshSemaphore = new(1, 1);
 
-    private IReadOnlyDictionary<string, PlaylistUrlCompletionCandidate> playlistUrlCompletionTsvSnapshot = new Dictionary<string, PlaylistUrlCompletionCandidate>(StringComparer.OrdinalIgnoreCase);
-
-    private IReadOnlyDictionary<string, PlaylistUrlCompletionCandidate> playlistUrlCompletionStellaSnapshot = new Dictionary<string, PlaylistUrlCompletionCandidate>(StringComparer.OrdinalIgnoreCase);
-
-    private Uri playlistUrlCompletionTsvSnapshotSourceUri;
-
-    private bool playlistUrlCompletionTsvSnapshotFetched;
-
-    private bool playlistUrlCompletionStellaSnapshotFetched;
+    private PlaylistUrlCompletionSources playlistUrlCompletionSources;
 
     private long playlistUrlCompletionRequestedVersion;
 
@@ -67,8 +63,12 @@ public partial class BMSPlaylist
     internal void SchedulePlaylistUrlCompletionRefresh(string reason)
     {
         string normalizedReason = string.IsNullOrWhiteSpace(reason) ? "unspecified" : reason;
-        playlistUrlCompletionLatestReason = normalizedReason;
-        long requestedVersion = Interlocked.Increment(ref playlistUrlCompletionRequestedVersion);
+        long requestedVersion;
+        lock (playlistUrlCompletionSnapshotLock)
+        {
+            playlistUrlCompletionLatestReason = normalizedReason;
+            requestedVersion = Interlocked.Increment(ref playlistUrlCompletionRequestedVersion);
+        }
         LogPlaylistUrlCompletionDiagnostic(() => NLogWrapper.FileLogger?.Info("playlist_url_completion schedule version=" + requestedVersion + " reason=" + normalizedReason));
         async Task work()
         {
@@ -110,23 +110,28 @@ public partial class BMSPlaylist
         {
             throw new ArgumentNullException(nameof(table));
         }
+        if (IsShutdownRequested) { return; }
         PlaylistUrlCompletionOptionsSnapshot options = GetPlaylistUrlCompletionOptions();
-        PlaylistUrlCompletionApplyStats applyStats = ApplyPlaylistUrlCompletionToTableCore(table, options);
+        PlaylistUrlCompletionSources sources = CapturePlaylistUrlCompletionSources(options);
+        PlaylistUrlCompletionApplyStats applyStats = ApplyPlaylistUrlCompletionToTableCore(table, options, sources.TsvCandidates, sources.StellaCandidates);
         LogPlaylistUrlCompletionDiagnostic(() => NLogWrapper.FileLogger?.Info("playlist_url_completion apply_cached_table reason=" + (reason ?? string.Empty) + " table=" + FormatTextForLog(table.name) + " entries=" + applyStats.EntryCount + " changed=" + applyStats.ChangedEntryCount + " runtimeUrl=" + applyStats.RuntimeUrlCount + " runtimeUrlDiff=" + applyStats.RuntimeUrlDiffCount));
     }
 
+    /// <summary>現在の取得元に対応する保持済み候補を、同期・取込みした表へまとめて適用します。</summary>
     internal void ApplyCachedPlaylistUrlCompletionToTables(IEnumerable<BMSTable> tables, string reason)
     {
+        if (IsShutdownRequested) { return; }
         List<BMSTable> tableList = [.. (tables ?? []).Where(table => table != null).Distinct()];
         if (tableList.Count == 0)
         {
             return;
         }
         PlaylistUrlCompletionOptionsSnapshot options = GetPlaylistUrlCompletionOptions();
+        PlaylistUrlCompletionSources sources = CapturePlaylistUrlCompletionSources(options);
         PlaylistUrlCompletionApplyStats aggregateStats = default;
         foreach (BMSTable table in tableList)
         {
-            aggregateStats.Add(ApplyPlaylistUrlCompletionToTableCore(table, options));
+            aggregateStats.Add(ApplyPlaylistUrlCompletionToTableCore(table, options, sources.TsvCandidates, sources.StellaCandidates));
         }
         LogPlaylistUrlCompletionDiagnostic(() => NLogWrapper.FileLogger?.Info("playlist_url_completion apply_cached_tables reason=" + (reason ?? string.Empty) + " tables=" + aggregateStats.TableCount + " entries=" + aggregateStats.EntryCount + " changed=" + aggregateStats.ChangedEntryCount + " runtimeUrl=" + aggregateStats.RuntimeUrlCount + " runtimeUrlDiff=" + aggregateStats.RuntimeUrlDiffCount));
     }
@@ -138,12 +143,17 @@ public partial class BMSPlaylist
         {
             while (true)
             {
-                long targetVersion = Interlocked.Read(ref playlistUrlCompletionRequestedVersion);
+                long targetVersion;
+                string reason;
+                lock (playlistUrlCompletionSnapshotLock)
+                {
+                    targetVersion = Interlocked.Read(ref playlistUrlCompletionRequestedVersion);
+                    reason = playlistUrlCompletionLatestReason;
+                }
                 if (Interlocked.Read(ref playlistUrlCompletionCompletedVersion) >= targetVersion)
                 {
                     return;
                 }
-                string reason = playlistUrlCompletionLatestReason;
                 await RefreshPlaylistUrlCompletionCoreAsync(targetVersion, reason).ConfigureAwait(false);
                 Interlocked.Exchange(ref playlistUrlCompletionCompletedVersion, targetVersion);
                 if (Interlocked.Read(ref playlistUrlCompletionRequestedVersion) == targetVersion)
@@ -163,179 +173,183 @@ public partial class BMSPlaylist
 
     private async Task RefreshPlaylistUrlCompletionCoreAsync(long version, string reason)
     {
-        startupReadinessCoordinator.ShutdownToken.ThrowIfCancellationRequested();
+        CancellationToken shutdown = startupReadinessCoordinator.ShutdownToken;
+        bool isCurrent() => !shutdown.IsCancellationRequested && Interlocked.Read(ref playlistUrlCompletionRequestedVersion) == version;
+        shutdown.ThrowIfCancellationRequested();
         LogPlaylistUrlCompletionDiagnostic(() => NLogWrapper.FileLogger?.Info("playlist_url_completion start version=" + version + " reason=" + reason));
         await EnsureAllPlaylistEntriesLoadedAsync("playlist_url_completion").ConfigureAwait(false);
+        shutdown.ThrowIfCancellationRequested();
+        if (!isCurrent()) { return; }
+
         PlaylistUrlCompletionOptionsSnapshot options = GetPlaylistUrlCompletionOptions();
         if (!options.EnablePlaylistUrlCompletion)
         {
-            PlaylistUrlCompletionApplyStats disabledApplyStats = ClearPlaylistUrlCompletionFromLoadedTables();
-            LogPlaylistUrlCompletionDiagnostic(() => NLogWrapper.FileLogger?.Info("playlist_url_completion finish version=" + version + " reason=" + reason + " disabled=true tables=" + disabledApplyStats.TableCount + " entries=" + disabledApplyStats.EntryCount + " changed=" + disabledApplyStats.ChangedEntryCount));
+            PlaylistUrlCompletionApplyStats cleared = ClearPlaylistUrlCompletionFromLoadedTables();
+            LogPlaylistUrlCompletionDiagnostic(() => NLogWrapper.FileLogger?.Info("playlist_url_completion finish version=" + version + " reason=" + reason + " disabled=true tables=" + cleared.TableCount + " entries=" + cleared.EntryCount + " changed=" + cleared.ChangedEntryCount));
             return;
         }
+
         string configuredTsvSource = options.PlaylistMd5UrlMappingTsvUri;
-        Uri tsvSourceUri = null;
-        bool hasConfiguredTsvSource = !string.IsNullOrWhiteSpace(configuredTsvSource);
-        bool hasValidConfiguredTsvSource = !hasConfiguredTsvSource || PlaylistUrlCompletionSupport.TryResolveSourceUri(configuredTsvSource, out tsvSourceUri);
-        if (hasConfiguredTsvSource && !hasValidConfiguredTsvSource)
+        if (!PlaylistUrlCompletionSupport.TryResolveSourceUri(configuredTsvSource, out Uri tsvUri) && !string.IsNullOrWhiteSpace(configuredTsvSource))
         {
-            LogPlaylistUrlCompletionDiagnostic(() => NLogWrapper.FileLogger?.Warn("playlist_url_completion_tsv_invalid_source raw=" + configuredTsvSource));
+            LogPlaylistUrlCompletionDiagnostic(() => NLogWrapper.FileLogger?.Warn("playlist_url_completion_tsv_invalid_source"));
         }
-        Task<PlaylistUrlCompletionRefreshSourceResult> tsvTask = FetchPlaylistUrlCompletionTsvSnapshotAsync(tsvSourceUri, hasConfiguredTsvSource, hasValidConfiguredTsvSource);
-        Task<PlaylistUrlCompletionRefreshSourceResult> stellaTask = FetchPlaylistUrlCompletionStellaSnapshotAsync(options);
-        PlaylistUrlCompletionRefreshSourceResult[] refreshResults = await Task.WhenAll(tsvTask, stellaTask)
+        bool useStella = options.EnableStellaFullPlaylistUrlCompletion;
+        PlaylistUrlCompletionSources previous;
+        lock (playlistUrlCompletionSnapshotLock)
+        {
+            previous = playlistUrlCompletionSources;
+        }
+        var available = new PlaylistUrlCompletionSources(
+            ReadPlaylistUrlCompletionSource(ExternalDataKind.Md5UrlMap, tsvUri, previous.Tsv),
+            useStella ? ReadPlaylistUrlCompletionSource(ExternalDataKind.StellaUploadFull, playlistUrlCompletionStellaUri, previous.Stella) : previous.Stella,
+            useStella);
+        bool applyAvailable = available.HasCandidates || (previous.HasCandidates && (available.HasVersion || tsvUri == null));
+        if (applyAvailable)
+        {
+            bool published = TryPublishPlaylistUrlCompletionSources(available, isCurrent);
+            shutdown.ThrowIfCancellationRequested();
+            if (!published) { return; }
+            ApplyAndLogPlaylistUrlCompletion(options, available, version, reason, "available");
+        }
+        // 有効な切替先に保存版がなければ、既存行の変更は取得結果と一緒に確定します。
+        // それまで前のスナップショットを保持するため、再予約後も解除の要否を判定できます。
+        shutdown.ThrowIfCancellationRequested();
+        if (!isCurrent()) { return; }
+
+        Task<PlaylistUrlCompletionSourceUpdate> tsvTask = FetchPlaylistUrlCompletionSourceAsync(
+            ExternalDataKind.Md5UrlMap, tsvUri, available.Tsv, playlistUrlCompletionTsvHttpClient, playlistUrlCompletionTsvContentFetcher, shutdown);
+        Task<PlaylistUrlCompletionSourceUpdate> stellaTask = FetchPlaylistUrlCompletionSourceAsync(
+            ExternalDataKind.StellaUploadFull, useStella ? playlistUrlCompletionStellaUri : null, available.Stella,
+            playlistUrlCompletionStellaHttpClient, playlistUrlCompletionStellaContentFetcher, shutdown);
+        PlaylistUrlCompletionSourceUpdate[] updates = await Task.WhenAll(tsvTask, stellaTask)
             .LoggingAndPropagate((task, _, _, _) =>
             {
                 if (task.IsFaulted)
                 {
-                    // 並行した取得元の失敗をここで診断し、表示用の例外履歴は保持しません。
-                    NLogWrapper.FileLogger?.Warn(task.Exception, "playlist_url_completion_sources_failed version=" + version + " reason=" + reason);
+                    LogPlaylistUrlCompletionDiagnostic(() => NLogWrapper.FileLogger?.Warn(task.Exception, "playlist_url_completion_sources_failed version=" + version + " reason=" + reason));
                 }
             }).ConfigureAwait(false);
-        startupReadinessCoordinator.ShutdownToken.ThrowIfCancellationRequested();
-        PlaylistUrlCompletionRefreshSourceResult tsvResult = refreshResults[0];
-        PlaylistUrlCompletionRefreshSourceResult stellaResult = refreshResults[1];
-        PlaylistUrlCompletionApplyStats applyStats = ApplyPlaylistUrlCompletionToLoadedTablesCore(
-            options,
-            tsvResult.Snapshot.Candidates,
-            stellaResult.Snapshot.Candidates);
-        LogPlaylistUrlCompletionDiagnostic(() => NLogWrapper.FileLogger?.Info("playlist_url_completion finish version=" + version + " reason=" + reason + " tsvCandidates=" + tsvResult.Snapshot.CandidateCount + " tsvDuplicateSkipped=" + tsvResult.Snapshot.DuplicateCount + " tsvIgnored=" + tsvResult.Snapshot.IgnoredRowCount + " tsvSnapshotReplaced=" + tsvResult.ShouldReplaceSnapshot.ToString().ToLowerInvariant() + " tsvSnapshotCached=" + tsvResult.UsedCachedSnapshot.ToString().ToLowerInvariant() + " stellaCandidates=" + stellaResult.Snapshot.CandidateCount + " stellaDuplicateSkipped=" + stellaResult.Snapshot.DuplicateCount + " stellaIgnored=" + stellaResult.Snapshot.IgnoredRowCount + " stellaSnapshotReplaced=" + stellaResult.ShouldReplaceSnapshot.ToString().ToLowerInvariant() + " stellaSnapshotCached=" + stellaResult.UsedCachedSnapshot.ToString().ToLowerInvariant() + " tables=" + applyStats.TableCount + " entries=" + applyStats.EntryCount + " changed=" + applyStats.ChangedEntryCount + " runtimeUrl=" + applyStats.RuntimeUrlCount + " runtimeUrlDiff=" + applyStats.RuntimeUrlDiffCount));
+        shutdown.ThrowIfCancellationRequested();
+        var refreshed = new PlaylistUrlCompletionSources(updates[0].Version, updates[1].Version, useStella);
+        if (refreshed == available && applyAvailable) { return; }
+        bool publishedRefresh = TryPublishPlaylistUrlCompletionSources(refreshed, isCurrent);
+        shutdown.ThrowIfCancellationRequested();
+        if (!publishedRefresh) { return; }
+        if ((!applyAvailable && previous.HasCandidates)
+            || !ReferenceEquals(refreshed.Tsv?.Snapshot, available.Tsv?.Snapshot)
+            || !ReferenceEquals(refreshed.Stella?.Snapshot, available.Stella?.Snapshot))
+        {
+            ApplyAndLogPlaylistUrlCompletion(options, refreshed, version, reason, "refreshed");
+            if (updates[0].Content != null)
+            {
+                externalDataCache?.Write(ExternalDataKind.Md5UrlMap, tsvUri, updates[0].Content, isCurrent);
+            }
+            if (updates[1].Content != null)
+            {
+                externalDataCache?.Write(ExternalDataKind.StellaUploadFull, playlistUrlCompletionStellaUri, updates[1].Content, isCurrent);
+            }
+        }
+        shutdown.ThrowIfCancellationRequested();
     }
 
-    private async Task<PlaylistUrlCompletionRefreshSourceResult> FetchPlaylistUrlCompletionTsvSnapshotAsync(Uri sourceUri, bool hasConfiguredSource, bool hasValidConfiguredSource)
+    private PlaylistUrlCompletionSourceVersion ReadPlaylistUrlCompletionSource(
+        ExternalDataKind kind, Uri source, PlaylistUrlCompletionSourceVersion current)
     {
-        if (!hasConfiguredSource)
-        {
-            lock (playlistUrlCompletionSnapshotLock)
-            {
-                playlistUrlCompletionTsvSnapshot = PlaylistUrlCompletionSourceSnapshot.Empty.Candidates;
-                playlistUrlCompletionTsvSnapshotFetched = true;
-                playlistUrlCompletionTsvSnapshotSourceUri = null;
-            }
-            return PlaylistUrlCompletionRefreshSourceResult.ReplaceWith(PlaylistUrlCompletionSourceSnapshot.Empty);
-        }
-        if (!hasValidConfiguredSource || sourceUri == null)
-        {
-            return PlaylistUrlCompletionRefreshSourceResult.KeepCurrent(GetCachedPlaylistUrlCompletionTsvSnapshot());
-        }
-        lock (playlistUrlCompletionSnapshotLock)
-        {
-            if (playlistUrlCompletionTsvSnapshotFetched && PlaylistUrlCompletionSupport.UriEquals(playlistUrlCompletionTsvSnapshotSourceUri, sourceUri))
-            {
-                return PlaylistUrlCompletionRefreshSourceResult.FromCache(new PlaylistUrlCompletionSourceSnapshot(playlistUrlCompletionTsvSnapshot, 0, 0));
-            }
-        }
+        if (source == null) { return null; }
+        if (PlaylistUrlCompletionSupport.UriEquals(current?.Source, source)) { return current; }
+
+        string content = externalDataCache?.Read(kind, source);
+        if (content == null) { return null; }
+        PlaylistUrlCompletionSourceSnapshot snapshot = ParsePlaylistUrlCompletionSource(kind, source, content, "cache");
+        return snapshot == null ? null : new PlaylistUrlCompletionSourceVersion(source, snapshot, ExternalDataCache.Hash(content), Fetched: false);
+    }
+
+    private static async Task<PlaylistUrlCompletionSourceUpdate> FetchPlaylistUrlCompletionSourceAsync(
+        ExternalDataKind kind, Uri source, PlaylistUrlCompletionSourceVersion current,
+        AppHttpClient httpClient, Func<Uri, CancellationToken, Task<string>> contentFetcher, CancellationToken shutdown)
+    {
+        if (source == null || current?.Fetched == true) { return new(current, null); }
+
+        string content;
         try
         {
-            string content = await FetchPlaylistUrlCompletionTsvContentAsync(sourceUri, startupReadinessCoordinator.ShutdownToken).ConfigureAwait(false);
-            startupReadinessCoordinator.ShutdownToken.ThrowIfCancellationRequested();
-            PlaylistUrlCompletionSourceSnapshot snapshot = PlaylistUrlCompletionSupport.ParseMd5UrlMappingTsv(content);
-            lock (playlistUrlCompletionSnapshotLock)
-            {
-                playlistUrlCompletionTsvSnapshot = snapshot.Candidates;
-                playlistUrlCompletionTsvSnapshotFetched = true;
-                playlistUrlCompletionTsvSnapshotSourceUri = sourceUri;
-            }
-            return PlaylistUrlCompletionRefreshSourceResult.ReplaceWith(snapshot);
+            Task<string> fetch = contentFetcher == null
+                ? httpClient.GetStringAsync(source, cancellationToken: shutdown)
+                : contentFetcher(source, shutdown);
+            content = await fetch.ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (startupReadinessCoordinator.IsShutdownRequested) { throw; }
-        catch (TaskCanceledException ex)
+        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { throw; }
+        // ホスト変換や本文の自動伸張に失敗した例外は、実HTTPの取得境界で判定します。
+        catch (Exception failure) when (
+            failure is HttpRequestException or IOException or UnauthorizedAccessException or OperationCanceledException
+            || (contentFetcher == null && !source.IsFile && failure is (UriFormatException or InvalidDataException)))
         {
-            LogPlaylistUrlCompletionDiagnostic(() => NLogWrapper.FileLogger?.Warn(ex, "playlist_url_completion_tsv_timeout source=" + sourceUri + " timeoutMs=" + PlaylistUrlCompletionTimeoutMs));
-            return PlaylistUrlCompletionRefreshSourceResult.KeepCurrent(GetCachedPlaylistUrlCompletionTsvSnapshot());
+            LogPlaylistUrlCompletionDiagnostic(() => NLogWrapper.FileLogger?.Warn(failure, $"playlist_url_completion_source_failed kind={kind}"));
+            return new(current, null);
         }
-        catch (Exception ex2) when (ex2 is HttpRequestException or IOException or UnauthorizedAccessException or OperationCanceledException)
+        shutdown.ThrowIfCancellationRequested();
+        string bodyHash = source.IsFile || content == null ? null : ExternalDataCache.Hash(content);
+        if (bodyHash != null && bodyHash == current?.BodyHash)
         {
-            LogPlaylistUrlCompletionDiagnostic(() => NLogWrapper.FileLogger?.Warn(ex2, "playlist_url_completion_tsv_failed source=" + sourceUri));
-            return PlaylistUrlCompletionRefreshSourceResult.KeepCurrent(GetCachedPlaylistUrlCompletionTsvSnapshot());
+            return new(current with { Fetched = true }, null);
         }
+
+        PlaylistUrlCompletionSourceSnapshot snapshot = ParsePlaylistUrlCompletionSource(kind, source, content, "response");
+        return snapshot == null ? new(current, null) : new(new(source, snapshot, bodyHash, Fetched: true), source.IsFile ? null : content);
     }
 
-    private async Task<PlaylistUrlCompletionRefreshSourceResult> FetchPlaylistUrlCompletionStellaSnapshotAsync(PlaylistUrlCompletionOptionsSnapshot options)
+    private static PlaylistUrlCompletionSourceSnapshot ParsePlaylistUrlCompletionSource(
+        ExternalDataKind kind, Uri source, string content, string origin)
     {
-        if (!options.EnableStellaFullPlaylistUrlCompletion)
-        {
-            return PlaylistUrlCompletionRefreshSourceResult.KeepCurrent(GetCachedPlaylistUrlCompletionStellaSnapshot());
-        }
-        var stellaUri = new Uri(PlaylistUrlCompletionSupport.StellaScoreUploadFullJsonUri, UriKind.Absolute);
-        lock (playlistUrlCompletionSnapshotLock)
-        {
-            if (playlistUrlCompletionStellaSnapshotFetched)
-            {
-                return PlaylistUrlCompletionRefreshSourceResult.FromCache(new PlaylistUrlCompletionSourceSnapshot(playlistUrlCompletionStellaSnapshot, 0, 0));
-            }
-        }
         try
         {
-            string content = await FetchPlaylistUrlCompletionStellaContentAsync(stellaUri, startupReadinessCoordinator.ShutdownToken).ConfigureAwait(false);
-            startupReadinessCoordinator.ShutdownToken.ThrowIfCancellationRequested();
-            PlaylistUrlCompletionSourceSnapshot snapshot = PlaylistUrlCompletionSupport.ParseStellaUploadFullJson(content);
-            lock (playlistUrlCompletionSnapshotLock)
-            {
-                playlistUrlCompletionStellaSnapshot = snapshot.Candidates;
-                playlistUrlCompletionStellaSnapshotFetched = true;
-            }
-            return PlaylistUrlCompletionRefreshSourceResult.ReplaceWith(snapshot);
+            return kind == ExternalDataKind.Md5UrlMap
+                ? PlaylistUrlCompletionSupport.ParseMd5UrlMappingTsv(content, requireTsvStructure: !source.IsFile)
+                : PlaylistUrlCompletionSupport.ParseStellaUploadFullJson(content ?? string.Empty);
         }
-        catch (OperationCanceledException) when (startupReadinessCoordinator.IsShutdownRequested) { throw; }
-        catch (TaskCanceledException ex)
+        catch (Exception failure) when (failure is JsonException or FormatException)
         {
-            LogPlaylistUrlCompletionDiagnostic(() => NLogWrapper.FileLogger?.Warn(ex, "playlist_url_completion_stella_timeout source=" + stellaUri + " timeoutMs=" + PlaylistUrlCompletionTimeoutMs));
-            return PlaylistUrlCompletionRefreshSourceResult.KeepCurrent(GetCachedPlaylistUrlCompletionStellaSnapshot());
-        }
-        catch (Exception ex2) when (ex2 is HttpRequestException or IOException or UnauthorizedAccessException or OperationCanceledException or JsonException or FormatException)
-        {
-            LogPlaylistUrlCompletionDiagnostic(() => NLogWrapper.FileLogger?.Warn(ex2, "playlist_url_completion_stella_failed source=" + stellaUri));
-            return PlaylistUrlCompletionRefreshSourceResult.KeepCurrent(GetCachedPlaylistUrlCompletionStellaSnapshot());
+            LogPlaylistUrlCompletionDiagnostic(() => NLogWrapper.FileLogger?.Warn(failure, $"playlist_url_completion_format_failed kind={kind} origin={origin}"));
+            return null;
         }
     }
 
-    private PlaylistUrlCompletionSourceSnapshot GetCachedPlaylistUrlCompletionTsvSnapshot()
+    private bool TryPublishPlaylistUrlCompletionSources(PlaylistUrlCompletionSources sources, Func<bool> isCurrent)
     {
         lock (playlistUrlCompletionSnapshotLock)
         {
-            return new PlaylistUrlCompletionSourceSnapshot(playlistUrlCompletionTsvSnapshot, 0, 0);
+            if (!isCurrent()) { return false; }
+            playlistUrlCompletionSources = sources;
+            return true;
         }
     }
 
-    private PlaylistUrlCompletionSourceSnapshot GetCachedPlaylistUrlCompletionStellaSnapshot()
+    private PlaylistUrlCompletionSources CapturePlaylistUrlCompletionSources(PlaylistUrlCompletionOptionsSnapshot options)
     {
+        PlaylistUrlCompletionSupport.TryResolveSourceUri(options.PlaylistMd5UrlMappingTsvUri, out Uri source);
         lock (playlistUrlCompletionSnapshotLock)
         {
-            return new PlaylistUrlCompletionSourceSnapshot(playlistUrlCompletionStellaSnapshot, 0, 0);
+            PlaylistUrlCompletionSources current = playlistUrlCompletionSources;
+            return new(
+                PlaylistUrlCompletionSupport.UriEquals(current.Tsv?.Source, source) ? current.Tsv : null,
+                current.Stella,
+                options.EnableStellaFullPlaylistUrlCompletion);
         }
     }
 
-    private async Task<string> FetchPlaylistUrlCompletionTsvContentAsync(Uri sourceUri, CancellationToken cancellationToken)
+    private void ApplyAndLogPlaylistUrlCompletion(
+        PlaylistUrlCompletionOptionsSnapshot options, PlaylistUrlCompletionSources sources, long version, string reason, string phase)
     {
-        if (playlistUrlCompletionTsvContentFetcher != null)
-        {
-            return await playlistUrlCompletionTsvContentFetcher(sourceUri, cancellationToken).ConfigureAwait(false);
-        }
-        try
-        {
-            return await playlistUrlCompletionTsvHttpClient.GetStringAsync(sourceUri, null, cancellationToken).ConfigureAwait(false);
-        }
-        catch (UriFormatException failure) when (!sourceUri.IsFile)
-        {
-            // HttpClient は取得元または自動転送先の DNS 名を作れないと、この例外を直接返します。
-            throw new HttpRequestException("Invalid HTTP host for the TSV source or redirect.", failure);
-        }
-    }
-
-    private Task<string> FetchPlaylistUrlCompletionStellaContentAsync(Uri sourceUri, CancellationToken cancellationToken)
-    {
-        if (playlistUrlCompletionStellaContentFetcher != null)
-        {
-            return playlistUrlCompletionStellaContentFetcher(sourceUri, cancellationToken);
-        }
-        return playlistUrlCompletionStellaHttpClient.GetStringAsync(sourceUri, null, cancellationToken);
+        PlaylistUrlCompletionApplyStats applied = ApplyPlaylistUrlCompletionToLoadedTablesCore(options, sources);
+        PlaylistUrlCompletionSourceSnapshot tsv = sources.Tsv?.Snapshot ?? PlaylistUrlCompletionSourceSnapshot.Empty;
+        PlaylistUrlCompletionSourceSnapshot stella = sources.UseStella ? sources.Stella?.Snapshot ?? PlaylistUrlCompletionSourceSnapshot.Empty : PlaylistUrlCompletionSourceSnapshot.Empty;
+        LogPlaylistUrlCompletionDiagnostic(() => NLogWrapper.FileLogger?.Info("playlist_url_completion apply version=" + version + " reason=" + reason + " phase=" + phase + " tsvCandidates=" + tsv.CandidateCount + " tsvDuplicateSkipped=" + tsv.DuplicateCount + " tsvIgnored=" + tsv.IgnoredRowCount + " stellaCandidates=" + stella.CandidateCount + " stellaDuplicateSkipped=" + stella.DuplicateCount + " stellaIgnored=" + stella.IgnoredRowCount + " tables=" + applied.TableCount + " entries=" + applied.EntryCount + " changed=" + applied.ChangedEntryCount + " runtimeUrl=" + applied.RuntimeUrlCount + " runtimeUrlDiff=" + applied.RuntimeUrlDiffCount));
     }
 
     private PlaylistUrlCompletionApplyStats ApplyPlaylistUrlCompletionToLoadedTablesCore(
         PlaylistUrlCompletionOptionsSnapshot options,
-        IReadOnlyDictionary<string, PlaylistUrlCompletionCandidate> tsvSnapshot,
-        IReadOnlyDictionary<string, PlaylistUrlCompletionCandidate> stellaSnapshot)
+        PlaylistUrlCompletionSources sources)
     {
         List<BMSTable> tableSnapshot;
         using (rwlockBMSTables.GetReaderGuard())
@@ -343,9 +357,12 @@ public partial class BMSPlaylist
             tableSnapshot = [.. BMSTables];
         }
         PlaylistUrlCompletionApplyStats aggregateStats = default;
+        IReadOnlyDictionary<string, PlaylistUrlCompletionCandidate> tsvCandidates = sources.TsvCandidates;
+        IReadOnlyDictionary<string, PlaylistUrlCompletionCandidate> stellaCandidates = sources.StellaCandidates;
         foreach (BMSTable table in tableSnapshot)
         {
-            aggregateStats.Add(ApplyPlaylistUrlCompletionToTableCore(table, options, tsvSnapshot, stellaSnapshot));
+            startupReadinessCoordinator.ShutdownToken.ThrowIfCancellationRequested();
+            aggregateStats.Add(ApplyPlaylistUrlCompletionToTableCore(table, options, tsvCandidates, stellaCandidates));
         }
         return aggregateStats;
     }
@@ -360,6 +377,7 @@ public partial class BMSPlaylist
         PlaylistUrlCompletionApplyStats aggregateStats = default;
         foreach (BMSTable table in tableSnapshot)
         {
+            startupReadinessCoordinator.ShutdownToken.ThrowIfCancellationRequested();
             aggregateStats.Add(ClearPlaylistUrlCompletionFromTable(table));
         }
         return aggregateStats;
@@ -368,8 +386,8 @@ public partial class BMSPlaylist
     private PlaylistUrlCompletionApplyStats ApplyPlaylistUrlCompletionToTableCore(
         BMSTable table,
         PlaylistUrlCompletionOptionsSnapshot options,
-        IReadOnlyDictionary<string, PlaylistUrlCompletionCandidate> tsvSnapshot = null,
-        IReadOnlyDictionary<string, PlaylistUrlCompletionCandidate> stellaSnapshot = null)
+        IReadOnlyDictionary<string, PlaylistUrlCompletionCandidate> tsvSnapshot,
+        IReadOnlyDictionary<string, PlaylistUrlCompletionCandidate> stellaSnapshot)
     {
         if (table == null)
         {
@@ -386,18 +404,6 @@ public partial class BMSPlaylist
         if (!options.EnablePlaylistUrlCompletion)
         {
             return ClearPlaylistUrlCompletionFromTable(table);
-        }
-        if (!options.EnableStellaFullPlaylistUrlCompletion)
-        {
-            stellaSnapshot = PlaylistUrlCompletionSourceSnapshot.Empty.Candidates;
-        }
-        if (tsvSnapshot == null || stellaSnapshot == null)
-        {
-            lock (playlistUrlCompletionSnapshotLock)
-            {
-                tsvSnapshot ??= playlistUrlCompletionTsvSnapshot;
-                stellaSnapshot ??= playlistUrlCompletionStellaSnapshot;
-            }
         }
         var tableStats = new PlaylistUrlCompletionApplyStats
         {
@@ -488,43 +494,24 @@ public partial class BMSPlaylist
         return tableStats;
     }
 
-    private sealed class PlaylistUrlCompletionRefreshSourceResult
+    private sealed record PlaylistUrlCompletionSourceVersion(
+        Uri Source, PlaylistUrlCompletionSourceSnapshot Snapshot, string BodyHash, bool Fetched);
+
+    private readonly record struct PlaylistUrlCompletionSourceUpdate(PlaylistUrlCompletionSourceVersion Version, string Content);
+
+    private readonly record struct PlaylistUrlCompletionSources(
+        PlaylistUrlCompletionSourceVersion Tsv, PlaylistUrlCompletionSourceVersion Stella, bool UseStella)
     {
-        public bool ShouldReplaceSnapshot { get; private set; }
+        public bool HasVersion => Tsv != null || (UseStella && Stella != null);
 
-        public bool UsedCachedSnapshot { get; private set; }
+        public bool HasCandidates => Tsv?.Snapshot.CandidateCount > 0 || (UseStella && Stella?.Snapshot.CandidateCount > 0);
 
-        public PlaylistUrlCompletionSourceSnapshot Snapshot { get; private set; }
+        public IReadOnlyDictionary<string, PlaylistUrlCompletionCandidate> TsvCandidates =>
+            Tsv?.Snapshot.Candidates ?? PlaylistUrlCompletionSourceSnapshot.Empty.Candidates;
 
-        public static PlaylistUrlCompletionRefreshSourceResult ReplaceWith(PlaylistUrlCompletionSourceSnapshot snapshot)
-        {
-            return new PlaylistUrlCompletionRefreshSourceResult
-            {
-                ShouldReplaceSnapshot = true,
-                UsedCachedSnapshot = false,
-                Snapshot = snapshot ?? PlaylistUrlCompletionSourceSnapshot.Empty
-            };
-        }
-
-        public static PlaylistUrlCompletionRefreshSourceResult KeepCurrent(PlaylistUrlCompletionSourceSnapshot snapshot)
-        {
-            return new PlaylistUrlCompletionRefreshSourceResult
-            {
-                ShouldReplaceSnapshot = false,
-                UsedCachedSnapshot = false,
-                Snapshot = snapshot ?? PlaylistUrlCompletionSourceSnapshot.Empty
-            };
-        }
-
-        public static PlaylistUrlCompletionRefreshSourceResult FromCache(PlaylistUrlCompletionSourceSnapshot snapshot)
-        {
-            return new PlaylistUrlCompletionRefreshSourceResult
-            {
-                ShouldReplaceSnapshot = false,
-                UsedCachedSnapshot = true,
-                Snapshot = snapshot ?? PlaylistUrlCompletionSourceSnapshot.Empty
-            };
-        }
+        public IReadOnlyDictionary<string, PlaylistUrlCompletionCandidate> StellaCandidates =>
+            UseStella ? Stella?.Snapshot.Candidates ?? PlaylistUrlCompletionSourceSnapshot.Empty.Candidates
+                : PlaylistUrlCompletionSourceSnapshot.Empty.Candidates;
     }
 
     private struct PlaylistUrlCompletionApplyStats

@@ -91,7 +91,6 @@ internal static class BmsPlaylistTestSupport
             () => playlist,
             new PlaylistPropertySaveService(
                 () => playlist,
-                () => library,
                 lr2ConfigProvider,
                 settingsProvider),
             () => library,

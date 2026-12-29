@@ -11,8 +11,6 @@ internal sealed class LibraryRowCacheBuildStats
     internal int HitCount { get; set; }
 
     internal int MissCount { get; set; }
-
-    internal int PrunedCount { get; set; }
 }
 
 /// <summary>所持tokenごとに表示行を保持し、変更された項目だけを更新します。</summary>

@@ -53,7 +53,7 @@ public sealed class BmsLibraryDuplicateServiceTests
             {
                 BmsLibraryInitializationTestSupport.ExecuteSongDbFixtureTransaction(databaseScope, songDbPath, db =>
                 { foreach (ChartFile chart in library.BmsCharts) { db.InsertOrReplace(ChartSongStorageMapping.ToBmsRow(chart), typeof(LR2SongDB.song)); } });
-                LibraryResourceIndexTestSupport.GetOwner(library).Replace(LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanBuilder.BuildFromRoots([root])));
+                LibraryResourceIndexTestSupport.GetOwner(library).Replace(LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanTestSupport.BuildFromRoots([root])));
                 library.InstallChartPackagesAutoWithProgressAsync([input], CancellationToken.None,
                     new InstallServiceComponentTestSupport.RecordingPackageInstallProgressWriter(), new LibraryOperationNotices()).GetAwaiter().GetResult();
                 ChartPackage pending = library.ChartPackagesPending.Single();
@@ -543,7 +543,7 @@ public sealed class BmsLibraryDuplicateServiceTests
             var gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath);
             gateway.UpsertSongs(bmsCharts);
             gateway.UpsertBmsonSongs(bmsonCharts);
-            LibraryResourceIndexTestSupport.GetOwner(library).Replace(LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanBuilder.BuildFromRoots([root])));
+            LibraryResourceIndexTestSupport.GetOwner(library).Replace(LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanTestSupport.BuildFromRoots([root])));
             foreach (string path in deleted) { File.Delete(path); }
             SortedDictionary<string, byte[]> TreeNow() => new(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
                 .ToDictionary(path => path, File.ReadAllBytes, StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
@@ -814,7 +814,7 @@ public sealed class BmsLibraryDuplicateServiceTests
         });
     }
 
-    /// <summary>実統合とsource後片付けの終端で旧新祖先の六分類・reverseを揃え、cleanup失敗時の実残存資源も親へ反映します。</summary>
+    /// <summary>実統合とsource後片付けの終端で旧新祖先の六分類・reverseを揃え、cleanup失敗時の実残存資源も親へ反映します。統合元と配下のサウンドセットディレクトリは、どちらの場合も統合先へ追従します。</summary>
     /// <remarks>本番session・小実DB・実FSを使い、cleanupだけを既存物理portで制御します。既存の確定/保守失敗行列は別caseに維持します。</remarks>
     [TestMethod]
     [DataRow(false)]
@@ -867,8 +867,9 @@ public sealed class BmsLibraryDuplicateServiceTests
             { BmsCharts = charts };
             new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath).UpsertSongs(charts);
             LibraryResourceIndexOwner owner = LibraryResourceIndexTestSupport.GetOwner(library);
-            owner.Replace(LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanBuilder.BuildFromRoots([common])));
+            owner.Replace(LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanTestSupport.BuildFromRoots([common])));
             LibraryResourceIndexSnapshot before = owner.CaptureSnapshot();
+            library.FixtureSettings.SoundSetDirectories = StandaloneBmsRootPathSettings.Serialize([source, Path.Combine(source, "Sub"), destination, sibling]);
             try
             {
                 DuplicateMergeMaintenanceReceipt receipt = library.MergeChartDirectory(source, destination, notices: new LibraryOperationNotices(), operationId: 1, reportAtTerminal: true);
@@ -876,6 +877,8 @@ public sealed class BmsLibraryDuplicateServiceTests
                 Assert.IsTrue(cleanupReached);
                 Assert.IsTrue(receipt.MergeApplied, receipt.SessionReceipt.PrimaryFailure?.ToString());
                 Assert.IsNull(receipt.SessionReceipt.FinalizationFailure);
+                CollectionAssert.AreEqual(new[] { destination, Path.Combine(destination, "Sub"), sibling },
+                    StandaloneBmsRootPathSettings.Deserialize(library.FixtureSettings.SoundSetDirectories).ToArray());
                 Assert.AreEqual(cleanupFails, receipt.SessionReceipt.CleanupFailure != null);
                 if (cleanupFails)
                 {
@@ -2136,6 +2139,7 @@ public sealed class BmsLibraryDuplicateServiceTests
                 BmsCharts = bmsFile == null ? [] : [bmsFile],
                 BmsonCharts = bmsonSong == null ? [] : [bmsonSong]
             };
+            library.FixtureSettings.SoundSetDirectories = source;
             int ownedCollectionPublicationCount = 0;
             library.PropertyChanged += (_, args) =>
             {
@@ -2149,6 +2153,7 @@ public sealed class BmsLibraryDuplicateServiceTests
 
             Assert.IsFalse(receipt.MergeApplied);
             Assert.IsFalse(receipt.HasDurableCommit);
+            Assert.AreEqual(source, library.FixtureSettings.SoundSetDirectories, "確定していない統合へ登録を追従させません。");
             Assert.IsNotNull(receipt.SessionReceipt.ApplyFailure);
             Assert.IsNull(receipt.SessionReceipt.PhysicalFailure);
             Assert.AreEqual(1, receipt.SessionReceipt.ConfirmedChangeCount);
@@ -3397,7 +3402,7 @@ public sealed class BmsLibraryDuplicateServiceTests
             try
             {
                 new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath).UpsertSongs(charts);
-                LibraryResourceIndexTestSupport.GetOwner(library).Replace(LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanBuilder.BuildFromRoots([root])));
+                LibraryResourceIndexTestSupport.GetOwner(library).Replace(LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanTestSupport.BuildFromRoots([root])));
                 var analyses = new List<DuplicateAnalysisResult>();
                 library.DuplicateAnalysisObserver = analyses.Add;
                 var service = new BmsLibraryDuplicateService();

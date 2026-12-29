@@ -37,7 +37,7 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
         List<Uri> opened = [];
         using PlaylistWorkspaceViewModel workspace = CreateDetailWorkspace(out _, playlistStoreProvider: () => fixture.Playlist,
             playlistLibraryProvider: () => fixture.Library, browserOpenSink: opened.Add,
-            propertySaveService: new PlaylistPropertySaveService(() => fixture.Playlist, () => fixture.Library, () => null!, () => new CustomFolderOutputSettingsSnapshot()));
+            propertySaveService: new PlaylistPropertySaveService(() => fixture.Playlist, () => null!, () => new CustomFolderOutputSettingsSnapshot()));
         workspace.RequestPlaylistSummaryMode(true);
         workspace.RebuildPlaylistSummaryView(runAsync: false);
         await workspace.WaitForPlaylistSummaryDataBuildIdleAsync();
@@ -188,7 +188,7 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
         long ownGeneration = 0;
         PlaylistWorkspaceFixturePorts.PlaylistWorkspaceDialogService dialogs = CreateConfirmingDialogs();
         using PlaylistWorkspaceViewModel workspace = CreateDetailWorkspace(out _, playlistStoreProvider: () => fixture.Playlist,
-            playlistLibraryProvider: () => fixture.Library, propertySaveService: new PlaylistPropertySaveService(() => fixture.Playlist, () => fixture.Library, () => null!, () => new CustomFolderOutputSettingsSnapshot()),
+            playlistLibraryProvider: () => fixture.Library, propertySaveService: new PlaylistPropertySaveService(() => fixture.Playlist, () => null!, () => new CustomFolderOutputSettingsSnapshot()),
             playlistWorkspaceDialogService: dialogs,
             presentationRefreshDeferredProvider: request =>
             {
@@ -266,7 +266,7 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
         PlaylistWorkspaceViewModel? current = null;
         PlaylistWorkspaceFixturePorts.PlaylistWorkspaceDialogService dialogs = CreateConfirmingDialogs();
         using PlaylistWorkspaceViewModel workspace = CreateDetailWorkspace(out _, playlistStoreProvider: () => fixture.Playlist,
-            playlistLibraryProvider: () => fixture.Library, propertySaveService: new PlaylistPropertySaveService(() => fixture.Playlist, () => fixture.Library, () => null!, () => new CustomFolderOutputSettingsSnapshot()),
+            playlistLibraryProvider: () => fixture.Library, propertySaveService: new PlaylistPropertySaveService(() => fixture.Playlist, () => null!, () => new CustomFolderOutputSettingsSnapshot()),
             playlistWorkspaceDialogService: dialogs,
             presentationRefreshDeferredProvider: request =>
             {
@@ -354,7 +354,7 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
             unloaded.MarkEntriesNotLoaded();
             fixture.Playlist.BMSTables.Add(unloaded);
         }
-        var service = new PlaylistPropertySaveService(() => fixture.Playlist, () => fixture.Library, () => null!, () => new CustomFolderOutputSettingsSnapshot());
+        var service = new PlaylistPropertySaveService(() => fixture.Playlist, () => null!, () => new CustomFolderOutputSettingsSnapshot());
         bool queueRaw = false, holdSave = false;
         Action? rawAction = null;
         var rawDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -642,7 +642,7 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
         using var release = new ManualResetEventSlim();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         bool hold = false;
-        var service = new PlaylistPropertySaveService(() => fixture.Playlist, () => fixture.Library, () => null!, () =>
+        var service = new PlaylistPropertySaveService(() => fixture.Playlist, () => null!, () =>
         {
             if (hold) { entered.TrySetResult(); release.Wait(); }
             return new CustomFolderOutputSettingsSnapshot();
@@ -698,7 +698,7 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
         using var release = new ManualResetEventSlim();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         bool hold = false;
-        var service = new PlaylistPropertySaveService(() => fixture.Playlist, () => fixture.Library, () => null!, () =>
+        var service = new PlaylistPropertySaveService(() => fixture.Playlist, () => null!, () =>
         {
             if (hold) { entered.TrySetResult(); release.Wait(); }
             return new CustomFolderOutputSettingsSnapshot();
@@ -817,7 +817,7 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
     public async Task SummaryCellEdit_WaitsForSavedValuePresentationAndPreservesFailure(bool outputFails, bool presentationFails)
     {
         await using var fixture = new PlaylistPrefixCommitTestFixture(enableBmtOutput: outputFails, modelUiScheduler: new TestUiScheduler(() => null));
-        var service = new PlaylistPropertySaveService(() => fixture.Playlist, () => fixture.Library, () => null!, () => new CustomFolderOutputSettingsSnapshot());
+        var service = new PlaylistPropertySaveService(() => fixture.Playlist, () => null!, () => new CustomFolderOutputSettingsSnapshot());
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var catalogDelivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -975,7 +975,7 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
         using var notices = new PlaylistNoticeProbe(() => false);
         await using var fixture = new PlaylistPrefixCommitTestFixture(modelUiScheduler: new TestUiScheduler(() => null), playlistWorkspaceDialogService: notices.Dialogs);
         int captures = 0;
-        var service = new PlaylistPropertySaveService(() => fixture.Playlist, () => fixture.Library,
+        var service = new PlaylistPropertySaveService(() => fixture.Playlist,
             () => throw new AssertFailedException("LR2設定は不要です。"), () =>
             {
                 Interlocked.Increment(ref captures);
@@ -1076,7 +1076,7 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
     {
         await using var fixture = new PlaylistPrefixCommitTestFixture(modelUiScheduler: new TestUiScheduler(() => null));
         bool fail = true;
-        var service = new PlaylistPropertySaveService(() => fixture.Playlist, () => fixture.Library,
+        var service = new PlaylistPropertySaveService(() => fixture.Playlist,
             () => throw new AssertFailedException(), () => fail
                 ? throw new InvalidOperationException("preparation failed") : new CustomFolderOutputSettingsSnapshot());
         using PlaylistWorkspaceViewModel workspace = CreateDetailWorkspace(out _,
@@ -1332,7 +1332,7 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
             playlist.CommitBMSTableWithEntriesToDB(table);
             File.WriteAllText(data, "[{\"md5\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"title\":\"Selected\",\"level\":\"1\"}]");
             var library = new TestBmsLibrary(databaseScope, songPath, null, null, null, new UnexpectedBmsLibraryDialogService(), new TestUiScheduler(() => null), settings: settings);
-            var service = new PlaylistPropertySaveService(() => playlist, () => library, () => null!, () => new CustomFolderOutputSettingsSnapshot());
+            var service = new PlaylistPropertySaveService(() => playlist, () => null!, () => new CustomFolderOutputSettingsSnapshot());
             workspace = CreateDetailWorkspace(out _, playlistStoreProvider: () => playlist, playlistLibraryProvider: () => library, propertySaveService: service);
 
             workspace.PlaylistSyncProgressChanged += (_, _) => { };
@@ -2192,7 +2192,7 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
             var sibling = new BMSTable { playlist_id = 7481, name = "Sibling", Output_dir = "Sibling", entries = [] };
             playlist.BMSTables = new ObservableCollection<BMSTable>(isNew ? [sibling] : [table, sibling]);
             foreach (BMSTable current in playlist.BMSTables) { playlist.CommitBMSTableWithEntriesToDB(current); }
-            var service = new PlaylistPropertySaveService(() => playlist, () => library, () => owner, () => output);
+            var service = new PlaylistPropertySaveService(() => playlist, () => owner, () => output);
             workspace = SharedPlaylistWorkspaceFixture.CreateDetailWorkspace(out _, playlistStoreProvider: () => playlist,
                 playlistLibraryProvider: () => library, propertySaveService: service, dispatchPresentation: action => action());
             workspace.PlaylistSyncProgressChanged += (_, _) => { };
@@ -2294,7 +2294,7 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
                 var third = new BMSTable { playlist_id = 7493, name = "Third", Output_dir = "Gamma", entries = [] };
                 Playlist.BMSTables = new ObservableCollection<BMSTable>(isNew ? [Sibling, third] : [Edited, Sibling, third]);
                 foreach (BMSTable current in Playlist.BMSTables) { Playlist.CommitBMSTableWithEntriesToDB(current); }
-                Service = new PlaylistPropertySaveService(() => Playlist, () => Library, () => owner, () => output);
+                Service = new PlaylistPropertySaveService(() => Playlist, () => owner, () => output);
                 Workspace = SharedPlaylistWorkspaceFixture.CreateDetailWorkspace(out _, playlistStoreProvider: () => Playlist,
                     playlistLibraryProvider: () => Library, propertySaveService: Service, dispatchPresentation: action => action(),
                     playlistWorkspaceDialogService: dialogs);
@@ -2743,7 +2743,6 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
             var service = new PlaylistPropertySaveService(
                 () => playlist,
                 () => null!,
-                () => null!,
                 () => new CustomFolderOutputSettingsSnapshot());
             PlaylistPropertyEditSession session =
                 await service.CreateEditSessionAsync(table);
@@ -2829,7 +2828,6 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
             playlist.BMSTables = new ObservableCollection<BMSTable>([table]);
             var service = new PlaylistPropertySaveService(
                 () => playlist,
-                () => null!,
                 () => null!,
                 () => new CustomFolderOutputSettingsSnapshot());
             using PlaylistPropertyEditSession session =
@@ -2973,7 +2971,6 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
             var library = new TestBmsLibrary(databaseScope, songDbPath, null, null, null, new UnexpectedBmsLibraryDialogService(), new TestUiScheduler(() => null));
             var service = new PlaylistPropertySaveService(
                 () => playlist,
-                () => library,
                 () => null!,
                 () => new CustomFolderOutputSettingsSnapshot { OperationModeLR2DB = false });
             var dialogs = new PlaylistWorkspaceFixturePorts.PlaylistWorkspaceDialogService
@@ -3310,7 +3307,6 @@ public sealed class PlaylistWorkspaceActionWorkflowTests
             playlist.BMSTables = visibleTables;
             var service = new PlaylistPropertySaveService(
                 () => playlist,
-                () => null!,
                 () => null!,
                 () =>
                 {

@@ -4,7 +4,6 @@ using System.Configuration;
 using System.Diagnostics;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Windows;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
@@ -81,8 +80,6 @@ internal sealed class Settings : ApplicationSettingsBase
             or nameof(InstallCustomTableColumnSettings)
             or nameof(ChartInfoParseErrorCustomTableColumnSettings)
             or nameof(PlayHistoryCustomTableColumnSettings)
-            or nameof(LR2bodyResolution)
-            or nameof(IsSaveLR2bodyWindowPosition)
             or nameof(PlayerPanelExpandedView)
             or nameof(AutoTogglePlayerPanel)
             or nameof(UseExternalPanelImage)
@@ -100,7 +97,6 @@ internal sealed class Settings : ApplicationSettingsBase
             or nameof(SkipInitPlaylistLoad)
             or nameof(PlaylistSummaryColumnsSettings)
             or nameof(StartupSelectInstallPending)
-            or nameof(EnableReadOptimizedPragmas)
             or nameof(UpdateLr2IrRankingCacheOnStartup)
             or nameof(Encoder)
             or nameof(EncoderSampleRate)
@@ -116,6 +112,7 @@ internal sealed class Settings : ApplicationSettingsBase
             or nameof(PlayerBufferSize)
             or nameof(PlayerResamplingQuality)
             or nameof(InternalBmsPlaybackTimingMode)
+            or nameof(AudioCandidateOrder)
             or nameof(PlayerMixerThreadCount)
             or nameof(PlayerDeviceName)
             or nameof(PlayerWASAPIParam)
@@ -145,7 +142,6 @@ internal sealed class Settings : ApplicationSettingsBase
             or nameof(SinglePlayMode)
             or nameof(WindowPlacement)
             or nameof(TreeViewWidth)
-            or nameof(LR2bodyWindowPlacement)
             or nameof(PlayerPanelState)
             or nameof(KeywordSearchHistory)
             or nameof(PlaylistSummaryKeywordSearchHistory)
@@ -474,7 +470,7 @@ internal sealed class Settings : ApplicationSettingsBase
         }
     }
 
-    /// <summary>従来方式では空の、追加外部プレイヤーの選択です。</summary>
+    /// <summary>外部プレイヤーの選択です。空は内蔵プレイヤーを表します。</summary>
     [UserScopedSetting]
     [DebuggerNonUserCode]
     [DefaultSettingValue("")]
@@ -537,36 +533,6 @@ internal sealed class Settings : ApplicationSettingsBase
     [UserScopedSetting]
     [DebuggerNonUserCode]
     [DefaultSettingValue("")]
-    public string uBMplayPath
-    {
-        get
-        {
-            return (string)this["uBMplayPath"];
-        }
-        set
-        {
-            this["uBMplayPath"] = value;
-        }
-    }
-
-    [UserScopedSetting]
-    [DebuggerNonUserCode]
-    [DefaultSettingValue("False")]
-    public bool UsePlayeruBMplay
-    {
-        get
-        {
-            return (bool)this["UsePlayeruBMplay"];
-        }
-        set
-        {
-            this["UsePlayeruBMplay"] = value;
-        }
-    }
-
-    [UserScopedSetting]
-    [DebuggerNonUserCode]
-    [DefaultSettingValue("")]
     public string BMSRootPath
     {
         get
@@ -591,6 +557,22 @@ internal sealed class Settings : ApplicationSettingsBase
         set
         {
             this["StandaloneBmsRootPaths"] = value;
+        }
+    }
+
+    /// <summary>関連性がなくても導入先候補に残すフォルダを、改行区切りで保存します。登録の変更は <see cref="BeMusicSeeker.Models.BmsRootRegistrationStore"/> だけが行います。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("")]
+    public string SoundSetDirectories
+    {
+        get
+        {
+            return (string)this["SoundSetDirectories"];
+        }
+        set
+        {
+            this["SoundSetDirectories"] = value;
         }
     }
 
@@ -1036,95 +1018,6 @@ internal sealed class Settings : ApplicationSettingsBase
     [UserScopedSetting]
     [DebuggerNonUserCode]
     [DefaultSettingValue("False")]
-    public bool UsePlayerLR2body
-    {
-        get
-        {
-            return (bool)this["UsePlayerLR2body"];
-        }
-        set
-        {
-            this["UsePlayerLR2body"] = value;
-        }
-    }
-
-    [UserScopedSetting]
-    [DebuggerNonUserCode]
-    [DefaultSettingValue("640,360")]
-    public Point LR2bodyResolution
-    {
-        get
-        {
-            return (Point)this["LR2bodyResolution"];
-        }
-        set
-        {
-            this["LR2bodyResolution"] = value;
-        }
-    }
-
-    [UserScopedSetting]
-    [DebuggerNonUserCode]
-    public Win32API.WINDOWPLACEMENT LR2bodyWindowPlacement
-    {
-        get
-        {
-            return (Win32API.WINDOWPLACEMENT)this["LR2bodyWindowPlacement"];
-        }
-        set
-        {
-            this["LR2bodyWindowPlacement"] = value;
-        }
-    }
-
-    [UserScopedSetting]
-    [DebuggerNonUserCode]
-    [DefaultSettingValue("True")]
-    public bool IsSaveLR2bodyWindowPosition
-    {
-        get
-        {
-            return (bool)this["IsSaveLR2bodyWindowPosition"];
-        }
-        set
-        {
-            this["IsSaveLR2bodyWindowPosition"] = value;
-        }
-    }
-
-    [UserScopedSetting]
-    [DebuggerNonUserCode]
-    [DefaultSettingValue("")]
-    public string BMIIDXViewPath
-    {
-        get
-        {
-            return (string)this["BMIIDXViewPath"];
-        }
-        set
-        {
-            this["BMIIDXViewPath"] = value;
-        }
-    }
-
-    [UserScopedSetting]
-    [DebuggerNonUserCode]
-    [DefaultSettingValue("False")]
-    public bool UsePlayerBMIIDXView
-    {
-        get
-        {
-            return (bool)this["UsePlayerBMIIDXView"];
-        }
-        set
-        {
-            this["UsePlayerBMIIDXView"] = value;
-        }
-    }
-
-    [UserScopedSetting]
-    [DebuggerNonUserCode]
-    [DefaultSettingValue("False")]
     public bool IsLR2BackupEnabled
     {
         get
@@ -1536,21 +1429,6 @@ internal sealed class Settings : ApplicationSettingsBase
 
     [UserScopedSetting]
     [DebuggerNonUserCode]
-    [DefaultSettingValue("True")]
-    public bool EnableReadOptimizedPragmas
-    {
-        get
-        {
-            return (bool)this["EnableReadOptimizedPragmas"];
-        }
-        set
-        {
-            this["EnableReadOptimizedPragmas"] = value;
-        }
-    }
-
-    [UserScopedSetting]
-    [DebuggerNonUserCode]
     [DefaultSettingValue("False")]
     public bool UpdateLr2IrRankingCacheOnStartup
     {
@@ -1668,6 +1546,16 @@ internal sealed class Settings : ApplicationSettingsBase
         {
             this["TempDirectoryPath"] = value;
         }
+    }
+
+    /// <summary>一時領域を自動で整理するかです。偽なら、終了時・起動時・保留の解除時にファイルを残し、利用者の手動削除に任せます。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("True")]
+    public bool AutoCleanTempDirectory
+    {
+        get => (bool)this[nameof(AutoCleanTempDirectory)];
+        set => this[nameof(AutoCleanTempDirectory)] = value;
     }
 
     [UserScopedSetting]
@@ -1799,6 +1687,16 @@ internal sealed class Settings : ApplicationSettingsBase
     {
         get => (BmsPlaybackTimingMode)this[nameof(InternalBmsPlaybackTimingMode)];
         set => this[nameof(InternalBmsPlaybackTimingMode)] = value;
+    }
+
+    /// <summary>内蔵再生・音声変換・音声の比較で、音源の実ファイルを探す順序の保存値です。解釈は <see cref="Ribbit.BMS.AudioCandidateOrder.Parse"/> が行います。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue(Ribbit.BMS.AudioCandidateOrder.DefaultSetting)]
+    public string AudioCandidateOrder
+    {
+        get => this[nameof(AudioCandidateOrder)] as string ?? string.Empty;
+        set => this[nameof(AudioCandidateOrder)] = value;
     }
 
     /// <summary>通常再生とデバイステストで使うSRCミキサーthread数を取得または設定します。</summary>

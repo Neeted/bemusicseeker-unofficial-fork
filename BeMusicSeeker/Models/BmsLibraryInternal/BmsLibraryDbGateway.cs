@@ -145,17 +145,6 @@ internal sealed class BmsLibraryDbGateway(
         return DatabaseScope.OpenSongReadOnly(SongDbPath);
     }
 
-    /// <summary>同じ所有者のscore書込み排他と接続を取得します。</summary>
-    /// <returns>呼出し側がdisposeする書込み接続。</returns>
-    public LR2ScoreDBExtended OpenScoreDb()
-    {
-        if (string.IsNullOrWhiteSpace(ScoreDbPath))
-        {
-            throw new InvalidOperationException("Score DB path is not configured.");
-        }
-        return DatabaseScope.OpenScoreWrite(ScoreDbPath);
-    }
-
     /// <summary>書込み排他を取得せず、同じ所有者の読取り専用score接続を生成します。</summary>
     /// <returns>呼出し側がdisposeする読取り専用接続。</returns>
     public LR2ScoreDBExtended OpenScoreDbReadOnly()
@@ -171,12 +160,6 @@ internal sealed class BmsLibraryDbGateway(
     public Lr2PlayHistorySchemaCheckResult CheckLr2PlayHistorySchema(bool isLr2LinkedProfile)
     {
         return new Lr2PlayHistorySchemaService(DatabaseScope).Check(ScoreDbPath, isLr2LinkedProfile);
-    }
-
-    /// <summary>明示操作として、同じ所有者の書込み接続で履歴schemaを設置・修復します。</summary>
-    public Lr2PlayHistorySchemaCheckResult InstallOrRepairLr2PlayHistorySchema(bool isLr2LinkedProfile)
-    {
-        return new Lr2PlayHistorySchemaService(DatabaseScope).InstallOrRepair(ScoreDbPath, isLr2LinkedProfile);
     }
 
     /// <summary>
@@ -238,24 +221,6 @@ internal sealed class BmsLibraryDbGateway(
             }
             throw;
         }
-    }
-
-    public void DeleteInstallRows(IEnumerable<string> installPaths)
-    {
-        ApplyInstallTableMutation(installPaths, []);
-    }
-
-    public void UpsertInstallRows(IEnumerable<ChartPackage> packages)
-    {
-        List<ChartPackage> items = [.. (packages ?? []).Where(package => package != null && !string.IsNullOrWhiteSpace(package.path))];
-        if (items.Count == 0)
-        {
-            return;
-        }
-        ExecuteSongDbTransaction(delegate (LR2SongDBExtended songDb)
-        {
-            songDb.InsertAll(items, typeof(LR2SongDBExtended.install));
-        });
     }
 
     /// <summary>捕捉したinstall生キーの完全一致削除と確定行の保存を一transactionで反映します。</summary>
@@ -894,25 +859,6 @@ internal sealed class BmsLibraryDbGateway(
         return IsChartInfoSchemaCurrent(songDb);
     }
 
-    /// <summary>
-    /// app-owned schema version を現行として記録します。
-    /// </summary>
-    public void MarkChartInfoSchemaCurrent()
-    {
-        using LR2SongDBExtended songDb = OpenSongDb();
-        string savepoint = songDb.SaveTransactionPoint();
-        try
-        {
-            SetCurrentAppSchemaVersion(songDb);
-            songDb.Commit();
-        }
-        catch (Exception)
-        {
-            songDb.RollbackTo(savepoint);
-            throw;
-        }
-    }
-
     public Dictionary<string, string> LoadChartDigestMap()
     {
         using LR2SongDBExtended songDb = OpenSongDb();
@@ -1350,23 +1296,6 @@ internal sealed class BmsLibraryDbGateway(
             foreach (BeMusicSeeker.Models.ChartParseFailure row in sourceRows)
             {
                 ExecuteChartInfoParseFailureUpsert(songDb, row);
-            }
-        });
-    }
-
-    public void DeleteChartInfoParseFailuresByMd5(IEnumerable<string> md5s)
-    {
-        List<string> sourceMd5s = NormalizeChartInfoLookupKeys(md5s);
-        if (sourceMd5s.Count == 0)
-        {
-            return;
-        }
-        ExecuteSongDbTransaction(delegate (LR2SongDBExtended songDb)
-        {
-            EnsureChartInfoSchema(songDb);
-            foreach (string md5 in sourceMd5s)
-            {
-                songDb.Execute(ChartInfoParseFailureDeleteSql, md5);
             }
         });
     }

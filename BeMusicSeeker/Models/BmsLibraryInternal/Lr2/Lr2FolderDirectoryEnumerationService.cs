@@ -68,7 +68,7 @@ internal static class Lr2FolderDirectoryEnumerationService
     internal static IReadOnlyDictionary<string, RootFileEnumerationEntry> CreateEntriesFromGroupedEnumeration(
         IEnumerable<string> rootDirectories,
         IEnumerable<string> targetDirectories,
-        EverythingNative everythingNative,
+        EverythingClient everythingClient,
         IRootFileEnumerator rootFileEnumerator = null)
     {
         HashSet<string> targetSet = new((targetDirectories ?? [])
@@ -83,7 +83,7 @@ internal static class Lr2FolderDirectoryEnumerationService
         RootFileEnumerationResult result = RootFileEnumerationService.EnumerateFilesWithFallback(
             roots,
             [new RootFileEnumerationGroup(RootFileEnumerationService.DirectoriesGroupName, [], includeDirectories: true)],
-            everythingNative,
+            everythingClient,
             rootFileEnumerator: rootFileEnumerator);
         return CreateEntriesFromGroupedResult(result, roots, targetSet);
     }
@@ -104,11 +104,6 @@ internal static class Lr2FolderDirectoryEnumerationService
     {
         if (!result.Success)
         {
-            if (RootFileEnumerationService.IsBridgeContractFailure(result?.ErrorReason))
-            {
-                throw new InvalidOperationException("directory metadata grouped enumeration failed: " + result.ErrorReason);
-            }
-
             return new Dictionary<string, RootFileEnumerationEntry>(StringComparer.OrdinalIgnoreCase);
         }
 

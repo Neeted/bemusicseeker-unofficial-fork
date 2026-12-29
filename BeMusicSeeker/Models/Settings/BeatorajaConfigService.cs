@@ -78,11 +78,6 @@ internal static class BeatorajaConfigService
         return GetPlayerDbPath(rootPath, playerId, "score.db");
     }
 
-    internal static string GetScoreLogDbPath(string rootPath, string playerId)
-    {
-        return GetPlayerDbPath(rootPath, playerId, "scorelog.db");
-    }
-
     internal static string GetPlayerDbPath(string rootPath, string playerId, string fileName)
     {
         if (string.IsNullOrWhiteSpace(rootPath) || string.IsNullOrWhiteSpace(playerId))

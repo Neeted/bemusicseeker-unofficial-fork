@@ -51,7 +51,7 @@ public sealed class RuntimeIsolationProcessTests
         });
 
     /// <summary>別processの生存leaseが実leafと内容を保護し、所有holder強制停止後だけ回収され、別scopeの残骸は保持されることを保証します。</summary>
-    /// <remarks>未知・旧markerと不明所有の条件網羅はTempDirectoryPublisherTestsへ分担します。</remarks>
+    /// <remarks>作成印の有無・内容の条件網羅はTempDirectoryPublisherTestsへ分担します。</remarks>
     [TestMethod]
     public Task TemporaryCleanerPreservesLiveOwnerAndOtherScopeThenRemovesStoppedOwner()
         => RunCaseAsync(async test =>

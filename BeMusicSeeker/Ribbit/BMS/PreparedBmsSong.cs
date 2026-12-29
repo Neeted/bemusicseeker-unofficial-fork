@@ -20,16 +20,16 @@ internal sealed class PreparedBmsSong
     internal PlaybackChart Chart { get; }
 
     /// <summary>通常読込みと先読みで同じ音源探索・復号を行います。native出力を作成しません。</summary>
-    internal static PreparedBmsSong Prepare(BMSFile chart, float gain, CancellationToken cancellationToken = default,
-        BassAudioSession? expectedSession = null) => Prepare(PlaybackChart.FromBms(chart), gain, cancellationToken, expectedSession);
+    internal static PreparedBmsSong Prepare(BMSFile chart, float gain, AudioCandidateOrder candidateOrder, CancellationToken cancellationToken = default,
+        BassAudioSession? expectedSession = null) => Prepare(PlaybackChart.FromBms(chart), gain, candidateOrder, cancellationToken, expectedSession);
 
     /// <summary>形式共通の解析済み譜面を復号し、一回採用できる結果を返します。</summary>
-    internal static PreparedBmsSong Prepare(PlaybackChart chart, float gain, CancellationToken cancellationToken = default,
+    internal static PreparedBmsSong Prepare(PlaybackChart chart, float gain, AudioCandidateOrder candidateOrder, CancellationToken cancellationToken = default,
         BassAudioSession? expectedSession = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         BmsAudioResourceLoadResult result = BmsAudioResourceLoader.Load(chart,
-            System.IO.Path.GetDirectoryName(chart.Path) ?? string.Empty, gain, cancellationToken, expectedSession);
+            System.IO.Path.GetDirectoryName(chart.Path) ?? string.Empty, gain, candidateOrder, cancellationToken, expectedSession);
         cancellationToken.ThrowIfCancellationRequested();
         return FromLoadedResources(chart, result);
     }

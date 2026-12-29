@@ -23,7 +23,7 @@ namespace BeMusicSeeker.Tests;
 [DoNotParallelize]
 public sealed class MainWindowPlayHistoryWpfTests
 {
-    /// <summary>playlistとpresetの同対象更新を実queueと項目完了接続からcompiled表へ届け、同譜面の別プレイを区別して選択を保つ。明示切替とその直後の依存更新は旧対象の選択を運ばない。一般表の選択組合せはCustomTable系列へ分担する。</summary>
+    /// <summary>playlistとpresetの同対象更新を実queueと項目完了接続からcompiled表へ届け、同譜面の別プレイを区別して選択を保つ。対象の明示切替・検索・再取得でも同じプレイを選び続け、履歴を離れて戻ったときと別の期間への切替では解除する。検出する誤り：経路ごとの解除の残り、位置・記録参照での追従、復帰時と別期間への持越し。一般表の選択組合せはCustomTable系列へ分担する。</summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -101,39 +101,11 @@ public sealed class MainWindowPlayHistoryWpfTests
                 }
 
                 Refresh(() => vm.PlayHistory.SelectedDisplayTargetIdentity = "all");
-                Assert.AreEqual(0, table.GetSelectedRowsSnapshot().Count, "別対象への明示切替はResetする。");
-                table.SelectRowsByPredicate(row => row is PlayHistoryRow history && ReferenceEquals(history.Raw, first));
-                // 切替要求の実行前に同対象の項目完了を受けても、採用viewの対象scopeで旧選択を除外する。
-                using (var started = new System.Threading.ManualResetEventSlim())
-                using (var release = new System.Threading.ManualResetEventSlim())
-                {
-                    vm.PlayHistory.ConfigureViewRefreshScheduler(() => false, _ =>
-                    {
-                        started.Set();
-                        release.Wait();
-                        try { refreshCompletion?.TrySetResult(ExecuteCurrent()); }
-                        catch (Exception ex) { refreshCompletion?.TrySetException(ex); throw; }
-                    });
-                    refreshCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                    try
-                    {
-                        vm.PlayHistory.SelectedDisplayTargetIdentity = usePreset ? "set:SAVED" : "playlist:42";
-                        // UIスレッドを塞いだままの停止を診断付きで検出するため、StallTimeoutで判定します。workerの最初の処理が通知なので、通知前に生成元が失敗する経路はなく、producerは渡しません。
-                        ConcurrencyProbe.AssertSignalsWhileHeld(started, null, "対象切替workerが開始する");
-                        Assert.IsFalse(vm.PlayHistory.SnapshotActiveRequest().PreserveSelection);
-                        Assert.IsTrue(vm.PlaylistWorkspace.PublishPlaylistEntriesHydrationCompleted(2));
-                    }
-                    finally
-                    {
-                        release.Set();
-                        TestUiDispatcherHost.AwaitTaskOnDispatcher(vm.PlayHistory.WaitForRefreshQueuesIdleAsync(), "history-target.switch-idle");
-                    }
-                    TestUiDispatcherHost.AwaitTaskOnDispatcher(refreshCompletion.Task, "history-target.switch-adopted");
-                    Assert.AreEqual(PlayHistoryViewExecutionStatus.Applied, refreshCompletion.Task.GetAwaiter().GetResult().Status);
-                }
-                TestUiDispatcherHost.ProcessQueuedPresentation();
-                Assert.AreEqual(0, table.GetSelectedRowsSnapshot().Count, "後続の同対象更新でも旧対象の選択は運ばない。");
-                table.SelectRowsByPredicate(row => row is PlayHistoryRow history && ReferenceEquals(history.Raw, first));
+                AssertSelected(string.Empty);
+                Refresh(() => vm.PlayHistory.QueueKeywordFilterRefresh("md5:" + first.hash));
+                AssertSelected(string.Empty);
+                Refresh(() => vm.PlayHistory.QueueKeywordFilterRefresh(string.Empty));
+                AssertSelected(string.Empty);
                 object rows = vm.MainChartList.Rows;
                 PlayHistoryViewRequest adoptedRequest = vm.PlayHistory.SnapshotActiveRequest();
                 foreach (string language in new[] { "en-US", "ja-JP" })
@@ -146,6 +118,41 @@ public sealed class MainWindowPlayHistoryWpfTests
                     Assert.AreSame(adoptedRequest, vm.PlayHistory.SnapshotActiveRequest());
                     Assert.AreSame(first, ((PlayHistoryRow)table.GetSelectedRowsSnapshot().Single()).Raw);
                 }
+
+                // 新しいプレイを加えた再取得では、記録のオブジェクトが替わっても同じプレイを選び続ける。
+                int previousIndex = table.SelectedIndex;
+                Lr2PlayHistoryRecord reacquiredFirst = CreateResolvedPlayHistoryRow(playedAt: 1000).Raw;
+                Lr2PlayHistoryRecord reacquiredSecond = CreateResolvedPlayHistoryRow(playedAt: 1001).Raw;
+                Lr2PlayHistoryRecord added = CreateResolvedPlayHistoryRow(playedAt: 1002).Raw;
+                reacquiredSecond.history_id = first.history_id + 1;
+                added.history_id = first.history_id + 2;
+                snapshot = new BMSLibrary.ScoreSnapshot
+                {
+                    PlayHistorySnapshot = new ScorePlayHistorySnapshot(ActiveScoreSource.Lr2, "score.db", new Lr2PlayHistoryReadResult(
+                        PlayHistorySourceProfile.Lr2("score.db"), [added, reacquiredFirst, reacquiredSecond], [], Lr2PlayHistorySchemaStatus.Installed)),
+                    SourceGeneration = 2
+                };
+                Assert.IsTrue(vm.PlayHistory.ApplyLibraryChanges(new NormalLibraryRefreshNotificationBatch(3, 1,
+                    LibraryChartRefreshEffects.None, [], false, scoreChanges: [new ScoreSnapshotChange(1, 2, [], [])])));
+                ExecuteAndPresent();
+                Assert.AreSame(reacquiredFirst, ((PlayHistoryRow)table.GetSelectedRowsSnapshot().Single()).Raw);
+                Assert.AreNotEqual(previousIndex, table.SelectedIndex, "前提：新しいプレイで位置が変わる。");
+
+                // 履歴を離れて同じ期間へ戻ると、表に残る行集合からも選択を引き継がない。
+                vm.PlayHistory.Deactivate();
+                Assert.AreEqual(1, table.GetSelectedRowsSnapshot().Count, "前提：離れた時点の行と選択が表に残っている。");
+                BeginPeriod(PlayHistoryPeriodRequest.All());
+                // 採用前に検索で要求が置き換わっても、離れて戻ったことを保つ。
+                Refresh(() => vm.PlayHistory.QueueKeywordFilterRefresh("md5:" + first.hash));
+                AssertNoSelection();
+
+                // 同じ記録を含む別の期間へ移ると解除する。
+                table.SelectRowsByPredicate(row => row is PlayHistoryRow history && ReferenceEquals(history.Raw, reacquiredFirst));
+                Assert.AreEqual(1, table.GetSelectedRowsSnapshot().Count);
+                BeginPeriod(PlayHistoryPeriodRequest.CreateDay(1970, 1, 1, TimeZoneInfo.Utc));
+                ExecuteAndPresent();
+                AssertNoSelection();
+
                 var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 EventHandler onClosed = (_, _) => closed.TrySetResult();
                 window.Closed += onClosed;
@@ -168,8 +175,25 @@ public sealed class MainWindowPlayHistoryWpfTests
                 {
                     return vm.PlayHistory.ExecuteView(new PlayHistoryViewExecutionRequest(
                         MainViewUpdateMode.PlayHistorySelected, MainViewUpdateMode.TreeViewFilterNotChanged, null,
-                        System.Diagnostics.Stopwatch.StartNew(), vm.PlayHistory.SnapshotActiveRequest(), string.Empty,
+                        System.Diagnostics.Stopwatch.StartNew(), vm.PlayHistory.SnapshotActiveRequest(), vm.PlayHistory.CurrentKeywordIdentity,
                         vm.PlayHistory.SelectedDisplayTarget));
+                }
+
+                void BeginPeriod(PlayHistoryPeriodRequest period) => vm.PlayHistory.BeginRequest(period, string.Empty,
+                    vm.PlayHistory.SelectedDisplayTargetIdentity, vm.PlayHistory.DisplayTargetRevision,
+                    vm.PlaylistWorkspace.PrepareDetailSourceRetirementWithoutPublishing());
+
+                void ExecuteAndPresent()
+                {
+                    Assert.AreEqual(PlayHistoryViewExecutionStatus.Applied, ExecuteCurrent().Status);
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                }
+
+                void AssertNoSelection()
+                {
+                    Assert.AreEqual(3, table.ItemsSource.Count);
+                    Assert.AreEqual(0, table.GetSelectedRowsSnapshot().Count);
+                    Assert.AreEqual(-1, table.SelectedIndex);
                 }
 
                 void Refresh(Action change)

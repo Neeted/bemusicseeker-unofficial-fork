@@ -90,7 +90,6 @@ internal static class SettingsRootTestFixture
                 schemaDialogs: settingsDialogs,
                 reportApplyFailure: reportSettingsApplyFailure ?? (_ => { }),
                 externalShellGateway: ExternalShellGatewayPolicy.Current,
-                applicationPathSnapshot: ApplicationPathPolicy.Current,
                 audioDeviceCatalog: new TestAudioDeviceCatalog(),
                 audioSettingsGateway: new TestAudioSettingsGateway(),
                 audioDeviceTestWorkflow: AudioDeviceTestWorkflowTestFactory.Create(),

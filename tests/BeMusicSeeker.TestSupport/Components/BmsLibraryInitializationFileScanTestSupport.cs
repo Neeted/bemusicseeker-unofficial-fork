@@ -36,7 +36,7 @@ internal static class BmsLibraryInitializationFileScanTestSupport
             List<string> events = [];
             object eventLock = new();
             var gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath);
-            var everything = new EverythingNative(ApplicationPathPolicy.Current);
+            EverythingClient everything = TestEverythingClients.Unavailable;
             var options = new BmsLibraryOptionsSnapshot();
             var scan = new ChartScanExecutionResult
             {

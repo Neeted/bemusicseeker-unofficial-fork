@@ -1487,7 +1487,8 @@ public sealed class SelectedChartAudioConversionWorkflowOwnerTests
             var admission = new ChartFileOperationSynchronizer();
             int providerCalls = 0;
             SelectedChartAudioConversionSettingsSnapshot captured = CreateSettings(
-                EncoderType.MP3_LAME, "MP3 LAME", EncoderDirectoryMarker, encoderAmplifier: 1.5f, sampleRateConversionQuality: 2);
+                EncoderType.MP3_LAME, "MP3 LAME", EncoderDirectoryMarker, encoderAmplifier: 1.5f, sampleRateConversionQuality: 2,
+                audioCandidateOrder: Ribbit.BMS.AudioCandidateOrder.Parse("Mp3,Wav,Written,Ogg,Flac"));
             var availabilityCalls = new List<(EncoderType Encoder, string Directory)>();
             SelectedChartAudioConversionWorkflowOwner owner = CreateOwner(
                 dialogs,
@@ -1541,6 +1542,7 @@ public sealed class SelectedChartAudioConversionWorkflowOwnerTests
             Assert.AreEqual(captured.SampleRateDisplayName, executedSettings.SampleRateDisplayName);
             Assert.AreEqual(captured.SampleFormatDisplayName, executedSettings.SampleFormatDisplayName);
             Assert.AreEqual(captured.SampleRateConversionQuality, executedSettings.SampleRateConversionQuality);
+            Assert.AreEqual("Mp3,Wav,Written,Ogg,Flac", executedSettings.AudioCandidateOrder.ToString());
             StringAssert.Contains(dialogs.ProgressLabel, "WAVE");
             Assert.IsFalse(dialogs.ProgressLabel.Contains("MP3 LAME", StringComparison.Ordinal));
             StringAssert.Contains(dialogs.LastMessage, FormatOutputFormat("WAVE"));

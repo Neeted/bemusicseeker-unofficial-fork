@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
 
@@ -21,8 +22,7 @@ internal sealed partial class CatalogOwnedCollectionOwner
 
     private Action<string> installedChartLookupStoreWorkObserver;
 
-    private readonly object lockInstalledPrimaryHashLookup = new();
-
+    // 主索引は集合の gate 内で構築と差分反映を行い、確定済みの増減を後から重ねて適用しない。
     private PrimaryHashLookupState installedPrimaryHashLookup = new();
 
     private bool installedPrimaryHashLookupInitialized;
@@ -45,31 +45,6 @@ internal sealed partial class CatalogOwnedCollectionOwner
     }
 
     /// <summary>
-    /// installed lookup が指定世代のままかを確認します。
-    /// </summary>
-    /// <param name="generation">照合する世代。</param>
-    /// <returns>指定世代と一致する場合は true。</returns>
-    internal bool IsInstalledChartLookupGenerationCurrent(long generation)
-    {
-        lock (lockInstalledChartLookupIndex)
-        {
-            return installedChartLookupGeneration == generation;
-        }
-    }
-
-    /// <summary>
-    /// installed primary hash lookup の distinct hash 数を返します。
-    /// </summary>
-    /// <returns>構築済み primary hash の distinct 数。</returns>
-    internal int GetInstalledPrimaryHashCount()
-    {
-        lock (lockInstalledPrimaryHashLookup)
-        {
-            return installedPrimaryHashLookup?.DistinctPrimaryHashCount ?? 0;
-        }
-    }
-
-    /// <summary>
     /// installed full directory lookup が構築済みかを返します。
     /// </summary>
     /// <returns>構築済みなら true。</returns>
@@ -87,10 +62,16 @@ internal sealed partial class CatalogOwnedCollectionOwner
     /// <returns>構築済みなら true。</returns>
     internal bool IsInstalledPrimaryHashLookupInitialized()
     {
-        lock (lockInstalledPrimaryHashLookup)
+        lock (gate)
         {
             return installedPrimaryHashLookupInitialized;
         }
+    }
+
+    private void ClearPrimaryHashLookupUnsafe()
+    {
+        installedPrimaryHashLookup = new PrimaryHashLookupState();
+        installedPrimaryHashLookupInitialized = false;
     }
 
     /// <summary>
@@ -99,10 +80,9 @@ internal sealed partial class CatalogOwnedCollectionOwner
     /// </summary>
     internal void InvalidateInstalledChartLookup()
     {
-        lock (lockInstalledPrimaryHashLookup)
+        lock (gate)
         {
-            installedPrimaryHashLookup = new PrimaryHashLookupState();
-            installedPrimaryHashLookupInitialized = false;
+            ClearPrimaryHashLookupUnsafe();
         }
         lock (lockInstalledChartLookupIndex)
         {
@@ -116,7 +96,7 @@ internal sealed partial class CatalogOwnedCollectionOwner
     }
 
     /// <summary>
-    /// durable mutation の installed lookup facts を primary/full state へ適用します。
+    /// 導入済みディレクトリの差分を反映します。主索引はカタログ確定時に更新済みなので、明示的な失効と診断だけを扱います。
     /// 呼び出し側の currentness gate 内で実行し、ログは state lock 解放後に発行します。
     /// </summary>
     /// <param name="mutation">適用する旧新 hash/path facts。</param>
@@ -132,33 +112,22 @@ internal sealed partial class CatalogOwnedCollectionOwner
         }
 
         var logMessages = new List<string>();
-        lock (lockInstalledPrimaryHashLookup)
+        lock (gate)
         {
             if (installedPrimaryHashLookupInitialized)
             {
                 if (mutation.RequiresFullInvalidate)
                 {
-                    installedPrimaryHashLookup = new PrimaryHashLookupState();
-                    installedPrimaryHashLookupInitialized = false;
+                    ClearPrimaryHashLookupUnsafe();
                     logMessages.Add("installed_primary_hash_lookup update mode=full_invalidate reason=" + reason);
                 }
                 else
                 {
-                    var stopwatch = Stopwatch.StartNew();
-                    foreach (InstalledChartLookupMutationEntry entry in mutation.Removed)
-                    {
-                        installedPrimaryHashLookup.RemovePrimaryHash(entry.Md5);
-                    }
-                    foreach (InstalledChartLookupMutationEntry entry in mutation.Added)
-                    {
-                        installedPrimaryHashLookup.AddPrimaryHash(entry.Md5);
-                    }
-                    stopwatch.Stop();
                     logMessages.Add("installed_primary_hash_lookup update mode=incremental reason=" + reason
                         + " removed=" + mutation.Removed.Count
                         + " moved=" + mutation.Moved.Count
                         + " added=" + mutation.Added.Count
-                        + " elapsedMs=" + stopwatch.ElapsedMilliseconds
+                        + " source=catalog_commit"
                         + " primaryHashes=" + installedPrimaryHashLookup.DistinctPrimaryHashCount);
                 }
             }
@@ -209,51 +178,69 @@ internal sealed partial class CatalogOwnedCollectionOwner
         return logMessages;
     }
 
+    /// <summary>主索引の準備結果です。種別件数と構築時間は今回構築した場合だけ記録します。</summary>
+    internal readonly record struct PrimaryHashBuildResult(
+        bool Built, bool BuiltOwnedHash, int PrimaryHashCount, long BuildMs, int BmsCount, int BmsonCount);
+
     /// <summary>
-    /// installed primary hash lookup を必要時だけ構築します。
+    /// 主索引を必要時だけ構築します。通常一覧の起動準備では両索引が未構築のときだけ所持索引も一緒に公開します。
     /// </summary>
-    /// <param name="storageRowsOwner">owned collection の canonical source。</param>
-    /// <param name="buildMs">今回 build した経過時間。</param>
-    /// <param name="bmsCount">build source の BMS 件数。</param>
-    /// <param name="bmsonCount">build source の BMSON 件数。</param>
-    /// <param name="logOverride">build 完了後に呼び出すログ callback。</param>
-    /// <returns>今回 build を行った場合は true。</returns>
-    internal bool EnsureInstalledPrimaryHashLookupBuilt(
-        CatalogOwnedCollectionOwner storageRowsOwner,
-        out long buildMs,
-        out int bmsCount,
-        out int bmsonCount,
-        Action<string> logOverride = null)
+    internal PrimaryHashBuildResult EnsureInstalledPrimaryHashLookupBuilt(
+        Action<string> logOverride = null,
+        bool warmOwnedHashIfCold = false,
+        CancellationToken cancellationToken = default)
     {
-
-        lock (lockInstalledPrimaryHashLookup)
+        cancellationToken.ThrowIfCancellationRequested();
+        if (warmOwnedHashIfCold)
         {
-            if (installedPrimaryHashLookupInitialized)
-            {
-                buildMs = 0L;
-                bmsCount = 0;
-                bmsonCount = 0;
-                return false;
-            }
+            WaitForDigestMutationWindowIdle(cancellationToken);
+        }
 
-            var stopwatch = Stopwatch.StartNew();
-            PrimaryHashLookupState state;
+        PrimaryHashBuildResult result;
+        using (warmOwnedHashIfCold ? WriteGate.GetReaderGuard() : null)
+        {
             lock (gate)
             {
-                state = collection.CreatePrimaryHashLookupState(out bmsCount, out bmsonCount);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (installedPrimaryHashLookupInitialized)
+                {
+                    return new(false, false, installedPrimaryHashLookup.DistinctPrimaryHashCount, 0, 0, 0);
+                }
+
+                var stopwatch = Stopwatch.StartNew();
+                bool builtOwnedHash = false;
+                int bmsCount = 0;
+                int bmsonCount = 0;
+                if (warmOwnedHashIfCold)
+                {
+                    lock (hashIndexSnapshotGate)
+                    {
+                        if (hashIndexRoot == null)
+                        {
+                            BuildHashIndexUnsafe(cancellationToken, buildPrimary: true, out bmsCount, out bmsonCount);
+                            builtOwnedHash = true;
+                        }
+                    }
+                }
+                if (!builtOwnedHash)
+                {
+                    PrimaryHashLookupState primary = collection.CreatePrimaryHashLookupState(out bmsCount, out bmsonCount, cancellationToken);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    installedPrimaryHashLookup = primary;
+                    installedPrimaryHashLookupInitialized = true;
+                }
+                result = new(true, builtOwnedHash, installedPrimaryHashLookup.DistinctPrimaryHashCount,
+                    stopwatch.ElapsedMilliseconds, bmsCount, bmsonCount);
             }
-            installedPrimaryHashLookup = state ?? new PrimaryHashLookupState();
-            installedPrimaryHashLookupInitialized = true;
-            stopwatch.Stop();
-            buildMs = stopwatch.ElapsedMilliseconds;
-            logOverride?.Invoke("installed_primary_hash_lookup build mode=full buildMs=" + buildMs
-                + " primaryHashes=" + installedPrimaryHashLookup.DistinctPrimaryHashCount
-                + " files=" + bmsCount
-                + " bmson=" + bmsonCount
-                + " rows=" + (bmsCount + bmsonCount)
-                + " source=owned_collection_primary singleFlight=true");
-            return true;
         }
+
+        logOverride?.Invoke("installed_primary_hash_lookup build mode=full buildMs=" + result.BuildMs
+            + " primaryHashes=" + result.PrimaryHashCount
+            + " files=" + result.BmsCount
+            + " bmson=" + result.BmsonCount
+            + " rows=" + (result.BmsCount + result.BmsonCount)
+            + " source=owned_collection_primary singleFlight=true");
+        return result;
     }
 
     /// <summary>
@@ -335,13 +322,8 @@ internal sealed partial class CatalogOwnedCollectionOwner
             return false;
         }
 
-        EnsureInstalledPrimaryHashLookupBuilt(
-            storageRowsOwner,
-            out _,
-            out _,
-            out _,
-            logOverride);
-        lock (lockInstalledPrimaryHashLookup)
+        EnsureInstalledPrimaryHashLookupBuilt(logOverride);
+        lock (gate)
         {
             return installedPrimaryHashLookup.ContainsPrimaryHash(lookupKey);
         }
@@ -449,14 +431,9 @@ internal sealed partial class CatalogOwnedCollectionOwner
             }
         }
 
-        bool coldBuild = EnsureInstalledPrimaryHashLookupBuilt(
-            storageRowsOwner,
-            out long buildMs,
-            out int bmsCount,
-            out int bmsonCount,
-            logOverride);
+        PrimaryHashBuildResult build = EnsureInstalledPrimaryHashLookupBuilt(logOverride);
         IPrimaryHashLookup result;
-        lock (lockInstalledPrimaryHashLookup)
+        lock (gate)
         {
             result = installedPrimaryHashLookup.CreateExcludingLookup(excludedKeyCount);
         }
@@ -466,13 +443,13 @@ internal sealed partial class CatalogOwnedCollectionOwner
             logOverride?.Invoke("installed_primary_hash_lookup excluding_snapshot reason=" + reason
                 + " op=" + operationId
                 + " elapsedMs=" + stopwatch.ElapsedMilliseconds
-                + " coldBuild=" + coldBuild
-                + " buildMs=" + buildMs
+                + " coldBuild=" + build.Built
+                + " buildMs=" + build.BuildMs
                 + " excludedCharts=" + excludedChartCount
                 + " excludedHashes=" + excludedKeyCount.Count
                 + " primaryHashes=" + result.DistinctPrimaryHashCount
-                + " files=" + bmsCount
-                + " bmson=" + bmsonCount);
+                + " files=" + build.BmsCount
+                + " bmson=" + build.BmsonCount);
         }
         return result;
     }

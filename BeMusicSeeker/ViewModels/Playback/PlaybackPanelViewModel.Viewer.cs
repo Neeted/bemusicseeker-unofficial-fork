@@ -47,7 +47,7 @@ public sealed partial class PlaybackPanelViewModel
     /// <summary>有効な候補を確定し、現在の表示へ通知します。</summary>
     internal void CommitViewerPreferences(PlaybackViewerPreferences candidate)
     {
-        if (!SupportsAbsoluteSeek) { return; }
+        if (!CanControlPlaybackSession) { return; }
         CommitViewerPreferencesCore(candidate);
     }
 
@@ -210,7 +210,7 @@ public sealed partial class PlaybackPanelViewModel
     /// <summary>現在の再生を維持したまま、次に採用するBMS時計だけを保存します。</summary>
     internal void CommitViewerBmsTimingMode(BmsPlaybackTimingMode candidate)
     {
-        if (shutdownStarted || !SupportsAbsoluteSeek || ViewerBmsTimingMode == candidate
+        if (shutdownStarted || !CanControlPlaybackSession || ViewerBmsTimingMode == candidate
             || candidate is not (BmsPlaybackTimingMode.Standard or BmsPlaybackTimingMode.Lr2))
         {
             return;

@@ -779,30 +779,6 @@ public partial class SettingsWindow : ThemedWindow, IComponentConnector
             BeMusicSeeker.Properties.Resources.RightClick_executable_filter, PathToDirectoryOrSelf(path));
     }
 
-    /// <summary>Owns the uBMplay executable picker route for the Playback page.</summary>
-    internal void HandleBrowseUbmplayPath()
-    {
-        SettingsDialogViewModel settingDialogViewModel = GetSettingDialogViewModel();
-        PickFileForSetting(
-            nameof(settingDialogViewModel.uBMplayPath),
-            string.Format(BeMusicSeeker.Properties.Resources.Open_file_title_format, "uBMplay.exe"),
-            "uBMplay.exe",
-            "|uBMplay.exe|" + BeMusicSeeker.Properties.Resources.All_file_exts,
-            PathToDirectoryOrSelf(settingDialogViewModel.uBMplayPath));
-    }
-
-    /// <summary>Owns the BMIIDXView executable picker route for the Playback page.</summary>
-    internal void HandleBrowseBmIdxViewPath()
-    {
-        SettingsDialogViewModel settingDialogViewModel = GetSettingDialogViewModel();
-        PickFileForSetting(
-            nameof(settingDialogViewModel.BMIIDXViewPath),
-            string.Format(BeMusicSeeker.Properties.Resources.Open_file_title_format, "BMIIDXView2015.exe"),
-            "BMIIDXView2015.exe",
-            "|BMIIDXView2015*.exe|" + BeMusicSeeker.Properties.Resources.All_file_exts,
-            PathToDirectoryOrSelf(settingDialogViewModel.BMIIDXViewPath));
-    }
-
     /// <summary>Owns the encoder directory picker route for the Recording page.</summary>
     internal void HandleBrowseEncoderExecutableDirectory()
     {
@@ -1078,6 +1054,17 @@ public partial class SettingsWindow : ThemedWindow, IComponentConnector
         await RunViewOperationAsync(settingDialogViewModel.UninstallLr2PlayHistorySchemaCoreAsync, reportFailure);
     }
 
+    /// <summary>一時ファイルの手動削除を設定担当の単一受付へ渡します。</summary>
+    /// <returns>確認・削除・結果の案内の終端を表すTask。</returns>
+    internal async Task HandleCleanUpTemporaryFilesAsync(bool reportFailure = false)
+    {
+        if (base.DataContext is not SettingsDialogViewModel settingDialogViewModel)
+        {
+            return;
+        }
+        await RunViewOperationAsync(settingDialogViewModel.CleanUpTemporaryFilesCoreAsync, reportFailure);
+    }
+
     /// <summary>実復元と必要公開・出力が完了した場合だけshellの終了へ渡します。拒否・失敗では閉じず、任意通知の失敗は終了を妨げません。</summary>
     /// <returns>操作gate、復元、通知、必要な閉鎖の終端までを追跡するTask。</returns>
     internal async Task HandlePlaylistRestoreAsync(bool reportFailure = false)
@@ -1186,6 +1173,39 @@ public partial class SettingsWindow : ThemedWindow, IComponentConnector
         SettingsDialogViewModel settings = GetSettingDialogViewModel();
         string selected = settings.SelectedBmsSearchRootPath;
         return !settings.IsSettingsOperationAvailable ? Task.CompletedTask : RunViewOperationAsync(() => settings.RemoveBmsSearchRootPathCoreAsync(selected), reportFailure);
+    }
+
+    /// <summary>サウンドセットディレクトリの複数選択と保存を、pickerより前から設定担当の単一操作として追跡します。</summary>
+    internal Task HandleAddSoundSetDirectoriesAsync(bool reportFailure = false)
+    {
+        SettingsDialogViewModel settings = GetSettingDialogViewModel();
+        if (!settings.IsSettingsOperationAvailable) { return Task.CompletedTask; }
+        return RunViewOperationAsync(async () =>
+        {
+            UiFolderPickerResult result = await dialogService.PickFolderAsync(new UiFolderPickerRequest(
+                BeMusicSeeker.Properties.Resources.Settings_sound_set_directories,
+                settings.SelectedSoundSetDirectory ?? settings.BMSInstallDir,
+                multiselect: true,
+                Window.GetWindow(this)));
+            ThrowIfPickerFailed(result.Status, result.Error, "Sound set directory picker");
+            if (result.Status == UiDialogStatus.Accepted) { await settings.AddSoundSetDirectoriesCoreAsync(result.FolderPaths); }
+        }, reportFailure);
+    }
+
+    /// <summary>ドロップしたフォルダを、選択と同じ検査と保存でサウンドセットディレクトリへ登録します。</summary>
+    internal Task HandleDroppedSoundSetDirectoriesAsync(IEnumerable<string> paths, bool reportFailure = false)
+    {
+        SettingsDialogViewModel settings = GetSettingDialogViewModel();
+        string[] requested = paths.ToArray();
+        return !settings.IsSettingsOperationAvailable ? Task.CompletedTask : RunViewOperationAsync(() => settings.AddSoundSetDirectoriesCoreAsync(requested), reportFailure);
+    }
+
+    /// <summary>選択中のサウンドセットディレクトリの登録を解除して保存します。</summary>
+    internal Task HandleRemoveSoundSetDirectoryAsync(bool reportFailure = false)
+    {
+        SettingsDialogViewModel settings = GetSettingDialogViewModel();
+        string selected = settings.SelectedSoundSetDirectory;
+        return !settings.IsSettingsOperationAvailable ? Task.CompletedTask : RunViewOperationAsync(() => settings.RemoveSoundSetDirectoryCoreAsync(selected), reportFailure);
     }
 
     /// <summary>独立導入先の実選択を確認から項目保存まで設定担当で追跡します。</summary>

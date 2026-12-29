@@ -9,6 +9,148 @@ namespace BeMusicSeeker.Tests;
 public sealed class OwnedChartCollectionLookupMembershipTests
 {
     /// <summary>
+    /// 起動の主・所持ハッシュ準備で、未構築分だけを一走査で集計し、先行する単独要求の結果を置換しない。
+    /// 種別をまたぐ重複、大小文字、SHA欠損と所属外の行による件数の誤りや、完全な導入索引の先行構築を検出する。
+    /// </summary>
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    public void WarmHashIndexes_ScansOnceForMissingIndexesAndKeepsPreparedResults(bool primaryReady, bool ownedReady)
+    {
+        var work = new RecordingCanonicalSequenceWorkObserver();
+        var owner = new CatalogOwnedCollectionOwner(work);
+        string md5 = new('a', 32);
+        string other = new('f', 32);
+        string sha = new('b', 64);
+        owner.ReplaceCharts(
+            [CreateFile(md5, @"C:\a.bms", sha), CreateFile(other, @"C:\no-sha.bms"),
+             CreateFile(null, @"C:\no-md5.bms", sha), CreateFile(other, "", sha)],
+            [CreateBmsonSong(@"C:\b.bmson", md5.ToUpperInvariant()) with { Sha256 = sha.ToUpperInvariant() }]);
+        Assert.AreEqual(2, owner.BmsRows.Count);
+        Assert.AreEqual(1, owner.BmsonRows.Count);
+        IPrimaryHashLookup? beforePrimary = primaryReady ? owner.CreateInstalledChartKeySnapshotExcludingCharts([], owner) : null;
+        Assert.IsFalse(owner.IsHashIndexWarm());
+        OwnedChartHashIndexVersionedSnapshot? beforeOwned = ownedReady ? owner.GetHashIndexSnapshot(default, out _, out _) : null;
+        Assert.AreEqual(primaryReady, owner.IsInstalledPrimaryHashLookupInitialized());
+        Assert.AreEqual(ownedReady, owner.IsHashIndexWarm());
+        Assert.IsFalse(owner.IsInstalledChartLookupIndexInitialized());
+        work.Reset();
+
+        CatalogOwnedCollectionOwner.PrimaryHashBuildResult build = owner.EnsureInstalledPrimaryHashLookupBuilt(warmOwnedHashIfCold: true);
+        Assert.IsTrue(owner.IsInstalledPrimaryHashLookupInitialized());
+        Assert.AreEqual(ownedReady || !primaryReady, owner.IsHashIndexWarm());
+        OwnedChartHashIndexVersionedSnapshot owned = owner.GetHashIndexSnapshot(default, out bool hit, out _);
+        IPrimaryHashLookup primary = owner.CreateInstalledChartKeySnapshotExcludingCharts([], owner);
+
+        Assert.AreEqual(!primaryReady, build.Built);
+        Assert.AreEqual(!primaryReady && !ownedReady, build.BuiltOwnedHash);
+        Assert.AreEqual(ownedReady || !primaryReady, hit);
+        Assert.AreEqual(primaryReady && ownedReady ? 0 : 1, work.EnumerationCount);
+        Assert.AreEqual(primaryReady && ownedReady ? 0 : 3, work.VisitedEntryCount);
+        Assert.IsFalse(owner.IsInstalledChartLookupIndexInitialized());
+        if (beforePrimary != null)
+        {
+            Assert.AreSame(beforePrimary, primary);
+        }
+        else
+        {
+            Assert.AreEqual(2, build.BmsCount);
+            Assert.AreEqual(1, build.BmsonCount);
+        }
+        if (beforeOwned != null)
+        {
+            Assert.AreSame(beforeOwned, owned);
+        }
+        Assert.AreEqual(2, build.PrimaryHashCount);
+        Assert.AreEqual(2, primary.GetPrimaryHashCount(md5));
+        Assert.AreEqual(1, primary.GetPrimaryHashCount(other));
+        Assert.AreEqual(owner.CatalogRevision, owned.CatalogRevision);
+        Assert.AreEqual(2, owned.Md5Count);
+        Assert.AreEqual(2, owned.GetMd5OwnerCount(md5));
+        Assert.AreEqual(1, owned.GetMd5OwnerCount(other));
+        Assert.AreEqual(1, owned.Sha256Count);
+        Assert.AreEqual(2, owned.GetSha256OwnerCount(sha));
+    }
+
+    /// <summary>
+    /// 両索引を準備中に所持取得が読取りへ入ると、公開した一組を再利用し、公開直前の取消時だけ単独構築する。
+    /// 取消による主索引だけの公開、所持版の消費と、同時要求による重複走査を検出する。
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task WarmHashIndexes_ConcurrentReadSeesOnlyCompletedBuild(bool cancel)
+    {
+        var work = new RecordingCanonicalSequenceWorkObserver();
+        var owner = new CatalogOwnedCollectionOwner(work);
+        string md5 = new('a', 32);
+        owner.ReplaceCharts([CreateFile(md5, @"C:\a.bms")], []);
+        Assert.IsFalse(owner.IsHashIndexWarm());
+        Assert.IsFalse(owner.IsInstalledPrimaryHashLookupInitialized());
+        work.Reset();
+
+        using var reached = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        using var cancellation = new CancellationTokenSource();
+        owner.StoreWorkObserver = operation =>
+        {
+            if (operation == "owned_hash_root_capture" && !reached.IsSet)
+            {
+                reached.Set();
+                release.Wait();
+            }
+        };
+        Task<bool> warm = ConcurrencyProbe.StartDedicated(() =>
+        {
+            try
+            {
+                CatalogOwnedCollectionOwner.PrimaryHashBuildResult build = owner.EnsureInstalledPrimaryHashLookupBuilt(
+                    warmOwnedHashIfCold: true, cancellationToken: cancellation.Token);
+                Assert.IsTrue(build.BuiltOwnedHash);
+                return false;
+            }
+            catch (OperationCanceledException ex) when (ex.CancellationToken == cancellation.Token && cancellation.IsCancellationRequested)
+            {
+                return true;
+            }
+        });
+        Task<(OwnedChartHashIndexVersionedSnapshot Snapshot, bool Hit)>? read = null;
+        try
+        {
+            ConcurrencyProbe.WaitForSignal(reached, warm, "所持ハッシュ構築");
+            Assert.AreEqual(1, owner.WriteGate.CurrentReadCount);
+            read = ConcurrencyProbe.StartDedicated(() =>
+            {
+                OwnedChartHashIndexVersionedSnapshot snapshot = owner.GetHashIndexSnapshot(default, out bool hit, out _);
+                return (snapshot, hit);
+            });
+            ConcurrencyProbe.WaitUntil(() => owner.WriteGate.CurrentReadCount == 2, read, "同時読取り");
+            if (cancel)
+            {
+                cancellation.Cancel();
+            }
+        }
+        finally
+        {
+            release.Set();
+            await Task.WhenAll(warm, read ?? Task.CompletedTask);
+        }
+
+        (OwnedChartHashIndexVersionedSnapshot Snapshot, bool Hit) result = await read;
+        Assert.AreEqual(cancel, await warm);
+        Assert.AreEqual(!cancel, owner.IsInstalledPrimaryHashLookupInitialized());
+        Assert.AreEqual(!cancel, result.Hit);
+        Assert.AreEqual(cancel ? 2 : 1, work.EnumerationCount);
+        Assert.AreEqual(1, result.Snapshot.Version);
+        Assert.AreEqual(owner.CatalogRevision, result.Snapshot.CatalogRevision);
+        Assert.AreEqual(1, result.Snapshot.GetMd5OwnerCount(md5));
+        Assert.AreEqual(1, owner.CreateInstalledChartKeySnapshotExcludingCharts([], owner).GetPrimaryHashCount(md5));
+        Assert.AreSame(result.Snapshot, owner.GetHashIndexSnapshot(default, out _, out _));
+    }
+
+    /// <summary>
     /// BMS・bmsonへ新しいhashを適用した後、所持hash索引に現在値を含めて以前のMD5を残さない。
     /// </summary>
     [TestMethod]

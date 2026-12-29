@@ -205,8 +205,6 @@ internal sealed class PlaylistAggregatePersistenceOwner
 
     private bool reloadCollectionApplyActive;
 
-    private bool hydrationPublishActive;
-
     internal PlaylistAggregatePersistenceOwner(
         PlaylistPersistenceRepository repository,
         ReaderWriterLockSlimWrapper activeCollectionLock,
@@ -296,29 +294,11 @@ internal sealed class PlaylistAggregatePersistenceOwner
         }
     }
 
-    internal IDisposable TryBeginHydrationPublish(long generation)
-    {
-        IDisposable collectionPublicationGuard = activeCollectionLock.GetWriterGuard();
-        lock (synchronization)
-        {
-            if (hydrationPublishActive
-                || registrationActive
-                || collectionTransition != CollectionTransitionPurpose.None
-                || activeCollectionGeneration != generation)
-            {
-                collectionPublicationGuard.Dispose();
-                return null;
-            }
-            hydrationPublishActive = true;
-            return new HydrationPublishLease(this, collectionPublicationGuard);
-        }
-    }
-
     internal bool TryBeginRegistration()
     {
         lock (synchronization)
         {
-            if (collectionTransition != CollectionTransitionPurpose.None || registrationActive || hydrationPublishActive)
+            if (collectionTransition != CollectionTransitionPurpose.None || registrationActive)
             {
                 return false;
             }
@@ -410,7 +390,7 @@ internal sealed class PlaylistAggregatePersistenceOwner
     {
         lock (synchronization)
         {
-            if (registrationActive || collectionTransition != CollectionTransitionPurpose.None || hydrationPublishActive || reloadCollectionApplyActive)
+            if (registrationActive || collectionTransition != CollectionTransitionPurpose.None || reloadCollectionApplyActive)
             {
                 return false;
             }
@@ -419,13 +399,13 @@ internal sealed class PlaylistAggregatePersistenceOwner
         }
     }
 
-    /// <summary>復元と競合する publication / reload がない場合に、UI 適用完了までの復元予約を取得します。</summary>
+    /// <summary>復元と競合する登録・再読込みがない場合に、UI 適用完了までの復元予約を取得します。</summary>
     internal bool TryBeginRestore()
     {
         lock (synchronization)
         {
             if (registrationActive || collectionTransition != CollectionTransitionPurpose.None
-                || hydrationPublishActive || reloadCollectionApplyActive)
+                || reloadCollectionApplyActive)
             {
                 return false;
             }
@@ -1111,10 +1091,6 @@ internal sealed class PlaylistAggregatePersistenceOwner
     {
         EnsureNotRestoringUnsafe();
         List<BMSTable> tableList = [.. (tables ?? []).Where(table => table != null)];
-        if (hydrationPublishActive)
-        {
-            throw new InvalidOperationException("Playlist hydration receipt publication is in progress.");
-        }
         if (!allowReloadReservation
             && tableList.Any(table => IsRetiredOrRemovedUnsafe(table)))
         {
@@ -1130,8 +1106,7 @@ internal sealed class PlaylistAggregatePersistenceOwner
     {
         EnsureNotRestoringUnsafe();
         List<BMSTable> tableList = [.. (tables ?? []).Where(table => table != null)];
-        if (hydrationPublishActive
-            || tableList.Any(table => reloadRetiredTables.TryGetValue(table, out _)))
+        if (tableList.Any(table => reloadRetiredTables.TryGetValue(table, out _)))
         {
             throw new InvalidOperationException("Playlist reload is applying a newer playlist snapshot.");
         }
@@ -1237,16 +1212,6 @@ internal sealed class PlaylistAggregatePersistenceOwner
         removedTables.GetValue(table, _ => new object());
     }
 
-    private void EndHydrationPublish(IDisposable collectionPublicationGuard)
-    {
-        lock (synchronization)
-        {
-            hydrationPublishActive = false;
-            Monitor.PulseAll(synchronization);
-        }
-        collectionPublicationGuard?.Dispose();
-    }
-
     private sealed class ReloadCollectionApplyLease : IDisposable
     {
         private readonly PlaylistAggregatePersistenceOwner owner;
@@ -1263,31 +1228,6 @@ internal sealed class PlaylistAggregatePersistenceOwner
             if (Interlocked.Exchange(ref disposed, 1) == 0)
             {
                 owner.EndReloadCollectionApply();
-            }
-        }
-    }
-
-    private sealed class HydrationPublishLease : IDisposable
-    {
-        private readonly PlaylistAggregatePersistenceOwner owner;
-
-        private readonly IDisposable collectionPublicationGuard;
-
-        private int disposed;
-
-        internal HydrationPublishLease(
-            PlaylistAggregatePersistenceOwner owner,
-            IDisposable collectionPublicationGuard)
-        {
-            this.owner = owner;
-            this.collectionPublicationGuard = collectionPublicationGuard;
-        }
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref disposed, 1) == 0)
-            {
-                owner.EndHydrationPublish(collectionPublicationGuard);
             }
         }
     }
@@ -1327,20 +1267,6 @@ internal sealed class PlaylistAggregatePersistenceOwner
     }
 
 
-    private static bool PlaylistEntryIdentityMatches(BMSTableEntry candidate, BMSTableEntry source)
-    {
-        bool sameHash = !string.IsNullOrWhiteSpace(source.md5)
-            ? string.Equals(candidate.md5, source.md5, StringComparison.OrdinalIgnoreCase)
-                || (!string.IsNullOrWhiteSpace(source.sha256)
-                    && string.Equals(candidate.sha256, source.sha256, StringComparison.OrdinalIgnoreCase))
-            : !string.IsNullOrWhiteSpace(source.sha256)
-                && string.Equals(candidate.sha256, source.sha256, StringComparison.OrdinalIgnoreCase);
-        bool sameFolder = string.Equals(candidate.folder, source.folder, StringComparison.Ordinal);
-        bool sameLr2BmsId = string.Equals(candidate.lr2_bmsid, source.lr2_bmsid, StringComparison.Ordinal);
-        bool sameTitle = string.Equals(candidate.title, source.title, StringComparison.Ordinal);
-        return sameHash
-            && (sameFolder || sameLr2BmsId || sameTitle);
-    }
     internal static BMSTable MergeReloadedBMSTableState(BMSTable oldTable, BMSTable reloadedTable, bool logLastUpdateDecision = false)
     {
         return MergeReloadedBMSTableState(oldTable, reloadedTable, BuildComparablePlaylistEntryRows(oldTable.entries.Where(entry => !entry.is_removed)), out bool _, logLastUpdateDecision);
@@ -1800,29 +1726,6 @@ internal sealed class PlaylistAggregatePersistenceOwner
             return candidates[0];
         }
         return candidates.OrderBy(ne => Math.Abs((ne.level ?? 0.0) - (oldEntry.level ?? 0.0))).First();
-    }
-
-    /// <summary>
-    /// プレイリストの構成差分有無を判定します。
-    /// </summary>
-    /// <param name="oldTable">既存プレイリスト。</param>
-    /// <param name="newTable">再取得プレイリスト。</param>
-    /// <param name="matchedOldEntryCount">新旧で対応付けられた既存エントリ数。</param>
-    /// <returns>構成差分があれば <see langword="true"/>。</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="oldTable"/> または <paramref name="newTable"/> が <see langword="null"/> の場合。</exception>
-    internal static bool HasPlaylistStructuralChanges(BMSTable oldTable, BMSTable newTable, int matchedOldEntryCount)
-    {
-        if (oldTable == null)
-        {
-            throw new ArgumentNullException("oldTable");
-        }
-        if (newTable == null)
-        {
-            throw new ArgumentNullException("newTable");
-        }
-        IReadOnlyList<string> oldFolderList = oldTable.folder_list;
-        IReadOnlyList<string> newFolderList = newTable.folder_list;
-        return newTable.entries.Count != matchedOldEntryCount || matchedOldEntryCount != oldTable.entries.Where(entry => !entry.is_removed).Count() || oldFolderList.Except(newFolderList).Any() || newFolderList.Except(oldFolderList).Any();
     }
 
 }

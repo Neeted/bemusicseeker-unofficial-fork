@@ -324,7 +324,7 @@ public sealed partial class PlaybackViewerPanelTests
             ISettingsDialogPlaybackRuntimePort runtime = panel;
             Assert.IsTrue(ExternalProgramArgumentTemplate.TryParse("--play {filePath}", out ExternalProgramArgumentTemplate arguments, out _));
             var external = new ExternalPlaybackProgram(PlaybackPlayerKind.Mbmplay, "mBMplay.exe", arguments);
-            void UseInternal() => runtime.UsePlayerForNextPlayback(PlaybackPlayerKind.Internal, () => new FakeBmsPlayer(), supportsBmson: true);
+            void UseInternal() => runtime.UsePlayerForNextPlayback(() => new FakeBmsPlayer());
             void OpenExternal()
             {
                 runtime.UseExternalProgramForNextPlayback(external);

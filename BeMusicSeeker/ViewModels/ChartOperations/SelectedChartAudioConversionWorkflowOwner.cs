@@ -162,8 +162,10 @@ internal sealed class SelectedChartAudioConversionSettingsSnapshot
         string encoderDisplayName,
         string sampleRateDisplayName,
         string sampleFormatDisplayName,
-        int sampleRateConversionQuality = AudioResamplingQuality.Default)
+        int sampleRateConversionQuality = AudioResamplingQuality.Default,
+        Ribbit.BMS.AudioCandidateOrder audioCandidateOrder = null)
     {
+        AudioCandidateOrder = audioCandidateOrder ?? Ribbit.BMS.AudioCandidateOrder.Default;
         Encoder = encoder;
         EncoderSampleRate = encoderSampleRate;
         EncoderFormat = encoderFormat;
@@ -203,6 +205,9 @@ internal sealed class SelectedChartAudioConversionSettingsSnapshot
     /// <summary>この変換開始時に捕捉したサンプルレート変換品質です。</summary>
     internal int SampleRateConversionQuality { get; }
 
+    /// <summary>この変換開始時に捕捉し、すべての譜面で使う音源の照合順です。</summary>
+    internal Ribbit.BMS.AudioCandidateOrder AudioCandidateOrder { get; }
+
     /// <summary>
     /// 形式だけをWAVEへ置き換え、他の設定値をすべて保った今回の変換専用のスナップショットを返します。
     /// 共有設定は変更しません。
@@ -221,7 +226,8 @@ internal sealed class SelectedChartAudioConversionSettingsSnapshot
             GetEncoderDisplayName(EncoderType.WAVE),
             SampleRateDisplayName,
             SampleFormatDisplayName,
-            SampleRateConversionQuality);
+            SampleRateConversionQuality,
+            AudioCandidateOrder);
     }
 
     internal static SelectedChartAudioConversionSettingsSnapshot CreateCurrent(AudioEncodingSettingsSnapshot settings)
@@ -242,7 +248,8 @@ internal sealed class SelectedChartAudioConversionSettingsSnapshot
             GetEncoderDisplayName(settings.Encoder),
             GetSampleRateDisplayName(settings.EncoderSampleRate),
             GetSampleFormatDisplayName(settings.EncoderFormat),
-            settings.SampleRateConversionQuality);
+            settings.SampleRateConversionQuality,
+            settings.AudioCandidateOrder);
     }
 
     private static string GetEncoderDisplayName(EncoderType encoder)
@@ -1198,7 +1205,7 @@ internal sealed class BassSelectedChartAudioConversionExecutor : ISelectedChartA
                     writer = new RibbitBmsAutoPlayWriter(source);
                     reportProgress?.Invoke(new SelectedChartAudioConversionProgress(
                         chartIndex, SelectedChartAudioConversionStage.LoadingSources));
-                    writer.LoadResources(cancellationToken);
+                    writer.LoadResources(settings.AudioCandidateOrder, cancellationToken);
                     omittedAudioSourceCount = writer.OmittedAudioSources.Count;
                     writer.Write(
                         settings.Encoder,

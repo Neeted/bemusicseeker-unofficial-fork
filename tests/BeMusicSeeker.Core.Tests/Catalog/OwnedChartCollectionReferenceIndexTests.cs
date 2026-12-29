@@ -795,7 +795,61 @@ public sealed class OwnedChartCollectionReferenceIndexTests
     }
 
     /// <summary>
-    /// 同パスの複数参照から一方を削除した後、曖昧性を解消して残る所有の現在値を一件返す。
+    /// 大小文字と区切りが混じる直属フォルダをまとめ、ルートまでの参照数と範囲順を保つ。
+    /// BMSの生パスを統合しすぎず、BMSONだけの枝のBMS検索では参照を走査しない。
+    /// </summary>
+    [TestMethod]
+    public void FromLibraryChartRefs_CountsMixedSubtreesAndPreservesRangeOrder()
+    {
+        var last = LibraryChartRef.FromChartFile(CreateFile(new string('a', 32), @"C:\Music\Z\same.bms"));
+        var direct = LibraryChartRef.FromChartFile(CreateFile(new string('b', 32), @"C:\Music\direct.bms"));
+        var root = LibraryChartRef.FromChartFile(CreateBmsonSong(@"C:\root.bmson", new string('c', 32)));
+        var deep = LibraryChartRef.FromChartFile(CreateFile(new string('d', 32), @"C:\Music\a\Deep\song.bms"));
+        var only = LibraryChartRef.FromChartFile(CreateBmsonSong(@"C:\Music\Only\Child\song.bmson", new string('e', 32)));
+        var mixed = LibraryChartRef.FromChartFile(CreateBmsonSong("c:/MUSIC/mixed.bmson", new string('f', 32)));
+        var variant = LibraryChartRef.FromChartFile(CreateFile(new string('1', 32), "c:/music/z/same.bms"));
+
+        var index = LibraryChartRefIndexSnapshot.FromLibraryChartRefs([last, direct, root, deep, only, mixed, variant]);
+
+        AssertCounts(@"C:\", 7, 4);
+        AssertCounts("c:/Music/", 6, 4);
+        AssertCounts(@"C:\Music\a", 1, 1);
+        AssertCounts(@"C:\Music\a\Deep", 1, 1);
+        AssertCounts(@"C:\Music\Only", 1, 0);
+        AssertCounts(@"C:\Music\Only\Child", 1, 0);
+        AssertCounts(@"C:\Music\Z", 2, 2);
+        CollectionAssert.AreEqual(new[] { direct, mixed }, index.GetDirectChartRefsInRealPaths(["c:/music"]));
+        CollectionAssert.AreEqual(new[] { root, direct, mixed, deep, only, last, variant }, index.GetChartRefsUnderRealPath(@"C:\"));
+        CollectionAssert.AreEqual(new[] { direct.Path, deep.Path, last.Path, variant.Path }, index.GetBmsChartPathsUnderRealPath(@"C:\Music"));
+        int visited = index.CaptureBmsQueryDiagnostics().RangeVisitedReferenceCount;
+        Assert.AreEqual(0, index.GetBmsChartPathsUnderRealPath(@"C:\Music\Only").Count);
+        Assert.AreEqual(visited, index.CaptureBmsQueryDiagnostics().RangeVisitedReferenceCount);
+
+        void AssertCounts(string directory, int total, int bms)
+        {
+            Assert.AreEqual(total, index.CountChartRefsUnderRealPath(directory), directory);
+            Assert.AreEqual(bms, index.CountBmsChartRefsUnderRealPath(directory), directory);
+        }
+    }
+
+    /// <summary>入力の列挙を終えた時点の取消を見落とさず、索引を返さずに例外を伝える。</summary>
+    [TestMethod]
+    public void FromLibraryChartRefs_PropagatesCancellationAfterInputEnumeration()
+    {
+        using var cancellation = new CancellationTokenSource();
+        IEnumerable<LibraryChartRef> ReadCharts()
+        {
+            yield return LibraryChartRef.FromChartFile(CreateFile(new string('a', 32), @"C:\Music\song.bms"));
+            cancellation.Cancel();
+        }
+
+        OperationCanceledException exception = Assert.ThrowsExactly<OperationCanceledException>(() =>
+            LibraryChartRefIndexSnapshot.FromLibraryChartRefs(ReadCharts(), cancellation.Token.ThrowIfCancellationRequested));
+        Assert.AreEqual(cancellation.Token, exception.CancellationToken);
+    }
+
+    /// <summary>
+    /// 同パスの別所有を個別に数え、BMSパスは最初の出現順で返す。先頭の削除で曖昧性を解消し、残る所有と祖先の件数を保つ。
     /// </summary>
     [TestMethod]
     public void LibraryChartRefIndexSnapshot_RemoveCharts_UpdatesCachedAmbiguity()
@@ -804,21 +858,41 @@ public sealed class OwnedChartCollectionReferenceIndexTests
         string sharedPath = Path.Combine("C:\\Installed", "Shared", "chart.bms");
         ChartFile first = CreateFile("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", sharedPath);
         ChartFile second = CreateFile("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", sharedPath);
+        ChartFile other = CreateFile(new string('c', 32), @"C:\Installed\Shared\other.bms");
+        var pathOnly = LibraryChartRef.FromPath(ChartFileKind.Bms, sharedPath, second.Md5, second.Sha256);
         var index = LibraryChartRefIndexSnapshot.FromLibraryChartRefs([
-            LibraryChartRef.FromChartFile((first)),
-            LibraryChartRef.FromChartFile((second))
+            LibraryChartRef.FromChartFile(first),
+            LibraryChartRef.FromChartFile(other),
+            LibraryChartRef.FromChartFile(second)
         ]);
 
-        index.RemoveCharts([(first)]);
-        CanonicalChartResolveResult resolveResult = index.ResolveCanonicalCharts([
-            LibraryChartRef.FromPath(ChartFileKind.Bms, sharedPath, second.Md5, second.Sha256)
-        ]);
+        CollectionAssert.AreEqual(new[] { first.Token, other.Token, second.Token },
+            index.GetChartRefsUnderRealPath(@"C:\Installed").Select(chart => chart.Token).ToArray());
+        AssertCounts(3);
+        CollectionAssert.AreEqual(new[] { sharedPath, other.Path }, index.GetBmsChartPathsUnderRealPath(@"C:\Installed"));
+        CanonicalChartResolveResult ambiguous = index.ResolveCanonicalCharts([pathOnly]);
+        Assert.AreEqual(0, ambiguous.CanonicalCharts.Count);
+        CollectionAssert.AreEqual(new[] { pathOnly }, ambiguous.UnresolvedCharts);
+
+        index.RemoveCharts([first]);
+        CanonicalChartResolveResult resolveResult = index.ResolveCanonicalCharts([pathOnly]);
 
         Assert.AreEqual(1, resolveResult.CanonicalCharts.Count);
+        Assert.AreSame(second.Token, resolveResult.CanonicalCharts[0].Token);
         Assert.AreEqual(second.Path, resolveResult.CanonicalCharts[0].Path);
         Assert.AreEqual(second.Md5, resolveResult.CanonicalCharts[0].Md5);
         Assert.AreEqual(ChartFileKind.Bms, resolveResult.CanonicalCharts[0].Kind);
         Assert.AreEqual(1, index.GetChartRefsByPaths([sharedPath]).Count);
+        AssertCounts(2);
+        CollectionAssert.AreEqual(new[] { other.Path, sharedPath }, index.GetBmsChartPathsUnderRealPath(@"C:\Installed"));
+
+        void AssertCounts(int expected)
+        {
+            Assert.AreEqual(expected, index.CountChartRefsUnderRealPath(@"C:\Installed\Shared"));
+            Assert.AreEqual(expected, index.CountBmsChartRefsUnderRealPath(@"C:\Installed\Shared"));
+            Assert.AreEqual(expected, index.CountChartRefsUnderRealPath(@"C:\Installed"));
+            Assert.AreEqual(expected, index.CountBmsChartRefsUnderRealPath(@"C:\Installed"));
+        }
     }
 
     /// <summary>

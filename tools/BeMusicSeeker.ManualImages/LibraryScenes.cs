@@ -163,7 +163,7 @@ internal static class LibraryScenes
     {
         var player = new InternalBMSAutoPlayerSoundOnly(new SettingsPlayerSettingsGateway(() => settings), new NullOutputPlaybackRuntime());
         model.PlayerPanelState = PlayerPanelState.TITLE_LARGE;
-        TestUiDispatcherHost.AwaitTaskOnDispatcher(model.ReplacePlayerAsync(player), "撮影用の無音出力");
+        ((ISettingsDialogPlaybackRuntimePort)model).UsePlayerForNextPlayback(() => player);
         try
         {
             TestUiDispatcherHost.AwaitTaskOnDispatcher(model.StartAtIndex(0), "見本譜面の再生開始");

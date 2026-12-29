@@ -3625,14 +3625,11 @@ public sealed class PlayHistoryReadModelTests
             Assert.AreEqual(PlayHistoryViewExecutionStatus.Applied, ExecuteHistoryRead(owner, dependencies).Status);
             PlayHistoryViewRequest previous = owner.SnapshotActiveRequest();
             PlayHistoryViewState acceptedView = owner.PresentationState.CurrentView;
-            // 行交換で退役する旧viewは比較元にせず、実採用した取得組・期間・論理対象だけを捕捉する。
-            var scope = new PlayHistoryVirtualView([], 0, previous.SourceSnapshot, acceptedView.PeriodRequest,
-                acceptedView.DisplayTargetIdentity);
             IList acceptedRows = dependencies.MainChartList.Rows;
             var previousView = (BeMusicSeeker.Views.ICustomTableSelectionIdentitySource)acceptedRows;
             object firstIdentity = previousView.GetSelectionIdentity(0);
             object secondIdentity = previousView.GetSelectionIdentity(1);
-            Assert.AreNotSame(firstIdentity, secondIdentity, "同じ譜面の異なるプレイは別の識別です。");
+            Assert.AreNotEqual(firstIdentity, secondIdentity, "同じ譜面の異なるプレイは別の識別です。");
             CancellationToken token = owner.GetCancellationToken(previous.RequestId);
             long keywordRevision = owner.KeywordRevision;
             long targetRevision = owner.DisplayTargetRevision;
@@ -3665,8 +3662,8 @@ public sealed class PlayHistoryReadModelTests
             File.Delete(path);
             Assert.AreEqual(PlayHistoryViewExecutionStatus.Applied, Execute(current).Status);
             var currentView = (BeMusicSeeker.Views.ICustomTableSelectionIdentitySource)dependencies.MainChartList.Rows;
-            Assert.IsTrue(currentView.SharesSelectionIdentityScope(scope));
-            Assert.AreSame(firstIdentity, currentView.GetSelectionIdentity(0));
+            Assert.IsTrue(currentView.SharesSelectionIdentityScope(previousView));
+            Assert.AreEqual(firstIdentity, currentView.GetSelectionIdentity(0));
             Assert.AreEqual(1, currentView.IndexOfSelectionIdentity(secondIdentity));
             // 外部DBが壊れた再取得は、取得組の入れ替えに伴う自動置換でも失敗として採用する。
             File.WriteAllText(path, "not a SQLite database");
@@ -3898,7 +3895,7 @@ public sealed class PlayHistoryReadModelTests
     }
 
     /// <summary>
-    /// keyword/対象refreshは同版重複を拒否し、双方の完了までidleを保留する。依存更新の選択方針は再queueへ継承し、明示切替は解除する。32並列受付は一件だけ取り、旧完了で最新要求を失わない。
+    /// keyword/対象refreshは同版重複を拒否し、双方の完了までidleを保留する。32並列受付は一件だけ取り、旧完了で最新要求を失わない。
     /// </summary>
     [TestMethod]
     public async Task WorkflowOwner_OwnsRefreshRevisionCoalescingAndActivity()
@@ -3928,7 +3925,6 @@ public sealed class PlayHistoryReadModelTests
         Assert.AreSame(keywordIdle, displayIdle);
         Assert.AreSame(detailSourceRetirement, keywordRequest.DetailSourceRetirement);
         Assert.AreSame(detailSourceRetirement, displayRequest.DetailSourceRetirement);
-        Assert.IsFalse(displayRequest.PreserveSelection);
         Assert.IsFalse(owner.TryBeginDisplayTargetRefresh("target", advanceRevision: false, out _));
         Assert.IsFalse(owner.AreRefreshQueuesIdle);
 
@@ -3946,17 +3942,11 @@ public sealed class PlayHistoryReadModelTests
         Assert.AreEqual("target", owner.PresentationState.CurrentDisplayTargetIdentity);
 
         Assert.IsTrue(owner.TryBeginDisplayTargetRefresh("target", advanceRevision: true,
-            out PlayHistoryViewRequest dependencyRequest, preserveSelection: true));
-        Assert.IsTrue(dependencyRequest.PreserveSelection);
+            out PlayHistoryViewRequest dependencyRequest));
         owner.CompleteDisplayTargetRefresh(dependencyRequest.DisplayTargetRevision);
         Assert.IsTrue(owner.TryBeginDisplayTargetRefresh("target", advanceRevision: false,
             out PlayHistoryViewRequest retryRequest));
-        Assert.IsTrue(retryRequest.PreserveSelection);
         owner.CompleteDisplayTargetRefresh(retryRequest.DisplayTargetRevision);
-        Assert.IsTrue(owner.TryBeginDisplayTargetRefresh("other-target", advanceRevision: true,
-            out PlayHistoryViewRequest switchedRequest, preserveSelection: false));
-        Assert.IsFalse(switchedRequest.PreserveSelection);
-        owner.CompleteDisplayTargetRefresh(switchedRequest.DisplayTargetRevision);
         await owner.WaitForRefreshQueuesIdleAsync();
 
         owner.UpdateKeywordIdentity("latest", advanceRevision: true);

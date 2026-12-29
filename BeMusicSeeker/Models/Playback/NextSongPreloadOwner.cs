@@ -7,29 +7,36 @@ using Ribbit.BMS;
 
 namespace BeMusicSeeker.Models;
 
-/// <summary>譜面パス、軽量なファイル属性、実効タイミング方式が一致する準備だけを採用するための識別情報です。</summary>
+/// <summary>譜面パス、軽量なファイル属性、実効タイミング方式、音源の照合順が一致する準備だけを採用するための識別情報です。</summary>
 internal sealed record NextSongPreloadInput(string Path, long Length, DateTime LastWriteTimeUtc,
     BmsPlaybackTimingMode TimingMode = BmsPlaybackTimingMode.Standard)
 {
-    /// <summary>実対象を解決した時点の譜面属性と実効タイミング方式を捕捉します。音源全件は走査しません。</summary>
-    internal static NextSongPreloadInput Capture(string path, BmsPlaybackTimingMode timingMode = BmsPlaybackTimingMode.Standard)
+    /// <summary>準備に使う音源の照合順です。</summary>
+    internal AudioCandidateOrder CandidateOrder { get; init; } = AudioCandidateOrder.Default;
+
+    /// <summary>実対象を解決した時点の譜面属性、実効タイミング方式、音源の照合順を捕捉します。音源全件は走査しません。</summary>
+    internal static NextSongPreloadInput Capture(string path, BmsPlaybackTimingMode timingMode = BmsPlaybackTimingMode.Standard,
+        AudioCandidateOrder? candidateOrder = null)
     {
         var file = new FileInfo(System.IO.Path.GetFullPath(path));
-        return new NextSongPreloadInput(file.FullName, file.Length, file.LastWriteTimeUtc, GetEffectiveTimingMode(file.FullName, timingMode));
+        return new NextSongPreloadInput(file.FullName, file.Length, file.LastWriteTimeUtc, GetEffectiveTimingMode(file.FullName, timingMode))
+        {
+            CandidateOrder = candidateOrder ?? AudioCandidateOrder.Default
+        };
     }
 
-    /// <summary>候補選択時の譜面属性を保ち、準備開始時に捕捉した実効タイミング方式を加えます。</summary>
-    internal NextSongPreloadInput WithTimingMode(BmsPlaybackTimingMode timingMode) =>
-        this with { TimingMode = GetEffectiveTimingMode(Path, timingMode) };
+    /// <summary>候補選択時の譜面属性を保ち、準備開始時に捕捉した実効タイミング方式と音源の照合順を加えます。</summary>
+    internal NextSongPreloadInput WithPlaybackSettings(BmsPlaybackTimingMode timingMode, AudioCandidateOrder candidateOrder) =>
+        this with { TimingMode = GetEffectiveTimingMode(Path, timingMode), CandidateOrder = candidateOrder };
 
     private static BmsPlaybackTimingMode GetEffectiveTimingMode(string path, BmsPlaybackTimingMode timingMode) =>
         ChartFileKindResolver.IsBmsonFilePath(path) ? BmsPlaybackTimingMode.Standard : timingMode;
 
-    /// <summary>Windowsのパス比較、譜面属性、実効タイミング方式で同じ準備入力か確認します。</summary>
+    /// <summary>Windowsのパス比較、譜面属性、実効タイミング方式、音源の照合順で同じ準備入力か確認します。</summary>
     internal bool Matches(NextSongPreloadInput? other) => other != null
         && string.Equals(Path, other.Path, StringComparison.OrdinalIgnoreCase)
         && Length == other.Length && LastWriteTimeUtc == other.LastWriteTimeUtc
-        && TimingMode == other.TimingMode;
+        && TimingMode == other.TimingMode && CandidateOrder.Equals(other.CandidateOrder);
 }
 
 /// <summary>通常ロードを一曲分だけ前倒しし、準備Taskを一度だけ実再生へ渡します。</summary>

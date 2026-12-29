@@ -806,11 +806,6 @@ public partial class BMSTable : LR2SongDBExtended.playlist
         _loadedFolderOrderCompatPrefix = null;
     }
 
-    public bool IsCommitedToDB()
-    {
-        return base.playlist_id.HasValue;
-    }
-
     /// <summary>
     /// 現在の <see cref="entries"/> と <see cref="Folder_order"/> から、
     /// 通常フォルダの表示順を算出します。

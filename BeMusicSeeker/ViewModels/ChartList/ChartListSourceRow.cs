@@ -39,8 +39,6 @@ internal sealed class ChartListSourceRow
 
     private readonly PackageChartEntry packageEntry;
 
-    private readonly bool hasSourceChartProjection;
-
     /// <summary>同tokenのカタログ差分で基本値を交換する重複一覧入力かを示します。</summary>
     internal bool UsesCatalogCurrentValues { get; }
 
@@ -66,7 +64,6 @@ internal sealed class ChartListSourceRow
 
     private ChartListSourceRow(
         ChartFile sourceChart,
-        bool hasSourceChartProjection,
         Func<ChartListSourceRow, ResourceHealthWarningProjection> resourceHealthProjectionProvider,
         Func<ChartListSourceRow, PlaylistReferenceDisplay> playlistReferenceDisplayProvider,
         Func<ChartFile, bool, ChartFileTransientState> chartTransientStateProvider,
@@ -80,7 +77,6 @@ internal sealed class ChartListSourceRow
         bool usesCatalogCurrentValues = false)
     {
         this.sourceChart = sourceChart ?? throw new ArgumentNullException(nameof(sourceChart));
-        this.hasSourceChartProjection = hasSourceChartProjection;
         this.resourceHealthProjectionProvider = resourceHealthProjectionProvider;
         this.playlistReferenceDisplayProvider = playlistReferenceDisplayProvider;
         this.chartTransientStateProvider = chartTransientStateProvider;
@@ -126,8 +122,6 @@ internal sealed class ChartListSourceRow
 
     /// <summary>保存列や表示値とは独立した、所持項目の識別です。</summary>
     internal OwnedChartToken Token => IdentityChart.Token;
-
-    internal bool HasSourceChartProjection => hasSourceChartProjection;
 
     internal bool HideResourceHealthDigestWhenInstallDestinationSet => hideResourceHealthDigestWhenInstallDestinationSet;
 
@@ -186,7 +180,7 @@ internal sealed class ChartListSourceRow
     {
         if (!UsesCatalogCurrentValues) { return this; }
         return new ChartListSourceRow(
-            DuplicateGroup.ProjectCurrentChart(sourceChart, chart), hasSourceChartProjection,
+            DuplicateGroup.ProjectCurrentChart(sourceChart, chart),
             resourceHealthProjectionProvider, playlistReferenceDisplayProvider, chartTransientStateProvider,
             chartInfoProjectionProvider, chartInfoRowProjectionProvider, chartInfoProjectionVersionProvider,
             scoreSnapshotVersionProvider, scoreSnapshotProjectionProvider, packageEntry,
@@ -463,7 +457,6 @@ internal sealed class ChartListSourceRow
     {
         return chart == null ? null : new ChartListSourceRow(
             chart,
-            projectionMode != ChartListSourceProjectionMode.OwnerBacked,
             resourceHealthProjectionProvider,
             playlistReferenceDisplayProvider,
             chartTransientStateProvider,
@@ -490,7 +483,6 @@ internal sealed class ChartListSourceRow
         ChartFile chart = entry?.Chart;
         return chart == null ? null : new ChartListSourceRow(
             chart,
-            hasSourceChartProjection: true,
             resourceHealthProjectionProvider,
             playlistReferenceDisplayProvider,
             chartTransientStateProvider,

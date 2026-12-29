@@ -12,6 +12,52 @@ namespace BeMusicSeeker.Tests;
 
 public sealed partial class PlaylistUrlAcquisitionOwnershipTests
 {
+    /// <summary>最後の取得結果を通知してから取得終端までの間も、同じ実行を表示していた行からの取消を受け付けません。</summary>
+    [TestMethod]
+    public async Task ManualBatch_RejectsSameExecutionCancellationAfterLastResult()
+    {
+        using var files = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        var gateway = new RecordingPlaylistUrlDownloadGateway(files.RootDirectory);
+        var dialogs = new RecordingPlaylistUrlDialogService();
+        var log = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var url = new Uri("https://example.invalid/unavailable.zip");
+        gateway.AddResponse(url, () => new AppHttpResponse(url, new HttpResponseMessage(HttpStatusCode.NotFound), Stream.Null));
+        PlaylistWorkspaceViewModel workspace = CreateWorkspace(databaseScope, action => action(),
+            acquisitionWorkflow: new PlaylistUrlAcquisitionWorkflow(gateway, log.Enqueue), dialogService: dialogs);
+        long activeId = 0;
+        long finishedId = 0;
+        int finishedNotifications = 0;
+        bool cancelWasOff = false;
+        workspace.PlaylistUrlDownloadStatusChanged += (_, snapshot) =>
+        {
+            if (!snapshot.IsActive) { return; }
+            if (snapshot.CanCancel && snapshot.CompletedCount == 0) { activeId = snapshot.ExecutionId; }
+            if (snapshot.TotalCount != 1 || snapshot.CompletedCount != 1 || ++finishedNotifications != 1) { return; }
+            finishedId = snapshot.ExecutionId;
+            cancelWasOff = !snapshot.CanCancel;
+            // 最後の結果の公開中に、画面に残っている取消を同じ取得へ届けます。
+            workspace.CancelPlaylistUrlDownload(activeId);
+        };
+
+        Task run = workspace.RunPlaylistUrlBatchAsync([url], isDiffUrl: false);
+        try
+        {
+            await run.WaitAsync(TestContext.CancellationToken);
+            Assert.AreNotEqual(0L, activeId);
+            Assert.AreEqual(activeId, finishedId);
+            Assert.IsTrue(cancelWasOff);
+            Assert.AreEqual(1, finishedNotifications);
+            Assert.IsFalse(log.Any(message => message.StartsWith("playlist_url_download cancel_requested", StringComparison.Ordinal)));
+            Assert.IsFalse(workspace.IsPlaylistUrlDownloadRunning);
+            Assert.AreEqual(ManualSummary(1, 0, failed: 1), dialogs.Messages.Single().MessageBoxText);
+        }
+        finally
+        {
+            if (!run.IsCompleted) { workspace.RequestPlaylistUrlShutdown(); }
+            await run;
+        }
+    }
+
     /// <summary>セルから明示された候補のホスト名が使えない場合、次のミラーを導入し、候補を使い切った場合だけ元ページを一度開きます。</summary>
     [TestMethod]
     [DataRow(true)]

@@ -11,24 +11,24 @@ internal sealed class MainWindowPlaybackTerminal
 {
     private readonly Action<object> handleTableSelection;
 
-    private readonly Func<int, object, Action, PlaybackInputReceipt, Task> handleTableRowActivation;
+    private readonly Func<int, object, PlaybackInputReceipt, Task> handleTableRowActivation;
 
     /// <summary>
-    /// 表選択と、受付後の面選択要求を伴う行activationの接続を作ります。
+    /// 表選択と行activationの接続を作ります。
     /// </summary>
     /// <param name="handleTableSelection">選択された行を同一の対象として受け取る処理。</param>
-    /// <param name="handleTableRowActivation">行・indexと受付後の面要求を受け取り、再生要求の実終端を返す処理。</param>
+    /// <param name="handleTableRowActivation">行・indexを受け取り、再生要求の実終端を返す処理。</param>
     internal MainWindowPlaybackTerminal(
         Action<object> handleTableSelection,
-        Func<int, object, Action, Task> handleTableRowActivation)
+        Func<int, object, Task> handleTableRowActivation)
     {
         this.handleTableSelection = handleTableSelection
             ?? throw new ArgumentNullException(nameof(handleTableSelection));
         ArgumentNullException.ThrowIfNull(handleTableRowActivation);
-        this.handleTableRowActivation = (index, row, surface, _) => handleTableRowActivation(index, row, surface);
+        this.handleTableRowActivation = (index, row, _) => handleTableRowActivation(index, row);
     }
 
-    private MainWindowPlaybackTerminal(Action<object> selection, Func<int, object, Action, PlaybackInputReceipt, Task> activation)
+    private MainWindowPlaybackTerminal(Action<object> selection, Func<int, object, PlaybackInputReceipt, Task> activation)
     {
         handleTableSelection = selection;
         handleTableRowActivation = activation;
@@ -42,15 +42,14 @@ internal sealed class MainWindowPlaybackTerminal
         => handleTableSelection(selectedRow);
 
     /// <summary>
-    /// 表の行・indexと要求内の面選択callbackを再生ownerへ転送します。
+    /// 表の行とindexを再生ownerへ転送します。
     /// </summary>
     /// <param name="rowIndex">表イベントで渡されたindex。</param>
     /// <param name="row">表イベントで渡された行。</param>
-    /// <param name="requestPlayerSurface">受付後にViewが面の利用可能性と接続寿命を確認する処理。</param>
-    /// <returns>転送した要求の実終端。面要求のUI配送完了は含みません。</returns>
     /// <param name="receipt">当該入力だけの受取先。通常入力では省略し、再生・通知・停止の所有は変えません。</param>
-    internal Task HandleTableRowActivation(int rowIndex, object row, Action requestPlayerSurface, PlaybackInputReceipt receipt = null)
-        => handleTableRowActivation(rowIndex, row, requestPlayerSurface, receipt);
+    /// <returns>転送した要求の実終端。</returns>
+    internal Task HandleTableRowActivation(int rowIndex, object row, PlaybackInputReceipt receipt = null)
+        => handleTableRowActivation(rowIndex, row, receipt);
 
     /// <summary>
     /// 既存再生ownerへ直接接続した標準terminalを作ります。

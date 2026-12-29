@@ -50,7 +50,8 @@ internal static class SelectedChartAudioConversionWorkflowOwnerTestSupport
         string encoderDisplayName = "MP3 LAME",
         string encoderExeDirectory = "",
         float encoderAmplifier = 1f,
-        int sampleRateConversionQuality = AudioResamplingQuality.Default)
+        int sampleRateConversionQuality = AudioResamplingQuality.Default,
+        Ribbit.BMS.AudioCandidateOrder? audioCandidateOrder = null)
     {
         return new SelectedChartAudioConversionSettingsSnapshot(
             encoder,
@@ -64,7 +65,8 @@ internal static class SelectedChartAudioConversionWorkflowOwnerTestSupport
             encoderDisplayName,
             "44100Hz",
             "16bit",
-            sampleRateConversionQuality);
+            sampleRateConversionQuality,
+            audioCandidateOrder);
     }
 
     /// <summary>指定された譜面と操作条件を、そのまま検証対象へ渡す操作対象にまとめます。</summary>

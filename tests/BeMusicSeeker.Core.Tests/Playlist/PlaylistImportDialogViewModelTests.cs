@@ -45,11 +45,11 @@ public sealed class PlaylistImportDialogViewModelTests
     [TestMethod]
     public void Search_FiltersLeavesAndAncestorsWithoutTokenizingAndSelectsCollapsedMatches()
     {
-        using PlaylistImportDialogViewModel vm = Create();
         PlaylistImportCandidate plain = C("plain", "Alpha Beta", "★", "Group A", "");
         PlaylistImportCandidate nested = C("nested", "Gamma", "◆", "Group A", "Nested X");
         PlaylistImportCandidate other = C("other", "Other", "", "Group B", "Nested Y");
-        vm.UpdateCatalog([plain, nested, other], PlaylistImportCatalogState.Loaded);
+        using var vm = new PlaylistImportDialogViewModel(_ => new(PlaylistImportStartStatus.Busy),
+            [plain, nested, other], PlaylistImportCatalogState.Loaded);
         foreach ((string query, PlaylistImportCandidate[] expected) in new (string, PlaylistImportCandidate[])[]
         {
             (" alpha beta ", [plain]), ("★", [plain]), ("group a", [plain, nested]), ("nested x", [nested]),
@@ -71,25 +71,25 @@ public sealed class PlaylistImportDialogViewModelTests
         Assert.IsTrue(vm.ExternalGroups[0].Children[0].IsLeaf, "tag2なしの葉は第一分類直下に残る。");
     }
 
-    /// <summary>検索・両非表示条件・カタログ差替えで候補が消えても選択と順序を維持します。同URL別分類の再表示は共通選択を示します。</summary>
+    /// <summary>検索と両非表示条件で候補が隠れても選択と順序を維持します。同URL別分類の再表示は共通選択を示します。</summary>
     [TestMethod]
-    public void Selection_SurvivesSearchFiltersAndCatalogReplacement()
+    public void Selection_SurvivesSearchAndFilters()
     {
-        using PlaylistImportDialogViewModel vm = Create();
         PlaylistImportCandidate u = C("u", "N", "", "A", "");
         PlaylistImportCandidate v = C("v", "V", "", "B", "");
-        vm.UpdateCatalog([u, v, u with { Tag1 = "C" }], PlaylistImportCatalogState.Loaded);
+        using var vm = new PlaylistImportDialogViewModel(_ => new(PlaylistImportStartStatus.Busy),
+            [u, v, u with { Tag1 = "C" }], PlaylistImportCatalogState.Loaded);
         vm.SetSelected(u, true);
         vm.SetSelected(v, true);
         vm.UpdateExisting([new("N", u.Uri, null)]);
         vm.SearchText = "absent";
         vm.HideSameNames = true;
-        vm.UpdateCatalog([], PlaylistImportCatalogState.Loaded);
+        Assert.IsFalse(Leaves(vm.ExternalGroups).Any());
         Assert.AreEqual(2, vm.SelectedCount);
         vm.SearchText = "";
         vm.HideSameNames = false;
         vm.HideRegisteredUrls = false;
-        vm.UpdateCatalog([u, v, u with { Tag1 = "C" }], PlaylistImportCatalogState.Loaded);
+        Assert.AreEqual(3, Leaves(vm.ExternalGroups).Count());
         Assert.IsTrue(Leaves(vm.ExternalGroups).All(x => x.IsSelected));
         CollectionAssert.AreEqual(new[] { "N", "V" }, vm.SelectedItems.Select(x => x.Name).ToArray());
     }
@@ -99,11 +99,12 @@ public sealed class PlaylistImportDialogViewModelTests
     public void ExistingSnapshot_SeparatesUrlSkipsNameWarningsAndUnknownNames()
     {
         IReadOnlyList<Uri>? submitted = null;
-        using var vm = new PlaylistImportDialogViewModel(uris => { submitted = uris; return new(PlaylistImportStartStatus.Started); });
         PlaylistImportCandidate p = C("p", "P"); PlaylistImportCandidate h = C("h", "H"); PlaylistImportCandidate n = C("n", "N"); PlaylistImportCandidate lower = C("lower", "n");
         var direct = new PlaylistImportCandidate(new("https://example.test/direct"), null);
+        using var vm = new PlaylistImportDialogViewModel(
+            uris => { submitted = uris; return new(PlaylistImportStartStatus.Started); },
+            [p, h, n, lower], PlaylistImportCatalogState.Loaded);
         vm.UpdateExisting([new("N", p.Uri, h.Uri)]);
-        vm.UpdateCatalog([p, h, n, lower], PlaylistImportCatalogState.Loaded);
         Assert.AreEqual(2, Leaves(vm.ExternalGroups).Count());
         foreach (PlaylistImportCandidate? c in new[] { p, h, n, lower, direct })
         {
@@ -245,13 +246,13 @@ public sealed class PlaylistImportDialogViewModelTests
     [TestMethod]
     public void AggregateSelection_UsesDistinctVisibleUrisAndPreservesOtherSources()
     {
-        using PlaylistImportDialogViewModel vm = Create();
         PlaylistImportCandidate a = C("a", "A", tag1: "Parent");
         PlaylistImportCandidate b = C("b", "B", tag1: "Parent", tag2: "Child");
         PlaylistImportCandidate hidden = C("hidden", "Hidden", tag1: "Parent");
         PlaylistImportCandidate separate = new(new("file:///C:/other.json"), null);
+        using var vm = new PlaylistImportDialogViewModel(_ => new(PlaylistImportStartStatus.Busy),
+            [a, a with { Tag2 = "Child" }, b, hidden], PlaylistImportCatalogState.Loaded);
         vm.UpdateExisting([new("Existing", hidden.Uri, null)]);
-        vm.UpdateCatalog([a, a with { Tag2 = "Child" }, b, hidden], PlaylistImportCatalogState.Loaded);
         vm.SetSelected(hidden, true); vm.SetSelected(separate, true);
         PlaylistImportItem parent = vm.ExternalGroups.Single();
         Assert.AreEqual(false, parent.SelectionState);
@@ -293,10 +294,11 @@ public sealed class PlaylistImportDialogViewModelTests
     public void Filters_ApplyToBothCatalogsWithoutChangingSelectionOrSubmission()
     {
         IReadOnlyList<Uri>? submitted = null;
-        using var vm = new PlaylistImportDialogViewModel(uris => { submitted = uris; return new(PlaylistImportStartStatus.Busy); });
-        PlaylistImportCandidate[] builtIn = AllLeaves(vm.BuiltInGroups).Select(x => x.Candidate ?? throw new AssertFailedException("内蔵葉に候補が必要です。")).ToArray();
         PlaylistImportCandidate[] external = [C("url", "URL"), C("name", "Name"), C("both", "Both"), C("normal", "Normal")];
-        vm.UpdateCatalog(external, PlaylistImportCatalogState.Loaded);
+        using var vm = new PlaylistImportDialogViewModel(
+            uris => { submitted = uris; return new(PlaylistImportStartStatus.Busy); },
+            external, PlaylistImportCatalogState.Loaded);
+        PlaylistImportCandidate[] builtIn = AllLeaves(vm.BuiltInGroups).Select(x => x.Candidate ?? throw new AssertFailedException("内蔵葉に候補が必要です。")).ToArray();
         vm.UpdateExisting([new("Name", external[0].Uri, null), new("Both", external[2].Uri, null),
             new(vm.Text(builtIn[1].NameKey ?? ""), builtIn[0].Uri, null), new(vm.Text(builtIn[2].NameKey ?? ""), builtIn[2].Uri, null)]);
         foreach (PlaylistImportCandidate candidate in external.Concat(builtIn.Take(4))) { vm.SetSelected(candidate, true); }

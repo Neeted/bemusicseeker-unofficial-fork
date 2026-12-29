@@ -17,7 +17,6 @@
 | CrossVolume | 4 | 異なる実volume上の既存入力rootを明示 |
 | Junction | 31 | PowerShell 7と実junction作成能力 |
 | install-acl | 6 | 専有ディレクトリとファイルのDACLを変更・復旧できるWindows環境 |
-| everything-native-path-identity | 2 | 明示した固定Everything SDK 3.0.0.9とpath identity fixture DLL |
 | audio-encoders | 1 | 明示opt-in、対象encoderと必要decoderの実exe |
 | audio-encoder-child | 2 | BASS/BASSencとSystem32のcscript.exe、実exit 0/7 |
 | table-gpu | 11 | WPFの描画の階層が1以上で、プロセスがソフトウェア描画でない実GPU環境 |
@@ -29,7 +28,7 @@ dotnet run --project tools/BeMusicSeeker.Verify -- compatibility --suite chart-i
 dotnet run --project tools/BeMusicSeeker.Verify -- compatibility --suite chart-info-edge --filter "FullyQualifiedName~InitialBpm|FullyQualifiedName~Random"
 ```
 
-ReleaseのCompatibility moduleを1worker・MethodLevelで実行します。登録名は表の17名に限り、大文字小文字を区別します。欠指定・未知名・`all` は準備開始前に不成功となります。filterはsuite条件とのANDで標準MTPへ渡され、別suiteへ広がりません。
+ReleaseのCompatibility moduleを1worker・MethodLevelで実行します。登録名は表の16名に限り、大文字小文字を区別します。欠指定・未知名・`all` は準備開始前に不成功となります。filterはsuite条件とのANDで標準MTPへ渡され、別suiteへ広がりません。
 
 DriveRootとDirectorySymbolicLinkは180秒、他suiteは60秒を、起動・前提検査・本体・通常回収・実exitで共有し、失敗回収10秒を一度だけ確定します。内側parser/toolの期限は外側を延長しません。この初期運用上限は全corpusの完了保証ではありません。[入口の説明](../../tools/BeMusicSeeker.Verify/README.md)に結果・証跡と共通期限の扱いを示します。
 
@@ -47,7 +46,7 @@ Compatibility全体は既存UiModuleLifetimeのsession lease・専有profile・�
 
 CrossVolumeには `BMS_TEST_CROSS_VOLUME_SOURCE_ROOT` と `BMS_TEST_CROSS_VOLUME_DESTINATION_ROOT` に既存の絶対local drive配下を指定します。volume GUIDが異なることを実照会し、各基点の専有子だけを回収します。drive文字やaliasだけの違いでは代用できません。DirectorySymbolicLinkにはfile linkの条件も含みます。Junctionは作成process30秒・pipe5秒・失敗回収5秒を維持し、全終端後にリンクを解除します。未回収なら媒体を保持します。
 
-DriveRootのCLI入力は `BMS_SCD_UPDATER_PUBLISH_ROOT` の明示指定、または未指定時の通常build出力です。明示した入力が欠ければ失敗します。再起動失敗callbackは別のmanaged fixtureを使います。実Everything service/indexのSC-07は、これらのsuiteや固定native fixtureでは検証しません。
+DriveRootのCLI入力は `BMS_SCD_UPDATER_PUBLISH_ROOT` の明示指定、または未指定時の通常build出力です。明示した入力が欠ければ失敗します。再起動失敗callbackは別のmanaged fixtureを使います。実Everything service/indexのSC-07は、これらのsuiteでは検証しません。
 
 ## 一覧のGPU合成
 
@@ -59,22 +58,17 @@ dotnet run --project tools/BeMusicSeeker.Verify -- compatibility --suite table-g
 
 日常のWindows moduleは、GPUの有無によらず、製品が選ぶ経路で一覧の画素を確認します。この環境の保証との分担は[一覧の実装とテストの対応](../../devdocs/spec/ui/table-view.md#実装とテストの対応)に従います。
 
-## ACL・固定native・外部音声
+## ACL・外部音声
 
-旧 `PackageInstallPendingNormalizationWorkflowTests.cs` は [Installの同名ファイル](Install/PackageInstallPendingNormalizationWorkflowTests.cs)、旧 `EverythingNativePathIdentityTests.cs` は [Scanningの同名ファイル](Scanning/EverythingNativePathIdentityTests.cs)、旧 `ExternalAudioEncoderSmokeTests.cs` は [Playbackの同名ファイル](Playback/ExternalAudioEncoderSmokeTests.cs) に所属します。FQNと入力・期待を維持し、音声は方法別の二suiteで選択します。
+旧 `PackageInstallPendingNormalizationWorkflowTests.cs` は [Installの同名ファイル](Install/PackageInstallPendingNormalizationWorkflowTests.cs)、旧 `ExternalAudioEncoderSmokeTests.cs` は [Playbackの同名ファイル](Playback/ExternalAudioEncoderSmokeTests.cs) に所属します。FQNと入力・期待を維持し、音声は方法別の二suiteで選択します。
 
 `install-acl` は専有ディレクトリのListDirectoryと、その直下の対象のReadAttributesを非継承Denyにし、実属性拒否を確認します。保留の重複整理では対象をディレクトリとし、サブフォルダ譜面の整理では対象を音源ファイルとして、現位置・作品直下での確認不能と代替拡張子の実在を検証します。音源ファイルのReadAttributesだけを拒否したケースでは、親の列挙を許可した状態で実在が判明し、通常の健康度と整理の両方で充足となることを確認します。実操作の終端後に変更したDACLの復旧・属性取得・列挙・元bytesを確認してからworkspaceを回収します。専有root外のACLは変更せず、権限不足や拒否未再現をskip・成功にしません。
 
-`everything-native-path-identity` は `BMS_EVERYTHING_PATH_IDENTITY_FIXTURE` に固定SDKとfixture DLLを持つ絶対baseを必須指定します。固定入力を読取り専用で使い、可変DLLコピーだけをTestWorkspaceへ置きます。実getter・pack・managed decode・索引・健康度・推定を確認し、実サービスのIPCや索引更新を扱うSC-07の代替にはしません。[nativeの準備と正式入口](../../native/EverythingBridge/README.md#native取得の追加検証)を参照してください。
-
 ```powershell
 dotnet run --project tools/BeMusicSeeker.Verify -- compatibility --suite install-acl
-# PowerShell 7.4以降。入力をVerifyの子環境だけへ渡し、親環境は変更しません。
-$nativeRun = Start-Process dotnet -ArgumentList 'run --project tools/BeMusicSeeker.Verify -- compatibility --suite everything-native-path-identity' -WorkingDirectory $PWD.Path -Environment @{ BMS_EVERYTHING_PATH_IDENTITY_FIXTURE = 'C:\fixtures\path-identity-fixture' } -WindowStyle Hidden -Wait -PassThru
-if ($nativeRun.ExitCode -ne 0) { throw "native suite failed: $($nativeRun.ExitCode)" }
 dotnet run --project tools/BeMusicSeeker.Verify -- compatibility --suite audio-encoder-child
 ```
 
 `audio-encoders` は `BMS_TEST_AUDIO_ENCODERS=1` が必須です。`BMS_TEST_AUDIO_ENCODER_DIR` は優先検索先、`BMS_TEST_AUDIO_ENCODER_TYPES` は `MP3_LAME,AAC_NERO,OPUS,FLAC,OGG_VORBIS` の部分集合です。types未指定・空文字・全空白は発見した種類だけを検査し、0種類なら失敗します。明示subsetの未知名・カンマリスト内の空要素・重複・指定exe不足も失敗です。5種類のencoderとOpus検査用opusdecの計6exeは利用者が準備し、自動取得や代替実行をしません。`audio-encoder-child` の2行は、16byteのPCMを実WSH子へ送り同期EncodeStop後の複製handleからexit 0/7を確認する別保証であり、実外部encoderの1行の代わりにはなりません。
 
-4suiteと `table-gpu` はいずれも起動・前提検査・本体・通常回収・実exitを共有する60秒、失敗回収は共通10秒の初期上限です。全入力・全形式の実測完走保証ではありません。decoderの旧30秒上限は同じsuite残時間との早い方を使い、後続decoderでsuite予算を更新しません。decoderはOwnedProcessでroot・両pipe・Jobを回収し、未回収なら媒体を保全します。encoder未解放時はsource/sessionを解放せず所有を保持し、主失敗と後片付け失敗を残します。native fixtureの生成180秒はsuite実行と別の準備枠です。
+3suiteと `table-gpu` はいずれも起動・前提検査・本体・通常回収・実exitを共有する60秒、失敗回収は共通10秒の初期上限です。全入力・全形式の実測完走保証ではありません。decoderの旧30秒上限は同じsuite残時間との早い方を使い、後続decoderでsuite予算を更新しません。decoderはOwnedProcessでroot・両pipe・Jobを回収し、未回収なら媒体を保全します。encoder未解放時はsource/sessionを解放せず所有を保持し、主失敗と後片付け失敗を残します。

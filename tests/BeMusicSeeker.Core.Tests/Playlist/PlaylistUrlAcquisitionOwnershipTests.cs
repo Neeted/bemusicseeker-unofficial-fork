@@ -1352,10 +1352,11 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             acquisition = workspace.RunPlaylistUrlBatchAsync([new Uri("https://example.invalid/running.zip")], isDiffUrl: false);
             await TestUiDispatcherHost.AwaitNotificationAsync(gateway.ReadStarted.Task, acquisition, "url-acquisition.read-started");
 
-            Assert.IsTrue(hub.Rows.Any(row => row.Key == "url"));
-            Assert.IsTrue(hub.Rows.Single(row => row.Key == "url").CanCancel);
-            Assert.AreEqual(expectedLabel, hub.Rows.Single(row => row.Key == "url").Label);
-            workspace.CancelPlaylistUrlDownload();
+            OperationProgressRow row = hub.Rows.Single(row => row.Key == "url");
+            Assert.IsTrue(row.CanCancel);
+            Assert.AreNotEqual(0L, row.ExecutionId);
+            Assert.AreEqual(expectedLabel, row.Label);
+            workspace.CancelPlaylistUrlDownload(row.ExecutionId);
             Assert.IsFalse(hub.Rows.Single(row => row.Key == "url").CanCancel);
             Assert.AreEqual(expectedLabel, hub.Rows.Single(row => row.Key == "url").Label, "取消後の再送も同じ種別の書式を保ちます。");
 
@@ -1833,7 +1834,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             string songDbPath = Path.Combine(root, "song.db");
             File.WriteAllBytes(songDbPath, []);
             Settings headlessLibrarySettings = TestSettingsFactory.CreateIsolatedSettings(values => values.OperationModeLR2DB = false);
-            var library = new TestBmsLibrary(databaseScope, songDbPath, null, null, string.Empty, () => BmsLibraryOptionsSnapshot.CreateCurrent(headlessLibrarySettings), TestBmsFactory.MissingEverythingBridge, uiScheduler: new TestUiScheduler(() => null), settings: headlessLibrarySettings);
+            var library = new TestBmsLibrary(databaseScope, songDbPath, null, null, string.Empty, () => BmsLibraryOptionsSnapshot.CreateCurrent(headlessLibrarySettings), TestBmsFactory.IsolatedApplicationPaths, uiScheduler: new TestUiScheduler(() => null), settings: headlessLibrarySettings);
             int installCount = 0;
             installOwner = new PackageInstallWorkflowOwner(
                 new FileDbReportRecordingDialogs(), gate, new ChartMutationActivityOwner(),
@@ -2013,7 +2014,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             string db = Path.Combine(root, "song.db");
             File.WriteAllBytes(db, []);
             Settings headlessLibrarySettings = TestSettingsFactory.CreateIsolatedSettings(values => values.OperationModeLR2DB = false);
-            var library = new TestBmsLibrary(databaseScope, db, null, null, string.Empty, () => BmsLibraryOptionsSnapshot.CreateCurrent(headlessLibrarySettings), TestBmsFactory.MissingEverythingBridge, uiScheduler: new TestUiScheduler(() => null), settings: headlessLibrarySettings);
+            var library = new TestBmsLibrary(databaseScope, db, null, null, string.Empty, () => BmsLibraryOptionsSnapshot.CreateCurrent(headlessLibrarySettings), TestBmsFactory.IsolatedApplicationPaths, uiScheduler: new TestUiScheduler(() => null), settings: headlessLibrarySettings);
             installer = new PackageInstallWorkflowOwner(new FileDbReportRecordingDialogs(),
                 library.OperationAdmission, new ChartMutationActivityOwner(),
                 new DelegatePackageInstallMutationPort((_, paths, _, _) =>
@@ -2188,7 +2189,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             string db = Path.Combine(root, "song.db");
             File.WriteAllBytes(db, []);
             Settings headlessLibrarySettings = TestSettingsFactory.CreateIsolatedSettings(values => values.OperationModeLR2DB = false);
-            var library = new TestBmsLibrary(databaseScope, db, null, null, string.Empty, () => BmsLibraryOptionsSnapshot.CreateCurrent(headlessLibrarySettings), TestBmsFactory.MissingEverythingBridge, uiScheduler: new TestUiScheduler(() => null), settings: headlessLibrarySettings);
+            var library = new TestBmsLibrary(databaseScope, db, null, null, string.Empty, () => BmsLibraryOptionsSnapshot.CreateCurrent(headlessLibrarySettings), TestBmsFactory.IsolatedApplicationPaths, uiScheduler: new TestUiScheduler(() => null), settings: headlessLibrarySettings);
             int installs = 0;
             owner = new PackageInstallWorkflowOwner(new FileDbReportRecordingDialogs(), library.OperationAdmission,
                 new ChartMutationActivityOwner(), new DelegatePackageInstallMutationPort((_, _, _, _) =>
@@ -2221,7 +2222,7 @@ public sealed partial class PlaylistUrlAcquisitionOwnershipTests
             if (retireGeneration)
             {
                 Settings replacementLibrarySettings = TestSettingsFactory.CreateIsolatedSettings(values => values.OperationModeLR2DB = false);
-                owner.AttachLibrary(new TestBmsLibrary(databaseScope, db, null, null, string.Empty, () => BmsLibraryOptionsSnapshot.CreateCurrent(replacementLibrarySettings), TestBmsFactory.MissingEverythingBridge, uiScheduler: new TestUiScheduler(() => null), settings: replacementLibrarySettings));
+                owner.AttachLibrary(new TestBmsLibrary(databaseScope, db, null, null, string.Empty, () => BmsLibraryOptionsSnapshot.CreateCurrent(replacementLibrarySettings), TestBmsFactory.IsolatedApplicationPaths, uiScheduler: new TestUiScheduler(() => null), settings: replacementLibrarySettings));
             }
             else { owner.CancelAll(); }
             await TestUiDispatcherHost.AwaitNotificationAsync(cleanupEntered.Task, acquisition, "URL unconsumed cleanup");

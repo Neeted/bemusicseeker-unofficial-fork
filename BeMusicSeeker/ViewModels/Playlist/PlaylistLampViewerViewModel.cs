@@ -306,9 +306,6 @@ internal sealed class PlaylistLampViewerViewModel : ViewModel, IDisposable
     /// <summary>Whether an aggregation failure is being displayed.</summary>
     public bool IsFailure => State == PlaylistLampViewerState.Failed;
 
-    /// <summary>Whether the source playlist has been deleted.</summary>
-    public bool IsDeleted => State == PlaylistLampViewerState.Deleted;
-
     /// <summary>Whether the result contains no active chart entries.</summary>
     public bool IsEmpty => State == PlaylistLampViewerState.Empty;
 
@@ -664,9 +661,6 @@ internal sealed class PlaylistLampViewerSegmentViewModel : ViewModel
 
     /// <summary>Percentage in the folder/global denominator.</summary>
     public double? Percentage => segment.Percentage;
-
-    /// <summary>Positive segment width in percentage points.</summary>
-    public double WidthPercentage => segment.PositiveWidthPercentage ?? 0d;
 
     /// <summary>Whether this segment has positive display width.</summary>
     public bool HasPositiveWidth => segment.PositiveWidthPercentage.HasValue;

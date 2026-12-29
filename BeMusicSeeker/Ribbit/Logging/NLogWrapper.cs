@@ -39,8 +39,6 @@ public static class NLogWrapper
 
     private static Func<Logger> _TraceLogger;
 
-    private const string layoutDefaultFormat = "'${longdate}|${level:uppercase=true}|${logger}|${message}'";
-
     public static readonly Layout DebugLayout;
 
     public static readonly Layout DefaultLayout;

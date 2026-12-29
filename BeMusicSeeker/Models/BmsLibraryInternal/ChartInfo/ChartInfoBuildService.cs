@@ -970,11 +970,6 @@ internal sealed class ChartInfoBuildService
         return DefaultCommitChunkSize;
     }
 
-    internal static int ResolveDefaultCommitChunkSize()
-    {
-        return DefaultCommitChunkSize;
-    }
-
     private TimeSpan ResolveParseTimeout()
     {
         return parseTimeoutOverride ?? DefaultParseTimeout;

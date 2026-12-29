@@ -621,39 +621,6 @@ public partial class BMSTableEntry : LR2SongDBExtended.playlist_entry
         runtimeUrlDiffCompletion = candidate.runtimeUrlDiffCompletion;
     }
 
-    /// <summary>詳細編集の保存前失敗で、同じ項目の編集列だけを編集前値へ戻します。</summary>
-    /// <param name="source">編集前に捕捉した元項目の値。</param>
-    /// <param name="propertyName">詳細編集が受理した列名。</param>
-    /// <exception cref="ArgumentOutOfRangeException">詳細編集が扱う列以外を渡した場合。</exception>
-    internal void ApplyPlaylistEditableStateFrom(BMSTableEntry source, string propertyName)
-    {
-        if (source == null)
-        {
-            throw new ArgumentNullException(nameof(source));
-        }
-        switch (propertyName)
-        {
-            case nameof(level):
-            case "Level":
-                level = source.level;
-                break;
-            case nameof(Url):
-                Url = source.Url;
-                break;
-            case nameof(Url_diff):
-                Url_diff = source.Url_diff;
-                break;
-            case nameof(comment):
-                comment = source.comment;
-                break;
-            case nameof(memo):
-                memo = source.memo;
-                break;
-            default:
-                throw new ArgumentOutOfRangeException(nameof(propertyName));
-        }
-    }
-
     /// <summary>保存対象の項目をJSONへ変換し、追加日は地域・offsetを付けず7桁小数秒で壁時計のtickを保持します。</summary>
     public JObject ToJsonObject()
     {
@@ -697,11 +664,6 @@ public partial class BMSTableEntry : LR2SongDBExtended.playlist_entry
             throw new JsonReaderException("JSON document contains trailing content.");
         }
         return token;
-    }
-
-    internal void MarkAsBmsPlaylistIdentity()
-    {
-        playlistHashIdentityKind = PlaylistHashIdentityKind.Automatic;
     }
 
     internal void MarkAsBmsonPlaylistIdentity(string preferredSha256 = null)

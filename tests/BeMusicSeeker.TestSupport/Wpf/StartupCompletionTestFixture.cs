@@ -18,7 +18,7 @@ internal static class StartupCompletionTestFixture
 {
 
     /// <summary>
-    /// 次の明示操作の準備として、起動後の表示が非活動かつ実schedulerが全体idleである同じ時点まで待ちます。必須起動成功の条件には使いません。
+    /// 次の明示操作の準備として、起動後の表示が非活動かつ実schedulerが全体idleである同じ時点まで待ちます。特定の後続処理の終了や必須起動の成功を示すものではありません。
     /// </summary>
     /// <param name="owner">待機対象の実rootです。</param>
     /// <remarks>
@@ -53,6 +53,9 @@ internal static class StartupCompletionTestFixture
     internal sealed class CompletionUiScheduler(IUiScheduler inner) : ForwardingUiScheduler(inner)
     {
         private bool armed;
+        private Action? afterBoundary;
+        /// <summary>停止点の処理が完了した直後に一回だけ実行する後処理です。</summary>
+        internal Action? AfterBoundary { set => afterBoundary = value; }
         private readonly object scheduledOperationsLock = new();
         private readonly List<Task> scheduledOperations = [];
         internal Func<bool> IsCompletionBoundary { get; set; } = () => false;
@@ -87,13 +90,15 @@ internal static class StartupCompletionTestFixture
         }
         public override async Task InvokeAsync(Func<Task> action, UiSchedulePriority priority = UiSchedulePriority.Normal)
         {
-            if (armed && IsCompletionBoundary())
+            bool boundary = armed && IsCompletionBoundary();
+            if (boundary)
             {
                 armed = false;
                 Entered.TrySetResult();
                 await Release.Task;
             }
             await Inner.InvokeAsync(action, priority);
+            if (boundary) { Interlocked.Exchange(ref afterBoundary, null)?.Invoke(); }
         }
     }
 
@@ -116,8 +121,6 @@ internal static class StartupCompletionTestFixture
         internal RecordingSettingsDialogPresentationPort Presentation { get; } = new();
         internal Exception? OptionsFailure { get; set; }
         internal StartupBackgroundTaskSchedulerOwner Scheduler => GetPrivateField<StartupBackgroundTaskSchedulerOwner>(Owner, "startupBackgroundTaskScheduler");
-        /// <summary>実行中の子行を検査するケースでは、空のカタログでも開始通知がある起動後GCを保持します。既定では譜面補完を保持します。</summary>
-        internal bool HoldPostInitializeGc { private get; init; }
         internal TaskCompletionSource OptionalEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource OptionalRelease { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly object maintenanceRequestGate = new();
@@ -207,9 +210,6 @@ internal static class StartupCompletionTestFixture
                 values.EnablePlaylistUrlCompletion = false;
                 values.EnableBeatorajaBmtOutput = false;
                 values.ScoreSource = ActiveScoreSource.Lr2;
-                values.UsePlayeruBMplay = false;
-                values.UsePlayerLR2body = false;
-                values.UsePlayerBMIIDXView = false;
                 values.IsLR2BackupEnabled = false;
                 values.TableListURL = UnreachableHttpEndpoint.TableListUrl;
             }
@@ -277,9 +277,8 @@ internal static class StartupCompletionTestFixture
                             }
                         }
                     }
-                    string heldTaskName = HoldPostInitializeGc ? "post_initialize_gc" : "chart_info_backfill";
                     return scheduler(name, reason, dependency,
-                        name == heldTaskName ? () =>
+                        name == "chart_info_backfill" ? () =>
                         {
                             Task actualWork = RunOptionalWorkAsync(work);
                             optionalWork.TrySetResult(actualWork);

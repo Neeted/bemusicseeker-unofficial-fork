@@ -18,15 +18,6 @@ internal static class PlaybackPanelTestSupport
     /// </summary>
     internal static readonly TimeSpan ShortTemporaryPreviewHold = TimeSpan.FromMilliseconds(100);
 
-    /// <summary>専有領域のダミー実行ファイルと記録用境界でBMIIDXプレイヤーを作ります。</summary>
-    internal static BMIIDXView2015 CreateBmiPlayer(string directory, IExternalPlayerProcessGateway? processGateway = null)
-    {
-        string executable = Path.Combine(directory, "BMIIDXView2015.exe");
-        File.WriteAllBytes(executable, []);
-        return new BMIIDXView2015(executable, new RecordingPlayerSettingsGateway(),
-            processGateway ?? new RecordingExternalPlayerProcessGateway());
-    }
-
     /// <summary>ケースが所有する設定と代替UI境界を接続し、実パネルの再生判断を確認します。</summary>
     internal static PlaybackPanelViewModel CreatePanel(Settings testSettings, IBMSPlayer player)
     {
@@ -352,17 +343,9 @@ internal static class PlaybackPanelTestSupport
             return completion.Task;
         }
 
-        /// <summary>任意の面要求投稿の故障を、次の一回だけ再現します。</summary>
-        internal bool FailNextDispatch { get; set; }
-
         /// <summary>同期通知をこの代替dispatcherの配送方式で受け付けます。</summary>
         public void Dispatch(Action action)
         {
-            if (FailNextDispatch)
-            {
-                FailNextDispatch = false;
-                throw new IOException("UI投稿故障");
-            }
             actions.Enqueue(action);
             CompletePendingWaiters();
         }

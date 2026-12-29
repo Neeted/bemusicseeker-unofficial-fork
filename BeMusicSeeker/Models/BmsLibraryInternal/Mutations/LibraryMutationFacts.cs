@@ -477,9 +477,6 @@ internal sealed class BmsLibraryStateApplyResult
     /// <summary>フォルダーDB更新の経過時間。</summary>
     public long FolderDbMs { get; set; }
 
-    /// <summary>パスのメモリ反映の経過時間。</summary>
-    public long PathMemoryApplyMs { get; set; }
-
     /// <summary>BMSパスDB更新の経過時間。</summary>
     public long BmsPathDbMs { get; set; }
 

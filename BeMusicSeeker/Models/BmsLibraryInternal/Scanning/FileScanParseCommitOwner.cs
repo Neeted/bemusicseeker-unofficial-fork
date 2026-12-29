@@ -213,7 +213,6 @@ internal sealed class FileScanParseCommitOwner
                 : new Dictionary<string, BeMusicSeeker.Models.ChartParseFailure>(StringComparer.OrdinalIgnoreCase);
         using var commitContext = new FileDiffStreamingCommitContext(
             dbGateway,
-            options,
             result,
             logInstallPerformance,
             logInstallPerformanceWarn,
@@ -412,7 +411,6 @@ internal sealed class FileScanParseCommitOwner
                             workItem.ParsedCandidate,
                             dbGateway,
                             currentChartInfoParseFailures,
-                            parserDegree,
                             chartInfoBatchSize,
                             Math.Max(1, result.InlineMaintenanceDegree),
                             logInstallPerformance,
@@ -971,7 +969,6 @@ internal sealed class FileScanParseCommitOwner
         FileDiffParsedCandidate parsedCandidate,
         BmsLibraryDbGateway dbGateway,
         IDictionary<string, BeMusicSeeker.Models.ChartParseFailure> currentChartInfoParseFailures,
-        int chartInfoParserDegree,
         int inlineChartInfoBatchSize,
         int inlineMaintenanceDegree,
         Action<string> logInstallPerformance,
@@ -1009,7 +1006,6 @@ internal sealed class FileScanParseCommitOwner
                 fullBmsBatch,
                 dbGateway,
                 currentChartInfoParseFailures,
-                chartInfoParserDegree,
                 inlineChartInfoBatchSize,
                 currentChartInfoRowsBySha256,
                 logInstallPerformance,
@@ -1018,7 +1014,6 @@ internal sealed class FileScanParseCommitOwner
                 bmsonItems,
                 dbGateway,
                 currentChartInfoParseFailures,
-                chartInfoParserDegree,
                 inlineChartInfoBatchSize,
                 currentChartInfoRowsBySha256,
                 logInstallPerformance,
@@ -1891,8 +1886,6 @@ internal sealed class FileScanParseCommitOwner
     {
         private readonly BmsLibraryDbGateway dbGateway;
 
-        private readonly BmsLibraryOptionsSnapshot options;
-
         private readonly SongTableFileCheckResult result;
 
         private readonly Action<string> logInstallPerformance;
@@ -1927,14 +1920,12 @@ internal sealed class FileScanParseCommitOwner
 
         public FileDiffStreamingCommitContext(
             BmsLibraryDbGateway dbGateway,
-            BmsLibraryOptionsSnapshot options,
             SongTableFileCheckResult result,
             Action<string> logInstallPerformance,
             Action<string> logInstallPerformanceWarn,
             Action<IReadOnlyList<BeMusicSeeker.Models.ChartDetails>> inlineChartInfoRowsCommitted)
         {
             this.dbGateway = dbGateway;
-            this.options = options;
             this.result = result;
             this.logInstallPerformance = logInstallPerformance;
             this.logInstallPerformanceWarn = logInstallPerformanceWarn;
@@ -1948,8 +1939,6 @@ internal sealed class FileScanParseCommitOwner
             writerQueue = new BlockingCollection<FileDiffCommitWriterItem>(writerQueueCapacity);
             writerTask = BlockingPipelineStage.Start(WriterLoop);
         }
-
-        public bool ShouldPruneCommittedInlineRows => inlineChartInfoRowsCommitted != null;
 
         public void AddDeletedBmsPath(string path)
         {
@@ -2462,12 +2451,9 @@ internal sealed class FileScanParseCommitOwner
             songDb ??= dbGateway.OpenSongDb();
             if (!pragmasApplied)
             {
-                List<string> pragmas = songDb.TryApplyReadOptimizedPragmas(options?.EnableReadOptimizedPragmas ?? false);
+                List<string> pragmas = songDb.TryApplyReadOptimizedPragmas();
                 result.Pragmas.AddRange(pragmas);
-                if (pragmas.Count > 0)
-                {
-                    logInstallPerformance?.Invoke("db_read_pragmas scope=song_tbl_file_check " + string.Join(" ", pragmas));
-                }
+                logInstallPerformance?.Invoke("db_read_pragmas scope=song_tbl_file_check " + string.Join(" ", pragmas));
                 pragmasApplied = true;
             }
         }
@@ -2642,7 +2628,6 @@ internal sealed class FileScanParseCommitOwner
         IReadOnlyList<InlineBmsParseCandidate> candidates,
         BmsLibraryDbGateway dbGateway,
         IDictionary<string, BeMusicSeeker.Models.ChartParseFailure> currentFailures,
-        int chartInfoParserDegree,
         int inlineChartInfoBatchSize,
         IReadOnlyDictionary<string, BeMusicSeeker.Models.ChartDetails> currentChartInfoRowsBySha256,
         Action<string> logInstallPerformance,
@@ -2657,7 +2642,7 @@ internal sealed class FileScanParseCommitOwner
         {
             return new ChartInfoInlineBuildResult();
         }
-        var inlineBuildService = new ChartInfoInlineBuildService(chartInfoBuildService, chartInfoParserDegree, inlineChartInfoBatchSize, currentChartInfoRowsBySha256);
+        var inlineBuildService = new ChartInfoInlineBuildService(chartInfoBuildService, inlineChartInfoBatchSize, currentChartInfoRowsBySha256);
         return inlineBuildService.BuildForSnapshots(
             dbGateway,
             parsedCandidates.Select(candidate => InlineChartSnapshotTarget.FromChart(candidate.File, candidate.Snapshot)),
@@ -2670,7 +2655,6 @@ internal sealed class FileScanParseCommitOwner
         IReadOnlyList<InlineBmsonParseCandidate> candidates,
         BmsLibraryDbGateway dbGateway,
         IDictionary<string, BeMusicSeeker.Models.ChartParseFailure> currentFailures,
-        int chartInfoParserDegree,
         int inlineChartInfoBatchSize,
         IReadOnlyDictionary<string, BeMusicSeeker.Models.ChartDetails> currentChartInfoRowsBySha256,
         Action<string> logInstallPerformance,
@@ -2685,7 +2669,7 @@ internal sealed class FileScanParseCommitOwner
         {
             return new ChartInfoInlineBuildResult();
         }
-        var inlineBuildService = new ChartInfoInlineBuildService(chartInfoBuildService, chartInfoParserDegree, inlineChartInfoBatchSize, currentChartInfoRowsBySha256);
+        var inlineBuildService = new ChartInfoInlineBuildService(chartInfoBuildService, inlineChartInfoBatchSize, currentChartInfoRowsBySha256);
         return inlineBuildService.BuildForSnapshots(
             dbGateway,
             parsedCandidates.Select(candidate => InlineChartSnapshotTarget.FromChart(candidate.Song, candidate.Snapshot)),
@@ -2751,25 +2735,6 @@ internal sealed class FileScanParseCommitOwner
         result.InlineChartInfoFailurePersistedCount += inlineResult.FailurePersistedCount;
         result.InlineChartInfoFailureClearedCount += inlineResult.FailureClearedCount;
         result.InlineChartInfoParseMs += inlineResult.ParseMs;
-    }
-
-
-    private static IEnumerable<List<string>> CreateBatches(IEnumerable<string> paths, int batchSize)
-    {
-        var batch = new List<string>(Math.Max(1, batchSize));
-        foreach (string path in paths ?? [])
-        {
-            batch.Add(path);
-            if (batch.Count >= batchSize)
-            {
-                yield return batch;
-                batch = new List<string>(Math.Max(1, batchSize));
-            }
-        }
-        if (batch.Count > 0)
-        {
-            yield return batch;
-        }
     }
 
     internal enum FileDiffChartKind

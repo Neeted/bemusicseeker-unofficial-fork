@@ -48,7 +48,7 @@ internal static class BmsLibraryFolderRenameRefreshTestSupport
                 settings: TestBmsFactory.CreateRootSettings([common]), rootFileEnumerator: port)
             { BmsCharts = charts };
             LibraryResourceIndexOwner owner = LibraryResourceIndexTestSupport.GetOwner(library);
-            var index = LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanBuilder.BuildFromRoots([common]));
+            var index = LibraryResourceIndex.CreateFromScanResult(ChartDirectoryScanTestSupport.BuildFromRoots([common]));
             for (int i = 0; i < backgroundEntries; i++) { index.DirectoryLookupCache.AddDir(Path.Combine(Path.GetDirectoryName(songDbPath) ?? throw new InvalidOperationException(), "Background", i.ToString()), new[] { "background.wav" }); }
             owner.Replace(index);
             LibraryResourceIndexSnapshot before = owner.CaptureSnapshot();

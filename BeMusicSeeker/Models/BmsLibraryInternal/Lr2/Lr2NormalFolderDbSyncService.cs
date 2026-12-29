@@ -240,7 +240,8 @@ internal static class Lr2NormalFolderDbSyncService
         List<string> roots = NormalizeRootDirectories(rootDirectories);
         return [.. snapshot.Rows.Where(row => Path.IsPathFullyQualified(row.path)
                 && string.Equals(Path.GetExtension(row.path), ".lr2folder", StringComparison.OrdinalIgnoreCase)
-                && roots.Any(root => Lr2FolderPath.IsSameOrDescendant(row.path, root)))
+                && roots.Count > 0
+                && FindContainingRoot(Lr2FolderPath.NormalizeDirectoryPath(row.path), roots) != null)
             .Select(row => row.path)];
     }
 

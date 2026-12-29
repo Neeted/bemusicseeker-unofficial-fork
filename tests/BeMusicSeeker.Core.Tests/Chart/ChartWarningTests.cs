@@ -39,7 +39,7 @@ public sealed class ChartWarningTests
         [ChartWarningShape.Path] =
         [
             ChartWarningKind.InstallEstimationMetadataMismatch, ChartWarningKind.InstallEstimationUnrelated,
-            ChartWarningKind.InstallEstimationMetadataUnavailable, ChartWarningKind.InstallEstimationReinstallNotImproved,
+            ChartWarningKind.InstallEstimationMetadataUnavailable, ChartWarningKind.InstallEstimationSoundSet, ChartWarningKind.InstallEstimationReinstallNotImproved,
             ChartWarningKind.InstallEstimationAudioMissing, ChartWarningKind.InstallEstimationAudioUnverifiable
         ],
         [ChartWarningShape.PathPair] = [ChartWarningKind.InstallEstimationAmbiguous],
@@ -184,6 +184,7 @@ public sealed class ChartWarningTests
             (ChartWarningKind.InstallEstimationMetadataMismatch, ChartWarningCategory.InstallEstimation, 41, true, true),
             (ChartWarningKind.InstallEstimationUnrelated, ChartWarningCategory.InstallEstimation, 42, true, true),
             (ChartWarningKind.InstallEstimationMetadataUnavailable, ChartWarningCategory.InstallEstimation, 42, true, true),
+            (ChartWarningKind.InstallEstimationSoundSet, ChartWarningCategory.InstallEstimation, 42, true, true),
             (ChartWarningKind.InstallEstimationAudioMissing, ChartWarningCategory.InstallEstimation, 42, true, true),
             (ChartWarningKind.InstallEstimationAudioUnverifiable, ChartWarningCategory.InstallEstimation, 42, true, true),
             (ChartWarningKind.InstallEstimationReinstallNotImproved, ChartWarningCategory.InstallEstimation, 43, true, true),

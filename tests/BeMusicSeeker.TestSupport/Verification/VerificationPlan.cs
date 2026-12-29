@@ -26,7 +26,6 @@ internal sealed record VerificationPlan(string Profile, string Configuration, bo
         ["CrossVolume"] = TimeSpan.FromSeconds(60),
         ["Junction"] = TimeSpan.FromSeconds(60),
         ["install-acl"] = TimeSpan.FromSeconds(60),
-        ["everything-native-path-identity"] = TimeSpan.FromSeconds(60),
         ["audio-encoders"] = TimeSpan.FromSeconds(60),
         ["audio-encoder-child"] = TimeSpan.FromSeconds(60),
         ["table-gpu"] = TimeSpan.FromSeconds(60),

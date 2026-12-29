@@ -344,6 +344,67 @@ public sealed class MaintenanceRescanWorkflowOwnerTests
         }
     }
 
+    /// <summary>実行関数が完了または取消の進捗を通知してまだ戻らない間、同じ世代の古い取消を拒否し、実行関数の結果を保持します。</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ScopedCancel_RejectsAfterExecutorPublishesCompletedOrCanceledProgress(bool completed)
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        using var release = new ManualResetEventSlim(false);
+        var beforeTerminal = new TaskCompletionSource<MaintenanceWorkflowProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var receipt = new TaskCompletionSource<MaintenanceRescanCompletionReceipt>(TaskCreationOptions.RunContinuationsAsynchronously);
+        long activeGeneration = 0;
+        int cancellationRequests = 0;
+        bool tokenWasCanceled = false;
+        var owner = new ChartMaintenanceWorkflowOwner(
+            (_, progress, token, _, _) =>
+            {
+                progress(new() { TotalCount = 1, ProcessedCount = 1, IsCompleted = completed, IsCanceled = !completed });
+                release.Wait();
+                tokenWasCanceled = token.IsCancellationRequested;
+                return new MaintenanceWorkflowResult { CheckedFileCount = 1, Canceled = !completed || tokenWasCanceled };
+            },
+            action => Task.Factory.StartNew(action, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default),
+            action => action(), dialogs: new AcceptedDialogService());
+        owner.AttachLibrary(CreateLibrary(CreateRoot(workspace), "song.db"));
+        owner.ProgressChanged += progress =>
+        {
+            if (!progress.IsCompleted && !progress.IsCanceled) { activeGeneration = progress.ExecutionGeneration; }
+            else { beforeTerminal.TrySetResult(progress); }
+        };
+        owner.CompletionPublished += value => receipt.TrySetResult(value);
+        owner.CancellationRequested += () => cancellationRequests++;
+        try
+        {
+            Assert.IsTrue(await StartConfirmed(owner));
+            Task idle = owner.WaitForIdleAsync();
+            await TestUiDispatcherHost.AwaitNotificationAsync(beforeTerminal.Task, idle, "実行関数の終端前の進捗");
+            Assert.AreNotEqual(0L, activeGeneration);
+            MaintenanceWorkflowProgress last = await beforeTerminal.Task;
+            Assert.AreEqual(activeGeneration, last.ExecutionGeneration);
+            Assert.AreEqual(completed, last.IsCompleted);
+            Assert.AreEqual(!completed, last.IsCanceled);
+            Assert.IsFalse(idle.IsCompleted);
+            Assert.IsFalse(receipt.Task.IsCompleted);
+
+            owner.Cancel(activeGeneration);
+            Assert.AreEqual(0, cancellationRequests);
+            release.Set();
+            await TestUiDispatcherHost.AwaitNotificationAsync(receipt.Task, idle, "保守の終端通知");
+            await idle;
+            Assert.IsFalse(tokenWasCanceled);
+            MaintenanceRescanCompletionReceipt outcome = await receipt.Task;
+            Assert.AreEqual(!completed, outcome.Canceled);
+            Assert.AreEqual(1, outcome.Result.CheckedFileCount);
+        }
+        finally
+        {
+            release.Set();
+            await owner.WaitForIdleAsync();
+        }
+    }
+
     /// <summary>
     /// executorが戻る際のCancelも完了receiptへ残し、完了直前の取消を成功扱いする誤りを検出する。
     /// </summary>

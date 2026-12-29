@@ -236,10 +236,6 @@ public static class BassAudioRuntime
     internal static bool TryEnterAudioSessionCleanup(out BassAudioExclusiveLease lease) =>
         RuntimeGate.TryEnterSessionCleanup(out lease);
 
-    /// <summary>Waits until a concurrent native runtime shutdown attempt has completed.</summary>
-    internal static void WaitForAudioShutdownCompletion() =>
-        RuntimeGate.WaitForShutdownCompletion();
-
     /// <summary>Waits until shutdown has closed new native operation admission.</summary>
     internal static bool WaitForAudioShutdownRequest(TimeSpan timeout) =>
         RuntimeGate.WaitForShutdownRequest(timeout);

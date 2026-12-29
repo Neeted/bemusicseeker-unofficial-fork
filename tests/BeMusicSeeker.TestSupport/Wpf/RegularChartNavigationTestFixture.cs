@@ -336,8 +336,7 @@ internal sealed class DuplicateNavigationTestFixture : IDisposable
         IStartupLibraryApplicationPort application = viewModel;
         application.AttachStartupLibrary(Library);
         application.AttachStartupServices(new StartupLibraryServices(new LibraryProfile(false, songDb, [directory],
-            lr2ConfigOwner: null, lr2ScoreDbPath: null, canWriteLr2Config: false, canOutputLr2Folders: false,
-            canUseLr2Backup: false), Library, playlist));
+            lr2ConfigOwner: null, lr2ScoreDbPath: null), Library, playlist));
         viewModel.MaintenanceTree.AttachLibrary(Library);
         TestUiDispatcherHost.AwaitTaskOnDispatcher(viewModel.RegularChartList.DeliverPendingLibraryChangesAsync(Library, CancellationToken.None),
             "initial duplicate fixture delivery");
