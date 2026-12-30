@@ -168,6 +168,7 @@ internal static class LibraryScenes
         {
             TestUiDispatcherHost.AwaitTaskOnDispatcher(model.StartAtIndex(0), "見本譜面の再生開始");
             Require(model.IsPlaying && model.PlayerHeaderTitle == ExampleTitle, "選択した見本譜面の再生を開始できません。");
+            WaitForPlaybackControls(panel);
             model.TogglePause();
             // #004 の中間に皿と鍵盤を配置し、ここをまたぐロングノートを両言語で同じ位置に写す。
             var position = TimeSpan.FromSeconds(7.5);
@@ -226,6 +227,36 @@ internal static class LibraryScenes
         finally
         {
             TestUiDispatcherHost.AwaitTaskOnDispatcher(model.StopPlayback(), "見本譜面の再生停止");
+        }
+    }
+
+    /// <summary>早戻し・早送りボタンが有効な表示になるまで待ちます。</summary>
+    /// <remarks>
+    /// 再生開始はワーカーから通知され、WPFはその値をContextIdleで束縛先へ反映します。
+    /// Loadedまでを消化する <see cref="TestUiDispatcherHost.ProcessQueuedPresentation"/> では反映を待てません。
+    /// </remarks>
+    private static void WaitForPlaybackControls(PlaybackPanelView panel)
+    {
+        Button backward = Find<Button>(panel, "buttonBMSPlayerControlsFastBackwardButton");
+        Button forward = Find<Button>(panel, "buttonBMSPlayerControlsFastForwardButton");
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        DependencyPropertyChangedEventHandler changed = (_, _) => CompleteWhenEnabled();
+        backward.IsEnabledChanged += changed;
+        forward.IsEnabledChanged += changed;
+        try
+        {
+            CompleteWhenEnabled();
+            TestUiDispatcherHost.AwaitPresentationOnDispatcher(ready.Task, "早戻し・早送りボタンの有効化");
+        }
+        finally
+        {
+            backward.IsEnabledChanged -= changed;
+            forward.IsEnabledChanged -= changed;
+        }
+
+        void CompleteWhenEnabled()
+        {
+            if (backward.IsEnabled && forward.IsEnabled) { ready.TrySetResult(); }
         }
     }
 
