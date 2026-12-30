@@ -11,6 +11,8 @@ git clone --branch dev https://github.com/Neeted/bemusicseeker-unofficial-fork.g
 cd bemusicseeker-unofficial-fork
 ```
 
+PRを送る場合は、GitHubで本リポジトリをforkし、上のURLの `Neeted` を自分のユーザー名に替えてforkをcloneします。
+
 既存のcloneでは、作業中の変更を整理してから `git fetch origin` と `git switch dev` を実行します。公開サイトと更新情報は `main` から配信されます。開発のために別の非公開リポジトリを準備する必要はありません。
 
 ## 前提
@@ -119,6 +121,31 @@ $appProcess = Start-Process -FilePath (Join-Path $appDirectory 'BeMusicSeeker.ex
 
 ## 開発を始める
 
-`dev` を更新してから作業ブランチを作ります。例えば `git switch dev`、`git pull --ff-only`、`git switch -c codex/変更内容` の順に実行します。GitHubの既定ブランチと通常のプルリクエストの対象は `dev` です。報告・提案・PRの手順は[開発への参加方針](../CONTRIBUTING.md)、正式リリース、緊急修正、TSVだけの更新は[ブランチ運用とリリース手順](spec/development/release.md)を参照してください。
+最新の `dev` から作業ブランチを作ります。forkをcloneした場合は、最初に一度だけ本リポジトリを `upstream` として登録します。
+
+```powershell
+git remote add upstream https://github.com/Neeted/bemusicseeker-unofficial-fork.git
+```
+
+作業を始めるときは、本リポジトリの最新の `dev` からブランチを作ります。
+
+```powershell
+git fetch upstream
+git switch --no-track -c fix/変更内容 upstream/dev
+```
+
+PRを送る前に、作業ブランチを最新の `dev` へrebaseし、自分のforkへpushします。
+
+```powershell
+git fetch upstream
+git rebase upstream/dev
+git push -u origin HEAD
+```
+
+push済みのブランチをrebaseした場合は、最後のコマンドの代わりに `git push --force-with-lease` を使います。
+
+本リポジトリを直接cloneした場合は `upstream` の登録が不要で、上のコマンドの `upstream` を `origin` に読み替えてブランチの作成とrebaseを行います。
+
+GitHubの既定ブランチと通常のプルリクエストの対象は `dev` です。報告・提案・PRの手順は[開発への参加方針](../CONTRIBUTING.md)、正式リリース、緊急修正、TSVだけの更新は[ブランチ運用とリリース手順](spec/development/release.md)を参照してください。
 
 仕様や担当領域の入口は[開発資料の案内](README.md)です。反復中の対象確認、通常の最終検証、配布・更新の検証の使い分けは[テスト検証](spec/development/testing.md)を正本とします。本書では検証ルールを重複して定義しません。
