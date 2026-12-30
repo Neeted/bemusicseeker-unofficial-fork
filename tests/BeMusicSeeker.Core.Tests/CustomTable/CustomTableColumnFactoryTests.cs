@@ -860,6 +860,7 @@ public sealed class CustomTableColumnFactoryTests
             Assert.AreEqual(allowed && candidateCount > 0
                 ? "▼ " + (hasDestination ? destination : BeMusicSeeker.Properties.Resources.InstallDestination_SelectCandidate)
                 : destination, displayText, context);
+            Assert.AreEqual(allowed && candidateCount > 0, column.EditOnFirstClickSelector?.Invoke(row) == true, context);
             Assert.AreEqual(destination, column.GetEditText(row));
             Assert.AreEqual(destination, CustomTableDataTransfer.BuildCellText(row, column));
             Assert.IsTrue(CustomTableDataTransfer.TryBuildTsv([row], [column], out string tsv));

@@ -15,6 +15,93 @@ namespace BeMusicSeeker.Tests;
 [TestCategory("Windows.Library")]
 public sealed class BmsLibraryPendingPackageRegroupTests
 {
+    /// <summary>一回の一括設定で、選択順の最初の候補をパッケージ全項目へ一度だけ反映し、設定済み・候補なしは無通知、消失した第一候補は対象だけ拒否して残りを続けます。第二候補への切替、選択行だけの設定済み判定、行ごとの重複処理を検出します。</summary>
+    [TestMethod]
+    public void SetFirstInstallCandidates_PendingSelection_AppliesFirstCandidatePerPackageAndSkipsIneligible()
+    {
+        WithTemporaryLibrary((root, database, library) =>
+        {
+            string a = Path.Combine(root, "KnownA"), b = Path.Combine(root, "KnownB"), missing = Path.Combine(root, "Missing");
+            library.BmsCharts = [ReadChart(CreateBmsFile(a, "a.bms", "Known A")), ReadChart(CreateBmsFile(b, "b.bms", "Known B"))];
+            SetLibraryResourceIndex(library, BuildDirectoryLookupCache(a, b));
+            PackageChartEntry Entry(string package, string name, string? destination, params string[] candidates)
+            {
+                ChartFile chart = ReadChart(CreateBmsFile(Path.Combine(root, package), name + ".bms", package + name));
+                ChartWarning[] warnings = candidates.Length == 0 ? [] : [ChartWarning.CreateWithPath(ChartWarningKind.InstallEstimationUnrelated, b)];
+                return PackageChartEntry.FromChart(ChartFileProjection.WithPackageState(chart, destination, string.Empty, string.Empty, candidates, warnings));
+            }
+            ChartPackage Package(string name, params PackageChartEntry[] entries)
+            {
+                var package = ChartPackage.FromChartEntries(entries);
+                package.path = Path.Combine(root, name);
+                return package;
+            }
+            PackageChartEntry[] p1 = [Entry("P1", "e1", null), Entry("P1", "e2", null, b, a), Entry("P1", "e3", null, a), Entry("P1", "e4", null, a)];
+            PackageChartEntry[] p2 = [Entry("P2", "e1", null, a), Entry("P2", "e2", b)];
+            PackageChartEntry[] p3 = [Entry("P3", "e1", null)];
+            PackageChartEntry[] p4 = [Entry("P4", "e1", null, missing, a)];
+            PackageChartEntry[] p5 = [Entry("P5", "e1", null, a)];
+            PackageChartEntry[] all = [.. p1, .. p2, .. p3, .. p4, .. p5];
+            SeedPendingPackages(library, database, Package("P1", p1), Package("P2", p2), Package("P3", p3), Package("P4", p4), Package("P5", p5));
+            Assert.IsTrue(p1.Concat(p4).Concat(p5).All(entry => string.IsNullOrEmpty(entry.Chart.InstallDestination)));
+            Assert.IsFalse(Directory.Exists(missing));
+            string[][] candidatesBefore = [.. all.Select(entry => entry.Chart.InstallDestinationSuggestions.ToArray())];
+            var notices = new LibraryOperationNotices();
+
+            IReadOnlyList<PackageChartEntry> applied = library.SetFirstInstallCandidates(
+                [p1[0], p1[1], p1[2], p2[0], p3[0], p4[0], p5[0]], isOwnedChartEdit: false, notices);
+
+            CollectionAssert.AreEquivalent(p1.Concat(p5).ToArray(), applied.ToArray());
+            Assert.IsTrue(p1.All(entry => entry.Chart.InstallDestination == b && entry.Chart.InstallDestinationTitle == "Known B"));
+            Assert.AreEqual(a, p5[0].Chart.InstallDestination);
+            Assert.IsTrue(string.IsNullOrEmpty(p2[0].Chart.InstallDestination));
+            Assert.AreEqual(b, p2[1].Chart.InstallDestination);
+            Assert.IsTrue(string.IsNullOrEmpty(p3[0].Chart.InstallDestination));
+            Assert.IsTrue(string.IsNullOrEmpty(p4[0].Chart.InstallDestination));
+            for (int i = 0; i < all.Length; i++)
+            {
+                CollectionAssert.AreEqual(candidatesBefore[i], all[i].Chart.InstallDestinationSuggestions.ToArray());
+                Assert.AreEqual(candidatesBefore[i].Length > 0, all[i].Chart.Warnings.Any(warning => warning.Kind == ChartWarningKind.InstallEstimationUnrelated));
+                Assert.IsTrue(File.Exists(all[i].Chart.Path));
+            }
+            string notice = notices.Snapshot().Single().MessageBoxText;
+            StringAssert.Contains(notice, missing);
+        });
+    }
+
+    /// <summary>所持の一括設定は選択した未設定譜面だけを変え、同じパスの保留・設定済み・未選択を変えません。保留パッケージへ広げる対象解決の流用を検出します。</summary>
+    [TestMethod]
+    public void SetFirstInstallCandidates_OwnedSelection_ChangesOnlySelectedChartsAndKeepsSamePathPending()
+    {
+        WithTemporaryLibrary((root, database, library) =>
+        {
+            string a = Path.Combine(root, "KnownA"), b = Path.Combine(root, "KnownB"), owned = Path.Combine(root, "Owned");
+            ChartFile[] charts = [.. Enumerable.Range(1, 3).Select(i => ReadChart(CreateBmsFile(owned, $"o{i}.bms", "Owned" + i)))];
+            library.BmsCharts = [ReadChart(CreateBmsFile(a, "a.bms", "Known A")), ReadChart(CreateBmsFile(b, "b.bms", "Known B")), .. charts];
+            SetLibraryResourceIndex(library, BuildDirectoryLookupCache(a, b, owned));
+            PackageChartEntry Entry(ChartFile chart, string? destination, params string[] candidates)
+                => PackageChartEntry.FromChart(ChartFileProjection.WithPackageState(chart, destination, string.Empty, string.Empty, candidates,
+                    [ChartWarning.CreateWithPath(ChartWarningKind.InstallEstimationUnrelated, b)]));
+            PackageChartEntry o1 = Entry(charts[0], null, a, b), o2 = Entry(charts[1], b, a), o3 = Entry(charts[2], null, a);
+            PackageChartEntry pending = Entry(charts[0], null, b);
+            var package = ChartPackage.FromChartEntries([pending]);
+            package.path = owned;
+            SeedPendingPackages(library, database, package);
+            var notices = new LibraryOperationNotices();
+
+            IReadOnlyList<PackageChartEntry> applied = library.SetFirstInstallCandidates([o1, o2], isOwnedChartEdit: true, notices);
+
+            Assert.AreSame(o1, applied.Single());
+            Assert.AreEqual(a, o1.Chart.InstallDestination);
+            CollectionAssert.AreEqual(new[] { a, b }, o1.Chart.InstallDestinationSuggestions.ToArray());
+            Assert.IsTrue(o1.Chart.Warnings.Any(warning => warning.Kind == ChartWarningKind.InstallEstimationUnrelated));
+            Assert.AreEqual(b, o2.Chart.InstallDestination);
+            Assert.IsTrue(string.IsNullOrEmpty(o3.Chart.InstallDestination));
+            Assert.IsTrue(string.IsNullOrEmpty(pending.Chart.InstallDestination));
+            Assert.AreEqual(0, notices.Snapshot().Count);
+        });
+    }
+
     /// <summary>単一・一括の実再推定でhash候補が異なる場合と解決不能の場合の確定DSTを守り、混合既所持警告だけは更新します。資源未取得の対象元を排他openし不要な再読取りを検出、要求外entryを保持し、解放・全クリア後だけ再推定します。hash/資源枝前のskip制御は静的確認、候補条件表は既存推定テストへ分担します。</summary>
     [TestMethod]
     [DataRow(false, false)]

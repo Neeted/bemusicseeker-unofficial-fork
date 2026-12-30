@@ -24,7 +24,7 @@
 
 候補失効だけでは部分推定・群の自動分割・確定DSTの自動解除を行いません。新しい候補が必要なら「インストール先をクリア」で対象パッケージの全導入先を解除し、完了後に再推定します。パッケージ・項目・入力元・導入記録を残し、[登録時の健康度](warnings.md#リソース状態の評価)へ戻す操作です。確定DSTのない独立パッケージの分類・推定資格は変わりません。
 
-保留ルートと個別パッケージの操作バーは、中央一覧の選択譜面だけを既存の右クリック操作と同じ要求・終端へ渡します。「推定」は `RelatedOnly` の導入先検索だけを行い、自動導入へ続けません。「インストール」は選択譜面用の `ManualInstall`、「クリア」は保留譜面の導入先解除を実行します。未選択の兄弟を要求へ追加せず、同一パッケージ内の実処理範囲は既存のワークフローに従います。
+保留ルートと個別パッケージの操作バーは、中央一覧の選択譜面だけを既存の右クリック操作と同じ要求・終端へ渡します。「推定」は `RelatedOnly` の導入先検索だけを行い、自動導入へ続けません。「第一候補を設定」は[第一候補の一括設定](#第一候補の一括設定)を実行します。「インストール」は選択譜面用の `ManualInstall`、「クリア」は保留譜面の導入先解除を実行します。未選択の兄弟を要求へ追加せず、同一パッケージ内の実処理範囲は既存のワークフローに従います。
 
 メニューの無関係候補保持・新規導入は維持し、導入済み譜面の配置先修復は保留用解除から分離します。導入後は既存の `MainWindowPendingPackageMutationViewTerminal` とツリー選択計画で画面を反映します。表示・選択・アクセシビリティは[一覧の操作バー](../ui/table-view.md#保留譜面の操作バー)、受付・Busyは[競合ポリシー](../core/operation-concurrency-policy.md)に従います。
 
@@ -260,9 +260,26 @@ TITLEは `()`・`[]`・`<>`・`【】`・`《》` の対応と入れ子を考慮
 - 引用符・ファイル入力を正規化し、通常ディレクトリの末尾区切りの有無は同一とします。ドライブルート（例 `D:\`）は直下ファイルの親と同じ絶対宛先で、ドライブ相対の `D:` にしません。
 - 既知集合と `OrdinalIgnoreCase` で一致すれば、登録表記を `ValidatedDestinationDirectory` へ返します。表示・後続要求・実導入の最終パス・song DBも同じ表記を使い、全パスの小文字化や代表を選び直す探索はしません。LR2のフォルダ・親CRCは末尾区切りを一つ保ちます。
 
+#### 第一候補の一括設定
+
+保留の「インストール」メニューと操作バー、`リソース不足チェック` の「インストール先を修正」メニューは、選択した譜面が保持する候補の先頭を導入先へ設定します。再推定と物理導入は行いません。
+
+| 対象・条件 | 結果 |
+| --- | --- |
+| 保留 | 選択順で最初に候補を持つ項目の先頭候補を、パッケージの全項目へ一回だけ設定する。同じパッケージの複数行を選んでも処理を繰り返さない。 |
+| 所持（リソース不足チェック） | 選択した各譜面だけに、それぞれの先頭候補を設定する。同じパスの保留へ広げない。 |
+| 導入先が設定済み | 上書きしない。保留ではパッケージの一項目でも設定済みなら全体を飛ばす。案内しない。 |
+| 選択行に候補がない | 変更しない。案内しない。 |
+| 関連性が弱い候補・推定警告付き | 手動選択と同じく設定し、候補と推定警告を残す。 |
+| 先頭候補が手動選択の検査で拒否される | その対象を変更せず、第二候補へも切り替えない。残りの対象は設定し、失敗は件数と理由を一件の案内にまとめる。異なる理由は5件まで示す。 |
+
+一操作で受付を一回取得し、所持フォルダの集合も一回だけ捕捉して全対象で共有します。成功した全項目の表示を一回で反映し、必要表示の終端まで受付を保持した後に失敗を案内します。
+
+#### 確定後の反映
+
 確定は現行パッケージ項目の更新だけで、DB保存項目の追加や物理導入は伴いません。子の資源を事前集約せず、健康度が確認不能でも明示導入成功後の必須保守で実配置へ更新します。
 
-手動で指定した導入先の確定結果は、検証・適用した全 `TargetEntries` の現在値を `ProjectionCharts` へ渡します。パッケージ項目は自身を正本とし `ChangedCharts` の所持一時状態へ入れません。既存仮想一覧のキー依存更新で画面外兄弟も比較キー・絞込み件数へ反映し、順序と所属選択を保持した必要表示Taskの終端まで編集受付を維持します。全Rows交換や再整列で補修しません。空セル編集は候補・推定警告を保持し、明示クリアは既存の解除・元配置復元を行います。拒否時の元値復元とEscapeの変更なし、所持単独行の一時状態は維持します。
+手動で指定した導入先の確定結果は、検証・適用した全 `TargetEntries` の現在値を `ProjectionCharts` へ渡します。パッケージ項目は自身を正本とし `ChangedCharts` の所持一時状態へ入れません。既存仮想一覧のキー依存更新で画面外兄弟も比較キー・絞込み件数へ反映し、順序と所属選択を保持した必要表示Taskの終端まで編集受付を維持します。全Rows交換や再整列で補修しません。文字列を変えずに編集を終えた場合は、受付・検証・反映・案内のいずれも行いません。設定済みから空への変更は変更として扱います。空セル編集は候補・推定警告を保持し、明示クリアは既存の解除・元配置復元を行います。拒否時の元値復元とEscapeの変更なし、所持単独行の一時状態は維持します。
 
 `リソース不足チェック` の根・全譜面・`音源不足`・無視リストでは、通常所持行の候補選択と手入力を受け付けます。編集した一譜面だけに[一時導入先](#所持の一時導入先とアプリ内フォルダ変更)を保持し、再表示と後続の明示再導入に使います。セル確定だけでは物理処理せず、DBへ保存したり、同フォルダの他譜面に流用したりしません。
 
@@ -451,7 +468,10 @@ TITLEは `()`・`[]`・`<>`・`【】`・`《》` の対応と入れ子を考慮
 
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
-| [保留一覧の操作バー](#保留一覧の選択譜面操作)の推定・インストール・クリアと、メニューの既存経路 | `MainWindow` の保留操作バー、`MainWindowPendingPackageMutationViewTerminal` | [`MainWindowPackageMaintenanceWpfTests.PendingInstallBar_UsesCurrentBoundSelectionAndPreservesMultipleRowsAfterFocusRequest`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPendingInstallBarWpfTests.cs) は、実際のボタンのクリックから `RelatedOnly`・選択譜面用の `ManualInstall`・保留の導入先解除への配送と、実際の変更活動中の拒否、完了後の実際の画面終端による選択解除とツリーの選択計画を確認する。既存の `CompiledSelectedChartRoutesPreservePendingTargetAndHandledBeforeCompletion` は、メニューの `KeepUnrelated` から通常の推定・新規導入・配置先の修復への経路、元の項目・所持項目の識別、完了前の `Handled` を確認する。推定・解除の行への反映、結果記録、導入本体の保証は以下の各行が分担する。 |
+| [保留一覧の操作バー](#保留一覧の選択譜面操作)の推定・第一候補の設定・インストール・クリアと、メニューの既存経路 | `MainWindow` の保留操作バー、`MainWindowPendingPackageMutationViewTerminal` | [`MainWindowPackageMaintenanceWpfTests.PendingInstallBar_UsesCurrentBoundSelectionAndPreservesMultipleRowsAfterFocusRequest`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPendingInstallBarWpfTests.cs) は、実際のボタンのクリックから `RelatedOnly`・選択譜面用の `ManualInstall`・保留の導入先解除への配送と、実際の変更活動中の拒否、完了後の実際の画面終端による選択解除とツリーの選択計画を確認する。既存の `CompiledSelectedChartRoutesPreservePendingTargetAndHandledBeforeCompletion` は、メニューの `KeepUnrelated` から通常の推定・新規導入・配置先の修復への経路、元の項目・所持項目の識別、完了前の `Handled` を確認する。推定・解除の行への反映、結果記録、導入本体の保証は以下の各行が分担する。 |
+| [第一候補の一括設定](#第一候補の一括設定)の対象・飛ばす条件・部分失敗 | [`BMSLibrary.SetFirstInstallCandidates`](../../../BeMusicSeeker/Models/Library/BMSLibrary.cs) | [`BmsLibraryPendingPackageRegroupTests`](../../../tests/BeMusicSeeker.Windows.Tests/Install/BmsLibraryPendingPackageRegroupTests.cs) の `SetFirstInstallCandidates_PendingSelection_AppliesFirstCandidatePerPackageAndSkipsIneligible` は選択順・全項目への反映・設定済み・候補なし・消失フォルダと警告保持を、`SetFirstInstallCandidates_OwnedSelection_ChangesOnlySelectedChartsAndKeepsSamePathPending` は所持の選択範囲と同パスの保留の不変を確認する。所持フォルダ集合を一回だけ捕捉することは静的に確認する。 |
+| 第一候補の一括設定の受付・一回の反映・案内の集約 | [`PendingPackageWorkflowOwner.SetFirstCandidatesAsync`](../../../BeMusicSeeker/ViewModels/Install/PendingPackageWorkflowOwner.cs)、[`FirstInstallCandidateRequest`](../../../BeMusicSeeker/ViewModels/Install/FirstInstallCandidateRequest.cs) | [`PendingPackageWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Core.Tests/Install/PendingPackageWorkflowOwnerTests.cs) の `SetFirstCandidatesAsync_PublishesOnceAndHoldsAdmissionThroughPresentation` と `SetFirstCandidatesAsync_BusyWarnsWithoutMutationOrReservation` は表示待機中の受付・公開一回・解放後の案内一件と、使用中の拒否・予約なしを確認する。メニューの接続は `MainWindowPackageMaintenanceWpfTests.CompiledSelectedChartRoutesPreservePendingTargetAndHandledBeforeCompletion` が確認する。 |
+| 導入先を変えない編集の終了と、空への変更 | [`RegularChartListOwner.CompleteCellEdit`](../../../BeMusicSeeker/ViewModels/ChartList/RegularChartListOwner.cs) | [`RegularChartNavigationTests`](../../../tests/BeMusicSeeker.Core.Tests/ChartList/RegularChartNavigationTests.cs) の `InstlDstCellEdit_UnchangedCompletionDoesNothingAndClearingStillRuns` は受付の使用中でも無変更なら案内・変更がなく、空への変更は処理することを保留・所持で確認する。 |
 | 単一・一括再推定で混合既所持警告を更新し、確定DSTを保持して全クリア後だけ宛先候補を再推定 | [`BMSLibrary.SearchEstimatedInstallationDirectoryCore`](../../../BeMusicSeeker/Models/Library/BMSLibrary.PackageInstall.cs) と [`EvaluatePendingInstallEstimateRequestCore` / `ApplyPendingInstallEstimateEvaluationResultUnsafe`](../../../BeMusicSeeker/Models/Library/BMSLibrary.cs) の共通保持判定・混合警告更新 | [`BmsLibraryPendingPackageRegroupTests.SearchEstimatedInstallationDirectory_PreservesExplicitDestinationUntilAllCleared`](../../../tests/BeMusicSeeker.Windows.Tests/Install/BmsLibraryPendingPackageRegroupTests.cs) は既所持・未所持混在の単一/一括入口、確定DSTと異なるハッシュ候補・ハッシュ解決不能の既存4条件で手動で確定した導入先の保持と全導入先クリア後の実再推定結果を確認する。新解析の既所持ハッシュ項目が未警告である前提から、実再推定後・クリア前のAlreadyInstalled付与と未所持項目への非付与を確認し、要求外の新解析既所持ハッシュ項目は両再推定後も導入先・警告が不変であることを確認する。資源参照を解放した未所持対象元をFileShare.Noneで開いた区間に実再推定し、不要なAcquireResourcesの実読取りを通常例外として検出する。元handleをfinallyで解放してから全クリア後の通常の推定へ進む。I/O観測だけで純ハッシュ検索の非実行とはせず、ハッシュ/資源枝前の共通見送り制御は静的確認を分担する。対象内空の導入先保持と候補評価の条件表は既存系列へ分担する。 |
 | 手動導入先の所持/保留出自、表示分離と一時保持 | `GridRowResolver`、`BmsLibraryPendingPackageStore.SetPending`、`BMSLibrary.SetPendingInstallDestination`、`MainChartRowProjectionOwner` | `BmsLibraryPendingPackageRegroupTests.SetPendingDestination_OriginSeparatesOwnedChartFromSamePathPendingGroup` はBMS/BMSONの同パス共存・所持一譜面/保留全項目・失効保留拒否と新所持要求を実保存窓口から確認する。既存空編集/クリア/検証処理/健康度系列を維持する。`ChartListVirtualViewTests.PackageChartSourceRows_InstallDestinationEditsNotifyCurrentProjectionAndPreserveEstimation` は直接パッケージ行と仮想入力元の両方を、同パス所持一時値から分離し、項目更新後の自身の表示値・次の保留要求・所持修復要求の値を確認する。`RegularChartNavigationTests.InstallDestinationEdit_SurvivesRedisplayButNotFullReinitializeOrNewOwner` は実編集・通常再表示・実FullReinitialize通知と同DB新しい管理主体の非保持を確認する。`MainWindowPackageMaintenanceWpfTests.FullScanDestinationEditing_RealTreePreservesOriginAndFeedsExplicitRepair` は三つの実ツリーからのコンパイル済み候補/手入力/取消・再表示・後続修復要求、代表一条件の同パス保留との相互非汚染と元ファイル消失/先バイト列/所持パス/新しい DBを確認する。 |
 | 子譜面パッケージのルート要求、同梱と候補の足切り・順位 | `ChartResourceSnapshot.CreatePlacedAggregate`、`PackageInstallEstimationSnapshotBuilder`、`BMSLibrary` | `ChartResourceSnapshotTests.CreatePlacedAggregate_ProjectsIndexKeysAndPreservesOriginalReferences` が全種類の配置付きkeyと原参照・状態を確認する。`BmsLibraryInstallEstimationServiceTests.Estimate_NestedPackageUsesRootCoordinatesBeforeCandidateGate` は実際の構築処理と逆引きからルート/子の二要求、誤った親・兄弟の除外を、`Estimate_NestedPackageRanksUnionHealthBeforeDuplicateMatches` は正しい子同梱とH/U/Mによる順位を確認する。`BmsLibraryPendingPackageRegroupTests.SelectDestination_UsesCapturedSourceRuleAcrossEditingAndExplicitReestimation` は子配置の8/10・9/10、編集時の捕捉保持、導入先が混在する対象群の全体の見送りと全導入先明示クリア後の再推定を分担する。 |

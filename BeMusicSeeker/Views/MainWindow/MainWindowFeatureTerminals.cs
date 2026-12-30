@@ -332,19 +332,26 @@ internal sealed class MainWindowPendingInstallEstimationTerminal
     private readonly Func<PendingInstallDestinationSearchRequest, Task> searchPending;
     private readonly Func<PendingInstallDestinationClearRequest, Task> clearPending;
     private readonly Func<IEnumerable<ChartPackage>, Task> clearPackages;
+    private readonly Func<FirstInstallCandidateRequest, Task> setFirstCandidates;
 
-    /// <summary>候補方針付き推定と解除の非同期終端を実画面へ接続します。</summary>
+    /// <summary>候補方針付き推定、第一候補の設定、解除の非同期終端を実画面へ接続します。</summary>
     internal MainWindowPendingInstallEstimationTerminal(
         Func<IEnumerable<ChartPackage>, InstallEstimationCandidatePolicy, Task> searchPackages,
         Func<PendingInstallDestinationSearchRequest, Task> searchPending,
         Func<PendingInstallDestinationClearRequest, Task> clearPending,
-        Func<IEnumerable<ChartPackage>, Task> clearPackages)
+        Func<IEnumerable<ChartPackage>, Task> clearPackages,
+        Func<FirstInstallCandidateRequest, Task> setFirstCandidates)
     {
         this.searchPackages = searchPackages ?? throw new ArgumentNullException(nameof(searchPackages));
         this.searchPending = searchPending ?? throw new ArgumentNullException(nameof(searchPending));
         this.clearPending = clearPending ?? throw new ArgumentNullException(nameof(clearPending));
         this.clearPackages = clearPackages ?? throw new ArgumentNullException(nameof(clearPackages));
+        this.setFirstCandidates = setFirstCandidates ?? throw new ArgumentNullException(nameof(setFirstCandidates));
     }
+
+    /// <summary>保留の選択対象へ保持済みの先頭候補を設定します。</summary>
+    internal Task SetFirstCandidatesAsync(FirstInstallCandidateRequest request)
+        => setFirstCandidates(request ?? throw new ArgumentNullException(nameof(request)));
 
     /// <summary>既所持だけの場合も含め、候補方針を同じ保留パッケージ推定へ渡します。</summary>
     internal Task SearchPackagesAsync(IEnumerable<ChartPackage> packages, InstallEstimationCandidatePolicy candidatePolicy = InstallEstimationCandidatePolicy.RelatedOnly)
@@ -366,7 +373,8 @@ internal sealed class MainWindowPendingInstallEstimationTerminal
             viewModel.PendingPackages.SearchPackagesAsync,
             viewModel.PendingPackages.SearchPendingAsync,
             viewModel.PendingPackages.ClearPendingAsync,
-            viewModel.PendingPackages.ClearPackagesAsync);
+            viewModel.PendingPackages.ClearPackagesAsync,
+            viewModel.PendingPackages.SetFirstCandidatesAsync);
     }
 }
 
@@ -607,16 +615,23 @@ internal sealed class MainWindowInstalledLocationRepairTerminal
     private readonly Func<RepairInstalledLocationRequest, Task> searchCorrect;
     private readonly Func<RepairInstalledLocationRequest, Task> clearCorrect;
     private readonly Func<RepairInstalledLocationRequest, Task> fixInstalledLocations;
+    private readonly Func<FirstInstallCandidateRequest, Task> setFirstCandidates;
 
     internal MainWindowInstalledLocationRepairTerminal(
         Func<RepairInstalledLocationRequest, Task> searchCorrect,
         Func<RepairInstalledLocationRequest, Task> clearCorrect,
-        Func<RepairInstalledLocationRequest, Task> fixInstalledLocations)
+        Func<RepairInstalledLocationRequest, Task> fixInstalledLocations,
+        Func<FirstInstallCandidateRequest, Task> setFirstCandidates)
     {
         this.searchCorrect = searchCorrect ?? throw new ArgumentNullException(nameof(searchCorrect));
         this.clearCorrect = clearCorrect ?? throw new ArgumentNullException(nameof(clearCorrect));
         this.fixInstalledLocations = fixInstalledLocations ?? throw new ArgumentNullException(nameof(fixInstalledLocations));
+        this.setFirstCandidates = setFirstCandidates ?? throw new ArgumentNullException(nameof(setFirstCandidates));
     }
+
+    /// <summary>選択した所持譜面だけへ保持済みの先頭候補を設定します。</summary>
+    internal Task SetFirstCandidatesAsync(FirstInstallCandidateRequest request)
+        => setFirstCandidates(request ?? throw new ArgumentNullException(nameof(request)));
 
     internal Task SearchCorrectAsync(RepairInstalledLocationRequest request)
         => searchCorrect(request ?? throw new ArgumentNullException(nameof(request)));
@@ -633,7 +648,8 @@ internal sealed class MainWindowInstalledLocationRepairTerminal
         return new MainWindowInstalledLocationRepairTerminal(
             viewModel.PendingPackages.SearchCorrectAsync,
             viewModel.PendingPackages.ClearCorrectAsync,
-            viewModel.PendingPackages.FixInstalledLocationsAsync);
+            viewModel.PendingPackages.FixInstalledLocationsAsync,
+            viewModel.PendingPackages.SetFirstCandidatesAsync);
     }
 }
 

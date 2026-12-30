@@ -169,6 +169,20 @@ internal static class PendingPackageStoreTestFixture
             return SetResult == null ? null : [SetResult];
         }
 
+        /// <summary>受理された第一候補の一括設定の要求です。</summary>
+        internal List<FirstInstallCandidateRequest> FirstCandidateRequests { get; } = [];
+
+        public IReadOnlyList<ChartFile> SetFirstCandidates(
+            BMSLibrary library,
+            FirstInstallCandidateRequest request,
+            LibraryOperationNotices notices)
+        {
+            events.Add("store-set-first");
+            FirstCandidateRequests.Add(request);
+            ThrowIfConfigured();
+            return SetResult == null ? [] : [SetResult];
+        }
+
         public IReadOnlyList<ChartPackage> ResolvePendingPackages(
             BMSLibrary library,
             IReadOnlyList<ChartOperationTarget> targets)

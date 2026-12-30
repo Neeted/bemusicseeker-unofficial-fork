@@ -94,6 +94,15 @@ public class Resources
     /// <summary>保留譜面の操作バーに表示する推定の短縮名です。</summary>
     public static string Pending_install_estimate => ResourceManager.GetString("Pending_install_estimate", resourceCulture);
 
+    /// <summary>保留譜面の操作バーに表示する第一候補の設定の短縮名です。</summary>
+    public static string Pending_install_first_candidate => ResourceManager.GetString("Pending_install_first_candidate", resourceCulture);
+
+    /// <summary>選択譜面の導入先へ第一候補を一括設定する操作の正式名称です。</summary>
+    public static string Set_first_install_candidate => ResourceManager.GetString("Set_first_install_candidate", resourceCulture);
+
+    /// <summary>第一候補を設定できなかった対象の件数と理由をまとめる案内の書式です。</summary>
+    public static string Warn_FirstInstallCandidateNotApplied => ResourceManager.GetString("Warn_FirstInstallCandidateNotApplied", resourceCulture);
+
     /// <summary>保留譜面の操作バーに表示するクリアの短縮名です。</summary>
     public static string Pending_install_clear => ResourceManager.GetString("Pending_install_clear", resourceCulture);
 

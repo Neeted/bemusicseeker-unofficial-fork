@@ -442,6 +442,16 @@ TSVは可視列の順で出力し、nullの行を除いた選択行の順序と�
 
 #### セル編集の開始と終端
 
+クリックによる編集の開始は、列の `EditOnFirstClickSelector` で分けます。
+
+| セル・操作 | 結果 |
+| --- | --- |
+| 編集可能で候補を持つ `INSTL DST` を、修飾なしで最初にクリック | 押した行だけを選び、編集欄と候補一覧を開く。複数選択中の行でも、押した時点で一行へ絞る。導入先が設定済みでも同じ。 |
+| 上記以外の編集可能なセルを、修飾なしでクリック | 最初は選択だけを行い、同じセルの再クリックで編集する。 |
+| Ctrl・Shift・Altを伴うクリック | 選択の操作だけを行い、編集を開かない。 |
+
+最初のクリックで編集を開くセルは、行のドラッグとダブルクリックによる行の起動の起点になりません。
+
 F2と文字入力による編集は、入力の時点で同期した現在セルの行・列・編集属性を使います。開始の通知・確定の通知・実際の入力欄の初期文字列も、同じ対象に揃えます。セル編集の入力欄の文字余白は[外観の入力欄の余白](appearance.md#スクロール内容の測定)に従います。
 
 セル編集の非同期処理は、次の順に終えます。
@@ -537,8 +547,8 @@ URL1/URL2の役割は、列の現在の幅で決めます。列幅は[列設定�
 
 | 確定 | 結果 |
 | --- | --- |
-| 空文字をEnterで確定する、または未設定・候補未選択の空の編集欄から外へ移る | 導入先と代表のTITLE/ARTISTを空にし、候補と推定のWARNINGを保って「▼ 候補を選択…」へ戻す。設定済みの導入先を空へ編集した場合も同じ。 |
-| 設定済みの文字列を変えずに外へ移る | 現在の値を保つ。 |
+| 設定済みの導入先を空へ編集して確定する | 導入先と代表のTITLE/ARTISTを空にし、候補と推定のWARNINGを保って「▼ 候補を選択…」へ戻す。 |
+| 文字列を変えずに確定する、または外へ移る（未設定で候補未選択の空の編集欄を含む） | 受付・検証・反映・案内を行わず、現在の値を保つ。 |
 | 候補外の有効な手動入力 | 候補なしの行と同じパスの検証で受け付け、対象群と候補を共通の分類で照合した[実在ペア](../library/install-estimation.md#比較用の基本情報と導入先の代表ペア)のTITLE/ARTISTへ更新する（Relatedは根拠のペア）。候補と推定のWARNINGは保つ。 |
 | 検証で拒否 | 元の状態を保つ。 |
 | 「インストール先をクリア」 | 導入先・代表情報・候補・推定のWARNINGを消し、保留の登録時の元の配置の健康度とリソースの警告を戻す。その他の分類のWARNINGは保つ。 |
@@ -560,7 +570,7 @@ FOLDERの変更不要の判定と改名の反映は、[ライブラリ変更](..
 右ペインの検索・件数表示の下、譜面一覧の見出しの上に、保留ルートと個々のパッケージで共通の操作バーを表示します。
 
 - 表示の区分は `MainChartList.CurrentOperationContext` の `InstallPending` から求め、プレイリスト一覧・プレイログとの重複表示を避けます。対象外では `Collapsed` とし、空白の行を残しません。明暗の意味リソースと、実行中の言語切替に追随します。
-- 「推定」「インストール」「クリア」は、中央の一覧の現在の選択だけを対象とし、Ctrl／Shiftによる複数選択や、ボタンへのフォーカスの移動でも対象を保ちます。未選択なら3ボタンを無効にし、差替え・空化・操作後の選択解除にも追随します。
+- 「推定」「第一候補を設定」「インストール」「クリア」をこの順に並べます。中央の一覧の現在の選択だけを対象とし、Ctrl／Shiftによる複数選択や、ボタンへのフォーカスの移動でも対象を保ちます。未選択なら全ボタンを無効にし、差替え・空化・操作後の選択解除にも追随します。
 - ボタンの有効・無効は選択の有無だけで決め、ライブラリ操作の受付（L）の使用中や物理変更の実行中も無効にしません。これは意図した挙動で、押下時の拒否と案内は[明示要求の競合の案内](../core/operation-concurrency-policy.md#明示要求の競合の案内)に従います。物理変更の活動中の押下は受付の前の入力の抑止として何もせず、それ以外でLが使用中なら各操作の受付が拒否して案内します。
 - 実行時にも区分・選択・変更の実行状態を再確認し、左のツリーの選択パッケージで補いません。ツールチップとアクセシブル名には各操作の正式名称を使います。
 - ボタンは共通の省スペースボタンのスタイル（`App.Canonical.CompactButtonStyle`）を継承し、画面内では余白と、選択の有無による有効条件だけを足します。配色・ホバー・押下・無効・フォーカスの見た目とテーマ追従は共通スタイルに任せ、画面内で個別の配色・テンプレート・無効時の不透明度を持ちません。
@@ -1121,6 +1131,7 @@ BMTのドラッグだけは、実際に適用したドラッグ対象のIDの集
 | コピー時のセル制御文字の空白置換、通常文字の保持、TSV区切りと入力値の保持 | [`CustomTableDataTransfer`](../../../BeMusicSeeker/Views/CustomTable/CustomTableDataTransfer.cs) の `BuildCellText`、`NormalizeCellText`、`TryBuildTsv` | [`CustomTableColumnFactoryTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/CustomTable/CustomTableColumnFactoryTests.cs)、[`CustomTableColumnFactoryTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTableColumnFactoryTests.cs) の `CustomTableDataTransfer_BuildsSingleCellTextFromEditTextAndNormalizes` は編集URL、C0・C1の65文字の1対1置換、NUL前後、通常文字・空白・Unicodeと欠損セルを確認する。`CustomTableDataTransfer_BuildsVisibleColumnTsvAndNormalizesCellText` は実列生成の可視列順、NUL以降・後続列・後続行、TAB・CRLFと入力値の保持を確認する。両コピー操作から共通正規化への接続、制御文字がない場合の文字列生成回避、DB等への非影響は静的に確認する。 |
 | TSVの空行保持と対象なしの区別、実キー経路の選択対象 | `CustomTableDataTransfer.TryBuildTsv`、`CustomTableView.CopySelectedRowsToClipboard` | `CustomTableColumnFactoryTests.CustomTableDataTransfer_TsvPreservesEmptyRowsAndDistinguishesMissingTargets` は1列の空欄の位置・数、空/null値セルの成功と空文字、0行・null行だけ・0可視列の不受理、非表示列とnull行の除外を確認する。`CustomTableNavigationTests.CopySelectedRowsShortcut_VisitsEmptyAndNonemptySelectedRowsInVisibleColumnOrder` は実Ctrl+Shift+Cから非連続の選択行と可視列の順序・非選択行の不使用・選択保持を観測し、主行の最終列で専用例外を送出してClipboard前で止める。有効な空文字も一回 `SetClipboardText` へ渡し、対象なしだけ不受理にする接続は静的確認する。複数列・正規化・元URLは既存ColumnFactory系列、実Binding後の選択集合は既存MainWindowPlaylistWorkspaceWpf系列へ分担する。 |
 | 導入先候補の未選択開始、明示選択と入力変更、空入力・離脱・取消・Tab | [`CustomTableView`](../../../BeMusicSeeker/Views/CustomTable/CustomTableView.cs) の `HandleKeyDown`、`HandleEditSuggestionClick`、`HandleEditFocusDeparture` | [`CustomTableEditingTests`](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTableEditingTests.cs): 候補1・2件の空Enter、非先頭選択・上下キー、選択後の入力・削除、候補クリック、空・無変更離脱、Escape2回とTabの `CellEditEnded` を明示入力で確認する。 |
+| 候補を持つ導入先セルの最初のクリックによる編集と、他のセル・修飾クリック・編集不可での従来動作 | [`CustomTableView.HandleCellMouseDown`](../../../BeMusicSeeker/Views/CustomTable/CustomTableView.cs)、[`CustomTableColumn.EditOnFirstClickSelector`](../../../BeMusicSeeker/Views/CustomTable/CustomTableColumn.cs) | [`CustomTableEditingTests`](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTableEditingTests.cs) の `InstallDestination_FirstPlainClickOpensCandidatesOnlyForCandidateCells`: 未設定・設定済み・複数選択・修飾キー・候補なし・別列・編集不可を実ヒットから確認する。 |
 | 導入先候補の表示幅・省略と最終行での選択 | [候補一覧](../../../BeMusicSeeker/Views/CustomTable/EditSuggestionList.xaml)、[`CustomTableView`](../../../BeMusicSeeker/Views/CustomTable/CustomTableView.cs) | [`CustomTableEditingTests`](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTableEditingTests.cs) の `InstallDestination_SizesSuggestionsToEditorAndPath` と `InstallDestination_TrimsLongSuggestionAndShowsFullPathOnHover` で表示幅とスクロールバーの非表示を確認する。後者では、ツールチップの `TextBlock.Text` が元のパスと一致し、`TextWrapping` が `Wrap` であることも確認する。`InstallDestination_ClickCommitsTargetCandidate` は一覧の最終行右下をクリックし、元のパスの確定と一覧の閉鎖を確認する。`InstallDestination_ArrowKeysRevealSuggestionsWithoutVerticalBar` は一行分の高さで上下キーによる表示と確定を確認する。 |
 | 保留行の導入先編集結果の投影と通知、次要求の現在値 | [`MainChartRowProjectionOwner`](../../../BeMusicSeeker/ViewModels/ChartList/MainChartRowProjectionOwner.cs)、[`LibraryChartRow`](../../../BeMusicSeeker/ViewModels/ChartList/LibraryChartRow.cs) | [`ChartListVirtualViewTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/ChartList/ChartListVirtualViewTests.cs)、[`ChartListVirtualViewTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/ChartList/ChartListVirtualViewTests.cs) の `PackageChartSourceRows_InstallDestinationEditsNotifyCurrentProjectionAndPreserveEstimation`: 既に読み取ったadapterless BMSONの入力行・表示行について、候補Bの確定結果と空編集結果を同期通知で確認し、候補・推定WARNINGと次の保留検索要求への現在値を確認する。編集受付・受渡しは [`RegularChartNavigationTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/ChartList/RegularChartNavigationTests.cs)、[`RegularChartNavigationTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/ChartList/RegularChartNavigationTests.cs) の `InstlDstCellEdit_UsesPendingOwnerWithExactChartTargetAndText` に分担する。 |
 | 可視行、順序の再利用、依存世代、対象集合 | [`ChartListVirtualView`](../../../BeMusicSeeker/ViewModels/ChartList/ChartListVirtualView.cs)、[`ChartSubsetViewOrder`](../../../BeMusicSeeker/ViewModels/ChartList/ChartSubsetViewOrder.cs)、[`ChartListOrder`](../../../BeMusicSeeker/ViewModels/ChartList/ChartListOrder.cs) | [`ChartListVirtualViewTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/ChartList/ChartListVirtualViewTests.cs)、[`ChartListVirtualViewTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/ChartList/ChartListVirtualViewTests.cs)、[`ChartListFilterViewModelTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/ChartList/ChartListFilterViewModelTests.cs)、[`ChartListFilterViewModelTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/ChartList/ChartListFilterViewModelTests.cs)。`ChartListVirtualViewTests.RefreshKeyDependencies_StaleOrderAtConstruction_KeepsEachRowOnceAndConverges`（Core）は、順序の構築後に導入先が変わった保留行の昇降順で、採用時に各行が一回だけ捕捉値の順に現れ、局所更新後も現在値順へ収束することを確認する。 |

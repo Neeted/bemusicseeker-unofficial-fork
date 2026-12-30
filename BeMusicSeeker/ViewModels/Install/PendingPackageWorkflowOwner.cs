@@ -228,6 +228,12 @@ internal interface IPendingPackageStore
         string destinationDirectory,
         LibraryOperationNotices notices);
 
+    /// <summary>保持済みの先頭候補を一括設定し、設定した全項目の現在値を返します。検証の拒否は一件の案内にまとめて収集先へ加えます。</summary>
+    IReadOnlyList<ChartFile> SetFirstCandidates(
+        BMSLibrary library,
+        FirstInstallCandidateRequest request,
+        LibraryOperationNotices notices);
+
     IReadOnlyList<ChartPackage> ResolvePendingPackages(
         BMSLibrary library,
         IReadOnlyList<ChartOperationTarget> targets);
@@ -578,6 +584,25 @@ internal sealed class PendingPackageWorkflowOwner
                 return projection == null ? null : request.PackageEntry == null ? projection : [];
             }, operationGate, refreshRejectedEdit: true,
                 projectionCharts: () => projection ?? [request.PackageEntry?.Chart ?? request.GetOrCreateChartEntry()?.Chart]);
+        });
+    }
+
+    /// <summary>選択対象の先頭候補を一回の受付で導入先へ設定し、必要表示を一回反映するまで同じLを保持します。競合時は案内だけを行い、予約しません。</summary>
+    internal Task SetFirstCandidatesAsync(FirstInstallCandidateRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!TryEnterPendingOperation(out IDisposable operationGate))
+        {
+            return ShowPendingOperationAdmissionBusyAsync("Pending first destination candidate");
+        }
+        return Task.Run(async () =>
+        {
+            IReadOnlyList<ChartFile> projection = [];
+            await ExecuteInstallDestinationMutation((library, operationStore, notices) =>
+            {
+                projection = operationStore.SetFirstCandidates(library, request, notices);
+                return projection.Count == 0 ? null : request.IsOwnedChartEdit ? projection : [];
+            }, operationGate, refreshRejectedEdit: true, projectionCharts: () => projection);
         });
     }
 
@@ -1878,6 +1903,13 @@ internal sealed class BmsLibraryPendingPackageStore : IPendingPackageStore
             ? targets.Select(target => target.Chart).ToArray()
             : null;
     }
+
+    /// <summary>要求の出自を維持して一括設定し、設定した項目の現在値を返します。</summary>
+    public IReadOnlyList<ChartFile> SetFirstCandidates(
+        BMSLibrary library,
+        FirstInstallCandidateRequest request,
+        LibraryOperationNotices notices)
+        => [.. library.SetFirstInstallCandidates(request.Entries, request.IsOwnedChartEdit, notices).Select(entry => entry.Chart)];
 
     public IReadOnlyList<ChartPackage> ResolvePendingPackages(
         BMSLibrary library,

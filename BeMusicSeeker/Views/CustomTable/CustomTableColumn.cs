@@ -184,7 +184,8 @@ public sealed class CustomTableColumn
         Func<string> headerSelector = null,
         bool mergesRowGroup = false,
         Func<object, bool> enabledSelector = null,
-        bool tooltipGrowsToContent = false)
+        bool tooltipGrowsToContent = false,
+        Func<object, bool> editOnFirstClickSelector = null)
     {
         Id = id;
         configuredHeader = header;
@@ -212,6 +213,7 @@ public sealed class CustomTableColumn
         EditOverlayWidth = editOverlayWidth;
         EditTextSelector = editTextSelector;
         EditSuggestionsSelector = editSuggestionsSelector;
+        EditOnFirstClickSelector = editOnFirstClickSelector;
         TooltipTextWidth = NormalizeTooltipTextWidth(tooltipTextWidth);
         TooltipGrowsToContent = tooltipGrowsToContent && TooltipTextWidth.HasValue;
         AutoTrimTooltip = autoTrimTooltip;
@@ -302,6 +304,9 @@ public sealed class CustomTableColumn
     internal Func<object, string> EditTextSelector { get; }
 
     internal Func<object, IEnumerable<string>> EditSuggestionsSelector { get; }
+
+    /// <summary>最初の修飾なしクリックで編集を開く行の条件です。nullなら同じセルの再クリックだけで開きます。</summary>
+    internal Func<object, bool> EditOnFirstClickSelector { get; }
 
     /// <summary>40 DIPの取得表示と広幅の元URL表示を、同じ列の現在幅から選びます。</summary>
     internal string GetText(object row)
@@ -494,7 +499,7 @@ internal static class CustomTableColumnFactory
             new CustomTableColumn("Sha256", "SHA256 HASH", settings.Sha256, 13, "sha256", TextAlignment.Center, row => GetString(row, "sha256"), maxWidth: 480),
             new CustomTableColumn("Folder", "FOLDER", settings.Folder, 14, "Folder", TextAlignment.Left, row => GetString(row, "Folder"), editPropertyName: "Folder"),
             new CustomTableColumn("Path", "PATH", settings.Path, 15, "path", TextAlignment.Left, row => GetString(row, "path")),
-            new CustomTableColumn("InstallDst", "INSTL DST", settings.InstallDst, 16, "instl_dst", TextAlignment.Left, row => GetInstallDestinationText(row, canEditInstallDestination?.Invoke(row) == true), editPropertyName: "instl_dst", editTextSelector: row => GetString(row, "instl_dst"), editSuggestionsSelector: GetInstallDestinationSuggestions),
+            new CustomTableColumn("InstallDst", "INSTL DST", settings.InstallDst, 16, "instl_dst", TextAlignment.Left, row => GetInstallDestinationText(row, canEditInstallDestination?.Invoke(row) == true), editPropertyName: "instl_dst", editTextSelector: row => GetString(row, "instl_dst"), editSuggestionsSelector: GetInstallDestinationSuggestions, editOnFirstClickSelector: row => CanSelectInstallDestinationCandidate(row, canEditInstallDestination?.Invoke(row) == true)),
             new CustomTableColumn("InstallDstTitle", null, settings.InstallDstTitle, 17, "InstallDestinationTitle", TextAlignment.Left, row => GetString(row, "InstallDestinationTitle"), headerSelector: () => Resources.Header_InstallDstTitle),
             new CustomTableColumn("InstallDstArtist", null, settings.InstallDstArtist, 18, "InstallDestinationArtist", TextAlignment.Left, row => GetString(row, "InstallDestinationArtist"), headerSelector: () => Resources.Header_InstallDstArtist),
             new CustomTableColumn("WavHealth", "WAV", settings.WavHealth, 19, "WAVHealth", TextAlignment.Right, row => FormatSuffix(GetValue(row, "WAVHealth"), "%", "-"), maxWidth: 50, autoTrimTooltip: false),
@@ -737,7 +742,7 @@ internal static class CustomTableColumnFactory
     private static string GetInstallDestinationText(object row, bool canEdit)
     {
         string destination = GetString(row, "instl_dst");
-        if (!canEdit || !GetInstallDestinationSuggestions(row).Any(candidate => !string.IsNullOrWhiteSpace(candidate)))
+        if (!CanSelectInstallDestinationCandidate(row, canEdit))
         {
             return destination;
         }
@@ -746,6 +751,10 @@ internal static class CustomTableColumnFactory
             ? Resources.InstallDestination_SelectCandidate
             : destination);
     }
+
+    /// <summary>候補の印を表示し、最初のクリックで候補一覧を開く行かを判定します。</summary>
+    private static bool CanSelectInstallDestinationCandidate(object row, bool canEdit)
+        => canEdit && GetInstallDestinationSuggestions(row).Any(candidate => !string.IsNullOrWhiteSpace(candidate));
 
     private static IEnumerable<string> GetInstallDestinationSuggestions(object row)
     {

@@ -8747,15 +8747,125 @@ public partial class BMSLibrary : ObservableObject
                     notices.Add(CreateWarningNotice(selection.WarningMessage));
                     return false;
                 }
-                IReadOnlyDictionary<PackageChartEntry, string> relativeDirectories = BmsLibraryPackageInstallService.CapturePendingRelativeDirectories(selection.TargetEntries, selection.Package);
-                (DirectoryResourceLookupCache.Entry Bundled, bool Complete) source = ApplyResolvedInstallDestinationPathAndMetadataToEntries(selection.TargetEntries, selection.ValidatedDestinationDirectory, selection.Package, relativeDirectories);
-                RefreshPendingResourceHealth(selection.TargetEntries, selection.Package, source.Bundled, source.Complete, relativeDirectories);
+                ApplyInstallDestinationSelectionUnsafe(selection);
                 if (!isOwnedChartEdit) { ClearDeferredEstimateReasonForEntriesUnsafe(selection.TargetEntries); }
                 targetEntries = selection.TargetEntries;
                 return true;
             }
         }
     }
+
+    /// <summary>検証済みの導入先を対象項目へ反映し、配置の健康度を更新します。保留の推定見送り理由は、呼出し元が操作の対象全体をまとめて解除します。</summary>
+    private void ApplyInstallDestinationSelectionUnsafe(PendingInstallDestinationSelectionResult selection)
+    {
+        IReadOnlyDictionary<PackageChartEntry, string> relativeDirectories = BmsLibraryPackageInstallService.CapturePendingRelativeDirectories(selection.TargetEntries, selection.Package);
+        (DirectoryResourceLookupCache.Entry Bundled, bool Complete) source = ApplyResolvedInstallDestinationPathAndMetadataToEntries(selection.TargetEntries, selection.ValidatedDestinationDirectory, selection.Package, relativeDirectories);
+        RefreshPendingResourceHealth(selection.TargetEntries, selection.Package, source.Bundled, source.Complete, relativeDirectories);
+    }
+
+    private const int MaxFirstInstallCandidateFailureDetails = 5;
+
+    /// <summary>
+    /// 選択項目が保持する先頭の候補を、手動選択と同じ検証で導入先へ一括設定します。再推定と物理導入は行いません。
+    /// 保留はパッケージごとに一回、選択順で最初に候補を持つ項目の候補を全項目へ反映します。所持は選択した一譜面だけへ反映します。
+    /// 設定済みの導入先が残る対象と候補のない対象は、案内せずに飛ばします。
+    /// </summary>
+    /// <param name="selectedEntries">選択順の対象項目。</param>
+    /// <param name="isOwnedChartEdit">全件確認の所持譜面ならtrue。同じパスの保留へ広げません。</param>
+    /// <param name="notices">検証で拒否した対象を一件の案内にまとめて加える入れ物。</param>
+    /// <returns>導入先を設定した全項目。</returns>
+    internal IReadOnlyList<PackageChartEntry> SetFirstInstallCandidates(IReadOnlyList<PackageChartEntry> selectedEntries, bool isOwnedChartEdit, LibraryOperationNotices notices)
+    {
+        ArgumentNullException.ThrowIfNull(selectedEntries);
+        ArgumentNullException.ThrowIfNull(notices);
+        var applied = new List<PackageChartEntry>();
+        var failures = new List<string>();
+        using (rwlockBMSFilesInitializedAll.GetReaderGuard())
+        {
+            using (rwlockPendingInstallCharts.GetWriterGuard())
+            {
+                List<(PackageChartEntry Entry, ChartPackage Package, string Candidate)> targets = isOwnedChartEdit
+                    ? ResolveOwnedFirstInstallCandidates(selectedEntries)
+                    : ResolvePendingFirstInstallCandidatesUnsafe(selectedEntries);
+                if (targets.Count == 0) { return applied; }
+                // 所持フォルダの集合はライブラリ全体から作るため、対象ごとに作り直しません。
+                HashSet<string> knownDirectories = CreateKnownChartDirectorySnapshotUnsafe();
+                BmsLibraryInstallEstimationService service = CreateInstallEstimationService();
+                foreach ((PackageChartEntry entry, ChartPackage package, string candidate) in targets)
+                {
+                    bool allowStandaloneLibraryChart;
+                    using (rwlockBMSFiles.GetReaderGuard())
+                    {
+                        allowStandaloneLibraryChart = isOwnedChartEdit && IsKnownLibraryChartUnsafe(entry.Chart);
+                    }
+                    PendingInstallDestinationSelectionResult selection = service.ValidateInstallDestination(entry,
+                        package == null ? [] : [package], knownDirectories, candidate, allowStandaloneLibraryChart, GetDistinctInstalledDirectoriesByPrimaryHashUnsafe);
+                    if (!selection.Success)
+                    {
+                        failures.Add(selection.WarningMessage);
+                        continue;
+                    }
+                    ApplyInstallDestinationSelectionUnsafe(selection);
+                    applied.AddRange(selection.TargetEntries);
+                }
+                // 理由の解除は保留全体を走査するため、対象ごとに繰り返しません。
+                if (!isOwnedChartEdit) { ClearDeferredEstimateReasonForEntriesUnsafe(applied); }
+            }
+        }
+        if (failures.Count > 0)
+        {
+            string[] details = [.. failures.Distinct(StringComparer.Ordinal)];
+            string text = string.Join("\n\n", details.Take(MaxFirstInstallCandidateFailureDetails));
+            notices.Add(CreateWarningNotice(string.Format(Resources.Warn_FirstInstallCandidateNotApplied, failures.Count,
+                details.Length > MaxFirstInstallCandidateFailureDetails ? text + "\n\n..." : text)));
+        }
+        return applied;
+    }
+
+    private static List<(PackageChartEntry Entry, ChartPackage Package, string Candidate)> ResolveOwnedFirstInstallCandidates(IReadOnlyList<PackageChartEntry> selectedEntries)
+        => [.. selectedEntries
+            .Where(entry => entry?.Chart != null && string.IsNullOrWhiteSpace(entry.Chart.InstallDestination))
+            .Select(entry => (Entry: entry, Package: (ChartPackage)null, Candidate: GetFirstInstallCandidate(entry)))
+            .Where(target => target.Candidate != null)];
+
+    /// <summary>選択項目を現在の保留へ一度の走査で対応付け、パッケージごとの代表項目と候補を選択順に決めます。</summary>
+    private List<(PackageChartEntry Entry, ChartPackage Package, string Candidate)> ResolvePendingFirstInstallCandidatesUnsafe(IReadOnlyList<PackageChartEntry> selectedEntries)
+    {
+        IReadOnlyList<ChartPackage> packages = [.. (ChartPackagesPending ?? Enumerable.Empty<ChartPackage>()).Where(package => package != null)];
+        var packagesByEntry = new Dictionary<PackageChartEntry, ChartPackage>(ReferenceEqualityComparer.Instance);
+        foreach (ChartPackage package in packages)
+        {
+            foreach (PackageChartEntry entry in package.ChartEntries)
+            {
+                if (entry?.Chart != null) { packagesByEntry.TryAdd(entry, package); }
+            }
+        }
+        var targets = new List<(PackageChartEntry Entry, ChartPackage Package, string Candidate)>();
+        var resolvedPackages = new HashSet<ChartPackage>(ReferenceEqualityComparer.Instance);
+        foreach (PackageChartEntry selected in selectedEntries.Where(entry => entry?.Chart != null))
+        {
+            PackageChartEntry current = selected;
+            if (!packagesByEntry.TryGetValue(selected, out ChartPackage package))
+            {
+                // 再取込みなどで別インスタンスになった同じ対象は、手動選択と同じ同一性で照合します。
+                current = packagesByEntry.Keys.FirstOrDefault(entry => entry.IsSameChartTarget(selected));
+                if (current == null) { continue; }
+                package = packagesByEntry[current];
+            }
+            if (resolvedPackages.Contains(package)) { continue; }
+            string candidate = GetFirstInstallCandidate(current);
+            if (candidate == null) { continue; }
+            resolvedPackages.Add(package);
+            if (package.ChartEntries.All(entry => string.IsNullOrWhiteSpace(entry?.Chart?.InstallDestination)))
+            {
+                targets.Add((current, package, candidate));
+            }
+        }
+        return targets;
+    }
+
+    private static string GetFirstInstallCandidate(PackageChartEntry entry)
+        => entry.Chart.InstallDestinationSuggestions.FirstOrDefault(path => !string.IsNullOrWhiteSpace(path));
 
     private bool IsKnownLibraryChartUnsafe(ChartFile chart)
     {

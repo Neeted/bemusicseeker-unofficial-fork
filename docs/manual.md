@@ -751,6 +751,7 @@ Right-clicking a chart row or playlist row opens operations for the selected row
 #### Installation and Destination Correction
 
 - `Install` -> `Estimate install destination`: Estimates the install destination for pending charts.
+- `Install` -> `Set first candidate as INSTL DST`: Sets the first destination candidate for all selected charts at once.
 - `Install` -> `Install to estimated install destination`: Installs to `INSTL DST`.
 - `Install` -> `Install as new`: Treats the package as an ordinary new install without using the estimated destination.
 - `Install` -> `Clear install destination`: Clears `INSTL DST`, estimated-destination display, estimation warnings, and candidates.
@@ -758,7 +759,7 @@ Right-clicking a chart row or playlist row opens operations for the selected row
 > [!CAUTION]
 > Reinstallation moves only the target chart files, leaving bundled resources and sibling files in place. Playback requires the necessary audio and other resources at the destination, so check those resources before proceeding.
 
-- Run `Correct install destination` → `Estimate reinstall destination`, check the estimated destination, then use `Reinstall to estimated install destination` to move the target charts there. `Clear reinstall destination` clears the candidates.
+- Run `Correct install destination` → `Estimate reinstall destination`, check the estimated destination, then use `Reinstall to estimated install destination` to move the target charts there. For charts that still have candidates to choose from, `Set first candidate as INSTL DST` sets the first candidate for all selected charts at once. `Clear reinstall destination` clears the candidates.
 
 #### Moving, Deleting, and Converting Files
 
@@ -1452,7 +1453,7 @@ For example, a differential chart by itself is typically added to `Pending` with
 > [!CAUTION]
 > With the default settings, packages temporarily extracted from archives or URLs are deleted when the app exits, even while shown in Pending, and are not restored on the next startup. Install packages you need before exiting. To keep them, turn off the setting described in [Temporary File Cleanup](#temporary-file-cleanup). Source folders and source archives you select directly are excluded from this temporary-file cleanup.
 
-When you open the Pending root or an individual package, an operation bar with `Estimate`, `Install`, and `Clear` appears below the search field. Select charts in the central list and use these buttons for the same actions as `Estimate install destination`, `Install to estimated install destination`, and `Clear install destination` in the context menu. Use Ctrl / Shift to select multiple charts. Charts belonging to the same package are processed together as a package, just as with the context menu. All three buttons are disabled when no charts are selected.
+When you open the Pending root or an individual package, an operation bar with `Estimate`, `Set first candidate`, `Install`, and `Clear` appears below the search field. Select charts in the central list and use these buttons for the same actions as `Estimate install destination`, `Set first candidate as INSTL DST`, `Install to estimated install destination`, and `Clear install destination` in the context menu. Use Ctrl / Shift to select multiple charts. Charts belonging to the same package are processed together as a package, just as with the context menu. All four buttons are disabled when no charts are selected.
 
 `Estimate` only estimates the destination. Check the results before clicking `Install`. Estimation that keeps unrelated candidates and installation as new remain available from the context menu.
 
@@ -1483,7 +1484,9 @@ Estimation compares referenced audio, images, videos, owned charts, TITLE / ARTI
 
 #### Selecting or Entering a Destination
 
-Cells with candidates show `Select a candidate…` or `▼` before the current path. Edit the cell to show up to `3` candidates, check their locations, and choose one. Multiple-candidate warnings may remain after selection.
+Cells with candidates show `Select a candidate…` or `▼` before the current path. Click the cell to show up to `3` candidates, check their locations, and choose one. This also works in the `Resource shortage check` list. Multiple-candidate warnings may remain after selection.
+
+To set destinations for several charts at once, select them in the list and use `Set first candidate` in the operation bar or `Install` -> `Set first candidate as INSTL DST` in the context menu. In `Resource shortage check`, choose the same item under `Correct install destination` in the context menu. Charts whose `INSTL DST` is already set and charts without candidates are not changed. In Pending, if any chart in a package already has a destination, the whole package is left unchanged. After checking the destinations, run `Install to estimated install destination` or `Reinstall to estimated install destination`.
 
 You can enter an owned chart's full path or its containing directory. Full paths are converted to directories. Unregistered or nonexistent locations cannot be selected.
 

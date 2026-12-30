@@ -942,6 +942,126 @@ public sealed partial class PendingPackageWorkflowOwnerTests
             events);
     }
 
+    /// <summary>第一候補の一括設定は成功分を一回だけ公開し、必要表示の終端まで実Lを保持して、解放後に複数の拒否を一件の案内へまとめます。</summary>
+    [TestMethod]
+    public async Task SetFirstCandidatesAsync_PublishesOnceAndHoldsAdmissionThroughPresentation()
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string root = workspace.RootDirectory;
+        string destination = Directory.CreateDirectory(Path.Combine(root, "Installed")).FullName;
+        string owned = Path.Combine(destination, "owned.bms");
+        File.WriteAllText(owned, "#TITLE Owned\n");
+        string[] candidates = [destination, destination, Path.Combine(root, "MissingA"), Path.Combine(root, "MissingB")];
+        ChartPackage[] packages = [.. candidates.Select((candidate, index) =>
+        {
+            string source = Directory.CreateDirectory(Path.Combine(root, "Pending" + index)).FullName;
+            string path = Path.Combine(source, "a.bms");
+            File.WriteAllText(path, $"#TITLE Pending{index}\n");
+            ChartFile chart = BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(path));
+            var entry = PackageChartEntry.FromChart(ChartFileProjection.WithPackageState(chart, null, string.Empty, string.Empty, [candidate], []));
+            BmsLibraryPackageInstallService.InitializePendingResourceHealth(entry);
+            var package = ChartPackage.FromChartEntries([entry]);
+            package.path = source;
+            return package;
+        })];
+        PackageChartEntry[] entries = [.. packages.Select(package => package.ChartEntries[0])];
+        var gate = new ChartFileOperationSynchronizer();
+        File.WriteAllBytes(Path.Combine(root, "song.db"), []);
+        var library = new TestBmsLibrary(new ApplicationDatabaseScope(), Path.Combine(root, "song.db"), null, null, null,
+            new RecordingLibraryDialogService(), new TestUiScheduler(() => null), () => new BmsLibraryOptionsSnapshot { OperationModeLR2DB = false },
+            operationAdmission: gate)
+        {
+            BmsCharts = [BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(owned))],
+            BmsonCharts = [],
+            ChartPackagesPending = [.. packages],
+            ChartPackagesInstalled = []
+        };
+        FakeUiDialogService dialogs = AcceptedDialogs();
+        bool admittedAtNotice = false;
+        dialogs.OnMessage = () =>
+        {
+            admittedAtNotice = gate.TryEnter(out IDisposable lease);
+            lease?.Dispose();
+        };
+        PendingPackageWorkflowOwner owner = CreateOwner(() => library, [], new BmsLibraryPendingPackageStore(), dialogs, chartFileOperations: gate);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var published = new List<PendingPackageMutationAppliedEventArgs>();
+        owner.WorkflowChanged += (_, args) =>
+        {
+            if (args is PendingPackageMutationAppliedEventArgs applied)
+            {
+                published.Add(applied);
+                applied.Presentation = release.Task;
+                entered.TrySetResult();
+            }
+        };
+        Assert.IsTrue(FirstInstallCandidateRequest.TryCreatePending(PendingTargets(entries), out FirstInstallCandidateRequest request));
+        Task operation = owner.SetFirstCandidatesAsync(request);
+        try
+        {
+            await TestUiDispatcherHost.AwaitNotificationAsync(entered.Task, operation, "first-candidate-presentation");
+            Assert.IsFalse(operation.IsCompleted);
+            Assert.IsTrue(entries[..2].All(entry => entry.Chart.InstallDestination == destination));
+            Assert.IsTrue(entries[2..].All(entry => string.IsNullOrEmpty(entry.Chart.InstallDestination)));
+            Assert.IsFalse(gate.TryEnter(out IDisposable rejected)); rejected?.Dispose();
+            Assert.AreEqual(0, dialogs.MessageRequests.Count);
+            release.TrySetResult();
+            await operation;
+            CollectionAssert.AreEquivalent(entries[..2].Select(entry => entry.Chart).ToArray(), published.Single().ProjectionCharts.ToArray());
+            Assert.AreEqual(1, dialogs.MessageRequests.Count);
+            Assert.IsTrue(admittedAtNotice);
+        }
+        finally
+        {
+            release.TrySetResult();
+            try { await operation; }
+            finally { library.RequestShutdown("first-candidate-test"); }
+        }
+    }
+
+    /// <summary>使用中の一括設定は案内だけで変更・公開せず、先行操作の解放後にも自動実行しません。保留と所持の両入口を確認します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task SetFirstCandidatesAsync_BusyWarnsWithoutMutationOrReservation(bool isOwned)
+    {
+        var store = new RecordingStore([]);
+        var gate = new ChartFileOperationSynchronizer();
+        FakeUiDialogService dialogs = AcceptedDialogs();
+        BMSLibrary library = UninitializedBmsLibrary.Create();
+        PendingPackageWorkflowOwner owner = CreateOwner(() => library, [], store, dialogs, chartFileOperations: gate);
+        int published = 0;
+        owner.WorkflowChanged += (_, args) => { if (args is PendingPackageMutationAppliedEventArgs) { published++; } };
+        ChartFile chart = ChartTestValues.Empty() with { Path = @"C:\first-candidate\a.bms", Md5 = new string('a', 32) };
+        store.SetResult = chart;
+        FirstInstallCandidateRequest request;
+        if (isOwned)
+        {
+            Assert.IsTrue(GridRowResolver.TryGetChartOperationTarget(LibraryChartRow.FromChartFile(chart), ChartOperationSourceScope.Library, out ChartOperationTarget target));
+            Assert.IsTrue(FirstInstallCandidateRequest.TryCreateOwned([target], out request));
+        }
+        else { Assert.IsTrue(FirstInstallCandidateRequest.TryCreatePending(PendingTargets([PackageChartEntry.FromChart(chart)]), out request)); }
+        Assert.IsTrue(gate.TryEnter(out IDisposable lease));
+        try
+        {
+            await owner.SetFirstCandidatesAsync(request);
+            Assert.AreEqual(BeMusicSeeker.Properties.Resources.Warn_LibraryOperationBusy, dialogs.MessageRequests.Single().MessageBoxText);
+        }
+        finally { lease.Dispose(); }
+        Assert.AreEqual(0, store.FirstCandidateRequests.Count);
+        Assert.AreEqual(0, published);
+        await owner.SetFirstCandidatesAsync(request);
+        Assert.AreSame(request, store.FirstCandidateRequests.Single());
+        Assert.AreEqual(1, published);
+    }
+
+    private static ChartOperationTarget[] PendingTargets(IEnumerable<PackageChartEntry> entries) => [.. entries.Select(entry =>
+    {
+        Assert.IsTrue(GridRowResolver.TryGetChartOperationTarget(LibraryChartRow.FromPackageChartEntry(entry), ChartOperationSourceScope.PendingPackage, out ChartOperationTarget target));
+        return target;
+    })];
+
     /// <summary>導入先セル編集は短い抑制/activityを閉じても必要表示Taskの終端まで実Lを保持し、表示失敗を伝えて解放します。終端後の明示編集だけを再受付します。</summary>
     [TestMethod]
     [DataRow(false)]

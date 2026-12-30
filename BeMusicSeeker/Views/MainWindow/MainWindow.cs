@@ -7724,6 +7724,41 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }
     }
 
+    /// <summary>保留と全件確認の共通メニューから、選択範囲の先頭候補を導入先へ設定します。</summary>
+    private async void tableContextMenuSetFirstInstallCandidateClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (!TryGetContextMenuRow(e.Source, out _))
+            {
+                return;
+            }
+            if (ShouldBlockChartPackageMutationInteraction("table_context_menu_set_first_install_candidate"))
+            {
+                e.Handled = true;
+                return;
+            }
+            if (IsFullScanMainViewSection(GetCurrentMainViewOperationSection()))
+            {
+                if (FirstInstallCandidateRequest.TryCreateOwned(
+                    GetSelectedChartTargets(ChartOperationCapabilities.RepairInstalledLocation), out FirstInstallCandidateRequest request))
+                {
+                    e.Handled = true;
+                    await installedLocationRepairTerminal.SetFirstCandidatesAsync(request);
+                }
+                return;
+            }
+            List<ChartOperationTarget> targets = GetSelectedChartTargets(ChartOperationCapabilities.UpdateInstallDestination, isPendingSection: true);
+            if (targets.Count == 0) { return; }
+            e.Handled = true;
+            await SetFirstCandidateSelectedPendingChartsAsync(targets);
+        }
+        catch (Exception exception)
+        {
+            await NotifyMainWindowOperationFailureAsync(exception, "tableContextMenuSetFirstInstallCandidateClick");
+        }
+    }
+
     private async void tableContextMenuSearchCorrectInstallationDirectoryChartsClick(object sender, RoutedEventArgs e)
     {
         try
@@ -8230,6 +8265,12 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
             ? pendingInstallEstimationTerminal.ClearPendingAsync(request)
             : Task.CompletedTask;
 
+    /// <summary>選択した保留譜面の先頭候補を、メニューと操作バーで共通の終端へ渡します。</summary>
+    private Task SetFirstCandidateSelectedPendingChartsAsync(IReadOnlyList<ChartOperationTarget> targets)
+        => FirstInstallCandidateRequest.TryCreatePending(targets, out FirstInstallCandidateRequest request)
+            ? pendingInstallEstimationTerminal.SetFirstCandidatesAsync(request)
+            : Task.CompletedTask;
+
     /// <summary>操作バーの実行時に、現在表示中の保留一覧と変更活動・選択を再確認します。</summary>
     private List<ChartOperationTarget> GetPendingInstallBarTargets(string action)
     {
@@ -8256,6 +8297,21 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         catch (Exception exception)
         {
             await NotifyMainWindowOperationFailureAsync(exception, "pendingInstallEstimateClick");
+        }
+    }
+
+    private async void pendingInstallSetFirstCandidateClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            List<ChartOperationTarget> targets = GetPendingInstallBarTargets("pending_install_bar_set_first_candidate");
+            if (targets.Count == 0) { return; }
+            e.Handled = true;
+            await SetFirstCandidateSelectedPendingChartsAsync(targets);
+        }
+        catch (Exception exception)
+        {
+            await NotifyMainWindowOperationFailureAsync(exception, "pendingInstallSetFirstCandidateClick");
         }
     }
 

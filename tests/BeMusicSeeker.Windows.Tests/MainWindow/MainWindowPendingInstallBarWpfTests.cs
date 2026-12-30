@@ -99,6 +99,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
         var estimates = new List<PendingInstallDestinationSearchRequest>();
         var installs = new List<PendingInstallPackageOperationRequest>();
         var clears = new List<PendingInstallDestinationClearRequest>();
+        var firstCandidates = new List<FirstInstallCandidateRequest>();
         int packageInstalls = 0;
         int repairs = 0;
         var installCompletion = new TaskCompletionSource<PendingPackageMutationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -110,6 +111,9 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                 MainWindowPresentationTestHarness.ShowCompiledContent(scope, vm, window);
                 var table = (CustomTableView)window.FindName("customTableView");
                 Button[] buttons = PendingBarButtons(window);
+                CollectionAssert.AreEqual(buttons, ((Panel)buttons[0].Parent).Children.OfType<Button>().ToArray());
+                var installButton = (Button)window.FindName("pendingInstallExecuteButton");
+                var clearButton = (Button)window.FindName("pendingInstallClearButton");
                 PackageChartEntry[] entries = [CreatePendingBarEntry("A"), CreatePendingBarEntry("B"), CreatePendingBarEntry("Sibling")];
                 LibraryChartRow[] rows = entries.Select(entry => LibraryChartRow.FromPackageChartEntry(entry)).ToArray();
                 var package = ChartPackage.FromChartEntries(entries);
@@ -141,7 +145,13 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                     Assert.AreEqual(InstallEstimationCandidatePolicy.RelatedOnly, estimates[0].CandidatePolicy);
                     CollectionAssert.AreEqual(entries[..2], estimates[0].PackageTargets.Select(t => t.PackageEntry).ToArray());
                     Assert.AreEqual(0, installs.Count, "推定後の自動導入はありません。");
-                    ClickPendingBar(buttons[2]);
+                    ClickPendingBar((Button)window.FindName("pendingInstallFirstCandidateButton"));
+                    CollectionAssert.AreEqual(entries[..2], firstCandidates.Single().Entries.ToArray());
+                    Assert.IsFalse(firstCandidates[0].IsOwnedChartEdit);
+                    Assert.AreEqual(1, estimates.Count);
+                    Assert.AreEqual(0, installs.Count);
+                    Assert.AreEqual(0, clears.Count);
+                    ClickPendingBar(clearButton);
                     CollectionAssert.AreEqual(entries[..2], clears.Single().PackageTargets.Select(t => t.PackageEntry).ToArray());
                     Assert.AreEqual(0, repairs);
                     table.SelectRowsByPredicate(_ => false);
@@ -169,7 +179,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                     AssertBarEnabled(false);
                     PresentPendingBarRows(vm, rows);
                     table.SelectRowsByPredicate(row => ReferenceEquals(row, rows[0]) || ReferenceEquals(row, rows[1]));
-                    // 実変更活動中の3入口は終端へ到達せず、解放だけでは予約実行されません。
+                    // 実変更活動中の全入口は終端へ到達せず、解放だけでは予約実行されません。
                     int estimateCount = estimates.Count;
                     using (vm.ChartMutationActivity.Enter())
                     {
@@ -182,7 +192,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                     Assert.AreEqual(estimateCount, estimates.Count);
                     Assert.AreEqual(0, installs.Count);
                     installEvent = MainWindowEventCompletion.CaptureAsyncEventCompletion(
-                        () => buttons[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent, buttons[1])));
+                        () => installButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, installButton)));
                     Assert.IsFalse(installEvent.IsCompleted);
                     Assert.AreEqual(PendingInstallPackageOperationKind.ManualInstall, installs.Single().Kind);
                     CollectionAssert.AreEqual(entries[..2], installs.Single().Targets.Select(t => t.PackageEntry).ToArray());
@@ -206,6 +216,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                     Assert.AreEqual(estimateCount, estimates.Count);
                     Assert.AreEqual(1, installs.Count);
                     Assert.AreEqual(1, clears.Count);
+                    Assert.AreEqual(1, firstCandidates.Count, "空選択・活動中・他区分の押下では要求を作りません。");
                 }
                 finally
                 {
@@ -220,13 +231,15 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             },
             pendingInstallEstimationTerminal: new MainWindowPendingInstallEstimationTerminal(
                 (_, _) => Task.CompletedTask, request => { estimates.Add(request); return Task.CompletedTask; },
-                request => { clears.Add(request); return Task.CompletedTask; }, _ => Task.CompletedTask),
+                request => { clears.Add(request); return Task.CompletedTask; }, _ => Task.CompletedTask,
+                request => { firstCandidates.Add(request); return Task.CompletedTask; }),
             pendingInstallationTerminal: new MainWindowPendingInstallationTerminal(
                 _ => { packageInstalls++; return Task.FromResult(PendingPackageMutationResult.Rejected); },
                 _ => { packageInstalls++; return Task.FromResult(PendingPackageMutationResult.Rejected); },
                 request => { installs.Add(request); return installCompletion.Task; }),
             installedLocationRepairTerminal: new MainWindowInstalledLocationRepairTerminal(
-                _ => { repairs++; return Task.CompletedTask; }, _ => { repairs++; return Task.CompletedTask; }, _ => { repairs++; return Task.CompletedTask; }),
+                _ => { repairs++; return Task.CompletedTask; }, _ => { repairs++; return Task.CompletedTask; }, _ => { repairs++; return Task.CompletedTask; },
+                _ => { repairs++; return Task.CompletedTask; }),
             installTreeTerminal: new MainWindowInstallTreeTerminal((_, _) => Task.FromResult(true)));
     }
 
@@ -254,8 +267,8 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                     {
                         ResourceService.Current.ChangeCulture(culture);
                         TestUiDispatcherHost.ProcessQueuedPresentation();
-                        string[] labels = [Resources.Pending_install_estimate, Resources.Install, Resources.Pending_install_clear];
-                        string[] formalNames = [Resources.Estimate_install_loc, Resources.Install_to_estimation, Resources.Clear_estimation];
+                        string[] labels = [Resources.Pending_install_estimate, Resources.Pending_install_first_candidate, Resources.Install, Resources.Pending_install_clear];
+                        string[] formalNames = [Resources.Estimate_install_loc, Resources.Set_first_install_candidate, Resources.Install_to_estimation, Resources.Clear_estimation];
                         for (int i = 0; i < buttons.Length; i++)
                         {
                             Assert.AreEqual(labels[i], buttons[i].Content);
@@ -289,7 +302,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
         });
 
     private static Button[] PendingBarButtons(MainWindow window)
-        => [(Button)window.FindName("pendingInstallEstimateButton"), (Button)window.FindName("pendingInstallExecuteButton"), (Button)window.FindName("pendingInstallClearButton")];
+        => [(Button)window.FindName("pendingInstallEstimateButton"), (Button)window.FindName("pendingInstallFirstCandidateButton"), (Button)window.FindName("pendingInstallExecuteButton"), (Button)window.FindName("pendingInstallClearButton")];
 
     private static void PresentPendingBarRows(MainWindowViewModel vm, LibraryChartRow[] rows,
         MainViewUpdateMode mode = MainViewUpdateMode.PendingInstallFolderSelected)

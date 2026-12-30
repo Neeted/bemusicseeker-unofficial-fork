@@ -590,6 +590,101 @@ public sealed class CustomTableEditingTests
         return width;
     }
 
+    /// <summary>編集可能な候補セルだけが、修飾なしの最初のクリックで押した行だけを選び候補一覧を開きます。修飾クリック・候補なし・別列・編集不可では従来の選択と再クリック編集を保ちます。</summary>
+    /// <remarks>実ヒット・選択・編集欄・Popupの接続が対象のため、実Windowで確認します。</remarks>
+    [TestMethod]
+    public void InstallDestination_FirstPlainClickOpensCandidatesOnlyForCandidateCells()
+    {
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            using IDisposable culture = TestCultureScope.UseJapaneseCulture();
+            LibraryChartRow Row(string destination, params string[] candidates) => LibraryChartRow.FromChartFile(
+                ChartFileProjection.WithPackageState(ChartTestValues.Empty(), destination, string.Empty, string.Empty, candidates, []));
+            var rows = new List<object> { Row(string.Empty, CandidateA, CandidateB), Row(CandidateB, CandidateA, CandidateB), Row(string.Empty) };
+            var settings = new CustomTableColumnSettings();
+            settings.InstallDst.Visibility = Visibility.Visible;
+            settings.InstallDst.Width = 200;
+            bool editable = true;
+            CustomTableColumn destination = CustomTableColumnFactory.CreateMainColumns(settings, _ => editable).Single(column => column.Id == "InstallDst");
+            var other = new CustomTableColumn("Other", "Other", new CustomTableColumnSettings.ColumnLayout { Width = 100, Visibility = Visibility.Visible },
+                fallbackOrder: 99, sortMemberPath: null, alignment: TextAlignment.Left, textSelector: _ => "value", editPropertyName: "Other");
+            var table = new CustomTableView { Width = 340d, Height = 130d, HeaderHeight = 0d, RowHeight = 40d, Columns = [destination, other], ItemsSource = rows };
+            Popup popup = TrackEditPopup(scope, table);
+            scope.ShowAndWaitForContentRendered(new Window { Width = 360d, Height = 170d, Content = table });
+            var ended = new List<CustomTableCellEditEndedEventArgs>();
+            EventHandler<CustomTableCellEditEndedEventArgs> onEnded = (_, args) => ended.Add(args);
+            table.CellEditEnded += onEnded;
+            try
+            {
+                Assert.AreEqual(0, table.GetSelectedRowsSnapshot().Count);
+                Click(0, destination);
+                Assert.AreEqual(string.Empty, EditBox(table)?.Text);
+                Assert.IsTrue(popup.IsOpen);
+                CollectionAssert.AreEqual(new[] { CandidateA, CandidateB }, ((ListBox)((Border)popup.Child).Child).Items.Cast<string>().ToArray());
+
+                table.HandleEditFocusDeparture(focusWithinEditControls: false);
+                Assert.AreEqual(1, ended.Count);
+                Click(1, destination);
+                Assert.AreEqual(CandidateB, EditBox(table)?.Text);
+                Assert.IsTrue(popup.IsOpen);
+
+                Close();
+                table.SelectRowsByPredicate(_ => true);
+                Assert.AreEqual(3, table.GetSelectedRowsSnapshot().Count);
+                Click(0, destination);
+                Assert.IsNotNull(EditBox(table));
+                Assert.AreSame(rows[0], table.GetSelectedRowsSnapshot().Cast<object>().Single());
+
+                foreach (ModifierKeys modifier in new[] { ModifierKeys.Control, ModifierKeys.Shift, ModifierKeys.Alt })
+                {
+                    Close();
+                    table.SelectRowsByPredicate(row => ReferenceEquals(row, rows[1]));
+                    Click(0, destination, modifier);
+                    Assert.IsNull(EditBox(table), modifier.ToString());
+                    if (modifier != ModifierKeys.Alt) { Assert.AreEqual(2, table.GetSelectedRowsSnapshot().Count, modifier.ToString()); }
+                }
+
+                foreach ((int row, CustomTableColumn column) in new[] { (2, destination), (0, other) })
+                {
+                    Close();
+                    Click(row, column);
+                    Assert.IsNull(EditBox(table), column.Id);
+                    Click(row, column);
+                    Assert.IsNotNull(EditBox(table), column.Id);
+                    Assert.IsFalse(popup.IsOpen);
+                }
+
+                Close();
+                editable = false;
+                Click(1, destination);
+                Assert.IsNull(EditBox(table));
+            }
+            finally
+            {
+                Close();
+                table.CellEditEnded -= onEnded;
+                table.ItemsSource = null;
+            }
+
+            void Click(int row, CustomTableColumn column, ModifierKeys modifiers = ModifierKeys.None)
+            {
+                Assert.IsNull(EditBox(table), "操作前に編集欄はありません。");
+                Assert.IsFalse(popup.IsOpen);
+                var point = new Point(column == destination ? 50d : 250d, (row * 40d) + 20d);
+                CustomTableHitTestResult hit = table.HitTestTable(point);
+                Assert.AreSame(rows[row], hit.Row);
+                Assert.AreSame(column, hit.Column);
+                table.HandleCellMouseDown(hit, MouseButton.Left, modifiers, 1, point);
+                TestUiDispatcherHost.ProcessQueuedPresentation();
+            }
+
+            void Close()
+            {
+                while (EditBox(table) != null) { Assert.IsTrue(table.HandleKeyDown(Key.Escape, ModifierKeys.None)); }
+            }
+        });
+    }
+
     /// <summary>候補数と空/手入力の各条件で編集内部のフォーカス移動は確定せず、外へ出た場合だけ現在入力を確定することを確認し、候補への移動で意図せず保存する誤りを検出します。</summary>
     [TestMethod]
     [DataRow(1, "")]

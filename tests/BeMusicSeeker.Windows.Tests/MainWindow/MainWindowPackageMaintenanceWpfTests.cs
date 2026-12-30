@@ -175,7 +175,8 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             repairCalls++; repaired = request;
             repairTask = mode == 0 ? (physicalRepair ?? throw new AssertFailedException()).FixInstalledLocationsAsync(request) : Task.CompletedTask;
             tasks.Add(repairTask); return repairTask;
-        });
+        },
+            _ => Task.CompletedTask);
         try
         {
             var scanner = CapturedChartFileScanner.FromFixture([sourcePath, aPath, bPath],
@@ -1968,7 +1969,8 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             {
                 pendingEstimationCalls.Add(("clear-packages", packages.Single()));
                 return Task.CompletedTask;
-            });
+            },
+            _ => Task.CompletedTask);
         var pendingInstallationTerminal = new MainWindowPendingInstallationTerminal(
             packages =>
             {
@@ -3451,6 +3453,9 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
         var installCalls = new List<PendingInstallPackageOperationRequest>();
         var repairCalls = new List<(string Kind, RepairInstalledLocationRequest Request)>();
         var catalogRemovalCalls = new List<PackageCatalogRemovalRequest>();
+        var firstCandidateCalls = new List<FirstInstallCandidateRequest>();
+        var firstCandidateCompletion = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task firstCandidateEvent = Task.CompletedTask;
         var searchInstallCompletion = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
         Task searchEvent = Task.CompletedTask;
         var clearCompletion = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -3480,7 +3485,12 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                 clearPendingCalls.Add(request);
                 return clearCompletion.Task;
             },
-            _ => Task.CompletedTask);
+            _ => Task.CompletedTask,
+            request =>
+            {
+                firstCandidateCalls.Add(request);
+                return firstCandidateCompletion.Task;
+            });
         var pendingInstallationTerminal = new MainWindowPendingInstallationTerminal(
             _ =>
             {
@@ -3509,6 +3519,11 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             {
                 repairCalls.Add(("fix", request));
                 return repairFixCompletion.Task;
+            },
+            request =>
+            {
+                firstCandidateCalls.Add(request);
+                return firstCandidateCompletion.Task;
             });
         var catalogTerminal = new MainWindowPackageCatalogTerminal(
             _ => Task.FromResult(PackageCatalogMutationResult.Rejected),
@@ -3538,9 +3553,10 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                         .Single(item => item.Items.OfType<MenuItem>().Any(child => Equals(child.Header, Resources.Estimate_install_loc)));
                     string[] installHeaders = [Resources.Estimate_install_loc, Resources.Install_to_estimation, Resources.Force_install, Resources.Clear_estimation];
                     MenuItem[] installCommands = installHeaders.Select(header => installGroup.Items.OfType<MenuItem>().Single(item => Equals(item.Header, header))).ToArray();
-                    // 共通化してもメニュー配置元が成立しない3入口は選択済み行だけで実行しません。
+                    MenuItem pendingFirstCandidate = installGroup.Items.OfType<MenuItem>().Single(item => Equals(item.Header, Resources.Set_first_install_candidate));
+                    // 共通化してもメニュー配置元が成立しない各入口は選択済み行だけで実行しません。
                     tableMenu.PlacementTarget = null;
-                    foreach (MenuItem command in new[] { installCommands[0], installCommands[1], installCommands[3] })
+                    foreach (MenuItem command in new[] { installCommands[0], installCommands[1], installCommands[3], pendingFirstCandidate })
                     {
                         var invalidArgs = new RoutedEventArgs(MenuItem.ClickEvent, command);
                         Task invalidEvent = MainWindowEventCompletion.CaptureAsyncEventCompletion(() => command.RaiseEvent(invalidArgs));
@@ -3550,7 +3566,11 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                     Assert.AreEqual(0, pendingEstimateCalls.Count);
                     Assert.AreEqual(0, installCalls.Count);
                     Assert.AreEqual(0, clearPendingCalls.Count);
+                    Assert.AreEqual(0, firstCandidateCalls.Count);
                     tableMenu.PlacementTarget = new FrameworkElement { DataContext = pendingRow };
+                    RaiseFirstCandidate(pendingFirstCandidate);
+                    Assert.IsFalse(firstCandidateCalls.Single().IsOwnedChartEdit);
+                    Assert.AreSame(pendingEntry, firstCandidateCalls[0].Entries.Single());
                     // 明示操作の次の通常操作へ方針が残らず、両方とも元entryを同じ終端へ渡します。
                     foreach (bool keepUnrelated in new[] { true, false })
                     {
@@ -3632,7 +3652,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                     tableMenu.PlacementTarget = new FrameworkElement { DataContext = installedRow };
                     MenuItem repairGroup = tableMenu.Items
                         .OfType<MenuItem>()
-                        .Single(item => item.Items.OfType<MenuItem>().Count() == 3);
+                        .Single(item => item.Items.OfType<MenuItem>().Any(child => Equals(child.Header, Resources.Estimate_reinstall_loc)));
                     string[] repairHeaders = [Resources.Estimate_reinstall_loc, Resources.Reinstall_to_estimation, Resources.Clear_reinstall_estimation];
                     MenuItem[] repairCommands = repairHeaders.Select(header => repairGroup.Items.OfType<MenuItem>().Single(item => Equals(item.Header, header))).ToArray();
                     var repairSearchArgs = new RoutedEventArgs(MenuItem.ClickEvent, repairCommands[0]);
@@ -3672,9 +3692,17 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                     Assert.AreSame(installedFile.Token, repairCalls[^1].Request.Targets[0].Chart.Token);
                     repairClearCompletion.SetResult(null);
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(repairClearCompletion.Task, "compiled-terminal-delegate-result");
+
+                    RaiseFirstCandidate(repairGroup.Items.OfType<MenuItem>().Single(item => Equals(item.Header, Resources.Set_first_install_candidate)));
+                    Assert.AreEqual(2, firstCandidateCalls.Count);
+                    Assert.IsTrue(firstCandidateCalls[1].IsOwnedChartEdit);
+                    Assert.AreEqual(installedFile.Path, firstCandidateCalls[1].Entries.Single().Chart.Path);
+                    Assert.AreSame(installedFile.Token, firstCandidateCalls[1].Entries.Single().Chart.Token);
                 }
                 finally
                 {
+                    firstCandidateCompletion.TrySetResult(null);
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(firstCandidateEvent, "compiled-finally-first-candidate");
                     searchInstallCompletion.TrySetResult(null);
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(searchEvent, "compiled-finally-search-event");
                     clearCompletion.TrySetResult(null);
@@ -3693,6 +3721,16 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(catalogCompletion.Task, "compiled-finally-delegate");
                 }
 
+                void RaiseFirstCandidate(MenuItem command)
+                {
+                    firstCandidateCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var args = new RoutedEventArgs(MenuItem.ClickEvent, command);
+                    firstCandidateEvent = MainWindowEventCompletion.CaptureAsyncEventCompletion(() => command.RaiseEvent(args));
+                    Assert.IsTrue(args.Handled);
+                    Assert.IsFalse(firstCandidateEvent.IsCompleted);
+                    firstCandidateCompletion.SetResult(null);
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(firstCandidateEvent, "compiled-first-candidate");
+                }
             },
             packageCatalogTerminal: catalogTerminal,
             pendingInstallEstimationTerminal: pendingEstimationTerminal,

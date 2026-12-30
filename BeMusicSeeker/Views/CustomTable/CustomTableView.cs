@@ -1756,8 +1756,12 @@ public sealed partial class CustomTableView : Grid
         {
             bool plainSingleClick = clickCount == 1
                 && (modifiers & (ModifierKeys.Control | ModifierKeys.Shift | ModifierKeys.Alt)) == ModifierKeys.None;
+            bool shouldBeginEditOnFirstClick = plainSingleClick
+                && hit.Column?.EditOnFirstClickSelector?.Invoke(hit.Row) == true;
             // 結合列のクリックはグループの全行を選ぶため、マウスを離したときに一行へ絞らない。
+            // 最初のクリックで編集を開くセルは、編集対象と選択を揃えるため、押した時点で一行へ絞る。
             bool delaySingleSelectionUntilMouseUp = plainSingleClick
+                && !shouldBeginEditOnFirstClick
                 && !IsMergedColumn(hit.Column)
                 && selectionModel.SelectedCount > 1
                 && selectionModel.IsSelected(hit.RowIndex);
@@ -1774,7 +1778,7 @@ public sealed partial class CustomTableView : Grid
                 && (modifiers & (ModifierKeys.Control | ModifierKeys.Shift | ModifierKeys.Alt)) == ModifierKeys.None;
             // 行グループの提供元を持つ表の操作セルは、ドラッグの起点にならないため、複数選択の中の行でも押した行だけを即座に選ぶ。
             // 結合列のクリックでグループの全行を選んだ後に、結合列でない操作セル（KEEP）を押したとき、全行の選択が残らないようにするためです。
-            bool changed = ApplyMouseSelection(hit, modifiers, narrowToClickedRow: actionClick && RowGroupSource != null);
+            bool changed = ApplyMouseSelection(hit, modifiers, narrowToClickedRow: shouldBeginEditOnFirstClick || (actionClick && RowGroupSource != null));
             if (changed)
             {
                 RaiseSelectionChanged();
@@ -1788,7 +1792,7 @@ public sealed partial class CustomTableView : Grid
                 CellActionRequested?.Invoke(this, new CustomTableCellActionRequestedEventArgs(hit));
                 return true;
             }
-            if (shouldBeginEditOnRepeatClick && BeginCellEdit(hit, null))
+            if ((shouldBeginEditOnFirstClick || shouldBeginEditOnRepeatClick) && BeginCellEdit(hit, null))
             {
                 ClearDragState();
                 return true;

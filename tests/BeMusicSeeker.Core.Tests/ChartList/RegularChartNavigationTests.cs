@@ -228,6 +228,57 @@ public sealed class RegularChartNavigationTests
         });
     }
 
+    /// <summary>導入先を変えずに終えた編集は、受付が使用中でも案内・変更・公開を行わず、設定済みから空への変更だけは従来どおり処理します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task InstlDstCellEdit_UnchangedCompletionDoesNothingAndClearingStillRuns(bool owned)
+    {
+        var table = new MainChartListViewModel(action => action());
+        var store = new PendingPackageStoreTestFixture.RecordingStore([]);
+        var dialogs = new PendingPackageWorkflowOwnerTestSupport.FakeUiDialogService();
+        var gate = new ChartFileOperationSynchronizer();
+        BMSLibrary library = UninitializedBmsLibrary.Create();
+        var pendingOwner = new PendingPackageWorkflowOwner(() => library, gate, new ChartMutationActivityOwner(), new NoOpChartMutationPlaybackPort(), dialogs,
+            () => new InstallDestinationWorkflowSettingsSnapshot(showManualInstallConfirmation: false, deletePendingPackageSourceAfterInstall: false),
+            ExternalShellGatewayPolicy.Current, store);
+        int published = 0;
+        pendingOwner.WorkflowChanged += (_, _) => published++;
+        using RegularChartListOwner owner = CreateOwner(table, CreateWorkspaceForOwner(table), action => action(), pendingPackageWorkflow: pendingOwner);
+        table.CellEditBeginningRequested += (_, request) => request.Accepted = owner.CanBeginCellEdit(request.Context);
+        Task? editTask = null;
+        table.CellEditEndedRequested += (_, request) => editTask = owner.CompleteCellEdit(request);
+        table.SetOperationContext(owned ? MainViewUpdateMode.FullScanAllChartsFilterSelected : MainViewUpdateMode.PendingInstallFolderSelected);
+        const string destination = @"C:\unchanged\destination";
+        ChartFile chart = ChartTestValues.Empty() with { Path = @"C:\unchanged\chart.bms", Md5 = new string('f', 32) };
+        store.SetResult = chart;
+
+        async Task Complete(string original, string text)
+        {
+            ChartFile current = ChartFileProjection.WithPackageState(chart, original, string.Empty, string.Empty, [destination], []);
+            LibraryChartRow row = owned ? LibraryChartRow.FromChartFile(current) : LibraryChartRow.FromPackageChartEntry(PackageChartEntry.FromChart(current));
+            Assert.IsTrue(table.TryBeginCellEdit(row, "instl_dst"));
+            table.NotifyCellEditStarted(row, "instl_dst");
+            editTask = null;
+            table.RequestCellEditEnded(row, "instl_dst", text, commit: true, original);
+            await (editTask ?? throw new AssertFailedException("実編集Taskがありません。"));
+        }
+
+        Assert.IsTrue(gate.TryEnter(out IDisposable lease));
+        try
+        {
+            await Complete(destination, destination);
+            await Complete(string.Empty, string.Empty);
+        }
+        finally { lease.Dispose(); }
+        Assert.IsNull(store.LastPendingRequest);
+        Assert.AreEqual(0, published);
+        Assert.AreEqual(0, dialogs.MessageRequests.Count);
+        await Complete(destination, string.Empty);
+        Assert.IsNotNull(store.LastPendingRequest);
+        Assert.AreEqual(string.Empty, store.LastDestinationDirectory);
+    }
+
     /// <summary>全件確認の所持一譜面と保留項目の編集を同じ判定から実ownerへ配送し、出自・入力先と所持だけの一時投影通知を保ちます。実modelの適用範囲はRegroup系列へ分担します。</summary>
     [TestMethod]
     [DataRow(false)]

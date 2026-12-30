@@ -1224,7 +1224,9 @@ internal sealed partial class RegularChartListOwner : IDisposable
             return Task.CompletedTask;
         }
         MainChartListCellEditContext context = request.Context;
-        if (string.Equals(context.PropertyName, nameof(LibraryChartRow.Folder), StringComparison.Ordinal)
+        // 導入先は最初のクリックで編集欄が開くため、変更せずに離れた場合は受付も検証も行いません。
+        if ((string.Equals(context.PropertyName, nameof(LibraryChartRow.Folder), StringComparison.Ordinal)
+                || string.Equals(context.PropertyName, "instl_dst", StringComparison.Ordinal))
             && string.Equals(request.OriginalText, request.Text, StringComparison.Ordinal))
         {
             return Task.CompletedTask;

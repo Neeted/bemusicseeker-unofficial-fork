@@ -827,7 +827,10 @@ internal sealed class BmsLibraryInstallEstimationService(BmsLibraryOptionsSnapsh
             result.WarningMessage = string.Format(Properties.Resources.Warn_InstallDirNotFound, installDirectory);
             return result;
         }
-        var knownDirectories = new HashSet<string>((knownChartDirectories ?? []).Where(path => !string.IsNullOrWhiteSpace(path)), StringComparer.OrdinalIgnoreCase);
+        // 一括設定では同じ集合を対象ごとに渡すため、照合規則が一致する集合は複製しません。
+        HashSet<string> knownDirectories = knownChartDirectories is HashSet<string> captured && ReferenceEquals(captured.Comparer, StringComparer.OrdinalIgnoreCase)
+            ? captured
+            : new HashSet<string>((knownChartDirectories ?? []).Where(path => !string.IsNullOrWhiteSpace(path)), StringComparer.OrdinalIgnoreCase);
         if (!knownDirectories.TryGetValue(installDirectory, out string knownDirectory)
             && !TryResolveManualPackageRoot(package, installDirectory, installedDirectoriesByHash, out knownDirectory))
         {

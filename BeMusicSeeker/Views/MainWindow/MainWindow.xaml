@@ -221,6 +221,7 @@
           </MenuItem.Header>
           <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Estimate_install_loc, Mode=OneWay}" Click="searchInstallDestinationSelectedPendingCharts" />
           <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Estimate_install_loc_keep_unrelated, Mode=OneWay}" Click="searchInstallDestinationSelectedPendingChartsKeepUnrelated" />
+          <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Set_first_install_candidate, Mode=OneWay}" Click="tableContextMenuSetFirstInstallCandidateClick" />
           <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Install_to_estimation, Mode=OneWay}" Click="manualInstallSelectedPendingCharts" />
           <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Force_install, Mode=OneWay}" Click="forceInstallSelectedPendingCharts" />
           <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Clear_estimation, Mode=OneWay}" Click="tableContextMenuRemoveInstallDestinationClick" />
@@ -230,6 +231,7 @@
             <TextBlock Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Fix_installed_loc, Mode=OneWay}" />
           </MenuItem.Header>
           <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Estimate_reinstall_loc, Mode=OneWay}" Click="tableContextMenuSearchCorrectInstallationDirectoryChartsClick" />
+          <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Set_first_install_candidate, Mode=OneWay}" Click="tableContextMenuSetFirstInstallCandidateClick" />
           <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Reinstall_to_estimation, Mode=OneWay}" Click="tableContextMenuFixInstallationDirectoryClick" />
           <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Clear_reinstall_estimation, Mode=OneWay}" Click="tableContextMenuRemoveInstallDestinationClick" />
         </MenuItem>
@@ -981,6 +983,7 @@
                 </Style>
               </StackPanel.Resources>
               <Button x:Name="pendingInstallEstimateButton" Click="pendingInstallEstimateClick" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Pending_install_estimate, Mode=OneWay}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Estimate_install_loc, Mode=OneWay}" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Estimate_install_loc, Mode=OneWay}" />
+              <Button x:Name="pendingInstallFirstCandidateButton" Click="pendingInstallSetFirstCandidateClick" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Pending_install_first_candidate, Mode=OneWay}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Set_first_install_candidate, Mode=OneWay}" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Set_first_install_candidate, Mode=OneWay}" />
               <Button x:Name="pendingInstallExecuteButton" Click="pendingInstallExecuteClick" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Install, Mode=OneWay}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Install_to_estimation, Mode=OneWay}" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Install_to_estimation, Mode=OneWay}" />
               <Button x:Name="pendingInstallClearButton" Click="pendingInstallClearClick" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Pending_install_clear, Mode=OneWay}" ToolTip="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Clear_estimation, Mode=OneWay}" AutomationProperties.Name="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Clear_estimation, Mode=OneWay}" />
             </StackPanel>

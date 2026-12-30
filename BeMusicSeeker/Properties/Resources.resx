@@ -3996,6 +3996,17 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Pending_install_estimate" xml:space="preserve">
     <value>推定</value>
   </data>
+  <data name="Pending_install_first_candidate" xml:space="preserve">
+    <value>第一候補を設定</value>
+  </data>
+  <data name="Set_first_install_candidate" xml:space="preserve">
+    <value>第一候補をINSTL DSTに設定</value>
+  </data>
+  <data name="Warn_FirstInstallCandidateNotApplied" xml:space="preserve">
+    <value>第一候補を設定できなかった対象が {0} 件あります。INSTL DST は変更していません。
+
+{1}</value>
+  </data>
   <data name="Pending_install_clear" xml:space="preserve">
     <value>クリア</value>
   </data>
