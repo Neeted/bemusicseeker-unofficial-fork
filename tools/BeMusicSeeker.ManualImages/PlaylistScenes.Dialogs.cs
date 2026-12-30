@@ -65,7 +65,6 @@ internal static partial class PlaylistScenes
 
     private static void CaptureImport(ManualCapture capture, TestWindowPresentationScope scope, BMSTable table)
     {
-        using var model = new PlaylistImportDialogViewModel(_ => throw new InvalidOperationException("撮影中は取り込みを実行できません。"));
         bool japanese = capture.Culture.TwoLetterISOLanguageName == "ja";
         string single = japanese ? "7キー" : "7-Key";
         string doublePlay = japanese ? "14キー" : "14-Key";
@@ -77,10 +76,12 @@ internal static partial class PlaylistScenes
             new(new Uri("https://tables.example/orbital/"), "Orbital Double", "OD", doublePlay),
             new(new Uri("https://tables.example/cascade/"), "Cascade DP", "CD", doublePlay)
         ];
+        using var model = new PlaylistImportDialogViewModel(
+            _ => throw new InvalidOperationException("撮影中は取り込みを実行できません。"),
+            candidates, PlaylistImportCatalogState.Loaded);
         model.UpdateExisting([new PlaylistImportExistingTable(table.name, table.Page_url, table.Header_url)]);
         model.HideRegisteredUrls = false;
         model.HideSameNames = false;
-        model.UpdateCatalog(candidates, PlaylistImportCatalogState.Loaded);
         foreach (PlaylistImportItem group in model.ExternalGroups)
         {
             group.IsExpanded = true;
