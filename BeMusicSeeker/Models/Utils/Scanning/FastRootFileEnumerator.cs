@@ -148,33 +148,55 @@ internal sealed class FastRootFileEnumerator : IRootFileEnumerator
         RootFileEnumerationResult result,
         BrokenLinkSkipState brokenLinkSkips)
     {
-        foreach (string directory in EnumerateDirectoriesForTraversal(root, excludedDirectories, includeRoot: true, result, brokenLinkSkips))
+        string normalizedRoot = SafeNormalizeDirectory(root, result, "root_normalize_failed");
+        if (string.IsNullOrWhiteSpace(normalizedRoot) || IsExcludedPath(normalizedRoot, excludedDirectories))
         {
-            List<string> files;
-            try
-            {
-                files = [.. LongPathFileSystem.EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly)];
-            }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException)
-            {
-                if (!TrySkipBrokenLink(directory, "file_enumeration", ex, brokenLinkSkips))
-                {
-                    result?.MarkIncomplete("file_enumeration_failed:" + directory + ":" + ex.GetType().Name + ":" + ex.Message);
-                }
-                continue;
-            }
+            yield break;
+        }
 
-            foreach (string path in files)
+        HashSet<string>.AlternateLookup<ReadOnlySpan<char>>? includedExtensions = extensions == null || extensions.Length == 0
+            ? null
+            : new HashSet<string>(extensions, StringComparer.OrdinalIgnoreCase).GetAlternateLookup<ReadOnlySpan<char>>();
+        bool IncludesFile(ReadOnlySpan<char> name) => includedExtensions == null || includedExtensions.Value.Contains(Path.GetExtension(name));
+
+        // 深さ優先で、フォルダごとに直下を一回だけ列挙します。ファイルは列挙した時点で返し、子フォルダは親の順番が来るまで保持します。
+        var stack = new Stack<List<string>>();
+        stack.Push([normalizedRoot]);
+        while (stack.Count > 0)
+        {
+            foreach (string directory in stack.Pop())
             {
-                if (!string.IsNullOrWhiteSpace(path)
-                    && (extensions == null || extensions.Length == 0 || extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase)))
+                List<string> files;
+                List<string> children;
+                try
+                {
+                    (files, children) = LongPathFileSystem.ListDirectory(directory, IncludesFile);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException)
+                {
+                    if (!TrySkipBrokenLink(directory, "file_enumeration", ex, brokenLinkSkips))
+                    {
+                        result?.MarkIncomplete("file_enumeration_failed:" + directory + ":" + ex.GetType().Name + ":" + ex.Message);
+                    }
+                    continue;
+                }
+
+                foreach (string path in files)
                 {
                     bool needsMetadata = metadataExtensions == null || metadataExtensions.Contains(Path.GetExtension(path));
-                    RootFileEnumerationEntry entry = CreateEntryFromFileInfo(path, needsMetadata, result, brokenLinkSkips);
+                    RootFileEnumerationEntry entry = needsMetadata
+                        ? CreateEntryFromFileInfo(path, result, brokenLinkSkips)
+                        : new RootFileEnumerationEntry(path);
                     if (entry != null)
                     {
                         yield return entry;
                     }
+                }
+
+                children.RemoveAll(child => IsExcludedPath(child, excludedDirectories));
+                if (children.Count > 0)
+                {
+                    stack.Push(children);
                 }
             }
         }
@@ -186,7 +208,7 @@ internal sealed class FastRootFileEnumerator : IRootFileEnumerator
         RootFileEnumerationResult result,
         BrokenLinkSkipState brokenLinkSkips)
     {
-        if (excludedDirectories?.Length > 0 && IsExcludedPath(root, excludedDirectories))
+        if (IsExcludedPath(root, excludedDirectories))
         {
             yield break;
         }
@@ -197,7 +219,7 @@ internal sealed class FastRootFileEnumerator : IRootFileEnumerator
             yield return rootEntry;
         }
 
-        foreach (string directory in EnumerateDirectoriesForTraversal(root, excludedDirectories, includeRoot: false, result, brokenLinkSkips))
+        foreach (string directory in EnumerateDirectoriesForTraversal(root, excludedDirectories, result, brokenLinkSkips))
         {
             RootFileEnumerationEntry entry = CreateEntryFromDirectoryInfo(directory, result, brokenLinkSkips);
             if (entry != null)
@@ -210,7 +232,6 @@ internal sealed class FastRootFileEnumerator : IRootFileEnumerator
     private static IEnumerable<string> EnumerateDirectoriesForTraversal(
         string root,
         string[] excludedDirectories,
-        bool includeRoot,
         RootFileEnumerationResult result,
         BrokenLinkSkipState brokenLinkSkips)
     {
@@ -222,10 +243,6 @@ internal sealed class FastRootFileEnumerator : IRootFileEnumerator
         if (IsExcludedPath(normalizedRoot, excludedDirectories))
         {
             yield break;
-        }
-        if (includeRoot)
-        {
-            yield return normalizedRoot;
         }
 
         var stack = new Stack<string>();
@@ -284,19 +301,23 @@ internal sealed class FastRootFileEnumerator : IRootFileEnumerator
 
     private static bool IsExcludedByGroup(string path, RootFileEnumerationGroup group)
     {
-        return group?.ExcludedDirectories?.Length > 0
-            && IsExcludedPath(path, group.ExcludedDirectories);
+        return IsExcludedPath(path, group?.ExcludedDirectories);
     }
 
-    private static bool IsExcludedPath(string path, IEnumerable<string> excludedDirectories)
+    private static bool IsExcludedPath(string path, string[] excludedDirectories)
     {
+        if (excludedDirectories == null || excludedDirectories.Length == 0)
+        {
+            return false;
+        }
+
         string normalizedPath = SafeNormalizeDirectory(path);
         if (string.IsNullOrWhiteSpace(normalizedPath))
         {
             return false;
         }
 
-        foreach (string excludedDirectory in excludedDirectories ?? [])
+        foreach (string excludedDirectory in excludedDirectories)
         {
             if (IsSameOrDescendant(normalizedPath, excludedDirectory))
             {
@@ -389,12 +410,11 @@ internal sealed class FastRootFileEnumerator : IRootFileEnumerator
         return true;
     }
 
-    private static RootFileEnumerationEntry CreateEntryFromFileInfo(string path, bool needsMetadata, RootFileEnumerationResult result, BrokenLinkSkipState brokenLinkSkips)
+    private static RootFileEnumerationEntry CreateEntryFromFileInfo(string path, RootFileEnumerationResult result, BrokenLinkSkipState brokenLinkSkips)
     {
         try
         {
             string normalizedPath = LongPathFileSystem.NormalizePathForStorage(path);
-            if (!needsMetadata) { return new RootFileEnumerationEntry(normalizedPath); }
             LongPathFileSystem.FileMetadata metadata = LongPathFileSystem.GetFileMetadata(normalizedPath);
             return new RootFileEnumerationEntry(normalizedPath, metadata.LastWriteTimeUtc, metadata.Length);
         }

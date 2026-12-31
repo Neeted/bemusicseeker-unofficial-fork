@@ -168,94 +168,80 @@ internal static class ChartDirectoryScanBuilder
             }
         }
 
-        Dictionary<string, HashSet<uint>> audioRelativePathHashes = InitializeDirectoryHashSets(result.ChartDirectories);
-        Dictionary<string, HashSet<uint>> imageRelativePathHashes = InitializeDirectoryHashSets(result.ChartDirectories);
-        Dictionary<string, HashSet<uint>> movieRelativePathHashes = InitializeDirectoryHashSets(result.ChartDirectories);
-        Dictionary<string, HashSet<uint>> selfOwnedAudioRelativePathHashes = InitializeDirectoryHashSets(result.ChartDirectories);
-        Dictionary<string, HashSet<uint>> selfOwnedImageRelativePathHashes = InitializeDirectoryHashSets(result.ChartDirectories);
-        Dictionary<string, HashSet<uint>> selfOwnedMovieRelativePathHashes = InitializeDirectoryHashSets(result.ChartDirectories);
-
-        AssignResourceFiles(result.ChartDirectories, audioFilePaths, ChartResourceKind.Audio, audioRelativePathHashes, selfOwnedAudioRelativePathHashes);
-        AssignResourceFiles(result.ChartDirectories, imageFilePaths, ChartResourceKind.Image, imageRelativePathHashes, selfOwnedImageRelativePathHashes);
-        AssignResourceFiles(result.ChartDirectories, movieFilePaths, ChartResourceKind.Movie, movieRelativePathHashes, selfOwnedMovieRelativePathHashes);
+        AssignResourceFiles(result.ChartDirectories, audioFilePaths, result.AudioRelativePathHashesByChartDirectory, result.SelfOwnedAudioRelativePathHashesByChartDirectory);
+        AssignResourceFiles(result.ChartDirectories, imageFilePaths, result.ImageRelativePathHashesByChartDirectory, result.SelfOwnedImageRelativePathHashesByChartDirectory);
+        AssignResourceFiles(result.ChartDirectories, movieFilePaths, result.MovieRelativePathHashesByChartDirectory, result.SelfOwnedMovieRelativePathHashesByChartDirectory);
         RootFileEnumerationEntry[] normalizedTextFileEntries = NormalizeTextFileEntries(textFileEntries);
         AddTextFileEntries(result, normalizedTextFileEntries);
         AddDirectoryEntries(result, NormalizeDirectoryEntries(directoryEntries));
 
-        SetDictionary(result.AudioRelativePathHashesByChartDirectory, audioRelativePathHashes);
-        SetDictionary(result.ImageRelativePathHashesByChartDirectory, imageRelativePathHashes);
-        SetDictionary(result.MovieRelativePathHashesByChartDirectory, movieRelativePathHashes);
-        SetDictionary(result.SelfOwnedAudioRelativePathHashesByChartDirectory, selfOwnedAudioRelativePathHashes);
-        SetDictionary(result.SelfOwnedImageRelativePathHashesByChartDirectory, selfOwnedImageRelativePathHashes);
-        SetDictionary(result.SelfOwnedMovieRelativePathHashesByChartDirectory, selfOwnedMovieRelativePathHashes);
         result.ResourceHashArraysAreSortedDistinct = true;
         return result;
     }
 
-    private static Dictionary<string, HashSet<uint>> InitializeDirectoryHashSets(IEnumerable<string> chartDirectories)
-    {
-        var map = new Dictionary<string, HashSet<uint>>(StringComparer.OrdinalIgnoreCase);
-        foreach (string chartDirectory in chartDirectories ?? [])
-        {
-            map[chartDirectory] = [];
-        }
-        return map;
-    }
-
+    /// <summary>資源を、そのディレクトリと祖先にあるすべての譜面ディレクトリへ割り当て、照合値を登録します。</summary>
+    /// <remarks>
+    /// 照合値の規則は <see cref="EverythingResourceIndexBuilder"/> と同じです。資源は同じフォルダのものが続けて渡されるため、
+    /// 所有する譜面ディレクトリと相対接頭辞は、親フォルダが変わったときだけ求めます。大文字小文字だけが違うパスは同じ照合値になり、登録時に一つになります。
+    /// </remarks>
+    /// <param name="hashesByDirectory">配下すべての資源の照合値の登録先です。</param>
+    /// <param name="selfOwnedHashesByDirectory">最も近い譜面ディレクトリとして所有する資源の照合値の登録先です。</param>
     private static void AssignResourceFiles(
-        IEnumerable<string> chartDirectories,
+        HashSet<string> chartDirectories,
         IEnumerable<string> absolutePaths,
-        ChartResourceKind kind,
-        Dictionary<string, HashSet<uint>> categoryRelativePathHashes,
-        Dictionary<string, HashSet<uint>> selfOwnedCategoryRelativePathHashes)
+        Dictionary<string, uint[]> hashesByDirectory,
+        Dictionary<string, uint[]> selfOwnedHashesByDirectory)
     {
-        var directorySet = new HashSet<string>(chartDirectories ?? [], StringComparer.OrdinalIgnoreCase);
+        var collected = new Dictionary<string, (List<uint> All, List<uint> SelfOwned)>(StringComparer.OrdinalIgnoreCase);
+        foreach (string chartDirectory in chartDirectories)
+        {
+            collected[chartDirectory] = ([], []);
+        }
+
+        string currentPath = null;
+        int currentDirectoryLength = 0;
+        List<(string UpperPrefix, List<uint> All, List<uint> SelfOwned)> owners = [];
         foreach (string absolutePath in (absolutePaths ?? [])
             .Where(path => !string.IsNullOrWhiteSpace(path))
-            .Select(LongPathFileSystem.NormalizePathForStorage)
-            .Distinct(StringComparer.OrdinalIgnoreCase))
+            .Select(LongPathFileSystem.NormalizePathForStorage))
         {
-            List<string> ownerDirectories = FindOwningChartDirectories(directorySet, absolutePath);
-            if (ownerDirectories.Count == 0)
+            ReadOnlySpan<char> directory = Path.GetDirectoryName(absolutePath.AsSpan());
+            if (currentPath == null || !directory.SequenceEqual(currentPath.AsSpan(0, currentDirectoryLength)))
+            {
+                currentPath = absolutePath;
+                currentDirectoryLength = directory.Length;
+                owners.Clear();
+                string directoryPath = directory.ToString();
+                for (string owner = directoryPath; !string.IsNullOrEmpty(owner); owner = Path.GetDirectoryName(owner))
+                {
+                    if (collected.TryGetValue(owner, out (List<uint> All, List<uint> SelfOwned) hashes))
+                    {
+                        owners.Add((EverythingResourceIndexBuilder.CreateUpperPrefix(directoryPath, owner), hashes.All, owners.Count == 0 ? hashes.SelfOwned : null));
+                    }
+                }
+            }
+
+            ReadOnlySpan<char> stem = Path.GetFileNameWithoutExtension(absolutePath.AsSpan());
+            if (stem.IsEmpty)
             {
                 continue;
             }
-            for (int i = 0; i < ownerDirectories.Count; i++)
+            foreach ((string upperPrefix, List<uint> all, List<uint> selfOwned) in owners)
             {
-                string ownerDirectory = ownerDirectories[i];
-                string relativePath = ChartResourcePathNormalizer.NormalizeResourceKeyForLookup(
-                    ChartResourcePathNormalizer.NormalizeRelativePathForLookup(ownerDirectory, absolutePath));
-                if (string.IsNullOrEmpty(relativePath))
-                {
-                    continue;
-                }
-                uint relativePathHash = ChartResourceKeyHash.GetLookupHash(relativePath);
-                categoryRelativePathHashes[ownerDirectory].Add(relativePathHash);
-                if (i == 0)
-                {
-                    selfOwnedCategoryRelativePathHashes[ownerDirectory].Add(relativePathHash);
-                }
+                uint hash = ChartResourceKeyHash.GetLookupHash(upperPrefix, stem);
+                all.Add(hash);
+                selfOwned?.Add(hash);
             }
         }
-    }
 
-    private static List<string> FindOwningChartDirectories(ISet<string> chartDirectories, string absolutePath)
-    {
-        List<string> owners = [];
-        if (chartDirectories == null || chartDirectories.Count == 0 || string.IsNullOrWhiteSpace(absolutePath))
+        foreach ((string chartDirectory, (List<uint> all, List<uint> selfOwned)) in collected)
         {
-            return owners;
+            // 子の譜面ディレクトリの資源を含まない大半の場合は、両者が一致するため同じ配列を使います。
+            bool sharesSelfOwned = all.Count == selfOwned.Count;
+            uint[] hashes = EverythingResourceIndexBuilder.ToSortedDistinct(all);
+            hashesByDirectory[chartDirectory] = hashes;
+            selfOwnedHashesByDirectory[chartDirectory] = sharesSelfOwned ? hashes : EverythingResourceIndexBuilder.ToSortedDistinct(selfOwned);
         }
-        string currentDirectory = Path.GetDirectoryName(absolutePath);
-        while (!string.IsNullOrWhiteSpace(currentDirectory))
-        {
-            if (chartDirectories.Contains(currentDirectory))
-            {
-                owners.Add(currentDirectory);
-            }
-            currentDirectory = Path.GetDirectoryName(currentDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        }
-        return owners;
     }
 
     private static void AssignTextFiles(
@@ -410,14 +396,5 @@ internal static class ChartDirectoryScanBuilder
             .Where(entry => entry != null)
             .GroupBy(entry => entry.Path, StringComparer.OrdinalIgnoreCase)
             .Select(group => group.First())];
-    }
-
-    private static void SetDictionary(Dictionary<string, uint[]> destination, Dictionary<string, HashSet<uint>> source)
-    {
-        destination.Clear();
-        foreach (KeyValuePair<string, HashSet<uint>> entry in source)
-        {
-            destination[entry.Key] = [.. entry.Value.OrderBy(hash => hash)];
-        }
     }
 }

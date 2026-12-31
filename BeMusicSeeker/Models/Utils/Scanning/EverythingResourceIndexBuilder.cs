@@ -110,7 +110,7 @@ internal static class EverythingResourceIndexBuilder
                 {
                     continue;
                 }
-                (assignments[index] ??= []).Add(CreateAssignment(directory, owner, names, isNearest));
+                (assignments[index] ??= []).Add(new Assignment(CreateUpperPrefix(directory, owner), names, isNearest));
                 if (isNearest)
                 {
                     assignedCount += (ulong)names.Count;
@@ -200,14 +200,13 @@ internal static class EverythingResourceIndexBuilder
 
     private static uint GetHash(ulong pair) => (uint)(pair >> 32);
 
-    /// <summary>
-    /// 譜面ディレクトリからの相対接頭辞を、所有元との境界の区切りだけを除いて作ります。
-    /// </summary>
-    private static Assignment CreateAssignment(string directory, string owner, NameBlockList<byte> names, bool isNearest)
+    /// <summary>譜面ディレクトリからの相対接頭辞を、所有元との境界の区切りだけを除いて大文字で作ります。</summary>
+    /// <param name="directory">資源の親ディレクトリ。</param>
+    /// <param name="owner"><paramref name="directory"/> 自身またはその祖先の譜面ディレクトリ。</param>
+    internal static string CreateUpperPrefix(string directory, string owner)
     {
         ReadOnlySpan<char> relative = directory.AsSpan(owner.Length).TrimStart('\\');
-        string prefix = relative.IsEmpty ? string.Empty : string.Concat(relative, "\\").ToUpperInvariant();
-        return new Assignment(prefix, names, isNearest);
+        return relative.IsEmpty ? string.Empty : string.Concat(relative, "\\").ToUpperInvariant();
     }
 
     private static (uint[] Hashes, uint[] SelfOwnedHashes) ComputeHashes(List<Assignment> assignments)
@@ -251,7 +250,8 @@ internal static class EverythingResourceIndexBuilder
         return (distinctHashes, sharesSelfOwned ? distinctHashes : ToSortedDistinct(selfOwnedHashes));
     }
 
-    private static uint[] ToSortedDistinct(List<uint> values)
+    /// <summary>照合値を昇順の重複のない配列にします。渡した一覧の並びは変わります。</summary>
+    internal static uint[] ToSortedDistinct(List<uint> values)
     {
         Span<uint> span = CollectionsMarshal.AsSpan(values);
         if (span.IsEmpty)

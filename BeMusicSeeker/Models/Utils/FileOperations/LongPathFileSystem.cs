@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.IO.Enumeration;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -759,6 +760,38 @@ internal static class LongPathFileSystem
             yield return NormalizePathForStorage(entryPath);
         }
     }
+
+    /// <summary>一つのディレクトリの直下を一回だけ列挙し、条件に合うファイルと全ての子ディレクトリに分けて返します。</summary>
+    /// <remarks>
+    /// 返すパスは正規化済みの <paramref name="directory"/> と実名の連結で、<see cref="EnumerateFiles"/> と
+    /// <see cref="EnumerateDirectories"/> を個別に呼んだ結果と同じ表記・同じ順です。条件に合わないファイルのパスは作りません。
+    /// </remarks>
+    /// <param name="directory"><see cref="NormalizePathForStorage"/> で正規化したディレクトリです。</param>
+    /// <param name="includesFile">ファイル名から、結果に含めるかを返す条件です。</param>
+    /// <returns>直下のファイルと子ディレクトリのパスです。列挙の失敗は例外で伝え、途中までの結果を返しません。</returns>
+    internal static (List<string> Files, List<string> Directories) ListDirectory(string directory, FileNamePredicate includesFile)
+    {
+        List<string> files = [];
+        List<string> directories = [];
+        string prefix = Path.EndsInDirectorySeparator(directory) ? directory : directory + Path.DirectorySeparatorChar;
+        // 除外する属性とアクセス拒否の扱いは、SearchOptionを受けるDirectoryの列挙に合わせます。
+        var options = new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false };
+        var entries = new FileSystemEnumerable<(string Path, bool IsDirectory)>(
+            ToExtendedPath(directory),
+            (ref FileSystemEntry entry) => (string.Concat(prefix, entry.FileName), entry.IsDirectory),
+            options)
+        {
+            ShouldIncludePredicate = (ref FileSystemEntry entry) => entry.IsDirectory || includesFile(entry.FileName)
+        };
+        foreach ((string path, bool isDirectory) in entries)
+        {
+            (isDirectory ? directories : files).Add(path);
+        }
+        return (files, directories);
+    }
+
+    /// <summary>ファイル名を、文字列を作らずに判定する条件です。</summary>
+    internal delegate bool FileNamePredicate(ReadOnlySpan<char> fileName);
 
     public static FileAttributes GetAttributes(string path)
     {

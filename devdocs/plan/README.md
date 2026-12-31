@@ -5,7 +5,7 @@
 | 計画 | 内容 |
 | --- | --- |
 | [テスト基盤の残課題](test-platform-migration.md) | 追加速度目標、環境不足で未実行の条件、テスト側の改善候補。 |
-| [大量導入の解析と走査の時間の短縮](bulk-install-parse-and-scan.md) | 解析・再走査・検出・設定取得の時間の短縮。 |
+| [大量導入の解析と走査の時間の短縮](bulk-install-parse-and-scan.md) | 検出・設定取得・詳細解析の時間の短縮。 |
 | [既知の課題・未採用の任意改善](release-follow-up-candidates.md) | 共有URLのBMTなどの未採用案と、実装・検証まで残す既知の課題。 |
 
 ## 運用
