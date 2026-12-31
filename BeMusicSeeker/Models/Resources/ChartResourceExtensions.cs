@@ -73,6 +73,14 @@ internal static class ChartResourceExtensions
         return ContainsExtension(MovieExtensions, extension);
     }
 
+    /// <summary>ファイル名の拡張子が、譜面の参照する音声・画像・動画のいずれかかを返します。</summary>
+    /// <param name="path">ファイル名またはパスです。</param>
+    internal static bool IsResourceFile(string path)
+    {
+        string extension = System.IO.Path.GetExtension(path);
+        return IsAudioExtension(extension) || IsImageExtension(extension) || IsMovieExtension(extension);
+    }
+
     /// <summary>
     /// Resolves lookup alias extensions to their canonical resource extension.
     /// </summary>

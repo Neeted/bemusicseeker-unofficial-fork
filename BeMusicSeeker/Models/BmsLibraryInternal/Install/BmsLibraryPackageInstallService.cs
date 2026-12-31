@@ -2047,7 +2047,9 @@ internal sealed partial class BmsLibraryPackageInstallService
                                 committedCharts),
                             destinationDirectory,
                             mutationPaths.Where(path => !path.IsDirectory && string.Equals(Path.GetExtension(path.DestinationPath), ".txt", StringComparison.OrdinalIgnoreCase))
-                                .Select(path => Path.GetDirectoryName(path.DestinationPath)).Distinct(StringComparer.OrdinalIgnoreCase)));
+                                .Select(path => Path.GetDirectoryName(path.DestinationPath)).Distinct(StringComparer.OrdinalIgnoreCase),
+                            // フォルダごとの移動は中身を列挙していないため、置いた可能性ありとします。
+                            mayHavePlacedResources: mutationPaths.Any(path => path.IsDirectory || ChartResourceExtensions.IsResourceFile(path.DestinationPath))));
                     return null;
                 }
                 catch (Exception exception)

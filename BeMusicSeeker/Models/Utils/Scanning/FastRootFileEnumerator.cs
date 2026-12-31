@@ -9,6 +9,7 @@ namespace BeMusicSeeker.Models.Utils;
 /// <remarks>
 /// 列挙やメタデータ取得の失敗は結果全体を不完全にします。例外は、登録ルートより下にあるリンク切れの再解析ポイントだけで、
 /// 警告を残してその項目と配下を結果から除き、完全性は保ちます。壊れたリンク1件で全ルートの走査を無効にしないためです。
+/// 日時・サイズを使わないグループだけに一致するファイルはメタデータを取得せず、列挙できた時点の存在として返します。
 /// </remarks>
 internal sealed class FastRootFileEnumerator : IRootFileEnumerator
 {
@@ -51,8 +52,13 @@ internal sealed class FastRootFileEnumerator : IRootFileEnumerator
                         .SelectMany(group => group.Extensions ?? [])
                         .Where(extension => !string.IsNullOrWhiteSpace(extension))
                         .Distinct(StringComparer.OrdinalIgnoreCase)];
+                List<RootFileEnumerationGroup> metadataGroups = [.. groupList.Where(group => !group.IncludeDirectories && group.RequiresFileMetadata)];
+                // nullは全ファイルのメタデータが必要であることを表します。
+                HashSet<string> metadataExtensions = metadataGroups.Any(group => group.IncludeAllFiles)
+                    ? null
+                    : new(metadataGroups.SelectMany(group => group.Extensions), StringComparer.OrdinalIgnoreCase);
                 foreach (RootFileEnumerationEntry entry in roots
-                    .SelectMany(root => EnumerateAllFilesForRoot(root, fileExtensions, sharedExcludedDirectories, result, brokenLinkSkips))
+                    .SelectMany(root => EnumerateAllFilesForRoot(root, fileExtensions, metadataExtensions, sharedExcludedDirectories, result, brokenLinkSkips))
                     .Where(entry => entry != null && !string.IsNullOrWhiteSpace(entry.Path)))
                 {
                     allFiles[entry.Path] = entry;
@@ -137,6 +143,7 @@ internal sealed class FastRootFileEnumerator : IRootFileEnumerator
     private static IEnumerable<RootFileEnumerationEntry> EnumerateAllFilesForRoot(
         string root,
         string[] extensions,
+        HashSet<string> metadataExtensions,
         string[] excludedDirectories,
         RootFileEnumerationResult result,
         BrokenLinkSkipState brokenLinkSkips)
@@ -162,7 +169,8 @@ internal sealed class FastRootFileEnumerator : IRootFileEnumerator
                 if (!string.IsNullOrWhiteSpace(path)
                     && (extensions == null || extensions.Length == 0 || extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase)))
                 {
-                    RootFileEnumerationEntry entry = CreateEntryFromFileInfo(path, result, brokenLinkSkips);
+                    bool needsMetadata = metadataExtensions == null || metadataExtensions.Contains(Path.GetExtension(path));
+                    RootFileEnumerationEntry entry = CreateEntryFromFileInfo(path, needsMetadata, result, brokenLinkSkips);
                     if (entry != null)
                     {
                         yield return entry;
@@ -381,11 +389,12 @@ internal sealed class FastRootFileEnumerator : IRootFileEnumerator
         return true;
     }
 
-    private static RootFileEnumerationEntry CreateEntryFromFileInfo(string path, RootFileEnumerationResult result, BrokenLinkSkipState brokenLinkSkips)
+    private static RootFileEnumerationEntry CreateEntryFromFileInfo(string path, bool needsMetadata, RootFileEnumerationResult result, BrokenLinkSkipState brokenLinkSkips)
     {
         try
         {
             string normalizedPath = LongPathFileSystem.NormalizePathForStorage(path);
+            if (!needsMetadata) { return new RootFileEnumerationEntry(normalizedPath); }
             LongPathFileSystem.FileMetadata metadata = LongPathFileSystem.GetFileMetadata(normalizedPath);
             return new RootFileEnumerationEntry(normalizedPath, metadata.LastWriteTimeUtc, metadata.Length);
         }

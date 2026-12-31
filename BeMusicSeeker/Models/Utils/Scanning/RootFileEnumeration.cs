@@ -60,12 +60,18 @@ internal sealed class RootFileEnumerationEntry(string path, DateTime? lastWriteT
     }
 }
 
+/// <summary>一回の列挙で集める項目の条件です。</summary>
+/// <param name="requiresFileMetadata">
+/// ファイルの更新日時とサイズを使うかどうかです。使わないグループだけに一致するファイルでは、管理側の全件列挙が一件ごとの属性取得を省き、
+/// 列挙できたことだけを存在の根拠にします。
+/// </param>
 internal sealed class RootFileEnumerationGroup(
     string name,
     IEnumerable<string> extensions,
     bool includeAllFiles = false,
     bool includeDirectories = false,
-    IEnumerable<string> excludedDirectories = null)
+    IEnumerable<string> excludedDirectories = null,
+    bool requiresFileMetadata = true)
 {
     public string Name { get; } = name ?? string.Empty;
 
@@ -77,6 +83,9 @@ internal sealed class RootFileEnumerationGroup(
     public bool IncludeAllFiles { get; } = includeAllFiles;
 
     public bool IncludeDirectories { get; } = includeDirectories;
+
+    /// <summary>ファイルの更新日時とサイズを使うかどうかです。</summary>
+    public bool RequiresFileMetadata { get; } = requiresFileMetadata;
 
     public string[] ExcludedDirectories { get; } = [.. (excludedDirectories ?? [])
             .Where(directory => !string.IsNullOrWhiteSpace(directory))

@@ -56,6 +56,44 @@ public sealed class ChartDirectoryScanBuilderTests
             CollectionAssert.AreEquivalent(keys.Select(ChartResourceKeyHash.GetLookupHash).ToArray(), actual);
     }
 
+    /// <summary>
+    /// 譜面の走査は、音声・画像・動画をパスだけで返して日時・サイズを取得せず、譜面・TXTの値とディレクトリの日時は保つ。
+    /// 資源の件数分の属性取得が戻る誤りと、差分判定に使う譜面の日時を落とす誤りを検出する。
+    /// </summary>
+    [TestMethod]
+    public void CreateEnumerationGroups_RequestsMetadataOnlyForChartsTextAndDirectories()
+    {
+        string root = Directory.CreateDirectory(Path.Combine(CaseWorkspace.RootDirectory, "groups")).FullName;
+        DateTime writeTime = new(2026, 6, 5, 1, 2, 3, DateTimeKind.Utc);
+        (string Group, string Path, bool HasMetadata)[] files =
+        [
+            (ChartDirectoryScanBuilder.ChartGroupName, Path.Combine(root, "chart.bms"), true),
+            (ChartDirectoryScanBuilder.AudioGroupName, Path.Combine(root, "tone.wav"), false),
+            (ChartDirectoryScanBuilder.ImageGroupName, Path.Combine(root, "bg.png"), false),
+            (ChartDirectoryScanBuilder.MovieGroupName, Path.Combine(root, "movie.mp4"), false),
+            (ChartDirectoryScanBuilder.TextGroupName, Path.Combine(root, "readme.txt"), true)
+        ];
+        foreach ((_, string path, _) in files)
+        {
+            File.WriteAllBytes(path, [1, 2, 3]);
+            File.SetLastWriteTimeUtc(path, writeTime);
+        }
+
+        RootFileEnumerationResult result = new FastRootFileEnumerator().EnumerateFiles([root],
+            ChartDirectoryScanBuilder.CreateEnumerationGroups(ChartDirectoryScanBuilder.ChartExtensions, includeDirectoryMetadata: true));
+
+        Assert.IsTrue(RootFileEnumerationService.IsAuthoritativeComplete(result), result.IncompleteReason);
+        foreach ((string group, string path, bool hasMetadata) in files)
+        {
+            RootFileEnumerationEntry entry = result.GetEntries(group).Single();
+            Assert.AreEqual(path, entry.Path);
+            Assert.AreEqual(1UL, result.GetQueryHitCount(group), group);
+            Assert.AreEqual(hasMetadata ? writeTime : null, entry.LastWriteTimeUtc, group);
+            Assert.AreEqual(hasMetadata ? 3L : null, entry.FileSize, group);
+        }
+        Assert.IsTrue(result.GetEntries(RootFileEnumerationService.DirectoriesGroupName).Single().LastWriteTimeUtc.HasValue);
+    }
+
     /// <summary>保証：空白を含む資源名の所有先と逆引きは、管理側の走査でもEverythingの走査と一致する。</summary>
     [TestMethod]
     public void BuildFromAbsolutePaths_PreservesWhiteSpaceInResourceNames()

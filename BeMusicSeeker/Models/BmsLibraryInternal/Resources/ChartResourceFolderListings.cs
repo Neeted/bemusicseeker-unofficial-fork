@@ -42,7 +42,7 @@ internal sealed class ChartResourceFolderListings
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            // 名前の末尾の空白やピリオドを正規化で別名にしないよう、列挙結果のパスは正規化しません。
+            // 名前だけを使うため、件数分のパスの正規化を省きます。
             foreach (string path in Directory.EnumerateFiles(LongPathFileSystem.ToExtendedPath(directory)))
             {
                 names.Add(Path.GetFileName(path));

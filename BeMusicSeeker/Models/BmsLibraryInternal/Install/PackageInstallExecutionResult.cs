@@ -66,19 +66,24 @@ internal sealed class PackageInstallSessionPhysicalMutation
     /// <param name="preparedCommit">stage/promotion 済み executor state。</param>
     /// <param name="applyLiveState">canonical internal apply 成功後に package live state を進める callback。</param>
     /// <param name="destinationDirectory">operation-level resource scan に追加する成功 destination root。</param>
+    /// <param name="mayHavePlacedResources">音声・画像・動画を置いた可能性があるかどうか。一件も置いていないと確定できた場合だけ偽にします。</param>
     internal PackageInstallSessionPhysicalMutation(
         FileDbMutationPreparedCommit preparedCommit,
         Action<IReadOnlyDictionary<(ChartFileKind Kind, string Path), ChartFile>> applyLiveState,
-        string destinationDirectory, IEnumerable<string> successfulTextDirectories = null)
+        string destinationDirectory, IEnumerable<string> successfulTextDirectories = null, bool mayHavePlacedResources = true)
     {
         this.preparedCommit = preparedCommit ?? throw new ArgumentNullException(nameof(preparedCommit));
         this.applyLiveState = applyLiveState;
         DestinationDirectory = destinationDirectory;
+        MayHavePlacedResources = mayHavePlacedResources;
         SuccessfulTextDirectories = Array.AsReadOnly((successfulTextDirectories ?? []).ToArray());
     }
 
     /// <summary>resource index の operation-scoped scan 対象 destination directory。</summary>
     internal string DestinationDirectory { get; }
+
+    /// <summary>導入先へ音声・画像・動画を置いた可能性があるかどうか。偽の導入先は既存譜面の充足率を変えません。</summary>
+    internal bool MayHavePlacedResources { get; }
 
     /// <summary>Prepare成功の非directory TXTの確定宛先親です。</summary>
     internal IReadOnlyList<string> SuccessfulTextDirectories { get; }

@@ -81,6 +81,9 @@ internal sealed partial class LibraryMutationOwner
         private readonly List<ChartPackage> installRowsToUpsert = [];
         private readonly List<PackageInstallSessionPhysicalMutation> preparedPackageMutations = [];
         private readonly HashSet<string> installedResourceDirectories = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>導入先のうち、音声・画像・動画を置いた可能性があるものです。既存譜面の再評価の対象をここから決めます。</summary>
+        private readonly HashSet<string> resourcePlacedInstallDirectories = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<Action> requiredDurableFinalizers = [];
         private Action<IReadOnlyList<ChartFile>> installMaintenanceFinalizer;
         private readonly List<FileDbMutationDestinationTypeConflict> destinationTypeConflicts = [];
@@ -318,6 +321,7 @@ internal sealed partial class LibraryMutationOwner
             if (!string.IsNullOrWhiteSpace(physicalMutation.DestinationDirectory))
             {
                 installedResourceDirectories.Add(physicalMutation.DestinationDirectory);
+                if (physicalMutation.MayHavePlacedResources) { resourcePlacedInstallDirectories.Add(physicalMutation.DestinationDirectory); }
             }
         }
 
@@ -359,12 +363,12 @@ internal sealed partial class LibraryMutationOwner
 
         /// <summary>
         /// 導入後の保守を実行する唯一の終端処理を登録します。<see cref="Commit"/> は、導入先の逆引き反映が成功した後、
-        /// 他の必須の終端処理より前に一度だけ呼び、変更セッションが実際にファイルを置いた導入先の既存譜面を渡します。
+        /// 他の必須の終端処理より前に一度だけ呼び、変更セッションが音声・画像・動画を置いた可能性のある導入先の既存譜面を渡します。
         /// 保守・表示・集合反映の順序を、登録順への暗黙の依存にしないための専用の口です。
         /// </summary>
         /// <param name="finalizer">
-        /// 導入先の既存譜面を受け取る保守の終端処理。既存譜面は、今回追加した譜面を除き、導入先の配下と、
-        /// 変更前の資源索引に Entry がある導入先の祖先ディレクトリ直下の所持譜面を、種別とパスで重複なく集めたものです。
+        /// 導入先の既存譜面を受け取る保守の終端処理。既存譜面は、今回追加した譜面を除き、資源を置いた可能性のある導入先の配下と、
+        /// その祖先（変更前の資源索引に Entry があるか、走査した別の導入先に含まれるもの）の直下の所持譜面を、種別とパスで重複なく集めたものです。
         /// 例外は必須反映失敗として保持され、後続の必須の終端処理と完全成功の公開を止めます。
         /// </param>
         /// <exception cref="InvalidOperationException">二回目の登録です。</exception>
@@ -927,13 +931,31 @@ internal sealed partial class LibraryMutationOwner
         }
 
         /// <summary>
-        /// 導入後の保守で再評価する既存譜面を集めます。走査に成功した導入先の配下の所持譜面と、変更前の資源索引に Entry がある
-        /// 必須祖先の直下の所持譜面から、今回追加した譜面を除き、種別とパスで重複を除きます。全所持の走査・複製はしません。
+        /// 導入後の保守で再評価する既存譜面を集めます。資源を置いた可能性のある導入先のうち走査に成功したものの配下と、その祖先の直下の
+        /// 所持譜面から、今回追加した譜面を除き、種別とパスで重複を除きます。全所持の走査・複製はしません。
         /// </summary>
+        /// <remarks>
+        /// 資源を置いていない導入先は既存譜面の充足率を変えないため、対象の根拠にしません。ただし、その直下の譜面が子階層の別の導入先に置いた資源を
+        /// 参照する場合があるため、走査した導入先に含まれる祖先は、必須祖先と同じく直下を対象にします。
+        /// </remarks>
         private IReadOnlyList<ChartFile> CollectExistingInstallMaintenanceCharts(FolderResourceApplyResult folderResources)
         {
-            HashSet<string> subtreeRoots = DirectoryResourceLookupCache.NormalizeSourceRoots(folderResources.ScannedInstallDirectories);
-            if (subtreeRoots.Count == 0 && folderResources.RequiredAncestors.Count == 0)
+            HashSet<string> placedScopes = new(resourcePlacedInstallDirectories.Select(Lr2FolderPath.NormalizeDirectoryPath), StringComparer.OrdinalIgnoreCase);
+            var requiredAncestors = new HashSet<string>(folderResources.RequiredAncestors, StringComparer.OrdinalIgnoreCase);
+            var scannedScopes = new HashSet<string>(folderResources.ScannedInstallDirectories, StringComparer.OrdinalIgnoreCase);
+            HashSet<string> subtreeRoots = DirectoryResourceLookupCache.NormalizeSourceRoots(scannedScopes.Where(placedScopes.Contains));
+            var directParents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var visitedAncestors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string scope in placedScopes)
+            {
+                for (string ancestor = Lr2FolderPath.SafeGetParentNormalizedDirectory(scope);
+                    !string.IsNullOrWhiteSpace(ancestor) && visitedAncestors.Add(ancestor);
+                    ancestor = Lr2FolderPath.SafeGetParentNormalizedDirectory(ancestor))
+                {
+                    if (requiredAncestors.Contains(ancestor) || IsWithinScopes(ancestor, scannedScopes)) { directParents.Add(ancestor); }
+                }
+            }
+            if (subtreeRoots.Count == 0 && directParents.Count == 0)
             {
                 return [];
             }
@@ -947,10 +969,10 @@ internal sealed partial class LibraryMutationOwner
                     AddExisting(collection.CreateSnapshotForSubtreeDirectory(
                         root, includeWarningSnapshot: false, includeResourceReferences: false, includeScoreSnapshot: false));
                 }
-                if (folderResources.RequiredAncestors.Count > 0)
+                if (directParents.Count > 0)
                 {
                     AddExisting(collection.CreateSnapshotForDirectChildDirectories(
-                        folderResources.RequiredAncestors, includeWarningSnapshot: false, includeResourceReferences: false, includeScoreSnapshot: false));
+                        directParents, includeWarningSnapshot: false, includeResourceReferences: false, includeScoreSnapshot: false));
                 }
             }
             return [.. existing.Values];

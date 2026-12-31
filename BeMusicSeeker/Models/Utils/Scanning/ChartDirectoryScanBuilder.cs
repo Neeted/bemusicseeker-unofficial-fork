@@ -59,9 +59,10 @@ internal static class ChartDirectoryScanBuilder
         List<RootFileEnumerationGroup> groups =
         [
             new RootFileEnumerationGroup(ChartGroupName, ResolveChartExtensions(chartExtensions)),
-            new RootFileEnumerationGroup(AudioGroupName, AudioExtensions),
-            new RootFileEnumerationGroup(ImageGroupName, ImageExtensions),
-            new RootFileEnumerationGroup(MovieGroupName, MovieExtensions)
+            // 資源はパスだけを索引に使います。件数が譜面よりはるかに多いため、日時・サイズを取得しません。
+            new RootFileEnumerationGroup(AudioGroupName, AudioExtensions, requiresFileMetadata: false),
+            new RootFileEnumerationGroup(ImageGroupName, ImageExtensions, requiresFileMetadata: false),
+            new RootFileEnumerationGroup(MovieGroupName, MovieExtensions, requiresFileMetadata: false)
         ];
         if (includeTextFiles)
         {

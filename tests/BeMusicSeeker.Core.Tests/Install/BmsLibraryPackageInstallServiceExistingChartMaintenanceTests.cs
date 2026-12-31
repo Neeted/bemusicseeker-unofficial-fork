@@ -10,7 +10,7 @@ using static BeMusicSeeker.TestSupport.Components.InstallServiceComponentTestSup
 namespace BeMusicSeeker.Tests;
 
 /// <summary>
-/// 導入後に、変更セッションが資源を置いた導入先の既存譜面を一回の保守で再評価すること、
+/// 導入後に、変更セッションが資源を置いた導入先の既存譜面だけを一回の保守で再評価すること、
 /// 資源のみ導入の「新規」表示が保守後の現在値から作られることを、実FS・実SQLiteと本番の入口で確認します。
 /// </summary>
 [TestClass]
@@ -61,7 +61,7 @@ public sealed class BmsLibraryPackageInstallServiceExistingChartMaintenanceTests
 
     private static TestBmsLibrary CreateLibrary(ApplicationDatabaseScope scope, string songDb, string root, IRootFileEnumerator? enumerator,
         IEnumerable<ChartFile> charts, IEnumerable<ChartPackage> pending, bool deleteSource = false, string? installDir = null,
-        IBmsLibraryDialogService? dialogs = null, params string[] indexRoots)
+        IBmsLibraryDialogService? dialogs = null, bool smartOverwrite = false, params string[] indexRoots)
     {
         var library = new TestBmsLibrary(scope, songDb, null, null, new RealFileMutationService(), dialogs ?? new RecordingDialogService(),
             new TestUiScheduler(() => null), () => new BmsLibraryOptionsSnapshot
@@ -70,7 +70,7 @@ public sealed class BmsLibraryPackageInstallServiceExistingChartMaintenanceTests
                 BMSInstallDir = installDir ?? root,
                 FolderNameFormat = "%TITLE%",
                 DeletePendingPackageSourceAfterInstall = deleteSource,
-                EnableSmartComponentOverwrite = false
+                EnableSmartComponentOverwrite = smartOverwrite
             }, settings: TestBmsFactory.CreateRootSettings([root]), rootFileEnumerator: enumerator)
         {
             BmsCharts = [.. charts],
@@ -312,7 +312,7 @@ public sealed class BmsLibraryPackageInstallServiceExistingChartMaintenanceTests
     /// </summary>
     /// <remarks>
     /// 兄弟の譜面はファイルを削除して読めなくし、読まれれば案内が出る状態にする。自動導入は入力フォルダを登録してそのまま導入し、
-    /// 導入先は書式 %TITLE% でライブラリ直下の New になる。強制導入と同じ終端処理を別の呼出し箇所で登録するため、自動導入の行で登録漏れを検出する。
+    /// フォルダごと移動する強制・自動導入では、置いた資源の有無を確定できないため再評価する。導入先は書式 %TITLE% でライブラリ直下の New になる。強制導入と同じ終端処理を別の呼出し箇所で登録するため、自動導入の行で登録漏れを検出する。
     /// 自動導入では再検査と詳細解析の実通知も記録する。Entry がある場合に異なる分母と対象、評価後の不定の反映への切替を確認し、
     /// 追加譜面以外を詳細解析の件数に混ぜる誤りや終端で再検査へ戻る誤りを検出する。
     /// </remarks>
@@ -714,6 +714,148 @@ public sealed class BmsLibraryPackageInstallServiceExistingChartMaintenanceTests
     }
 
     /// <summary>
+    /// 一回の推定先導入で、音声・画像・動画を一件でも置いた導入先の配下と、その資源へ届く祖先の直下だけを再評価し、
+    /// 譜面とTXTだけを置いた導入先の配下・祖先直下・別の子階層は評価しない。資源を置かない導入先でも走査と索引の更新は行い、追加した譜面を最終配置で評価する。
+    /// 操作全体での一括判定、同じ導入先での先勝ち・後勝ち、資源を置いた子階層を参照する親の漏れ、走査ごと省く誤りを検出する。
+    /// </summary>
+    /// <remarks>
+    /// 保守行を実配置より少ない存在数で保存し、直りと残りで評価の有無を観測する。P と P2 は資源索引にあり、Lib はない。
+    /// P2/F の音源は索引の構築後に外から置き、追加した譜面の充足で走査の実行を観測する。
+    /// </remarks>
+    [TestMethod]
+    public void EstimatedInstall_MixedDestinations_ReevaluatesOnlyChartsReachableFromPlacedResources()
+    {
+        var scope = new ApplicationDatabaseScope();
+        WithTemporarySongDb((songDb, root) =>
+        {
+            string lib = Path.Combine(root, "Lib"), parent = Path.Combine(lib, "P"), dest = Path.Combine(parent, "D"), sub = Path.Combine(dest, "sub"), other = Path.Combine(dest, "other");
+            string parent2 = Path.Combine(lib, "P2"), textOnly = Path.Combine(parent2, "F"), image = Path.Combine(lib, "I"), movie = Path.Combine(lib, "V");
+            string p = CreateBmsFile(parent, "p.bms", "#TITLE p\n#BPM 120\n#WAV01 D/sub/two.wav\n#00111:01");
+            string d = CreateBmsFile(dest, "d.bms", "#TITLE d\n#BPM 120\n#WAV01 sub/two.wav\n#00111:01");
+            string s = CreateBmsFile(sub, "s.bms", "#TITLE s\n#BPM 120\n#WAV01 two.wav\n#00111:01");
+            string o = CreateBmsFile(other, "o.bms", ToneReference + "\n#COMMENT o");
+            string q = CreateBmsFile(parent2, "q.bms", "#TITLE q\n#BPM 120\n#WAV01 F/tone.wav\n#00111:01");
+            string f = CreateBmsFile(textOnly, "f.bms", ToneReference + "\n#COMMENT f");
+            string i = CreateBmsFile(image, "i.bms", ToneReference + "\n#COMMENT i");
+            string v = CreateBmsFile(movie, "v.bms", ToneReference + "\n#COMMENT v");
+            foreach (string directory in new[] { other, image, movie }) { File.WriteAllBytes(Path.Combine(directory, "tone.wav"), [1]); }
+            string[] evaluated = [p, d, s, i, v], skipped = [o, q, f];
+            ChartFile[] owned = [.. evaluated.Concat(skipped).Select(path => Owned(path, 0))];
+            (string Destination, string? Resource)[] inputs =
+            [
+                (dest, null), (sub, null), (sub, "two.wav"), (sub, null), (textOnly, "readme.txt"), (image, "bg.PNG"), (movie, "movie.mp4")
+            ];
+            List<ChartPackage> packages = [];
+            List<string> added = [];
+            for (int index = 0; index < inputs.Length; index++)
+            {
+                string source = Path.Combine(root, "Pending" + index), name = $"n{index}.bms";
+                CreateBmsFile(source, name, ToneReference + "\n#COMMENT n" + index);
+                if (inputs[index].Resource is { } resource) { File.WriteAllBytes(Path.Combine(source, resource), [1]); }
+                packages.Add(Package(source, inputs[index].Destination, name));
+                added.Add(Path.Combine(inputs[index].Destination, name));
+            }
+            Seed(scope, songDb, owned, [.. packages]);
+            CreateAudit(scope, songDb);
+            TestBmsLibrary library = CreateLibrary(scope, songDb, lib, null, owned, packages, indexRoots: [parent, parent2]);
+            File.WriteAllBytes(Path.Combine(textOnly, "tone.wav"), [1]);
+            try
+            {
+                Assert.IsTrue(owned.All(chart => ReadMaintenance(scope, songDb, chart.Path)!.wav_files_existing == 0), "全ての既存譜面の保守行は古い。");
+                PendingInstallBatchResult result = library.InstallPendingPackagesToEstimatedDestinationsWithReceipt([.. packages], new LibraryOperationNotices());
+
+                Assert.IsTrue(result.SessionReceipt.DurableCommit, result.SessionReceipt.PrimaryFailure?.ToString());
+                Assert.IsFalse(result.SessionReceipt.HasRequiredFailure, result.SessionReceipt.PrimaryFailure?.ToString());
+                foreach (string path in evaluated)
+                {
+                    Assert.AreEqual(1, ReadMaintenance(scope, songDb, path)!.wav_files_existing, path + " は再評価する。");
+                    Assert.AreEqual(1, AuditCount(scope, songDb, "maintenance", path), path + " の保存は一回。");
+                }
+                foreach (string path in skipped)
+                {
+                    Assert.AreEqual(0, ReadMaintenance(scope, songDb, path)!.wav_files_existing, path + " は再評価しない。");
+                    Assert.AreEqual(0, AuditCount(scope, songDb, "maintenance", path), path + " は保存しない。");
+                }
+                foreach (string path in added) { Assert.IsNotNull(ReadMaintenance(scope, songDb, path), path + " は新規解析で保存する。"); }
+                Assert.AreEqual(1, ReadMaintenance(scope, songDb, added[4])!.wav_files_existing, "資源を置かない導入先でも走査し、追加譜面を最終配置で評価する。");
+            }
+            finally { library.RequestShutdown("existing-maintenance-placed-resources"); }
+        });
+    }
+
+    /// <summary>
+    /// 単独ファイルの強制導入と、スマート上書きで資源が配置計画から落ちた既所持資源の上書きでも、資源を置かなければ既存譜面を再評価しない。
+    /// 追加した譜面の保存、確定、「新規」表示は行う。入口ごとの既定値への取り違えと、入力側の資源の有無で判定する誤りを検出する。
+    /// </summary>
+    /// <remarks>上書きの行では、最後に手動の再スキャンで値が直ることを確認し、保守行が古かったことの対照とする。</remarks>
+    [TestMethod]
+    [DataRow("forceSingleFile")]
+    [DataRow("overwriteDropped")]
+    public void Install_WithoutPlacedResources_DoesNotReevaluateExistingCharts(string entry)
+    {
+        var scope = new ApplicationDatabaseScope();
+        WithTemporarySongDb((songDb, root) =>
+        {
+            bool overwrite = entry == "overwriteDropped";
+            string lib = Path.Combine(root, "Lib"), source = Path.Combine(root, "Pending");
+            string existing = CreateBmsFile(lib, "existing.bms", ToneReference), tone = Path.Combine(lib, "tone.wav");
+            File.WriteAllBytes(tone, [1]);
+            ChartPackage package;
+            if (overwrite)
+            {
+                File.Copy(existing, CreateBmsFile(source, "existing.bms", ToneReference), true);
+                File.Copy(tone, Path.Combine(source, "tone.wav"));
+                File.SetLastWriteTimeUtc(Path.Combine(source, "tone.wav"), File.GetLastWriteTimeUtc(tone));
+                package = Package(source, null, "existing.bms");
+            }
+            else
+            {
+                CreateBmsFile(source, "New.bms", "#TITLE New\n#BPM 120\n#WAV01 tone.wav\n#00111:01");
+                package = Package(source, null, "New.bms");
+                package.path = Path.Combine(source, "New.bms");
+            }
+            ChartFile[] owned = [Owned(existing, 0)];
+            Seed(scope, songDb, owned, package);
+            CreateAudit(scope, songDb);
+            TestBmsLibrary library = CreateLibrary(scope, songDb, lib, null, owned, [package], smartOverwrite: overwrite, indexRoots: [lib]);
+            try
+            {
+                var notices = new LibraryOperationNotices();
+                LibraryMutationSessionReceipt? receipt;
+                if (overwrite)
+                {
+                    PendingInstalledOnlyResourceOverwriteResult result = library.OverwritePendingInstalledOnlyPackagesResources([package], notices);
+                    Assert.AreEqual(1, result.SucceededInstall);
+                    receipt = result.SessionReceipt;
+                }
+                else
+                {
+                    receipt = library.ForceInstallPendingPackagesWithReceipt([package], approveNormalInstallOverride: true, approvedNormalInstallOverridePackages: null, notices);
+                }
+
+                Assert.IsNotNull(receipt);
+                Assert.IsTrue(receipt.DurableCommit, receipt.PrimaryFailure?.ToString());
+                Assert.IsFalse(receipt.HasRequiredFailure, receipt.PrimaryFailure?.ToString());
+                Assert.IsFalse(library.ChartPackagesPending.Contains(package), "導入に成功して保留を解除する。");
+                Assert.AreEqual(0, ReadMaintenance(scope, songDb, existing)!.wav_files_existing, "資源を置いていないので再評価しない。");
+                Assert.AreEqual(0, AuditCount(scope, songDb, "maintenance", existing));
+                ChartFile current = library.BmsCharts.Single(chart => chart.Path == existing);
+                if (overwrite)
+                {
+                    PackageChartEntry shown = library.ChartPackagesInstalled.Single().ChartEntries.Single();
+                    Assert.AreSame(current.Token, shown.Chart.Token, "「新規」は所持の現在値を表示する。");
+                    library.RescanResourceHealthCharts([current]);
+                    Assert.AreEqual(1, ReadMaintenance(scope, songDb, existing)!.wav_files_existing, "手動の再スキャンで直る。");
+                    return;
+                }
+                string added = library.BmsCharts.Single(chart => chart.Path != existing).Path;
+                Assert.IsNotNull(ReadMaintenance(scope, songDb, added), "追加した譜面は新規解析で保存する。");
+            }
+            finally { library.RequestShutdown("existing-maintenance-no-resource"); }
+        });
+    }
+
+    /// <summary>
     /// 既所持資源の上書きで、二つの導入先へ二つのパッケージを一回で上書きしても、両方の既存譜面の保守行は一回ずつ保存し、
     /// 所持集合の版の増分は1で、更新通知は警告・保守の効果を含み Source の効果を含まない。
     /// 導入先ごとの保存・公開を行う誤りと、資源だけの上書きを譜面の追加として通知する誤りを検出する。
@@ -831,10 +973,12 @@ public sealed class BmsLibraryPackageInstallServiceExistingChartMaintenanceTests
     /// 必須反映失敗にして資源索引の世代を変えず、表示を公開しない。失敗しても保守を走らせる誤りを検出する。
     /// 任意の導入先走査が失敗した場合は、その導入先の既存譜面だけを対象から外し、追加した譜面は新規解析し、必須反映失敗にしない。
     /// </summary>
-    /// <remarks>mode: required は Entry がある祖先を含む走査要求を不完全にする、requiredThrow は同じ要求で例外にする、optional は祖先がない導入先の走査を失敗させる。</remarks>
+    /// <remarks>requiredWithoutResource は資源を置かない導入で required と同じ失敗にし、再評価の省略が走査まで省く誤りを検出する。
+    /// mode: required は Entry がある祖先を含む走査要求を不完全にする、requiredThrow は同じ要求で例外にする、optional は祖先がない導入先の走査を失敗させる。</remarks>
     [TestMethod]
     [DataRow("required")]
     [DataRow("requiredThrow")]
+    [DataRow("requiredWithoutResource")]
     [DataRow("optional")]
     public void EstimatedInstall_ScanFailure_FollowsRequiredAndOptionalScanContract(string mode)
     {
@@ -848,7 +992,7 @@ public sealed class BmsLibraryPackageInstallServiceExistingChartMaintenanceTests
             string p = CreateBmsFile(parent, "p.bms", "#TITLE p\n#BPM 120\n#WAV01 D/tone.wav\n#00111:01");
             string source = Path.Combine(root, "Pending");
             CreateBmsFile(source, "n.bms", ToneReference + "\n#COMMENT n");
-            File.WriteAllBytes(Path.Combine(source, "tone.wav"), [1]);
+            if (mode != "requiredWithoutResource") { File.WriteAllBytes(Path.Combine(source, "tone.wav"), [1]); }
             ChartFile[] owned = [Owned(d, 0), Owned(p, 0)];
             ChartPackage package = Package(source, dest, "n.bms");
             Seed(scope, songDb, owned, package);

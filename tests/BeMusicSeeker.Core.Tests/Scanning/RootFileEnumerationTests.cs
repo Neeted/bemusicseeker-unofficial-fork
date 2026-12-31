@@ -736,6 +736,40 @@ public sealed class RootFileEnumerationTests
     }
 
     /// <summary>
+    /// 日時・サイズを使わないグループと使うグループの両方に一致するファイルは、どちらの項目でも実際の値を持つ。
+    /// グループの順序や先に一致した指定だけで取得を省く誤りと、全ファイル指定を見落とす誤りを検出する。
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void FastEnumerator_FileAlsoMatchedByMetadataGroupKeepsMetadata(bool includeAllFiles)
+    {
+        string root = Directory.CreateDirectory(Path.Combine(CaseWorkspace.RootDirectory, "metadata")).FullName;
+        string pathOnly = Path.Combine(root, "tone.wav"), both = Path.Combine(root, "both.ogg");
+        File.WriteAllBytes(pathOnly, [1]);
+        File.WriteAllBytes(both, [1, 2]);
+
+        RootFileEnumerationResult result = new FastRootFileEnumerator().EnumerateFiles([root],
+        [
+            new RootFileEnumerationGroup("paths", [".wav", ".ogg"], requiresFileMetadata: false),
+            new RootFileEnumerationGroup("values", [".ogg"], includeAllFiles)
+        ]);
+
+        Assert.IsTrue(RootFileEnumerationService.IsAuthoritativeComplete(result), result.IncompleteReason);
+        Assert.AreEqual(2, result.TotalFileCount);
+        CollectionAssert.AreEquivalent(new[] { pathOnly, both }, result.GetPaths("paths").ToList());
+        foreach (string group in new[] { "paths", "values" })
+        {
+            RootFileEnumerationEntry entry = result.GetEntry(group, both);
+            Assert.AreEqual(2, entry.FileSize, group);
+            Assert.AreEqual(File.GetLastWriteTimeUtc(both), entry.LastWriteTimeUtc, group);
+        }
+        RootFileEnumerationEntry single = result.GetEntry("paths", pathOnly);
+        Assert.AreEqual(includeAllFiles ? 1L : null, single.FileSize);
+        Assert.AreEqual(includeAllFiles, single.LastWriteTimeUtc.HasValue);
+    }
+
+    /// <summary>
     /// 走査ルート自体が除外対象ならディレクトリも返さず、除外設定を部分的に無視する誤りを検出する。
     /// </summary>
     [TestMethod]
