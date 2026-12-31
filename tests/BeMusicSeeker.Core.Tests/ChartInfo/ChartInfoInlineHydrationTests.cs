@@ -894,44 +894,334 @@ public sealed class ChartInfoInlineHydrationTests
     }
 
     /// <summary>
-    /// 読取りbatchを跨ぐ同MD5も一回の解析にまとめて両パスへ適用し、batch境界で重複排除を失う誤りを検出する。
+    /// 並列に評価した導入時の生成が、解析の完了順を逆にしても、順序・内容・件数・進捗の件数を一件ずつの処理と同じに保つことを確かめる。
+    /// 完了順での集計、添字の取違え、同じ内容の重複解析（内部単位を跨ぐ場合を含む）、個別の失敗による他の譜面の欠落を検出する。
     /// </summary>
-    /// <remarks>実ファイルsnapshotとDBの既存情報照合を使い、同MD5の解析集約から各パスへの保存適用結果を観測する。commit自体は保存ケースが分担する。</remarks>
+    /// <remarks>
+    /// 実ファイルと実SQLiteを使い、解析関数だけを止めて完了順を決める。四件の解析が同時に止まることで、直列のままの実装も失敗させる。
+    /// 途中の進捗のパスの順序は契約がないため固定しない。
+    /// </remarks>
     [TestMethod]
-    public void ChartInfoInlineBuildService_GroupsDuplicateBmsMd5AcrossReadBatches()
+    public void ChartInfoInlineBuildService_ParallelEvaluationKeepsInputOrderAcrossReversedCompletion()
     {
-        WithTemporarySongDb(delegate (string tempRootPath, string songDbPath)
+        WithTemporarySongDb(delegate (string root, string songDbPath)
         {
-            string firstPath = Path.Combine(tempRootPath, "duplicate-batch-a.bms");
-            string secondPath = Path.Combine(tempRootPath, "duplicate-batch-b.bms");
-            const string content = "#PLAYER 1\r\n#TITLE duplicate batch\r\n#PLAYLEVEL 6\r\n#BPM 125\r\n#00111:01\r\n";
-            File.WriteAllText(firstPath, content, Encoding.ASCII);
-            File.WriteAllText(secondPath, content, Encoding.ASCII);
-            ChartFileSnapshot firstSnapshot = ChartFileContentReader.ReadSnapshot(firstPath);
-            ChartFile firstFile = (ChartTestValues.Empty() with { Path = firstPath });
-            ChartFile secondFile = (ChartTestValues.Empty() with { Path = secondPath });
-            firstFile = firstFile with { Md5 = firstSnapshot.Md5 };
-            secondFile = secondFile with { Md5 = firstSnapshot.Md5 };
+            string WriteChart(string name, string content)
+            {
+                string path = Path.Combine(root, name);
+                File.WriteAllText(path, content, Encoding.ASCII);
+                return path;
+            }
+            static string Bms(string title, int level) =>
+                "#PLAYER 1\r\n#TITLE " + title + "\r\n#PLAYLEVEL " + level + "\r\n#BPM 120\r\n#00111:01\r\n";
+            const string broken = "#PLAYER 1\r\n#TITLE bad\r\n#00111:01\r\n";
+            const string bmson = "{\"info\":{\"mode_hint\":\"beat-7k\",\"level\":3,\"init_bpm\":120},\"sound_channels\":[{\"name\":\"tone\",\"notes\":[{\"x\":1,\"y\":0}]}]}";
+            string a = WriteChart("a.bms", Bms("a", 1));
+            string missing = Path.Combine(root, "missing.bms");
+            string b = WriteChart("b.bms", broken);
+            string a2 = WriteChart("a2.bms", Bms("a", 1));
+            string c = WriteChart("c.bmson", bmson);
+            string stored = WriteChart("stored.bms", Bms("stored", 5));
+            string failed = WriteChart("failed.bms", Bms("failed", 6));
+            string x = WriteChart("x.bms", Bms("x", 7));
+            string a3 = WriteChart("a3.bms", Bms("a", 1));
+            string b2 = WriteChart("b2.bms", broken);
+            string c2 = WriteChart("c2.bmson", bmson);
+            string d = WriteChart("d.bms", Bms("d", 4));
+            string[] inputs = [a, missing, b, a2, c, stored, failed, x, a3, b2, c2, d];
+            var snapshots = inputs.Where(path => path != missing).ToDictionary(path => path, ChartFileContentReader.ReadSnapshot);
+            Assert.AreEqual(7, snapshots.Values.Select(snapshot => snapshot.Md5).Distinct().Count(), "前提：同じ内容は A、B、C の組だけ。");
+
+            var gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath);
+            gateway.UpsertChartInfos([CreateChartInfoRow(
+                snapshots[stored].Sha256, snapshots[stored].Md5, BmsLibraryDbGateway.CurrentChartInfoParserVersion)]);
+            gateway.UpsertChartInfoParseFailures([CreateChartInfoParseFailureRow(
+                snapshots[failed].Md5, snapshots[failed].Sha256, failed, BmsLibraryDbGateway.CurrentChartInfoParserVersion,
+                "parse_failed", "InvalidDataException", "current failure", null)]);
+
+            Dictionary<string, ParseGate> gates = new[] { a, b, c, x }.ToDictionary(path => path, _ => new ParseGate());
+            var parsedPaths = new ConcurrentQueue<string>();
+            var progress = new ConcurrentQueue<PackageInstallProgressUpdate>();
+            var warnings = new ConcurrentQueue<string>();
             var service = new ChartInfoInlineBuildService(
-                new ChartInfoBuildService(),
-                batchSizeOverride: 1);
+                new ChartInfoBuildService(null, workerCountOverride: 6, parseBytes: (bytes, path, md5, sha256, timeout) =>
+                {
+                    parsedPaths.Enqueue(path);
+                    gates.TryGetValue(path, out ParseGate? gate);
+                    gate?.Entered.Set();
+                    gate?.Release.Wait();
+                    try
+                    {
+                        return path == x
+                            ? throw new InvalidOperationException("internal failure")
+                            : ChartInfoParser.ParseBytesDetailed(bytes, path, md5, sha256, encodingName: null, timeout: timeout, retainChartString: false);
+                    }
+                    finally
+                    {
+                        gate?.Exited.Set();
+                    }
+                }),
+                batchSizeOverride: 8);
+            Task<ChartInfoInlineBuildResult> operation = ConcurrencyProbe.StartDedicated(() => service.BuildForExistingCharts(
+                gateway,
+                inputs.Select(path => ChartTestValues.Empty(path.EndsWith(".bmson", StringComparison.Ordinal) ? ChartFileKind.Bmson : ChartFileKind.Bms) with { Path = path }),
+                logInstallPerformanceWarn: warnings.Enqueue,
+                progressWriter: new DelegateProgressWriter(progress.Enqueue)));
+            try
+            {
+                foreach (ParseGate gate in gates.Values)
+                {
+                    ConcurrencyProbe.AssertSignalsWhileHeld(gate.Entered, operation, "四件の解析が同時に始まる");
+                }
+                foreach (string path in new[] { x, c, b })
+                {
+                    gates[path].Release.Set();
+                    ConcurrencyProbe.WaitForSignal(gates[path].Exited, operation, "解放した解析の終了");
+                }
+                // A の組（二件）だけを残し、読取り失敗・保存済みの成功と失敗・完了した三件が数えられる。
+                ConcurrencyProbe.WaitUntil(() => progress.Any(update => update.Index == 6), operation, "A の保留中も処理済み件数が進む");
+                gates[a].Release.Set();
+            }
+            finally
+            {
+                foreach (ParseGate gate in gates.Values)
+                {
+                    gate.Release.Set();
+                }
+                ((IAsyncResult)operation).AsyncWaitHandle.WaitOne();
+            }
+            ChartInfoInlineBuildResult result = operation.GetAwaiter().GetResult();
 
-            ChartInfoInlineBuildResult result = service.BuildForExistingCharts(
-                new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath),
-                [
-                    (firstFile),
-                    (secondFile)
-                ]);
+            string[] applied = [a, a2, b, c, stored, failed, x, a3, b2, c2, d];
+            CollectionAssert.AreEqual(applied, result.StorageApplications.Select(application => application.Chart.Path).ToArray());
+            CollectionAssert.AreEqual(
+                applied.Select(path => snapshots[path].Md5).ToArray(),
+                result.StorageApplications.Select(application => application.Md5).ToArray());
+            string[] withoutRow = [b, failed, x, b2];
+            CollectionAssert.AreEqual(
+                applied.Select(path => withoutRow.Contains(path) ? null : snapshots[path].Sha256).ToArray(),
+                result.StorageApplications.Select(application => application.Row?.sha256).ToArray());
+            CollectionAssert.AreEqual(
+                new[] { a, c, d }.Select(path => snapshots[path].Sha256).ToArray(),
+                result.ChartInfoRows.Select(row => row.sha256).ToArray());
+            CollectionAssert.AreEqual(new int?[] { 1, 3, 4 }, result.ChartInfoRows.Select(row => row.level).ToArray());
+            CollectionAssert.AreEqual(
+                new[] { a, c, stored, d }.Select(path => snapshots[path].Sha256).ToArray(),
+                result.AppliedRows.Select(row => row.sha256).ToArray());
+            Assert.AreEqual(b, result.ParseFailureRows.Single().path);
+            CollectionAssert.AreEqual(
+                new[] { a, c, d }.Select(path => snapshots[path].Md5).ToArray(),
+                result.ParseFailureDeleteMd5s.ToArray());
+            Assert.AreEqual(7, result.TargetCount);
+            Assert.AreEqual(3, result.SuccessCount);
+            Assert.AreEqual(1, result.CurrentSkippedCount);
+            Assert.AreEqual(1, result.FailureSkippedCount);
+            Assert.AreEqual(2, result.ParseFailedCount);
+            Assert.AreEqual(1, result.FailurePersistedCount);
+            Assert.AreEqual(3, result.FailureClearedCount);
+            Assert.AreEqual(1, result.ReadFailedCount);
+            CollectionAssert.AreEquivalent(new[] { a, b, c, x, d }, parsedPaths.ToArray());
+            Assert.AreEqual(1, warnings.Count(message => message.Contains("read_failed", StringComparison.Ordinal)
+                && message.Contains("missing.bms", StringComparison.Ordinal)));
 
-            Assert.AreEqual(1, result.TargetCount);
-            Assert.AreEqual(1, result.SuccessCount);
-            Assert.AreEqual(1, result.ChartInfoRows.Count);
-            Assert.AreEqual(1, result.AppliedRows.Count);
-            Assert.AreEqual(2, result.StorageApplications.Count);
-            CollectionAssert.AreEquivalent(
-                new[] { firstPath, secondPath },
-                result.StorageApplications.Select(application => application.Chart.Path).ToArray());
+            PackageInstallProgressUpdate[] updates = [.. progress];
+            Assert.AreEqual(new PackageInstallProgressUpdate(PackageInstallProgressKind.Apply, string.Empty, 0, 0), updates[^1]);
+            PackageInstallProgressUpdate[] analyses = updates[..^1];
+            Assert.IsTrue(analyses.All(update => update.Kind == PackageInstallProgressKind.Analyze && update.Total == inputs.Length));
+            Assert.AreEqual(0, analyses[0].Index);
+            Assert.AreEqual(inputs.Length, analyses[^1].Index);
+            Assert.IsTrue(analyses.Zip(analyses.Skip(1)).All(pair => pair.First.Index < pair.Second.Index), "処理済み件数は増加だけする。");
         });
+    }
+
+    /// <summary>導入時の生成は並列度の上限まで評価を重ね、ファイル差分用の入口は一件ずつ評価する。上限の無視と、差分側で並列が二重になる誤りを検出する。</summary>
+    /// <remarks>解析関数の入口で許可を待たせ、同時に入った件数の最大値を観測する。</remarks>
+    [TestMethod]
+    [DataRow(false, 2)]
+    [DataRow(true, 1)]
+    public void ChartInfoInlineBuildService_EvaluationHonorsConcurrencyLimitPerEntry(bool fromSnapshots, int expectedConcurrency)
+    {
+        const int chartCount = 4;
+        ChartFile[] charts = [.. Enumerable.Range(0, chartCount).Select(index =>
+        {
+            string path = CaseWorkspace.GetPath(index + ".bms");
+            File.WriteAllText(path, "#TITLE limit" + index + "\r\n#BPM 120\r\n#00111:01\r\n", Encoding.ASCII);
+            return ChartTestValues.Empty() with { Path = path };
+        })];
+        object gate = new object();
+        int running = 0;
+        int maximum = 0;
+        int finished = 0;
+        using var reachedLimit = new ManualResetEventSlim();
+        using var permits = new SemaphoreSlim(0);
+        var service = new ChartInfoInlineBuildService(new ChartInfoBuildService(null, workerCountOverride: 2,
+            parseBytes: (bytes, path, md5, sha256, timeout) =>
+            {
+                lock (gate)
+                {
+                    maximum = Math.Max(maximum, ++running);
+                    if (running >= expectedConcurrency)
+                    {
+                        reachedLimit.Set();
+                    }
+                }
+                permits.Wait();
+                lock (gate)
+                {
+                    running--;
+                    finished++;
+                }
+                return ChartInfoParser.ParseBytesDetailed(bytes, path, md5, sha256, encodingName: null, timeout: timeout, retainChartString: false);
+            }));
+        Task<ChartInfoInlineBuildResult> operation = ConcurrencyProbe.StartDedicated(() => fromSnapshots
+            ? service.BuildForSnapshots(
+                null,
+                charts.Select(chart => InlineChartSnapshotTarget.FromChart(chart, ChartFileContentReader.ReadSnapshot(chart.Path))),
+                new Dictionary<string, ChartParseFailure>())
+            : service.BuildForExistingCharts(null, charts));
+        int released = 0;
+        try
+        {
+            ConcurrencyProbe.AssertSignalsWhileHeld(reachedLimit, operation, "上限の件数が同時に評価される");
+            while (released < chartCount)
+            {
+                permits.Release();
+                released++;
+                ConcurrencyProbe.WaitUntil(() => Volatile.Read(ref finished) >= released, operation, "許可した評価の終了");
+            }
+        }
+        finally
+        {
+            permits.Release(chartCount);
+            ((IAsyncResult)operation).AsyncWaitHandle.WaitOne();
+        }
+        Assert.AreEqual(chartCount, operation.GetAwaiter().GetResult().SuccessCount);
+        Assert.AreEqual(expectedConcurrency, maximum);
+    }
+
+    /// <summary>並列の段から呼ぶ進捗・性能ログ・警告ログが、種類を跨いでも重ならないことを確かめる。並行呼出しに対応しない集約先の破損を検出する。</summary>
+    /// <remarks>
+    /// 警告を出す失敗の評価だけを先に終わらせ、その警告ログまたは進捗の通知を保留する。保留中に性能ログを出す成功の評価を終わらせ、
+    /// そのスレッドが通知の順番を待つまで保留を続ける。進捗を保留する行は、進捗だけ排他を欠くか別のロックを使う誤りを検出する。
+    /// 製品はログ先の例外を握りつぶすため、重なりは記録して最後に表明する。
+    /// </remarks>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ChartInfoInlineBuildService_CallbacksNeverOverlapAcrossWorkers(bool holdProgress)
+    {
+        string diagnosticPath = CaseWorkspace.GetPath("diagnostic.bms");
+        string failingPath = CaseWorkspace.GetPath("failing.bms");
+        File.WriteAllText(diagnosticPath, "#BPM 1\r\n#STOP01 90000\r\n#00009:"
+            + string.Concat(Enumerable.Repeat("01", 40)) + "\r\n#00111:01\r\n", Encoding.ASCII);
+        File.WriteAllText(failingPath, "#TITLE failing\r\n#BPM 120\r\n#00111:01\r\n", Encoding.ASCII);
+        using var bothEntered = new CountdownEvent(2);
+        using var releaseFailing = new ManualResetEventSlim();
+        using var releaseDiagnostic = new ManualResetEventSlim();
+        using var holdStarted = new ManualResetEventSlim();
+        var parsedThreads = new ConcurrentDictionary<Thread, bool>();
+        int armed = 0;
+        int held = 0;
+        int active = 0;
+        int overlapped = 0;
+        int holdEnded = 0;
+        int performanceLogs = 0;
+        int warningLogs = 0;
+        var progress = new ConcurrentQueue<PackageInstallProgressUpdate>();
+
+        void ObserveCallback(bool isProgress)
+        {
+            if (Interlocked.Increment(ref active) > 1)
+            {
+                Volatile.Write(ref overlapped, 1);
+            }
+            if (Volatile.Read(ref armed) == 1 && isProgress == holdProgress && Interlocked.Exchange(ref held, 1) == 0)
+            {
+                holdStarted.Set();
+                releaseDiagnostic.Set();
+                if (SpinWait.SpinUntil(
+                    () => Volatile.Read(ref overlapped) == 1
+                        || parsedThreads.Where(pair => pair.Key != Thread.CurrentThread).All(pair => pair.Value
+                            && (pair.Key.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0),
+                    ConcurrencyProbe.StallTimeout))
+                {
+                    Volatile.Write(ref holdEnded, 1);
+                }
+            }
+            Interlocked.Decrement(ref active);
+        }
+
+        var service = new ChartInfoInlineBuildService(new ChartInfoBuildService(null, workerCountOverride: 2,
+            parseBytes: (bytes, path, md5, sha256, timeout) =>
+            {
+                parsedThreads[Thread.CurrentThread] = false;
+                bothEntered.Signal();
+                (path == failingPath ? releaseFailing : releaseDiagnostic).Wait();
+                try
+                {
+                    return path == failingPath
+                        ? throw new InvalidOperationException("internal failure")
+                        : ChartInfoParser.ParseBytesDetailed(bytes, path, md5, sha256, encodingName: null, timeout: timeout, retainChartString: false);
+                }
+                finally
+                {
+                    parsedThreads[Thread.CurrentThread] = true;
+                }
+            }));
+        Task<ChartInfoInlineBuildResult> operation = ConcurrencyProbe.StartDedicated(() => service.BuildForExistingCharts(
+            null,
+            [ChartTestValues.Empty() with { Path = diagnosticPath }, ChartTestValues.Empty() with { Path = failingPath }],
+            _ =>
+            {
+                Interlocked.Increment(ref performanceLogs);
+                ObserveCallback(isProgress: false);
+            },
+            _ =>
+            {
+                Interlocked.Increment(ref warningLogs);
+                ObserveCallback(isProgress: false);
+            },
+            new DelegateProgressWriter(update =>
+            {
+                progress.Enqueue(update);
+                ObserveCallback(isProgress: true);
+            })));
+        try
+        {
+            Assert.IsTrue(bothEntered.Wait(ConcurrencyProbe.StallTimeout), "二件の評価が同時に始まりませんでした（停止の疑い）。");
+            Volatile.Write(ref armed, 1);
+            releaseFailing.Set();
+            ConcurrencyProbe.AssertSignalsWhileHeld(holdStarted, operation, "失敗した評価の通知の保留");
+        }
+        finally
+        {
+            releaseFailing.Set();
+            releaseDiagnostic.Set();
+            ((IAsyncResult)operation).AsyncWaitHandle.WaitOne();
+        }
+        operation.GetAwaiter().GetResult();
+
+        Assert.AreEqual(1, holdEnded, "通知の保留が観測条件で終わる。");
+        Assert.AreEqual(0, overlapped);
+        Assert.IsTrue(performanceLogs > 0);
+        Assert.IsTrue(warningLogs > 0);
+        Assert.AreEqual(2, progress.Where(update => update.Kind == PackageInstallProgressKind.Analyze).Last().Index);
+    }
+
+    /// <summary>解析の到達・解放・終了を一譜面ごとに制御します。</summary>
+    private sealed class ParseGate
+    {
+        internal ManualResetEventSlim Entered { get; } = new();
+
+        internal ManualResetEventSlim Release { get; } = new();
+
+        internal ManualResetEventSlim Exited { get; } = new();
+    }
+
+    /// <summary>進捗を同期を加えずに渡し、通知側の直列化を隠しません。</summary>
+    private sealed class DelegateProgressWriter(Action<PackageInstallProgressUpdate> write) : IPackageInstallProgressWriter
+    {
+        public void TryWrite(PackageInstallProgressUpdate update) => write(update);
     }
 
     /// <summary>

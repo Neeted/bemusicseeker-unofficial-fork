@@ -22,6 +22,9 @@ internal sealed class ChartInfoBuildService
 {
     private const int DefaultCommitChunkSize = 10000;
 
+    // 導入時の生成は、小規模な再現（12論理CPU）で4並列より増やすと完了がかえって遅くなったため、全件補完とは別の上限を使います。
+    private const int DefaultMaxInlineWorkerDegree = 4;
+
     private static readonly TimeSpan DefaultParseTimeout = TimeSpan.FromSeconds(60.0);
 
     private const int MaxPersistedParseFailureMessageLength = 1024;
@@ -46,7 +49,7 @@ internal sealed class ChartInfoBuildService
     /// 本番では byte[] 読み取り reader と解析 worker を分けて動かします。
     /// </summary>
     /// <param name="readAllBytes">譜面ファイルを byte[] として読み取る関数。</param>
-    /// <param name="workerCountOverride">解析 worker 数の上限。null の場合は CPU 数から自動決定します。</param>
+    /// <param name="workerCountOverride">解析 worker 数の上限。null の場合は CPU 数から自動決定します。導入時の生成の並列度にも使います。</param>
     /// <param name="commitChunkSizeOverride">DB 保存 chunk サイズ。null の場合は既定値を使います。</param>
     /// <param name="parseTimeoutOverride">1譜面あたりの解析 timeout。null の場合は既定値を使います。</param>
     /// <param name="parseBytes">実解析境界の関数。nullなら既存の詳細解析器を使い、検証時に内部故障とTask終端を確認できます。</param>
@@ -959,6 +962,14 @@ internal sealed class ChartInfoBuildService
         int limit = Math.Max(1, workerCountOverride ?? (Environment.ProcessorCount - 1));
         // 対象がない場合の診断には、従来どおり設定上の並列度を残します。
         return targetCount == 0 ? limit : Math.Min(limit, targetCount);
+    }
+
+    /// <summary>導入時の生成で、譜面の評価に使う並列度の上限を返します。明示したワーカー数があればそれを優先します。</summary>
+    internal int ResolveInlineWorkerDegree()
+    {
+        return workerCountOverride is int degree
+            ? Math.Max(1, degree)
+            : ChartFileReadPipelinePolicy.ResolveCpuWorkerDegree(Environment.ProcessorCount, DefaultMaxInlineWorkerDegree);
     }
 
     private int ResolveCommitChunkSize()

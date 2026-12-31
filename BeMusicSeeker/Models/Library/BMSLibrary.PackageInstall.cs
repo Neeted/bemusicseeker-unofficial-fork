@@ -3218,7 +3218,7 @@ public partial class BMSLibrary
                     packageInstallService.CreateSessionSuccessOwnershipOverlay(
                         installedDirectoryIndexSnapshot,
                         installedDirectoryIndexSnapshot);
-                // 追加する譜面はなく、導入先の既存譜面をリソーススキャンで再評価します。
+                // 追加する譜面はなく、資源を置いた導入先の既存譜面をリソーススキャンで再評価します。
                 SetStandardInstallMaintenanceFinalizer(mutationSession, [], terminalEffects, notices);
                 PendingResourceOverwriteExecutionResult executionResult = packageInstallService.ExecuteInstalledOnlyResourceOverwriteForMutationSession(
                     packages,

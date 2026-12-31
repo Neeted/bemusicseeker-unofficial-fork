@@ -2,6 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.ExceptionServices;
+using System.Threading;
+using System.Threading.Tasks;
+using BeMusicSeeker.Models.Utils;
 
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
 
@@ -24,6 +28,7 @@ internal sealed class ChartInfoInlineBuildService(
     public int BatchSize => batchSize;
 
     /// <summary>読取り済みsnapshotを評価し、正常詳細と既知入力失敗だけを保存候補へ集約します。DB確定と必須公開は呼出元が担います。</summary>
+    /// <remarks>ファイル差分は譜面ごとの後処理を呼出元で並列に動かすため、ここでは一件ずつ評価します。</remarks>
     public ChartInfoInlineBuildResult BuildForSnapshots(
         BmsLibraryDbGateway dbGateway,
         IEnumerable<InlineChartSnapshotTarget> charts,
@@ -47,6 +52,7 @@ internal sealed class ChartInfoInlineBuildService(
         IDictionary<string, ChartInfoBuildService.ChartInfoSnapshotBuildResult> evaluatedResults,
         Action<string> logInstallPerformance,
         Action<string> logInstallPerformanceWarn,
+        bool evaluateInParallel = false,
         Action<int, string> reportProcessedTargets = null)
     {
         var result = new ChartInfoInlineBuildResult();
@@ -59,42 +65,48 @@ internal sealed class ChartInfoInlineBuildService(
                     .Where(group => !evaluatedResults.ContainsKey(group.Identity))
                     .Select(group => group.Representative.Snapshot));
             var stopwatch = Stopwatch.StartNew();
-            var inlineResults = new List<(ChartInfoBuildService.ChartInfoSnapshotBuildResult Result, bool Evaluated)>(batch.Count);
-            foreach (InlineChartSnapshotGroup group in batch)
+            var inlineResults = new ChartInfoBuildService.ChartInfoSnapshotBuildResult[batch.Count];
+            List<int> evaluationIndexes = [];
+            for (int index = 0; index < batch.Count; index++)
             {
-                if (evaluatedResults.TryGetValue(
-                    group.Identity,
-                    out ChartInfoBuildService.ChartInfoSnapshotBuildResult evaluatedResult))
+                InlineChartSnapshotGroup group = batch[index];
+                if (evaluatedResults.TryGetValue(group.Identity, out inlineResults[index]))
                 {
-                    inlineResults.Add((evaluatedResult, false));
                     reportProcessedTargets?.Invoke(group.Targets.Count, group.Representative.Snapshot.Path);
                     continue;
                 }
-                InlineChartSnapshotTarget target = group.Representative;
-                string sha256 = target.Snapshot.Sha256;
-                string md5 = target.Snapshot.Md5;
-                currentRows.TryGetValue(sha256, out BeMusicSeeker.Models.ChartDetails currentRow);
-                ChartInfoBuildService.ChartInfoSnapshotBuildResult inlineResult = chartInfoBuildService.EvaluateSnapshot(
-                    target.Snapshot,
-                    ChartInfoBuildTargetMapper.Create(target.Chart),
-                    currentRow,
-                    currentFailures != null
-                        && !string.IsNullOrWhiteSpace(md5)
-                        && currentFailures.ContainsKey(md5),
-                    parseTimeout: null,
-                    logInstallPerformance: logInstallPerformance,
-                    logInstallPerformanceWarn: logInstallPerformanceWarn);
-                evaluatedResults.Add(group.Identity, inlineResult);
-                inlineResults.Add((inlineResult, true));
-                reportProcessedTargets?.Invoke(group.Targets.Count, target.Snapshot.Path);
+                evaluationIndexes.Add(index);
             }
+            ProcessIndexes(
+                evaluationIndexes.Count,
+                evaluateInParallel ? chartInfoBuildService.ResolveInlineWorkerDegree() : 1,
+                position =>
+                {
+                    int index = evaluationIndexes[position];
+                    InlineChartSnapshotGroup group = batch[index];
+                    InlineChartSnapshotTarget target = group.Representative;
+                    string md5 = target.Snapshot.Md5;
+                    currentRows.TryGetValue(target.Snapshot.Sha256, out BeMusicSeeker.Models.ChartDetails currentRow);
+                    inlineResults[index] = chartInfoBuildService.EvaluateSnapshot(
+                        target.Snapshot,
+                        ChartInfoBuildTargetMapper.Create(target.Chart),
+                        currentRow,
+                        currentFailures != null
+                            && !string.IsNullOrWhiteSpace(md5)
+                            && currentFailures.ContainsKey(md5),
+                        parseTimeout: null,
+                        logInstallPerformance: logInstallPerformance,
+                        logInstallPerformanceWarn: logInstallPerformanceWarn);
+                    reportProcessedTargets?.Invoke(group.Targets.Count, target.Snapshot.Path);
+                });
             stopwatch.Stop();
             result.ParseMs += stopwatch.ElapsedMilliseconds;
-            for (int index = 0; index < inlineResults.Count; index++)
+            // 評価の完了順によらず、内容の初出順に集約します。
+            for (int index = 0; index < inlineResults.Length; index++)
             {
-                (ChartInfoBuildService.ChartInfoSnapshotBuildResult inlineResult, bool evaluated) = inlineResults[index];
+                ChartInfoBuildService.ChartInfoSnapshotBuildResult inlineResult = inlineResults[index];
                 InlineChartSnapshotGroup group = batch[index];
-                if (evaluated)
+                if (evaluatedResults.TryAdd(group.Identity, inlineResult))
                 {
                     result.TargetCount++;
                     ApplyResult(result, inlineResult);
@@ -114,6 +126,10 @@ internal sealed class ChartInfoInlineBuildService(
     }
 
     /// <summary>配置済み譜面を読み、通常の独立入力取得失敗は今回だけ除外して正常対象の保存候補を作ります。捕捉したメモリ不足は即時終了します。</summary>
+    /// <remarks>
+    /// 内部単位ごとに、読取りと評価を上限付きの並列で行い、開始した処理の終了を待って次へ進みます。結果の順序と件数は一件ずつ処理した場合と同じです。
+    /// 進捗と両方のログの通知先は並列の段から呼びますが、同時には一つしか呼びません。
+    /// </remarks>
     /// <param name="progressWriter">実際の入力譜面数と評価済み数を導入操作へ渡す任意の通知先。同じ内容を再利用した譜面や読込み失敗も対象として数えます。</param>
     public ChartInfoInlineBuildResult BuildForExistingCharts(
         BmsLibraryDbGateway dbGateway,
@@ -125,17 +141,24 @@ internal sealed class ChartInfoInlineBuildService(
         var total = new ChartInfoInlineBuildResult();
         List<ChartFile> targets = [.. (charts ?? []).Where(chart => chart != null && !string.IsNullOrWhiteSpace(chart.Path))];
         int processedCount = 0;
+        // 導入操作のログの集約先は並行呼出しに対応しないため、進捗と両方のログを一つのロックで直列にします。
+        var callbackGate = new Lock();
+        Action<string> logPerformance = Serialize(logInstallPerformance, callbackGate);
+        Action<string> logWarning = Serialize(logInstallPerformanceWarn, callbackGate);
         Action<int, string> reportProcessedTargets = null;
         if (progressWriter != null && targets.Count > 0)
         {
             reportProcessedTargets = (count, path) =>
             {
-                processedCount += count;
-                progressWriter.TryWrite(new(PackageInstallProgressKind.Analyze, path, processedCount, targets.Count));
-                if (processedCount == targets.Count)
+                lock (callbackGate)
                 {
-                    // 入力の評価後に詳細・digestと派生索引を確定します。
-                    progressWriter.TryWrite(new(PackageInstallProgressKind.Apply, string.Empty, 0, 0));
+                    processedCount += count;
+                    progressWriter.TryWrite(new(PackageInstallProgressKind.Analyze, path, processedCount, targets.Count));
+                    if (processedCount == targets.Count)
+                    {
+                        // 入力の評価後に詳細・digestと派生索引を確定します。
+                        progressWriter.TryWrite(new(PackageInstallProgressKind.Apply, string.Empty, 0, 0));
+                    }
                 }
             };
             reportProcessedTargets(0, targets[0].Path);
@@ -143,28 +166,38 @@ internal sealed class ChartInfoInlineBuildService(
         var evaluatedResults = new Dictionary<string, ChartInfoBuildService.ChartInfoSnapshotBuildResult>(StringComparer.OrdinalIgnoreCase);
         foreach (List<ChartFile> batch in CreateBatches(targets, batchSize))
         {
+            var readSnapshots = new ChartFileSnapshot[batch.Count];
+            ProcessIndexes(
+                batch.Count,
+                ChartFileReadPipelinePolicy.ResolveReaderDegree(Environment.ProcessorCount, batch.Count),
+                index =>
+                {
+                    ChartFile target = batch[index];
+                    try
+                    {
+                        readSnapshots[index] = ChartFileContentReader.ReadSnapshot(target.Path);
+                    }
+                    catch (OutOfMemoryException ex)
+                    {
+                        Environment.FailFast("配置済み譜面の詳細入力取得中にメモリが不足しました。", ex);
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        ChartInfoBuildService.ReportDiagnosticBestEffort(logWarning,
+                            () => "chart_info_inline read_failed path=" + QuoteLogValue(target.Path) + " exception=" + ex.GetType().Name + " message=" + QuoteLogValue(ex.Message));
+                        reportProcessedTargets?.Invoke(1, target.Path);
+                    }
+                });
             List<InlineChartSnapshotTarget> snapshots = [];
-            foreach (ChartFile target in batch)
+            for (int index = 0; index < batch.Count; index++)
             {
-                ChartFileSnapshot snapshot;
-                try
-                {
-                    snapshot = ChartFileContentReader.ReadSnapshot(target.Path);
-                }
-                catch (OutOfMemoryException ex)
-                {
-                    Environment.FailFast("配置済み譜面の詳細入力取得中にメモリが不足しました。", ex);
-                    throw;
-                }
-                catch (Exception ex)
+                if (readSnapshots[index] == null)
                 {
                     total.ReadFailedCount++;
-                    ChartInfoBuildService.ReportDiagnosticBestEffort(logInstallPerformanceWarn,
-                        () => "chart_info_inline read_failed path=" + QuoteLogValue(target.Path) + " exception=" + ex.GetType().Name + " message=" + QuoteLogValue(ex.Message));
-                    reportProcessedTargets?.Invoke(1, target.Path);
                     continue;
                 }
-                snapshots.Add(InlineChartSnapshotTarget.FromChart(target, snapshot));
+                snapshots.Add(InlineChartSnapshotTarget.FromChart(batch[index], readSnapshots[index]));
             }
             Dictionary<string, BeMusicSeeker.Models.ChartParseFailure> currentFailures = dbGateway?.LoadCurrentChartInfoParseFailuresByMd5(
                 snapshots
@@ -177,12 +210,64 @@ internal sealed class ChartInfoInlineBuildService(
                 snapshots,
                 currentFailures,
                 evaluatedResults,
-                logInstallPerformance,
-                logInstallPerformanceWarn,
+                logPerformance,
+                logWarning,
+                evaluateInParallel: true,
                 reportProcessedTargets);
             Add(total, batchResult);
         }
         return total;
+    }
+
+    /// <summary>添字の範囲を上限付きの並列で処理し、開始した処理がすべて終わってから戻ります。</summary>
+    /// <remarks>処理が例外を投げた場合は新しい添字を始めず、最初の例外を包まずに再送出します。上限が1なら呼出しスレッドで処理します。</remarks>
+    private static void ProcessIndexes(int count, int maxDegree, Action<int> process)
+    {
+        int nextIndex = -1;
+        ExceptionDispatchInfo failure = null;
+        void ProcessRemaining()
+        {
+            while (Volatile.Read(ref failure) == null)
+            {
+                int index = Interlocked.Increment(ref nextIndex);
+                if (index >= count)
+                {
+                    return;
+                }
+                try
+                {
+                    process(index);
+                }
+                catch (Exception ex)
+                {
+                    Interlocked.CompareExchange(ref failure, ExceptionDispatchInfo.Capture(ex), null);
+                }
+            }
+        }
+
+        int degree = Math.Min(count, maxDegree);
+        if (degree <= 1)
+        {
+            ProcessRemaining();
+        }
+        else
+        {
+            Task.WaitAll([.. Enumerable.Range(0, degree).Select(_ => BlockingPipelineStage.Start(ProcessRemaining))]);
+        }
+        failure?.Throw();
+    }
+
+    private static Action<string> Serialize(Action<string> log, Lock gate)
+    {
+        return log == null
+            ? null
+            : message =>
+            {
+                lock (gate)
+                {
+                    log(message);
+                }
+            };
     }
 
     internal static void ApplyResult(ChartInfoInlineBuildResult result, ChartInfoBuildService.ChartInfoSnapshotBuildResult inlineResult)
