@@ -142,6 +142,9 @@ internal sealed class EstimatedInstallFeedbackNotification
 
 internal sealed class EstimatedInstallBatchApplyContext
 {
+    /// <summary>推定先への移動の時間を操作単位で集計する診断値です。</summary>
+    internal OperationPhaseTimings<EstimatedInstallMovePhase> MoveTimings { get; } = new();
+
     public List<ChartFile> AddedCharts { get; } = [];
 
     public HashSet<string> AffectedDirectories { get; } = new(StringComparer.OrdinalIgnoreCase);

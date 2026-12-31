@@ -13,4 +13,6 @@ internal sealed class PendingEstimatedInstallPreparation
     internal IReadOnlyDictionary<string, IReadOnlyList<string>> ComponentFiles { get; init; }
     /// <summary>既存の導入分類で物理変更が必要な候補だけの実src/dstです。</summary>
     internal IReadOnlyDictionary<ChartPackage, IReadOnlyList<string>> PhysicalScopes { get; init; }
+    /// <summary>準備と受付の判定の時間を集計する診断値です。</summary>
+    internal OperationPhaseTimings<EstimatedInstallPreparationPhase> Timings { get; init; }
 }

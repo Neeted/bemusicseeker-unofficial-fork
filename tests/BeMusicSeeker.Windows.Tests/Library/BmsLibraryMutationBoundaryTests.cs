@@ -231,6 +231,62 @@ public sealed class BmsLibraryMutationBoundaryTests
         });
     }
 
+    /// <summary>
+    /// 保証：song.dbを読めなくても、管理出力との交差判定は捕捉した出力基点だけで成立する。判定がDBや表の一覧を読む実装への退行を検出する。
+    /// </summary>
+    /// <remarks>改名などの操作全体では後続のDB処理も同じsong.dbで失敗し判定段階を区別できないため、全操作が共有する受付の入口を直接使う。</remarks>
+    [TestMethod]
+    public void ManagedOutputAdmission_DoesNotReadSongDatabase()
+    {
+        var databaseScope = new ApplicationDatabaseScope();
+
+        OwnedChartCollectionTestSupport.WithTemporarySongDb(songDbPath =>
+        {
+            string root = Path.GetDirectoryName(songDbPath) ?? throw new InvalidOperationException();
+            string managed = Path.Combine(root, "Managed");
+            BmsLibraryOptionsSnapshot options = new() { OperationModeLR2DB = true, LR2CustomFolderOutputBaseDir = managed };
+            var library = new TestBmsLibrary(databaseScope, songDbPath, null, null, null, new RecordingDialogService(),
+                new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher), () => options,
+                settings: TestBmsFactory.CreateRootSettings([], lr2: true))
+            { BmsCharts = [], BmsonCharts = [] };
+            byte[] original = File.ReadAllBytes(songDbPath);
+            ChartFileOperationSynchronizer playlistAdmission = library.Lr2Synchronization.PlaylistOperationAdmission;
+            Assert.IsTrue(playlistAdmission.TryEnter(out IDisposable held));
+            LibraryFileMutationLease? acquired = null;
+            try
+            {
+                File.WriteAllBytes(songDbPath, [.. Enumerable.Repeat((byte)'x', 4096)]);
+                Assert.Throws<SQLite.SQLiteException>(() =>
+                {
+                    using LR2SongDBExtended db = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath).OpenSongDbReadOnly();
+                    _ = db.ExecuteScalar<long>("SELECT COUNT(1) FROM sqlite_master;");
+                }, "前提：song.dbを読めない。");
+
+                string[] outside = [Path.Combine(root, "Source"), Path.Combine(root, "Destination")];
+                Assert.IsTrue(library.Lr2Synchronization.TryEnterManagedOutputMutation(outside, recursive: true, out acquired));
+                Assert.IsNull(acquired, "非交差ではPを取得しない。");
+
+                string[] crossing = [Path.Combine(root, "Source"), Path.Combine(managed, "Pack")];
+                Assert.IsFalse(library.Lr2Synchronization.TryEnterManagedOutputMutation(crossing, recursive: true, out acquired));
+                Assert.IsNull(acquired);
+
+                held.Dispose();
+                Assert.IsTrue(library.Lr2Synchronization.TryEnterManagedOutputMutation(crossing, recursive: true, out acquired));
+                Assert.IsNotNull(acquired);
+                Assert.IsTrue(playlistAdmission.IsActive);
+                acquired.Dispose();
+                Assert.IsFalse(playlistAdmission.IsActive);
+            }
+            finally
+            {
+                acquired?.Dispose();
+                held.Dispose();
+                File.WriteAllBytes(songDbPath, original);
+                library.RequestShutdown("managed-output-admission-test");
+            }
+        });
+    }
+
     private static void WithTemporarySongDb(Action<string> testAction)
     {
         using var caseWorkspace2 = TestWorkspace.Create(TestRunDirectory.RootDirectory);

@@ -88,7 +88,8 @@ public partial class BMSLibrary
         }
 
         /// <summary>
-        /// パスが現行の管理領域（出力基点そのものと表の出力ディレクトリ）と同一・配下か、再帰対象が管理領域を含むかを判定します。Pは取得しません。
+        /// パスが捕捉した設定の管理領域（通常・追加・ROOTの出力基点とその配下）と同一・配下か、再帰対象が管理領域を含むかを判定します。Pは取得しません。
+        /// 表の出力先は単一名へ整形され必ず基点の直下になるため、基点だけで判定が確定します。導入では対象ごとに呼ぶので、DBや表の一覧は読みません。
         /// </summary>
         /// <param name="paths">判定する物理パス。</param>
         /// <param name="recursive">すべてのパスについて、祖先側の移動・再帰削除も交差として扱うか。</param>
@@ -102,8 +103,6 @@ public partial class BMSLibrary
             {
                 if (!string.IsNullOrWhiteSpace(directory)) { regions.Add(directory); }
             }
-            // 正本の対象数だけを読み、全所持譜面を列挙しません。読取不能は元例外で止めます。
-            regions.UnionWith(data.CaptureLr2SongDbSyncAppManagedOutputScope(options, throwOnFailure: true).Directories);
             var recursiveTargets = new HashSet<string>(recursivePaths ?? [], StringComparer.OrdinalIgnoreCase);
             return (paths ?? []).Concat(recursiveTargets).Where(path => !string.IsNullOrWhiteSpace(path)).Any(path => regions.Any(region =>
                 CustomFolderOutputBaseSearchRootSyncService.IsSameOrNestedDirectory(path, region)

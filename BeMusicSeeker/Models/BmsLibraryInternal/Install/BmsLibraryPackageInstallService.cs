@@ -1540,6 +1540,7 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// </summary>
     /// <param name="onMutationScopePrepared">読み取りpreflightで実src/dstを確定した後、最初の物理副作用前に条件付きPを取得します。falseはBusyの継続可能な未処理、trueはcleanup終端まで保持する受理を表します。</param>
     /// <param name="preparedDestinationDirectory">同じ受理操作で停止前に固定した実宛先。指定時は名前計算を繰り返しません。</param>
+    /// <param name="moveTimings">物理的な準備の時間を操作単位で集計する任意の診断先です。</param>
     internal PackageInstallSessionMoveResult MovePackageFilesForInstallSession(
         ChartPackage package,
         string installationDirectory,
@@ -1560,7 +1561,8 @@ internal sealed partial class BmsLibraryPackageInstallService
         Action<Action> enqueueDiagnosticEffect = null,
         Func<string, string, bool> onMutationScopePrepared = null,
         string preparedDestinationDirectory = null,
-        PendingInstallInputProtection pendingInputProtection = null)
+        PendingInstallInputProtection pendingInputProtection = null,
+        OperationPhaseTimings<EstimatedInstallMovePhase> moveTimings = null)
     {
         PackageInstallExecutionResult executionResult = null;
         PackageInstallSessionPhysicalMutation physicalMutation = null;
@@ -1592,7 +1594,8 @@ internal sealed partial class BmsLibraryPackageInstallService
             isPreflightRefusal: out bool isPreflightRefusal,
             onMutationScopePrepared: onMutationScopePrepared,
             preparedDestinationDirectory: preparedDestinationDirectory,
-            pendingInputProtection: pendingInputProtection);
+            pendingInputProtection: pendingInputProtection,
+            moveTimings: moveTimings);
         return new PackageInstallSessionMoveResult(executionResult, physicalMutation, failureReceipt, isPreflightRefusal);
     }
 
@@ -1620,7 +1623,8 @@ internal sealed partial class BmsLibraryPackageInstallService
         out bool isPreflightRefusal,
         Func<string, string, bool> onMutationScopePrepared = null,
         string preparedDestinationDirectory = null,
-        PendingInstallInputProtection pendingInputProtection = null)
+        PendingInstallInputProtection pendingInputProtection = null,
+        OperationPhaseTimings<EstimatedInstallMovePhase> moveTimings = null)
     {
         isPreflightRefusal = false;
         if (package == null)
@@ -2000,7 +2004,8 @@ internal sealed partial class BmsLibraryPackageInstallService
 
             if (deferDurableCommitToSession)
             {
-                FileDbMutationPreparedCommit preparedCommit = executor.Prepare();
+                FileDbMutationPreparedCommit preparedCommit;
+                using (moveTimings?.Measure(EstimatedInstallMovePhase.Prepare)) { preparedCommit = executor.Prepare(); }
                 if (!preparedCommit.Prepared)
                 {
                     FileDbMutationReceipt prepareFailureReceipt = preparedCommit.FailureReceipt;

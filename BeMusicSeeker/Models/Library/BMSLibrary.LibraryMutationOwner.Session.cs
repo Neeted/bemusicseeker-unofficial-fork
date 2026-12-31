@@ -95,6 +95,9 @@ internal sealed partial class LibraryMutationOwner
         private IReadOnlyList<LibraryMutationSessionTarget> unprocessedTargets = [];
         private bool committed;
         private LibraryMutationSessionApplyCounts applyCounts;
+        private readonly OperationPhaseTimings<LibraryMutationCommitPhase> commitPhases = new();
+        private int? scannedResourceKeyCount;
+        private int? existingMaintenanceChartCount;
 
         /// <summary>Creates an open operation-scoped mutation session owned by one outer lease.</summary>
         /// <param name="owner">Library mutation owner that performs the canonical apply.</param>
@@ -501,6 +504,7 @@ internal sealed partial class LibraryMutationOwner
             }
 
             LibraryCatalogMutationFacts combinedCatalogFacts = CombineCatalogFacts(catalogFacts);
+            OperationPhaseTimings<LibraryMutationCommitPhase>.Scope storageApply = commitPhases.Measure(LibraryMutationCommitPhase.StorageApply);
             IReadOnlyList<ChartFile> resolvedTextCharts;
             List<ChartFile> textChanges;
             try
@@ -544,6 +548,7 @@ internal sealed partial class LibraryMutationOwner
                 {
                     AppendRecoveryCandidatePathsCore(mutation.RecoveryCandidatePaths);
                 }
+                storageApply.Dispose();
                 return CreateReceipt(durableCommit: false, applyFailure: exception);
             }
             var sessionNotifications = new List<Action>();
@@ -575,6 +580,7 @@ internal sealed partial class LibraryMutationOwner
                     successfulFolderChanges.ToArray());
             }
 
+            storageApply.Dispose();
             if (!applyResult.DurableCommit)
             {
                 foreach (Action notification in sessionNotifications)
@@ -637,10 +643,14 @@ internal sealed partial class LibraryMutationOwner
             {
                 // 統合は短命なdetached packageを使い、現在値は確定済みの所持カタログへ適用済みです。
                 bool applyLiveState = hasInstallChanges && finalizationFailure == null;
-                FileDbMutationReceipt receipt = physicalMutation.CompleteAfterDurableCommit(
-                    applyLiveState,
-                    finalizationFailure,
-                    committedInstallCharts);
+                FileDbMutationReceipt receipt;
+                using (commitPhases.Measure(LibraryMutationCommitPhase.SourceCleanup))
+                {
+                    receipt = physicalMutation.CompleteAfterDurableCommit(
+                        applyLiveState,
+                        finalizationFailure,
+                        committedInstallCharts);
+                }
                 AppendRecoveryCandidatePathsCore(receipt?.RecoveryPaths);
                 if (receipt?.CleanupFailure != null)
                 {
@@ -670,7 +680,19 @@ internal sealed partial class LibraryMutationOwner
             if (hasInstallChanges && finalizationFailure == null && installMaintenanceFinalizer != null)
             {
                 // 全パッケージの物理処理と資源索引の更新が済んだ後に、導入先の既存譜面を一度だけ集めて保守を実行します。
-                try { installMaintenanceFinalizer(CollectExistingInstallMaintenanceCharts(folderResourceResult)); }
+                try
+                {
+                    IReadOnlyList<ChartFile> existingCharts;
+                    using (commitPhases.Measure(LibraryMutationCommitPhase.ExistingChartCollection))
+                    {
+                        existingCharts = CollectExistingInstallMaintenanceCharts(folderResourceResult);
+                    }
+                    existingMaintenanceChartCount = existingCharts.Count;
+                    using (commitPhases.Measure(LibraryMutationCommitPhase.InstallMaintenance))
+                    {
+                        installMaintenanceFinalizer(existingCharts);
+                    }
+                }
                 catch (Exception exception) { finalizationFailure = exception; }
             }
 
@@ -800,8 +822,7 @@ internal sealed partial class LibraryMutationOwner
 
             HashSet<string> scanRoots = DirectoryResourceLookupCache.NormalizeSourceRoots(requiredAncestors.Concat(chartDirectories));
             ChartScanResult ancestorScan = null;
-            if (scanRoots.Count > 0 && !ChartDirectoryScanBuilder.TryBuildFromRoots(
-                scanRoots, out ancestorScan, out string failureReason, owner.rootFileEnumerator))
+            if (scanRoots.Count > 0 && !TryScan(scanRoots, out ancestorScan, out string failureReason))
             {
                 var failure = new InvalidOperationException(Resources.FileDbMutationReport_TerminalFailure);
                 failure.Data["ResourceScanFailureReason"] = failureReason;
@@ -868,9 +889,22 @@ internal sealed partial class LibraryMutationOwner
                 }
             }
 
+            bool TryScan(IEnumerable<string> roots, out ChartScanResult scan, out string scanFailureReason)
+            {
+                using (commitPhases.Measure(LibraryMutationCommitPhase.ResourceScan))
+                {
+                    if (!ChartDirectoryScanBuilder.TryBuildFromRoots(roots, out scan, out scanFailureReason, owner.rootFileEnumerator)) { return false; }
+                }
+                scannedResourceKeyCount = (scannedResourceKeyCount ?? 0)
+                    + scan.SelfOwnedAudioRelativePathHashesByChartDirectory.Values.Sum(hashes => hashes.Length)
+                    + scan.SelfOwnedImageRelativePathHashesByChartDirectory.Values.Sum(hashes => hashes.Length)
+                    + scan.SelfOwnedMovieRelativePathHashesByChartDirectory.Values.Sum(hashes => hashes.Length);
+                return true;
+            }
+
             bool TryScanOptional(IEnumerable<string> roots, out ChartScanResult scan)
             {
-                if (ChartDirectoryScanBuilder.TryBuildFromRoots(roots, out scan, out string optionalFailureReason, owner.rootFileEnumerator)) { return true; }
+                if (TryScan(roots, out scan, out string optionalFailureReason)) { return true; }
                 scan = null;
                 try { owner.LogInstallPerformanceWarning(reason + " resource_cache_update skipped reason=incomplete_scan detail=" + optionalFailureReason); }
                 catch (Exception)
@@ -885,6 +919,7 @@ internal sealed partial class LibraryMutationOwner
                     DirectoryResourceLookupCache.ReverseLookupMutationResult.Empty, requiredAncestors, scannedInstallDirectories);
             }
             applyCounts = applyCounts with { ReverseLookupApplyCount = applyCounts.ReverseLookupApplyCount + 1 };
+            using OperationPhaseTimings<LibraryMutationCommitPhase>.Scope indexApply = commitPhases.Measure(LibraryMutationCommitPhase.ResourceIndexApply);
             return new FolderResourceApplyResult(
                 owner.resourceIndexOwner.ApplyFolderChanges(movedFolders, removedScopes, replacements).Receipt.MutationResult,
                 requiredAncestors,
@@ -1074,6 +1109,18 @@ internal sealed partial class LibraryMutationOwner
                 + " requiredPublicationCount=" + receipt.ApplyCounts.RequiredPublicationCount
                 + " folderDbTargetRows=" + receipt.ApplyCounts.FolderDbTargetRows
                 + " folderDbFullScanCount=" + receipt.ApplyCounts.FolderDbFullScanCount));
+            // 時間は環境で変わる診断値なので、等値比較に使う反映回数・receiptへは含めません。
+            postLeaseNotifications.Add(() => owner.LogInstallPerformance(
+                "library_mutation_session_commit_phases reason=" + reason
+                + " packages=" + preparedPackageMutations.Count
+                + " storageApplyMs=" + commitPhases.Format(LibraryMutationCommitPhase.StorageApply)
+                + " sourceCleanupMs=" + commitPhases.Format(LibraryMutationCommitPhase.SourceCleanup)
+                + " resourceScanMs=" + commitPhases.Format(LibraryMutationCommitPhase.ResourceScan)
+                + " scannedResourceKeys=" + OperationPhaseTimings<LibraryMutationCommitPhase>.Format(scannedResourceKeyCount)
+                + " resourceIndexApplyMs=" + commitPhases.Format(LibraryMutationCommitPhase.ResourceIndexApply)
+                + " existingChartCollectionMs=" + commitPhases.Format(LibraryMutationCommitPhase.ExistingChartCollection)
+                + " existingCharts=" + OperationPhaseTimings<LibraryMutationCommitPhase>.Format(existingMaintenanceChartCount)
+                + " installMaintenanceMs=" + commitPhases.Format(LibraryMutationCommitPhase.InstallMaintenance)));
             return receipt;
         }
 

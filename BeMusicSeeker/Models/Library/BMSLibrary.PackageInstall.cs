@@ -395,6 +395,9 @@ public partial class BMSLibrary
                     PendingEstimatedInstallPreparation preparation = await Task.Run(() => PreparePendingEstimatedInstall(candidates, options)).ConfigureAwait(false);
                     List<ChartPackage> permitted = [];
                     bool hasPhysicalChanges = false;
+                    int selectedCount = preparation.Plan.SelectedPendingPackages.Count;
+                    OperationPhaseTimings<EstimatedInstallPreparationPhase>.Scope admission =
+                        preparation.Timings.Measure(EstimatedInstallPreparationPhase.Admission);
                     foreach (ChartPackage package in preparation.Plan.SelectedPendingPackages)
                     {
                         if (!preparation.PhysicalScopes.TryGetValue(package, out IReadOnlyList<string> physicalPaths))
@@ -407,6 +410,14 @@ public partial class BMSLibrary
                         permitted.Add(package);
                         hasPhysicalChanges = true;
                     }
+                    admission.Dispose();
+                    LogInstallPerformance("estimated_install_admission selected=" + selectedCount
+                        + " permitted=" + permitted.Count
+                        + " unprocessed=" + (selectedCount - permitted.Count)
+                        + " planMs=" + preparation.Timings.Format(EstimatedInstallPreparationPhase.Plan)
+                        + " componentCaptureMs=" + preparation.Timings.Format(EstimatedInstallPreparationPhase.ComponentCapture)
+                        + " physicalScopeMs=" + preparation.Timings.Format(EstimatedInstallPreparationPhase.PhysicalScope)
+                        + " admissionMs=" + preparation.Timings.Format(EstimatedInstallPreparationPhase.Admission));
                     HashSet<ChartPackage> permittedPackages = [.. permitted];
                     preparation.Plan.SelectedPendingPackages.RemoveAll(package => !permittedPackages.Contains(package));
                     preparation.Plan.SelectedPendingCount = preparation.Plan.SelectedPendingPackages.Count;
@@ -1062,6 +1073,8 @@ public partial class BMSLibrary
                 }
                 string preparedDestination = null;
                 preparedDestinations?.TryGetValue(package, out preparedDestination);
+                OperationPhaseTimings<EstimatedInstallMovePhase> moveTimings = estimatedInstallBatchApplyContext?.MoveTimings;
+                using OperationPhaseTimings<EstimatedInstallMovePhase>.Scope? moveTotal = moveTimings?.Measure(EstimatedInstallMovePhase.Total);
                 return packageInstallService.MovePackageFilesForInstallSession(
                     package,
                     destinationDirectory,
@@ -1079,10 +1092,15 @@ public partial class BMSLibrary
                     independentOwnershipLookup: ownershipLookup,
                     excludedComponentPaths: excludedComponentPaths,
                     enqueueDiagnosticEffect: diagnosticEffectObserver,
-                    onMutationScopePrepared: (source, destination) => mutationSession.TryProtectManagedOutput(
-                        package.delete_parent ? [source, destination, System.IO.Path.GetDirectoryName(source)] : [source, destination], recursive: true),
+                    onMutationScopePrepared: (source, destination) =>
+                    {
+                        using OperationPhaseTimings<EstimatedInstallMovePhase>.Scope? admission = moveTimings?.Measure(EstimatedInstallMovePhase.Admission);
+                        return mutationSession.TryProtectManagedOutput(
+                            package.delete_parent ? [source, destination, System.IO.Path.GetDirectoryName(source)] : [source, destination], recursive: true);
+                    },
                     preparedDestinationDirectory: preparedDestination,
-                    pendingInputProtection: pendingInputProtection);
+                    pendingInputProtection: pendingInputProtection,
+                    moveTimings: moveTimings);
             },
             mutationSession,
             sourceCleanupPolicy,
@@ -2333,22 +2351,34 @@ public partial class BMSLibrary
     /// <summary>捕捉済み設定で既存の推定先導入を準備し、同じ対象・同梱物をP判定と実行へ渡します。guard内で停止や外部通知を待ちません。</summary>
     private PendingEstimatedInstallPreparation PreparePendingEstimatedInstall(IEnumerable<ChartPackage> packages, BmsLibraryOptionsSnapshot options)
     {
+        var timings = new OperationPhaseTimings<EstimatedInstallPreparationPhase>();
         PendingInstallBatchPlan plan;
+        using (timings.Measure(EstimatedInstallPreparationPhase.Plan))
         using (PendingEstimatedInstallMutationLease.Acquire(
             rwlockBMSFilesInitializedAll.GetReaderGuard, rwlockPendingInstallCharts.GetReaderGuard, rwlockBMSFiles.GetReaderGuard))
         {
             plan = packageInstallService.BuildEstimatedInstallBatchPlan(packages,
                 ChartPackagesPending, CreateInstalledChartLookupSnapshotUnsafe());
         }
-        IReadOnlyDictionary<string, IReadOnlyList<string>> components = CapturePackageComponentFiles(plan.SelectedPendingPackages);
+        IReadOnlyDictionary<string, IReadOnlyList<string>> components;
+        using (timings.Measure(EstimatedInstallPreparationPhase.ComponentCapture))
+        {
+            components = CapturePackageComponentFiles(plan.SelectedPendingPackages);
+        }
+        IReadOnlyDictionary<ChartPackage, IReadOnlyList<string>> physicalScopes;
+        using (timings.Measure(EstimatedInstallPreparationPhase.PhysicalScope))
+        {
+            physicalScopes = packageInstallService.PrepareEstimatedInstallPhysicalScopes(plan,
+                options.DeletePendingPackageSourceAfterInstall,
+                (package, destination, excluded) => CountComponentMoveTargetsFromSnapshot(package, destination, excluded, components));
+        }
         return new PendingEstimatedInstallPreparation
         {
             Options = options,
             Plan = plan,
             ComponentFiles = components,
-            PhysicalScopes = packageInstallService.PrepareEstimatedInstallPhysicalScopes(plan,
-                options.DeletePendingPackageSourceAfterInstall,
-                (package, destination, excluded) => CountComponentMoveTargetsFromSnapshot(package, destination, excluded, components))
+            PhysicalScopes = physicalScopes,
+            Timings = timings
         };
     }
 
@@ -2588,6 +2618,16 @@ public partial class BMSLibrary
         }
 
         receipt.TotalStopwatch.Stop();
+        OperationPhaseTimings<EstimatedInstallMovePhase> moveTimings = receipt.BatchApplyContext.MoveTimings;
+        // 三つの段階は重なりません。計画は全体から他の二つを除いた残りです。
+        long? movePlanMs = moveTimings.GetMilliseconds(EstimatedInstallMovePhase.Total)
+            - (moveTimings.GetMilliseconds(EstimatedInstallMovePhase.Admission) ?? 0)
+            - (moveTimings.GetMilliseconds(EstimatedInstallMovePhase.Prepare) ?? 0);
+        deferredFeedback.LogInstallPerformance(
+            "estimated_install_move_phases packages=" + receipt.InstallPlan.SelectedPendingCount
+            + " planMs=" + OperationPhaseTimings<EstimatedInstallMovePhase>.Format(movePlanMs)
+            + " admissionMs=" + moveTimings.Format(EstimatedInstallMovePhase.Admission)
+            + " prepareMs=" + moveTimings.Format(EstimatedInstallMovePhase.Prepare));
         deferredFeedback.LogInstallPerformance(
             "install_pending_packages_to_estimated_destinations end libraryStateApplyMs="
             + receipt.LibraryStateApplyMs
