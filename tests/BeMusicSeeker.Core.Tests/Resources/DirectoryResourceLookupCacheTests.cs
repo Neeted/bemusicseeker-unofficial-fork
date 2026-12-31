@@ -519,6 +519,68 @@ public sealed class DirectoryResourceLookupCacheTests
     }
 
     /// <summary>
+    /// 保証：配下の資源が多い祖先へ少数の差分を当てても、値が変わったキーの逆引きだけを書き、変わらないキーの候補の位置と旧世代を保つ。
+    /// 外す値が自己所有の値と一致しても配下すべての値に残し、差し引きで同じになる差分では変更なしとする。
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ApplyDelta_WritesOnlyChangedHashesAndKeepsSelfOwnedValues(bool full)
+    {
+        const string ancestor = @"C:\Songs";
+        const string child = @"C:\Songs\A";
+        uint[] many = [.. Enumerable.Range(1, 5000).Select(value => (uint)value)];
+        uint[] self = [10u, 20u];
+        Dictionary<uint, string[]> reverse = many.ToDictionary(hash => hash, hash => hash == 7u ? new[] { ancestor, child } : new[] { ancestor });
+        DirectoryResourceLookupCache original;
+        if (full)
+        {
+            original = DirectoryResourceLookupCache.CreateFromCanonicalArrays([ancestor, child], [many, [7u]], [[], []], [[], []],
+                [self, [7u]], [[], []], [[], []], reverse, new Dictionary<uint, string[]>(), new Dictionary<uint, string[]>());
+        }
+        else
+        {
+            var scan = new ChartScanResult { ResourceHashArraysAreSortedDistinct = true };
+            foreach ((string directory, uint[] all, uint[] owned) in new[] { (ancestor, many, self), (child, new[] { 7u }, new[] { 7u }) })
+            {
+                scan.ChartDirectories.Add(directory);
+                scan.AudioRelativePathHashesByChartDirectory[directory] = all;
+                scan.SelfOwnedAudioRelativePathHashesByChartDirectory[directory] = owned;
+            }
+            original = DirectoryResourceLookupCache.CreateFromScanResult(scan);
+            foreach (uint hash in many) { _ = original.GetDirectoriesByAudioRelativeHash(hash); }
+        }
+        _ = original.GetDirectoriesByAudioRelativeHash(9001u);
+        string[] sharedCandidates = [.. original.GetDirectoriesByAudioRelativeHash(7u)];
+        var writes = new List<uint>();
+        original.ReverseBucketWrittenObserver = (_, hash) => writes.Add(hash);
+        DirectoryResourceLookupCache next = original.CloneForMutation();
+        var delta = new DirectoryResourceDelta(ancestor);
+        // 7 は外して足し直す。10 は子の資源として外すが、祖先自身も所有する値と一致する。30 は外れ、9001 が加わる。
+        delta.Audio.RemovedAll.AddRange([7u, 10u, 30u, 8888u]);
+        delta.Audio.AddedAll.AddRange([7u, 9001u]);
+
+        DirectoryResourceLookupCache.ReverseLookupMutationResult result = next.ApplyDelta(delta);
+
+        Assert.IsTrue(result.Changed);
+        Assert.AreEqual(2, result.UpdatedHashCount);
+        CollectionAssert.AreEquivalent(new[] { 30u, 9001u }, writes);
+        CollectionAssert.AreEqual(many.Where(hash => hash != 30u).Append(9001u).ToArray(), next.GetEntryOrNull(ancestor).AudioRelativePathHashArray);
+        CollectionAssert.AreEqual(self, next.GetEntryOrNull(ancestor).SelfOwnedAudioRelativePathHashArray);
+        Assert.AreEqual(0, next.GetDirectoriesByAudioRelativeHash(30u).Count);
+        CollectionAssert.AreEqual(new[] { ancestor }, next.GetDirectoriesByAudioRelativeHash(9001u).ToArray());
+        CollectionAssert.AreEqual(sharedCandidates, next.GetDirectoriesByAudioRelativeHash(7u).ToArray());
+        CollectionAssert.AreEqual(many, original.GetEntryOrNull(ancestor).AudioRelativePathHashArray);
+        CollectionAssert.AreEqual(new[] { ancestor }, original.GetDirectoriesByAudioRelativeHash(30u).ToArray());
+
+        var unchanged = new DirectoryResourceDelta(ancestor);
+        unchanged.Audio.RemovedAll.Add(9001u);
+        unchanged.Audio.AddedAll.Add(9001u);
+        Assert.IsFalse(next.CloneForMutation().ApplyDelta(unchanged).Changed);
+        Assert.AreEqual(2, writes.Count);
+    }
+
+    /// <summary>
     /// 保証：リソース零件の追加は項目格納だけを変更し、基底項目の列挙や逆引き書込みなしに新世代へ反映する。
     /// </summary>
     [TestMethod]

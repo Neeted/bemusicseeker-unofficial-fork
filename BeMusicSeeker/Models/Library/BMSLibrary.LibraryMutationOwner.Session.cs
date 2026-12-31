@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.Utils;
@@ -75,7 +74,7 @@ internal sealed partial class LibraryMutationOwner
         private readonly HashSet<string> recoveryCandidatePathSet = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<LibraryFolderPathChange> movedFolders = [];
         private readonly List<LibraryFolderPathChange> mergedFolders = [];
-        private readonly HashSet<string> resourceDirectoryRemovals = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, DeletedResourceFolder> resourceDirectoryRemovals = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<ChartFile> installedPackageCharts = [];
         private readonly HashSet<string> installPathsToDelete = new(StringComparer.Ordinal);
         private readonly List<ChartPackage> installRowsToUpsert = [];
@@ -99,7 +98,7 @@ internal sealed partial class LibraryMutationOwner
         private bool committed;
         private LibraryMutationSessionApplyCounts applyCounts;
         private readonly OperationPhaseTimings<LibraryMutationCommitPhase> commitPhases = new();
-        private int? scannedResourceKeyCount;
+        private int? scannedResourceFileCount;
         private int? existingMaintenanceChartCount;
 
         /// <summary>Creates an open operation-scoped mutation session owned by one outer lease.</summary>
@@ -268,17 +267,14 @@ internal sealed partial class LibraryMutationOwner
         /// the session's catalog and required internal apply succeed. Planned or failed directories
         /// must not be added.
         /// </summary>
-        /// <param name="sourceDirectories">Confirmed deleted directory roots.</param>
-        internal void AppendResourceDirectoryRemovals(IEnumerable<string> sourceDirectories)
+        /// <param name="deletedFolders">Confirmed deleted directory roots and the resources read just before their deletion.</param>
+        internal void AppendResourceDirectoryRemovals(IEnumerable<DeletedResourceFolder> deletedFolders)
         {
             EnsureOpen();
-            foreach (string path in sourceDirectories ?? [])
+            foreach (DeletedResourceFolder folder in deletedFolders ?? [])
             {
-                if (!string.IsNullOrWhiteSpace(path))
-                {
-                    resourceDirectoryRemovals.Add(path);
-                    successfulFolderChanges.Add(new LibraryInstallDestinationChange { SourceFolderPath = path, InvalidateCandidates = true });
-                }
+                resourceDirectoryRemovals[folder.Path] = folder;
+                successfulFolderChanges.Add(new LibraryInstallDestinationChange { SourceFolderPath = folder.Path, InvalidateCandidates = true });
             }
         }
 
@@ -369,7 +365,7 @@ internal sealed partial class LibraryMutationOwner
         /// </summary>
         /// <param name="finalizer">
         /// 導入先の既存譜面を受け取る保守の終端処理。既存譜面は、今回追加した譜面を除き、資源を置いた可能性のある導入先の配下と、
-        /// その祖先（変更前の資源索引に Entry があるか、走査した別の導入先に含まれるもの）の直下の所持譜面を、種別とパスで重複なく集めたものです。
+        /// その祖先（変更前の資源索引に Entry があるか、反映できた別の導入先に含まれるもの）の直下の所持譜面を、種別とパスで重複なく集めたものです。
         /// 例外は必須反映失敗として保持され、後続の必須の終端処理と完全成功の公開を止めます。
         /// </param>
         /// <exception cref="InvalidOperationException">二回目の登録です。</exception>
@@ -443,9 +439,9 @@ internal sealed partial class LibraryMutationOwner
         /// 確定事実を一回適用し、導入の必須後処理が全て成功した場合だけ、今回の現在値を加入済み項目へ渡します。
         /// 導入するBMSのTxtは、全成功パッケージの物理配置後に保存時点の親フォルダ直下から確定します。
         /// DB確定後の失敗は証票に保持し、物理処理の巻戻しや再実行は行いません。公開通知は排他解放後へ延期します。
-        /// 導入先の走査・逆引き反映の例外も必須反映失敗として保持し、依存する後処理と完全成功の公開を止めます。
-        /// 成功した物理変更に必要な既存祖先は後片付け後に取得し、不完全取得でも索引全体を未公開のまま必須反映失敗にします。
-        /// 必須祖先を要しない従来の任意走査はスキップ方針を維持し、その性能診断の失敗は確定結果へ加えません。
+        /// 資源索引への反映に必要な列挙は後片付け後に行い、例外・不完全な結果は、索引全体を未公開のまま必須反映失敗として保持し、
+        /// 依存する後処理と完全成功の公開を止めます。
+        /// 導入先・統合先の新しい Entry だけに関わる任意の列挙は、失敗しても見送り、その性能診断の失敗は確定結果へ加えません。
         /// 最後に、確定したフォルダ変更へサウンドセットディレクトリの登録を追従させます。その保存の失敗は証票へ加えません。
         /// </summary>
         /// <param name="pendingInputPathsOnDbFailure">DB保存に失敗したときに、未登録のまま回収できるよう確認候補の先頭に残す入力パス。</param>
@@ -766,185 +762,269 @@ internal sealed partial class LibraryMutationOwner
         }
 
         /// <summary>
-        /// 成功scope外の既存祖先だけを最終FSへ揃え、成功subtreeと同時に一度だけ公開します。
-        /// 導入後の既存譜面の保守が使う、必要祖先と走査に成功した導入先も返します。
+        /// 確定した操作が資源索引へ与えた影響だけを、一度に反映します。
+        /// 導入後の既存譜面の保守が使う、必要な祖先と、反映できた導入先も返します。
         /// </summary>
+        /// <remarks>
+        /// ライブラリの外での資源の変更はアプリの終了中に行う前提のため、譜面が残るフォルダや祖先を読み直しません。
+        /// ファイルを列挙するのは、置いた・移した・譜面の有無が変わったフォルダの中身を操作の事実だけでは決められない場合に限ります。
+        /// </remarks>
         private FolderResourceApplyResult ApplyFolderResourceChanges()
         {
-            HashSet<string> changedScopes = new(StringComparer.OrdinalIgnoreCase);
-            foreach (LibraryFolderPathChange change in movedFolders.Concat(mergedFolders))
-            {
-                changedScopes.Add(Lr2FolderPath.NormalizeDirectoryPath(change.OldFolderPath));
-                changedScopes.Add(Lr2FolderPath.NormalizeDirectoryPath(change.NewFolderPath));
-            }
-            foreach (string removed in resourceDirectoryRemovals)
-            {
-                changedScopes.Add(Lr2FolderPath.NormalizeDirectoryPath(removed));
-            }
-            var chartDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (LibraryCatalogMutationFacts facts in catalogFacts)
-            {
-                foreach (string path in facts.ChartRemoveRequests.Select(request => request.Path)
-                    .Concat(facts.ChartPathChanges.SelectMany(change => new[] { change.OldPath, change.NewPath })))
-                {
-                    if (!string.IsNullOrWhiteSpace(path))
-                    {
-                        chartDirectories.Add(Lr2FolderPath.NormalizeDirectoryPath(Path.GetDirectoryName(path)));
-                    }
-                }
-            }
-            chartDirectories.Remove(null);
-            // 物理scopeの削除と譜面所有境界の消滅を区別し、後者では子Entryを保持します。
-            var consumedScopes = new HashSet<string>(resourceDirectoryRemovals
-                .Concat(movedFolders.Select(change => change.OldFolderPath))
-                .Concat(mergedFolders.Select(change => change.OldFolderPath))
-                .Select(Lr2FolderPath.NormalizeDirectoryPath), StringComparer.OrdinalIgnoreCase);
-            chartDirectories.RemoveWhere(path => IsWithinScopes(path, consumedScopes));
-            changedScopes.UnionWith(chartDirectories);
-            changedScopes.UnionWith(installedResourceDirectories.Select(Lr2FolderPath.NormalizeDirectoryPath));
-            changedScopes.Remove(null);
-            if (changedScopes.Count == 0)
-            {
-                return FolderResourceApplyResult.Empty;
-            }
+            LibraryFolderPathChange[] moves = [.. movedFolders.Select(NormalizeFolderChange)];
+            LibraryFolderPathChange[] merges = [.. mergedFolders.Select(NormalizeFolderChange)];
+            var deletedFolders = resourceDirectoryRemovals.Values
+                .ToDictionary(folder => Lr2FolderPath.NormalizeDirectoryPath(folder.Path), StringComparer.OrdinalIgnoreCase);
+            string[] installedScopes = [.. installedResourceDirectories
+                .Select(Lr2FolderPath.NormalizeDirectoryPath).Distinct(StringComparer.OrdinalIgnoreCase)];
+            string[] placedFiles = [.. preparedPackageMutations.SelectMany(mutation => mutation.PlacedFiles)];
+            string[] placedDirectories = [.. preparedPackageMutations.SelectMany(mutation => mutation.PlacedDirectories)
+                .Select(Lr2FolderPath.NormalizeDirectoryPath)];
 
             DirectoryResourceLookupCache previousCache = owner.resourceIndexOwner.CaptureSnapshot().DirectoryLookupCache;
-            var requiredAncestors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var visitedAncestors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (string scope in changedScopes)
+            bool HadEntry(string directory) => previousCache.GetEntryOrNull(directory) != null;
+            string[] removedScopes = [.. deletedFolders.Keys.Concat(merges.Select(merge => merge.OldFolderPath)).Distinct(StringComparer.OrdinalIgnoreCase)];
+            var transition = new ResourceEntryTransition(HadEntry, moves, removedScopes);
+            HashSet<string> missingLostDirectories = CollectChartBoundaryChanges(transition, moves, removedScopes, placedFiles);
+
+            var destinationScopes = new HashSet<string>(
+                installedScopes.Concat(merges.Select(merge => merge.NewFolderPath)), StringComparer.OrdinalIgnoreCase);
+            // 導入先・統合先の新しい Entry だけに関わる列挙は、失敗しても操作を失敗にせず、その Entry を見送ります。
+            // 外側の祖先が Entry を持つ場合は、その内容も列挙の結果に依存するため、必須です。
+            string[] optionalRoots = [.. transition.Gained.Concat(placedDirectories)
+                .Where(directory => IsWithinScopes(directory, destinationScopes) && !HasOuterEntry(directory))
+                .Distinct(StringComparer.OrdinalIgnoreCase)];
+            List<RootFileEnumerationResult> enumerations = [];
+            string[] appliedInstallScopes = installedScopes;
+            if (optionalRoots.Length > 0)
             {
-                for (string ancestor = Lr2FolderPath.SafeGetParentNormalizedDirectory(scope);
-                    !string.IsNullOrWhiteSpace(ancestor) && visitedAncestors.Add(ancestor);
-                    ancestor = Lr2FolderPath.SafeGetParentNormalizedDirectory(ancestor))
+                if (TryEnumerate(optionalRoots, out RootFileEnumerationResult optionalEnumeration, out string optionalFailureReason))
                 {
-                    // 全Entry・全譜面は読まず、成功scopeの厳密な祖先を既存snapshotへpoint lookupします。
-                    if (!IsWithinScopes(ancestor, changedScopes) && previousCache.GetEntryOrNull(ancestor) != null)
+                    enumerations.Add(optionalEnumeration);
+                }
+                else
+                {
+                    LogSkippedEnumeration(optionalFailureReason);
+                    transition.Gained.ExceptWith(optionalRoots);
+                    HashSet<string> skippedScopes = new(StringComparer.OrdinalIgnoreCase);
+                    foreach (string root in optionalRoots)
                     {
-                        requiredAncestors.Add(ancestor);
+                        for (string scope = root; !string.IsNullOrEmpty(scope); scope = System.IO.Path.GetDirectoryName(scope)) { skippedScopes.Add(scope); }
                     }
+                    appliedInstallScopes = [.. installedScopes.Where(scope => !skippedScopes.Contains(scope))];
                 }
             }
 
-            HashSet<string> scanRoots = DirectoryResourceLookupCache.NormalizeSourceRoots(requiredAncestors.Concat(chartDirectories));
-            ChartScanResult ancestorScan = null;
-            if (scanRoots.Count > 0 && !TryScan(scanRoots, out ancestorScan, out string failureReason))
+            string[] requiredRoots = [.. transition.Gained.Concat(placedDirectories).Except(optionalRoots, StringComparer.OrdinalIgnoreCase)
+                .Concat(transition.Lost.Where(directory => !missingLostDirectories.Contains(directory) && transition.HasReceivingAncestor(directory)))
+                .Concat(moves
+                    // 大小文字だけの改名は、上位から見た照合値を変えません。
+                    .Where(move => !string.Equals(move.OldFolderPath, move.NewFolderPath, StringComparison.OrdinalIgnoreCase)
+                        && (transition.HasReceivingAncestor(move.OldFolderPath) || transition.HasReceivingAncestor(move.NewFolderPath)))
+                    .Select(move => move.NewFolderPath))
+                // 統合元の後片付けで消えなかった資源は、実際に残ったものを読みます。
+                .Concat(merges.Select(merge => merge.OldFolderPath)
+                    .Where(source => transition.HasReceivingAncestor(source) && LongPathFileSystem.DirectoryExists(source)))
+                .Distinct(StringComparer.OrdinalIgnoreCase)];
+            if (requiredRoots.Length > 0)
             {
-                var failure = new InvalidOperationException(Resources.FileDbMutationReport_TerminalFailure);
-                failure.Data["ResourceScanFailureReason"] = failureReason;
-                throw failure;
+                if (!TryEnumerate(requiredRoots, out RootFileEnumerationResult requiredEnumeration, out string failureReason))
+                {
+                    throw CreateResourceScanFailure(failureReason);
+                }
+                enumerations.Add(requiredEnumeration);
             }
 
-            var replacements = new Dictionary<string, ChartScanResult>(StringComparer.OrdinalIgnoreCase);
-            // 走査rootを包含縮約しても、置換が必要な下位祖先Entryは捨てません。
-            foreach (string ancestor in requiredAncestors.Concat(chartDirectories).Distinct(StringComparer.OrdinalIgnoreCase))
+            string[] replacedDirectories = ApplyEnumeratedCharts(transition, enumerations, placedDirectories, merges);
+            var deltas = new ResourceOwnershipDeltaBuilder(transition);
+            foreach (DeletedResourceFolder folder in deletedFolders.Values)
             {
-                replacements.Add(ancestor, ancestorScan.ChartDirectories.Contains(ancestor) ? ancestorScan : null);
-            }
-            HashSet<string> installedScopes = new(installedResourceDirectories.Select(Lr2FolderPath.NormalizeDirectoryPath), StringComparer.OrdinalIgnoreCase);
-            HashSet<string> optionalInstallRoots = DirectoryResourceLookupCache.NormalizeSourceRoots(
-                installedScopes.Where(path => !IsWithinScopes(path, scanRoots)));
-            ChartScanResult installScan = null;
-            if (optionalInstallRoots.Count > 0)
-            {
-                TryScanOptional(optionalInstallRoots, out installScan);
-            }
-            AddInstalledReplacements(ancestorScan);
-            AddInstalledReplacements(installScan);
-            // 必須祖先の走査に含まれる導入先は成功済みです。任意の導入先走査は一括で成否が決まり、失敗時は対象の全導入先が外れます。
-            string[] scannedInstallDirectories = [.. installedScopes.Where(scope =>
-                IsWithinScopes(scope, scanRoots) || (installScan != null && IsWithinScopes(scope, optionalInstallRoots)))];
-
-            var removedScopes = new List<string>(resourceDirectoryRemovals);
-            // 同じ成功先へ統合した旧scopeを一度だけまとめ、対象ごとの全merge再検索を避けます。
-            foreach (IGrouping<string, LibraryFolderPathChange> merges in mergedFolders.GroupBy(
-                change => Lr2FolderPath.NormalizeDirectoryPath(change.NewFolderPath), StringComparer.OrdinalIgnoreCase))
-            {
-                string destination = merges.Key;
-                ChartScanResult scan;
-                if (IsWithinScopes(destination, scanRoots))
+                if (transition.HasReceivingAncestor(Lr2FolderPath.NormalizeDirectoryPath(folder.Path)))
                 {
-                    scan = ancestorScan;
-                }
-                else if (installScan != null && IsWithinScopes(destination, optionalInstallRoots))
-                {
-                    scan = installScan;
-                }
-                else if (!TryScanOptional([destination], out scan))
-                {
-                    continue;
-                }
-                // 任意scanの失敗時には従来どおり旧scopeも保持します。
-                removedScopes.AddRange(merges.Select(change => change.OldFolderPath));
-                foreach (string directory in scan.ChartDirectories)
-                {
-                    if (Lr2FolderPath.IsSameOrDescendant(directory, destination))
+                    if (folder.EnumerationException != null)
                     {
-                        replacements[directory] = scan;
+                        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(folder.EnumerationException).Throw();
                     }
+                    if (folder.EnumerationFailureReason != null) { throw CreateResourceScanFailure(folder.EnumerationFailureReason); }
                 }
+                deltas.Remove(folder.ResourceFilePaths);
             }
-
-            void AddInstalledReplacements(ChartScanResult scan)
+            if (merges.Length > 0) { deltas.Remove(preparedPackageMutations.SelectMany(mutation => mutation.CleanupFiles)); }
+            foreach (RootFileEnumerationResult enumeration in enumerations)
             {
-                if (scan == null || installedScopes.Count == 0) { return; }
-                foreach (string directory in scan.ChartDirectories)
-                {
-                    if (IsWithinScopes(Lr2FolderPath.NormalizeDirectoryPath(directory), installedScopes))
-                    { replacements[directory] = scan; }
-                }
+                IReadOnlyCollection<string> resources = ChartDirectoryScanBuilder.GetResourcePaths(enumeration);
+                deltas.Remove(moves.Length == 0 ? resources
+                    : resources.Select(path => transition.ToOldPath(LongPathFileSystem.NormalizePathForStorage(path))));
+                deltas.Add(resources);
             }
+            deltas.Add(placedFiles);
+            IReadOnlyCollection<DirectoryResourceDelta> entryDeltas = deltas.Build();
 
-            bool TryScan(IEnumerable<string> roots, out ChartScanResult scan, out string scanFailureReason)
+            string[] removedDirectories = [.. transition.Lost.Concat(replacedDirectories)];
+            string[] requiredAncestors = CollectRequiredAncestors();
+            DirectoryResourceLookupCache.ReverseLookupMutationResult mutation = DirectoryResourceLookupCache.ReverseLookupMutationResult.Empty;
+            if (movedFolders.Count > 0 || removedScopes.Length > 0 || removedDirectories.Length > 0 || entryDeltas.Count > 0)
+            {
+                applyCounts = applyCounts with { ReverseLookupApplyCount = applyCounts.ReverseLookupApplyCount + 1 };
+                using OperationPhaseTimings<LibraryMutationCommitPhase>.Scope indexApply = commitPhases.Measure(LibraryMutationCommitPhase.ResourceIndexApply);
+                mutation = owner.resourceIndexOwner.ApplyFolderChanges(movedFolders, removedScopes, removedDirectories, entryDeltas).Receipt.MutationResult;
+            }
+            return new FolderResourceApplyResult(mutation, requiredAncestors, appliedInstallScopes);
+
+            bool HasOuterEntry(string directory)
+                => EnumerateAncestors(directory).Any(ancestor => !IsWithinScopes(ancestor, destinationScopes) && HadEntry(ancestor));
+
+            string[] CollectRequiredAncestors()
+                => [.. installedScopes.SelectMany(EnumerateAncestors).Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Where(ancestor => !IsWithinScopes(ancestor, destinationScopes) && HadEntry(ancestor))];
+
+            bool TryEnumerate(IEnumerable<string> roots, out RootFileEnumerationResult enumeration, out string failureReason)
             {
                 using (commitPhases.Measure(LibraryMutationCommitPhase.ResourceScan))
                 {
-                    if (!ChartDirectoryScanBuilder.TryBuildFromRoots(roots, out scan, out scanFailureReason, owner.rootFileEnumerator)) { return false; }
+                    if (!ChartDirectoryScanBuilder.TryEnumerateChartsAndResources(roots, out enumeration, out failureReason, owner.rootFileEnumerator)) { return false; }
                 }
-                scannedResourceKeyCount = (scannedResourceKeyCount ?? 0)
-                    + scan.SelfOwnedAudioRelativePathHashesByChartDirectory.Values.Sum(hashes => hashes.Length)
-                    + scan.SelfOwnedImageRelativePathHashesByChartDirectory.Values.Sum(hashes => hashes.Length)
-                    + scan.SelfOwnedMovieRelativePathHashesByChartDirectory.Values.Sum(hashes => hashes.Length);
+                scannedResourceFileCount = (scannedResourceFileCount ?? 0)
+                    + enumeration.GetPaths(ChartDirectoryScanBuilder.AudioGroupName).Count
+                    + enumeration.GetPaths(ChartDirectoryScanBuilder.ImageGroupName).Count
+                    + enumeration.GetPaths(ChartDirectoryScanBuilder.MovieGroupName).Count;
                 return true;
             }
 
-            bool TryScanOptional(IEnumerable<string> roots, out ChartScanResult scan)
+            void LogSkippedEnumeration(string failureReason)
             {
-                if (TryScan(roots, out scan, out string optionalFailureReason)) { return true; }
-                scan = null;
-                try { owner.LogInstallPerformanceWarning(reason + " resource_cache_update skipped reason=incomplete_scan detail=" + optionalFailureReason); }
+                try { owner.LogInstallPerformanceWarning(reason + " resource_cache_update skipped reason=incomplete_scan detail=" + failureReason); }
                 catch (Exception)
                 {
-                    // 従来の任意scanは、診断失敗でも必須失敗へ昇格させません。
+                    // 任意の列挙は、診断の失敗でも必須反映失敗へ昇格させません。
                 }
-                return false;
             }
-            if (movedFolders.Count == 0 && removedScopes.Count == 0 && replacements.Count == 0)
+
+            static InvalidOperationException CreateResourceScanFailure(string failureReason)
             {
-                return new FolderResourceApplyResult(
-                    DirectoryResourceLookupCache.ReverseLookupMutationResult.Empty, requiredAncestors, scannedInstallDirectories);
+                var failure = new InvalidOperationException(Resources.FileDbMutationReport_TerminalFailure);
+                failure.Data["ResourceScanFailureReason"] = failureReason;
+                return failure;
             }
-            applyCounts = applyCounts with { ReverseLookupApplyCount = applyCounts.ReverseLookupApplyCount + 1 };
-            using OperationPhaseTimings<LibraryMutationCommitPhase>.Scope indexApply = commitPhases.Measure(LibraryMutationCommitPhase.ResourceIndexApply);
-            return new FolderResourceApplyResult(
-                owner.resourceIndexOwner.ApplyFolderChanges(movedFolders, removedScopes, replacements).Receipt.MutationResult,
-                requiredAncestors,
-                scannedInstallDirectories);
+
+            static LibraryFolderPathChange NormalizeFolderChange(LibraryFolderPathChange change) => new()
+            {
+                OldFolderPath = Lr2FolderPath.NormalizeDirectoryPath(change.OldFolderPath),
+                NewFolderPath = Lr2FolderPath.NormalizeDirectoryPath(change.NewFolderPath)
+            };
+        }
+
+        /// <summary>最後の譜面を失ったフォルダと、最初の譜面が入ったフォルダを求めます。譜面の有無が変わらないフォルダは、どちらにも入れません。</summary>
+        /// <returns>最後の譜面を失ったフォルダのうち、フォルダ自体が残っていないもの。</returns>
+        private HashSet<string> CollectChartBoundaryChanges(
+            ResourceEntryTransition transition,
+            IReadOnlyList<LibraryFolderPathChange> moves,
+            IReadOnlyList<string> removedScopes,
+            IReadOnlyList<string> placedFiles)
+        {
+            HashSet<string> vacatedScopes = new(removedScopes.Concat(moves.Select(move => move.OldFolderPath)), StringComparer.OrdinalIgnoreCase);
+            HashSet<string> movedScopes = new(moves.Select(move => move.NewFolderPath), StringComparer.OrdinalIgnoreCase);
+            var losing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var receiving = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (LibraryCatalogMutationFacts facts in catalogFacts)
+            {
+                AddParents(losing, facts.ChartRemoveRequests.Select(request => request.Path), vacatedScopes);
+                AddParents(losing, facts.ChartPathChanges.Select(change => change.OldPath), vacatedScopes);
+                // 移動したフォルダの中の譜面は、Entry ごと移るため、譜面が入った扱いにしません。
+                AddParents(receiving, facts.ChartPathChanges.Select(change => change.NewPath), movedScopes);
+            }
+            var placedChartDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            AddParents(placedChartDirectories, placedFiles.Where(ChartFileKindResolver.IsSupportedChartFilePath), new HashSet<string>());
+
+            string[] receivingWithoutEntry = [.. receiving.Where(directory => !transition.HadEntry(directory) && !placedChartDirectories.Contains(directory))];
+            string[] losingWithEntry = [.. losing.Where(directory => transition.HadEntry(directory) && !placedChartDirectories.Contains(directory))];
+            List<string> unownedCandidates = [];
+            lock (owner.catalogOwnedCollectionOwner.Gate)
+            {
+                OwnedChartCollectionState collection = owner.catalogOwnedCollectionOwner.Collection;
+                transition.Gained.UnionWith(receivingWithoutEntry.Where(collection.HasSupportedChartDirectlyIn));
+                unownedCandidates.AddRange(losingWithEntry.Where(directory => !collection.HasSupportedChartDirectlyIn(directory)));
+            }
+            transition.Gained.UnionWith(placedChartDirectories.Where(directory => !transition.HadEntry(directory)));
+            // 所持していない譜面ファイルが残っていれば、譜面フォルダのままです。所持譜面が0件になったフォルダだけ、直下を確認します。
+            HashSet<string> missingDirectories = new(StringComparer.OrdinalIgnoreCase);
+            foreach (string directory in unownedCandidates)
+            {
+                try
+                {
+                    // 資源の多いフォルダでも、譜面以外のファイルのパスは作りません。
+                    if (LongPathFileSystem.ListDirectory(directory, name => ChartFileKindResolver.IsSupportedChartFilePath(name.ToString())).Files.Count > 0) { continue; }
+                }
+                catch (System.IO.DirectoryNotFoundException) { missingDirectories.Add(directory); }
+                transition.Lost.Add(directory);
+            }
+            return missingDirectories;
+
+            static void AddParents(HashSet<string> directories, IEnumerable<string> paths, IReadOnlySet<string> excludedScopes)
+            {
+                foreach (string path in paths)
+                {
+                    if (string.IsNullOrWhiteSpace(path)) { continue; }
+                    string directory = Lr2FolderPath.NormalizeDirectoryPath(System.IO.Path.GetDirectoryName(path));
+                    if (directory != null && !directories.Contains(directory) && !IsWithinScopes(directory, excludedScopes)) { directories.Add(directory); }
+                }
+            }
+        }
+
+        /// <summary>列挙で見つけた譜面から、フォルダごと置いた中の新しい譜面フォルダと、統合元に残った譜面フォルダを求めます。</summary>
+        /// <returns>以前の Entry が残っていて、作り直す前に除くフォルダ。</returns>
+        private static string[] ApplyEnumeratedCharts(
+            ResourceEntryTransition transition,
+            IEnumerable<RootFileEnumerationResult> enumerations,
+            IEnumerable<string> placedDirectories,
+            IEnumerable<LibraryFolderPathChange> merges)
+        {
+            var placedScopes = new HashSet<string>(placedDirectories, StringComparer.OrdinalIgnoreCase);
+            var mergedSources = new HashSet<string>(merges.Select(merge => merge.OldFolderPath), StringComparer.OrdinalIgnoreCase);
+            if (placedScopes.Count == 0 && mergedSources.Count == 0) { return []; }
+            var replaced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string directory in enumerations
+                .SelectMany(enumeration => enumeration.GetPaths(ChartDirectoryScanBuilder.ChartGroupName))
+                .Select(path => Lr2FolderPath.NormalizeDirectoryPath(System.IO.Path.GetDirectoryName(path)))
+                .Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (IsWithinScopes(directory, placedScopes))
+                {
+                    if (transition.HadEntry(directory)) { replaced.Add(directory); }
+                    transition.Gained.Add(directory);
+                }
+                else if (IsWithinScopes(directory, mergedSources))
+                {
+                    transition.RetainedWithoutEntry.Add(directory);
+                }
+            }
+            return [.. replaced];
+        }
+
+        private static IEnumerable<string> EnumerateAncestors(string directory)
+        {
+            for (string ancestor = Lr2FolderPath.SafeGetParentNormalizedDirectory(directory);
+                !string.IsNullOrWhiteSpace(ancestor);
+                ancestor = Lr2FolderPath.SafeGetParentNormalizedDirectory(ancestor))
+            {
+                yield return ancestor;
+            }
         }
 
         /// <summary>
-        /// 導入後の保守で再評価する既存譜面を集めます。資源を置いた可能性のある導入先のうち走査に成功したものの配下と、その祖先の直下の
+        /// 導入後の保守で再評価する既存譜面を集めます。資源を置いた可能性のある導入先のうち資源索引へ反映できたものの配下と、その祖先の直下の
         /// 所持譜面から、今回追加した譜面を除き、種別とパスで重複を除きます。全所持の走査・複製はしません。
         /// </summary>
         /// <remarks>
         /// 資源を置いていない導入先は既存譜面の充足率を変えないため、対象の根拠にしません。ただし、その直下の譜面が子階層の別の導入先に置いた資源を
-        /// 参照する場合があるため、走査した導入先に含まれる祖先は、必須祖先と同じく直下を対象にします。
+        /// 参照する場合があるため、反映できた導入先に含まれる祖先は、必須祖先と同じく直下を対象にします。
         /// </remarks>
         private IReadOnlyList<ChartFile> CollectExistingInstallMaintenanceCharts(FolderResourceApplyResult folderResources)
         {
             HashSet<string> placedScopes = new(resourcePlacedInstallDirectories.Select(Lr2FolderPath.NormalizeDirectoryPath), StringComparer.OrdinalIgnoreCase);
             var requiredAncestors = new HashSet<string>(folderResources.RequiredAncestors, StringComparer.OrdinalIgnoreCase);
-            var scannedScopes = new HashSet<string>(folderResources.ScannedInstallDirectories, StringComparer.OrdinalIgnoreCase);
-            HashSet<string> subtreeRoots = DirectoryResourceLookupCache.NormalizeSourceRoots(scannedScopes.Where(placedScopes.Contains));
+            var appliedScopes = new HashSet<string>(folderResources.AppliedInstallDirectories, StringComparer.OrdinalIgnoreCase);
+            HashSet<string> subtreeRoots = DirectoryResourceLookupCache.NormalizeSourceRoots(appliedScopes.Where(placedScopes.Contains));
             var directParents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var visitedAncestors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string scope in placedScopes)
@@ -953,7 +1033,7 @@ internal sealed partial class LibraryMutationOwner
                     !string.IsNullOrWhiteSpace(ancestor) && visitedAncestors.Add(ancestor);
                     ancestor = Lr2FolderPath.SafeGetParentNormalizedDirectory(ancestor))
                 {
-                    if (requiredAncestors.Contains(ancestor) || IsWithinScopes(ancestor, scannedScopes)) { directParents.Add(ancestor); }
+                    if (requiredAncestors.Contains(ancestor) || IsWithinScopes(ancestor, appliedScopes)) { directParents.Add(ancestor); }
                 }
             }
             if (subtreeRoots.Count == 0 && directParents.Count == 0)
@@ -995,12 +1075,12 @@ internal sealed partial class LibraryMutationOwner
 
         /// <summary>導入先の逆引き反映の結果と、導入後の既存譜面の保守が使う範囲です。</summary>
         /// <param name="ReverseLookupMutation">逆引きの変更結果。</param>
-        /// <param name="RequiredAncestors">変更前の資源索引に Entry がある、変更範囲の外の厳密な祖先。</param>
-        /// <param name="ScannedInstallDirectories">最終ファイル取得に成功し、資源索引を更新できた導入先。</param>
+        /// <param name="RequiredAncestors">変更前の資源索引に Entry がある、導入先の外の厳密な祖先。</param>
+        /// <param name="AppliedInstallDirectories">列挙を見送らず、資源索引へ反映できた導入先。</param>
         private readonly record struct FolderResourceApplyResult(
             DirectoryResourceLookupCache.ReverseLookupMutationResult ReverseLookupMutation,
             IReadOnlyCollection<string> RequiredAncestors,
-            IReadOnlyCollection<string> ScannedInstallDirectories)
+            IReadOnlyCollection<string> AppliedInstallDirectories)
         {
             internal static FolderResourceApplyResult Empty { get; } = new(
                 DirectoryResourceLookupCache.ReverseLookupMutationResult.Empty, [], []);
@@ -1139,7 +1219,7 @@ internal sealed partial class LibraryMutationOwner
                 + " storageApplyMs=" + commitPhases.Format(LibraryMutationCommitPhase.StorageApply)
                 + " sourceCleanupMs=" + commitPhases.Format(LibraryMutationCommitPhase.SourceCleanup)
                 + " resourceScanMs=" + commitPhases.Format(LibraryMutationCommitPhase.ResourceScan)
-                + " scannedResourceKeys=" + OperationPhaseTimings<LibraryMutationCommitPhase>.Format(scannedResourceKeyCount)
+                + " scannedResourceFiles=" + OperationPhaseTimings<LibraryMutationCommitPhase>.Format(scannedResourceFileCount)
                 + " resourceIndexApplyMs=" + commitPhases.Format(LibraryMutationCommitPhase.ResourceIndexApply)
                 + " existingChartCollectionMs=" + commitPhases.Format(LibraryMutationCommitPhase.ExistingChartCollection)
                 + " existingCharts=" + OperationPhaseTimings<LibraryMutationCommitPhase>.Format(existingMaintenanceChartCount)

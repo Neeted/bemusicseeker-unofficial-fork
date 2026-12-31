@@ -383,6 +383,39 @@ public sealed class RootFileEnumerationTests
     }
 
     /// <summary>
+    /// 保証：入れ子の実行ルートは最も外側だけへ縮約し、名前の先頭が共通なだけの兄弟は残す。
+    /// 重複した列挙と、兄弟の列挙漏れを検出する。
+    /// </summary>
+    /// <remarks>条件差：直下・孫の入れ子、大小文字と末尾区切りだけの差、名前の先頭が共通な兄弟、ドライブのルート。</remarks>
+    [TestMethod]
+    public void NormalizeExecutionRoots_KeepsOnlyOutermostRootsAndPrefixSiblings()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "BeMusicSeeker_roots_" + Guid.NewGuid().ToString("N"));
+        string song = Path.Combine(tempRoot, "Song");
+        string sibling = Path.Combine(tempRoot, "Song 2");
+        string nested = Path.Combine(song, "sub", "deep");
+        try
+        {
+            Directory.CreateDirectory(nested);
+            Directory.CreateDirectory(sibling);
+
+            CollectionAssert.AreEqual(
+                new[] { song, sibling },
+                RootFileEnumerationService.NormalizeExecutionRoots(
+                    [nested, sibling, song, Path.Combine(song, "sub"), song.ToUpperInvariant() + Path.DirectorySeparatorChar])
+                    .Select(root => root.TrimEnd(Path.DirectorySeparatorChar)).ToArray(),
+                StringComparer.OrdinalIgnoreCase);
+            string? drive = Path.GetPathRoot(tempRoot);
+            Assert.IsNotNull(drive);
+            CollectionAssert.AreEqual(new[] { drive }, RootFileEnumerationService.NormalizeExecutionRoots([song, drive]));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) { Directory.Delete(tempRoot, recursive: true); }
+        }
+    }
+
+    /// <summary>
     /// 走査上限到達の結果を成功・完了フラグだけで権威ある全件結果とせず、不完全な走査による削除判定を検出する。
     /// </summary>
     [TestMethod]

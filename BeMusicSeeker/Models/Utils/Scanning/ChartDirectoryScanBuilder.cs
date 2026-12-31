@@ -33,16 +33,40 @@ internal static class ChartDirectoryScanBuilder
     internal static bool TryBuildFromRoots(IEnumerable<string> roots, out ChartScanResult result, out string failureReason,
         IRootFileEnumerator rootFileEnumerator = null)
     {
-        RootFileEnumerationResult enumerationResult = (rootFileEnumerator ?? new FastRootFileEnumerator()).EnumerateFiles(roots, CreateDefaultEnumerationGroups(), verboseLog: false);
-        if (!RootFileEnumerationService.IsAuthoritativeComplete(enumerationResult))
+        if (!TryEnumerateRoots(roots, CreateDefaultEnumerationGroups(), out RootFileEnumerationResult enumerationResult, out failureReason, rootFileEnumerator))
         {
             result = null;
-            failureReason = RootFileEnumerationService.GetNonAuthoritativeReason(enumerationResult);
             return false;
         }
         result = BuildFromGroupedPaths(enumerationResult);
-        failureReason = string.Empty;
         return true;
+    }
+
+    /// <summary>
+    /// 指定rootの実列挙が完全な場合だけ、譜面と資源のパスを返します。譜面フォルダのない資源も捨てないため、
+    /// 譜面がなくなったフォルダの資源を上位のフォルダへ戻す反映に使えます。
+    /// </summary>
+    /// <param name="rootFileEnumerator">呼出し元と共有する任意の列挙境界。未指定なら通常のFS列挙を使います。</param>
+    internal static bool TryEnumerateChartsAndResources(IEnumerable<string> roots, out RootFileEnumerationResult enumeration, out string failureReason,
+        IRootFileEnumerator rootFileEnumerator = null)
+        => TryEnumerateRoots(roots, CreateDefaultEnumerationGroups(includeTextFiles: false), out enumeration, out failureReason, rootFileEnumerator);
+
+    /// <summary><see cref="TryEnumerateChartsAndResources"/> の結果から、音声・画像・動画のパスをまとめて返します。</summary>
+    internal static IReadOnlyCollection<string> GetResourcePaths(RootFileEnumerationResult enumeration)
+        => [.. enumeration.GetPaths(AudioGroupName), .. enumeration.GetPaths(ImageGroupName), .. enumeration.GetPaths(MovieGroupName)];
+
+    private static bool TryEnumerateRoots(IEnumerable<string> roots, IReadOnlyList<RootFileEnumerationGroup> groups,
+        out RootFileEnumerationResult enumeration, out string failureReason, IRootFileEnumerator rootFileEnumerator)
+    {
+        enumeration = (rootFileEnumerator ?? new FastRootFileEnumerator()).EnumerateFiles(roots, groups, verboseLog: false);
+        if (RootFileEnumerationService.IsAuthoritativeComplete(enumeration))
+        {
+            failureReason = string.Empty;
+            return true;
+        }
+        failureReason = RootFileEnumerationService.GetNonAuthoritativeReason(enumeration);
+        enumeration = null;
+        return false;
     }
 
     internal static IReadOnlyList<RootFileEnumerationGroup> CreateDefaultEnumerationGroups(bool includeAllFiles = false, bool includeTextFiles = true, bool includeDirectoryMetadata = false)

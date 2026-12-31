@@ -72,12 +72,13 @@
 
 #### 祖先リソースの更新
 
-物理フォルダの変更に伴う祖先のリソースの更新は、成功した範囲の親を辿り、既存の項目へ点検索して選びます。
+[資源索引への反映](../library/mutations.md#資源索引への反映)では、祖先の配下すべてを読み直さず、変更に触れた資源の差分だけを適用します。
 
-- 必要な祖先は、同じ操作の中で一度だけ取得・置換します。走査ルートの包含による縮約で、下位の必要な項目を捨てません。
+- 祖先は既存の項目への点検索で選び、配列の更新は一操作で一度だけ行います。逆引きは値が変わったキーだけを書き、祖先の全キー（最大で約800万）を処理しません。
+- 列挙は変更したフォルダに限り、必要なフォルダをまとめて一度に行います。譜面が残るフォルダと祖先は列挙しません。全資源名を常時保持することもしません。
 - 少数の対象のために、新しい全カタログの走査や全項目の複製を追加しません。既存の移動処理の全キーの照合とは区別します。
-- 検証では、対象・祖先・資源を固定して、無関係な背景の項目と、同じ親の譜面数を別々に増やし、項目の訪問、祖先の判定、変更、逆引きの書込み、実際の列挙の範囲・件数を確認します。
-- [比較条件と受入](#比較条件と受入)に従い、変更前後のReleaseを原則各5回以上測ります。操作の終端までと祖先の取得区間を分け、初回と再利用時を別に比較します。変更前にもあった祖先の不整合を、版間で結果が同じという理由で合格にしません。小さな合成入力だけで代表規模の合格を主張しません。
+- 検証では、対象・祖先・資源を固定して、無関係な背景の項目と、同じ親の譜面数を別々に増やし、項目の訪問、変更、逆引きの書込み、実際の列挙の範囲・件数がどちらにも比例しないことを確認します。
+- [比較条件と受入](#比較条件と受入)に従い、変更前後のReleaseを原則各5回以上測ります。操作の終端までと列挙の区間を分け、初回と再利用時を別に比較します。変更前にもあった祖先の不整合を、版間で結果が同じという理由で合格にしません。小さな合成入力だけで代表規模の合格を主張しません。
 
 ### 再利用と保存
 
@@ -153,7 +154,7 @@ DBは、問い合わせの数だけでなく、読み出す行数・列・索引
 | `catalogApplyCount` | カタログの移転・削除の反映を試みた回数。 |
 | `installedTargetApplyCount` | 導入先・導入行の反映を試みた回数。カタログの反映とは別の系統。 |
 | `packageReferenceApplyCount` | カタログの変更に伴うパッケージ参照の反映を試みた回数。導入行の書込みや、個別の物理的な完了の数ではない。 |
-| `reverseLookupApplyCount` | 移動・導入・統合・削除したフォルダの集合を、リソースの管理主体へ渡した回数。SQLの分割数・フォルダ数ではない。 |
+| `reverseLookupApplyCount` | 移動・除去・差分の事実を、リソースの管理主体へ渡した回数。反映する事実がなければ0。SQLの分割数・フォルダ数ではない。 |
 | `lr2SyncCount` | LR2同期の管理主体の呼出しの数。モードが無効、またはBMSの変更がなく内部の処理が不要でも、呼出しは数える。 |
 | `requiredPublicationCount` | 準備した通常の通知のグループの数。後の必須の失敗で非公開になり得る。通知先の実行・成功の数や、失敗の診断の数ではない。 |
 | `folderDbTargetRows` | 移転成功の結果記録にある、実際の既存のフォルダ行の数。要求したパスの数ではない。対象なし、またはDB失敗で成功の記録がない場合は0。 |
@@ -165,7 +166,7 @@ DBは、問い合わせの数だけでなく、読み出す行数・列・索引
 | --- | --- |
 | `storageApplyMs` | TXTの判定からDB保存と、それに続く共通の反映まで。 |
 | `sourceCleanupMs` | 入力元の後片付けと、導入項目への反映の合計。 |
-| `resourceScanMs` / `scannedResourceKeys` | 導入先・祖先の走査の時間の合計と、成功した走査で得た資源キーの数。索引で置き換えないフォルダの分も含む。同じ場所の拡張子違いは一つに数えるため、ファイル数ではない。 |
+| `resourceScanMs` / `scannedResourceFiles` | 資源索引への反映で行った列挙の時間の合計と、成功した列挙で得た音声・画像・動画のファイル数。フォルダ削除の直前の読取りは確定より前に行うため含まない。列挙が不要なら `none`。 |
 | `resourceIndexApplyMs` | 資源索引の反映。 |
 | `existingChartCollectionMs` / `existingCharts` | 導入後に再評価する既存譜面の収集と件数。 |
 | `installMaintenanceMs` | 導入保守と、追加譜面の詳細情報の生成。 |
@@ -221,7 +222,7 @@ DBは、問い合わせの数だけでなく、読み出す行数・列・索引
 
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
-| 祖先の取得の仕事量と、背景・親の譜面数の分離 | [`LibraryMutationSession`](../../../BeMusicSeeker/Models/Library/BMSLibrary.LibraryMutationOwner.Session.cs)、[`ChartDirectoryScanBuilder`](../../../BeMusicSeeker/Models/Utils/Scanning/ChartDirectoryScanBuilder.cs) | [`BmsLibraryFolderRenameRefreshTests.FolderMutation_RefreshesExistingAncestorsOnceFromFinalFilesystem`](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/BmsLibraryFolderRenameRefreshTests.cs) が、小さい背景と親の譜面の改名・移動で、実際に列挙したルートと返却したファイル数、項目の訪問、祖先の項目の書込み回数を確認する。Performanceの [`FolderMutation_WorkScalesWithAffectedAncestors`](../../../tests/BeMusicSeeker.Performance.Tests/Maintenance/BmsLibraryFolderRenameRefreshTests.cs) が、背景と親の譜面数を別の条件で増やし、必要な祖先の仕事量が譜面数に比例しないことを担当する。旧新の版の実際の終端までの時間と祖先の取得の時間は、同じ条件での比較で確認し、速度の合否の閾値は追加しない。 |
+| 資源索引への反映の仕事量と、背景・親の譜面数の分離 | [`LibraryMutationSession`](../../../BeMusicSeeker/Models/Library/BMSLibrary.LibraryMutationOwner.Session.cs)、[`ChartDirectoryScanBuilder`](../../../BeMusicSeeker/Models/Utils/Scanning/ChartDirectoryScanBuilder.cs) | [`BmsLibraryFolderRenameRefreshTests.FolderMutation_RefreshesExistingAncestorsOnceFromFinalFilesystem`](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/BmsLibraryFolderRenameRefreshTests.cs) が、小さい背景と親の譜面の改名・移動で、実際に列挙したルートと返却したファイル数、項目の訪問、祖先の項目の書込み回数を確認する。Performanceの [`FolderMutation_WorkScalesWithAffectedAncestors`](../../../tests/BeMusicSeeker.Performance.Tests/Maintenance/BmsLibraryFolderRenameRefreshTests.cs) が、背景と親の譜面数を別の条件で増やし、必要な祖先の仕事量が譜面数に比例しないことを担当する。変わったキーだけの逆引きの書込みは [`DirectoryResourceLookupCacheTests.ApplyDelta_WritesOnlyChangedHashesAndKeepsSelfOwnedValues`](../../../tests/BeMusicSeeker.Core.Tests/Resources/DirectoryResourceLookupCacheTests.cs) が確認する。旧新の版の実際の終端までの時間と列挙の時間は、同じ条件での比較で確認し、速度の合否の閾値は追加しない。 |
 | 差分の走査のコミット幅、並列の合流、故障時の終端 | [`FileScanParseCommitOwner`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Scanning/FileScanParseCommitOwner.cs) | [`BmsLibraryInitializationFileScanTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Startup/BmsLibraryInitializationFileScanTests.cs) / [`BmsLibraryInitializationFileScanTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Startup/BmsLibraryInitializationFileScanTests.cs) が、小さいケースで、分割した保存、既存と新規の混在での複数の作業の実際の入場、トランザクション前のログの故障、後の分割の実際のSQLの故障による先頭の部分の保全とrollbackを確認する。Performanceの [`FileScan_ProductionDefaultsPersistGeneratedLibrary`](../../../tests/BeMusicSeeker.Performance.Tests/Scanning/BmsLibraryInitializationFileScanTests.cs) が、既定のコミット幅を超える件数の実際のBMSを既定の設定で保存し、末尾と全行を確認する。 |
 | パイプラインのブロッキング段の専用スレッド | [`BlockingPipelineStage`](../../../BeMusicSeeker/Models/Utils/BlockingPipelineStage.cs)、`FileScanParseCommitOwner`、`ChartInfoBuildService`、`ChartInfoInlineBuildService`、`PackageChartReadAhead`、`BmsLibraryMaintenanceService`、`Lr2SongDbSyncService`、`BmsLibraryIrService` | [`BlockingPipelineStageTests`](../../../tests/BeMusicSeeker.Core.Tests/Runtime/BlockingPipelineStageTests.cs) が、補助が段をスレッドプール外で実行し例外を保持することを確認する。各パイプラインのブロッキング段がこの補助を使うことは、差分で静的に確認する。 |
 | 一時コピーの競合と、量に対する所有の追跡 | [`temporarilyCopyFiles`](../../../BeMusicSeeker/ViewModels/ChartOperations/temporarilyCopyFiles.cs) | [`TemporaryCopyFilesTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/TemporaryCopyFilesTests.cs) の日常のケースが、実際のファイルと操作単位の並列度で両方の作業の入場を観測し、全バイト・全回収・入力の保全を確認する。Performanceの [`CopyTracking_RepeatedParallelOwnership`](../../../tests/BeMusicSeeker.Performance.Tests/ChartOperations/TemporaryCopyFilesTests.cs) が、既定の並列度で多数の追跡と回収を担当する。 |

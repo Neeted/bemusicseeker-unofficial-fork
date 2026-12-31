@@ -246,90 +246,6 @@ public sealed class LibraryResourceIndexOwnerTests
     }
 
     /// <summary>
-    /// 保証：元フォルダと子孫の除去・走査済み追加を一つの新世代として公開し、旧snapshotには元の対応を保持する。
-    /// </summary>
-    [TestMethod]
-    public void ReplaceSourceDirectoryWithScan_PublishesCombinedMutationOnce()
-    {
-        string source = @"C:\Library\Source";
-        string destination = @"C:\Library\Destination";
-        var owner = new LibraryResourceIndexOwner(CreateIndex(source, source + @"\Nested"));
-        var replacementScan = new ChartScanResult();
-        replacementScan.ChartDirectories.Add(destination);
-        replacementScan.AudioRelativePathHashesByChartDirectory[destination] = [23u];
-
-        LibraryResourceIndexSnapshot prior = owner.CaptureSnapshot();
-        LibraryResourceIndexMutationReceipt receipt =
-            owner.ReplaceSourceDirectoryWithScan(source, replacementScan);
-
-        Assert.IsTrue(receipt.MutationResult.Changed);
-        Assert.AreEqual(1L, receipt.Snapshot.Generation);
-        Assert.IsNull(receipt.Snapshot.DirectoryLookupCache.GetEntryOrNull(source));
-        Assert.IsNull(receipt.Snapshot.DirectoryLookupCache.GetEntryOrNull(source + @"\Nested"));
-        Assert.IsNotNull(receipt.Snapshot.DirectoryLookupCache.GetEntryOrNull(destination));
-        Assert.IsNotNull(prior.DirectoryLookupCache.GetEntryOrNull(source));
-        Assert.IsNotNull(prior.DirectoryLookupCache.GetEntryOrNull(source + @"\Nested"));
-        Assert.IsNull(prior.DirectoryLookupCache.GetEntryOrNull(destination));
-    }
-
-    /// <summary>
-    /// 保証：元と意味上同じ走査で置換する場合は世代・索引を維持し、無意味な除去追加や候補再構築を起こさない。
-    /// </summary>
-    [TestMethod]
-    public void ReplaceSourceDirectoryWithScan_SemanticallyIdenticalReplacementIsNoOp()
-    {
-        string source = @"C:\Library\Source";
-        string nested = source + @"\Nested";
-        var initialScan = new ChartScanResult();
-        initialScan.ChartDirectories.Add(source);
-        initialScan.ChartDirectories.Add(nested);
-        initialScan.AudioRelativePathHashesByChartDirectory[source] = [11u, 12u];
-        initialScan.ImageRelativePathHashesByChartDirectory[nested] = [21u];
-        var initialIndex = LibraryResourceIndex.CreateFromScanResult(initialScan);
-        var owner = new LibraryResourceIndexOwner(initialIndex);
-        LibraryResourceIndexSnapshot before = owner.CaptureSnapshot();
-
-        LibraryResourceIndexMutationReceipt receipt =
-            owner.ReplaceSourceDirectoryWithScan(source, initialScan);
-
-        Assert.IsFalse(receipt.MutationResult.Changed);
-        Assert.AreEqual(before.Generation, receipt.Snapshot.Generation);
-        Assert.AreSame(before.Index, receipt.Snapshot.Index);
-        Assert.AreSame(before.DirectoryLookupCache, receipt.Snapshot.DirectoryLookupCache);
-        CollectionAssert.AreEqual(
-            new uint[] { 11u, 12u },
-            receipt.Snapshot.DirectoryLookupCache.GetEntryOrNull(source).AudioRelativePathHashArray);
-        CollectionAssert.AreEqual(
-            new uint[] { 21u },
-            receipt.Snapshot.DirectoryLookupCache.GetEntryOrNull(nested).ImageRelativePathHashArray);
-    }
-
-    /// <summary>
-    /// 保証：置換先ディレクトリの列挙失敗では元フォルダ・snapshot・世代を保持し、列挙済みprefixだけを適用しない。
-    /// </summary>
-    [TestMethod]
-    public void ReplaceSourceDirectoryWithDirectories_WhenEnumerationThrows_PreservesPriorSnapshot()
-    {
-        string source = @"C:\Library\Source";
-        var owner = new LibraryResourceIndexOwner(CreateIndex(source));
-        LibraryResourceIndexSnapshot prior = owner.CaptureSnapshot();
-
-        Assert.ThrowsExactly<InvalidOperationException>(() =>
-            owner.ReplaceSourceDirectoryWithDirectories(
-                source,
-                new ThrowingDirectories(),
-                new ChartScanResult()));
-
-        LibraryResourceIndexSnapshot current = owner.CaptureSnapshot();
-        Assert.AreSame(prior.Index, current.Index);
-        Assert.AreSame(prior.DirectoryLookupCache, current.DirectoryLookupCache);
-        Assert.AreEqual(prior.Generation, current.Generation);
-        Assert.IsNotNull(current.DirectoryLookupCache.GetEntryOrNull(source));
-        Assert.IsNull(current.DirectoryLookupCache.GetEntryOrNull(@"C:\Library\Destination"));
-        Assert.IsNull(prior.DirectoryLookupCache.GetEntryOrNull(@"C:\Library\Destination"));
-    }
-
-    /// <summary>
     /// 保証：複数ディレクトリの追加を一度の世代更新へまとめ、旧snapshotを変えず全対象を新世代へ公開する。
     /// </summary>
     [TestMethod]
@@ -439,40 +355,6 @@ public sealed class LibraryResourceIndexOwnerTests
     }
 
     /// <summary>
-    /// 保証：一回の走査置換で全構築・遅延逆引きそれぞれの既存候補順を守り、旧snapshotの候補順と内容も保持する。
-    /// </summary>
-    [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public void ReplaceSourceDirectoryWithScan_PreservesEntryOrderForLazyAndFull(bool full)
-    {
-        const uint hash = 73u;
-        const string source = @"C:\Library\Source";
-        string[] initial =
-        [
-            @"C:\Library\L",
-            source + @"\P",
-            @"C:\Library\M",
-            source + @"\Q",
-            @"C:\Library\R"
-        ];
-        string[] replacements = [@"C:\Library\X", @"C:\Library\Y"];
-        LibraryResourceIndexOwner owner = new(CreateOrderedResourceIndex(full, hash, initial));
-        LibraryResourceIndexSnapshot oldSnapshot = owner.CaptureSnapshot();
-        ChartScanResult replacementScan = CreateOrderedScan(hash, replacements);
-
-        LibraryResourceIndexMutationReceipt receipt = owner.ReplaceSourceDirectoryWithScan(
-            source,
-            replacementScan);
-
-        string[] expected = full
-            ? [initial[0], initial[2], initial[4], replacements[0], replacements[1]]
-            : [initial[0], replacements[1], initial[2], replacements[0], initial[4]];
-        AssertAllCategoryCandidates(receipt.Snapshot.DirectoryLookupCache, hash, expected);
-        AssertAllCategoryCandidates(oldSnapshot.DirectoryLookupCache, hash, initial);
-    }
-
-    /// <summary>
     /// 保証：除去と追加が別の操作なら旧操作の空slotを再利用せず、残存候補の後ろへ追加し各世代の候補順を保持する。
     /// </summary>
     [TestMethod]
@@ -497,7 +379,7 @@ public sealed class LibraryResourceIndexOwnerTests
 
         LibraryResourceIndexMutationReceipt removed = owner.RemoveUnderSourceDirectories([source]);
 
-        LibraryResourceIndexMutationReceipt added = owner.AddScanDirectories(replacementScan);
+        LibraryResourceIndexMutationReceipt added = owner.AddDirectories(replacements, replacementScan);
         string[] remaining = [initial[0], initial[2], initial[4]];
         string[] final = [.. remaining, replacements[0], replacements[1]];
         AssertAllCategoryCandidates(removed.Snapshot.DirectoryLookupCache, hash, remaining);
@@ -582,7 +464,7 @@ public sealed class LibraryResourceIndexOwnerTests
         CollectionAssert.AreEqual(new[] { second }, two.DirectoryLookupCache.GetDirectoriesByImageRelativeHash(24u).ToArray());
     }
 
-    /// <summary>移動hashの共有と祖先六分類の置換・削除を一世代へ集め、遅延/全構築reverseと旧snapshotを保持します。</summary>
+    /// <summary>移動hashの共有と祖先六分類の差分・Entry一件の除去を一世代へ集め、遅延/全構築reverseと旧snapshotを保持します。</summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -600,12 +482,9 @@ public sealed class LibraryResourceIndexOwnerTests
         var owner = new LibraryResourceIndexOwner(CreateOrderedResourceIndex(full, initialHash, directories));
         LibraryResourceIndexSnapshot before = owner.CaptureSnapshot();
         AssertAllCategoryCandidates(before.DirectoryLookupCache, initialHash, directories);
-        ChartScanResult parentScan = CreateOrderedScan(101u, oldParent, newParent);
-        ChartScanResult commonScan = CreateOrderedScan(202u, common);
-
         LibraryResourceIndexMutationReceipt receipt = owner.ApplyFolderChanges(
             [new LibraryFolderPathChange { OldFolderPath = source, NewFolderPath = destination }], [removed],
-            [new(oldParent, parentScan), new(newParent, parentScan), new(common, commonScan)]).Receipt;
+            [], [CreateReplacingDelta(oldParent, initialHash, 101u), CreateReplacingDelta(newParent, initialHash, 101u), CreateReplacingDelta(common, initialHash, 202u)]).Receipt;
 
         Assert.AreEqual(before.Generation + 1, receipt.Snapshot.Generation);
         Assert.AreSame(receipt.Snapshot.Index, owner.CaptureSnapshot().Index);
@@ -632,31 +511,31 @@ public sealed class LibraryResourceIndexOwnerTests
             CollectionAssert.AreEqual(new[] { common }, lookup(202u).ToArray());
         }
         AssertAllCategoryCandidates(before.DirectoryLookupCache, initialHash, directories);
-        LibraryResourceIndexSnapshot withoutParent = owner.ApplyFolderChanges([], [], [new(newParent, null)]).Receipt.Snapshot;
+        LibraryResourceIndexSnapshot withoutParent = owner.ApplyFolderChanges([], [], [newParent], []).Receipt.Snapshot;
         Assert.IsNull(withoutParent.DirectoryLookupCache.GetEntryOrNull(newParent));
         Assert.AreSame(receipt.Snapshot.DirectoryLookupCache.GetEntryOrNull(destination), withoutParent.DirectoryLookupCache.GetEntryOrNull(destination));
         Assert.AreSame(receipt.Snapshot.DirectoryLookupCache.GetEntryOrNull(sibling), withoutParent.DirectoryLookupCache.GetEntryOrNull(sibling));
     }
 
-    /// <summary>有効な移動・削除・祖先置換の後続入力が例外となっても、部分結果を公開せず旧snapshot・世代・全reverseを維持します。</summary>
+    /// <summary>有効な移動・削除・差分の後続入力が例外となっても、部分結果を公開せず旧snapshot・世代・全reverseを維持します。</summary>
     [TestMethod]
-    public void ApplyFolderChanges_LateReplacementEnumerationFailureKeepsPriorSnapshot()
+    public void ApplyFolderChanges_LateDeltaEnumerationFailureKeepsPriorSnapshot()
     {
         const string parent = @"C:\Library";
         const string source = parent + @"\Source";
         const string removed = parent + @"\Removed";
         var owner = new LibraryResourceIndexOwner(CreateFullResourceIndex(parent, source, removed));
         LibraryResourceIndexSnapshot before = owner.CaptureSnapshot();
-        var failure = new InvalidOperationException("ancestor replacement enumeration failed");
-        IEnumerable<KeyValuePair<string, ChartScanResult>> FailingReplacements()
+        var failure = new InvalidOperationException("delta enumeration failed");
+        IEnumerable<DirectoryResourceDelta> FailingDeltas()
         {
-            yield return new(parent, CreateOrderedScan(101u, parent));
+            yield return CreateReplacingDelta(parent, 17u, 101u);
             throw failure;
         }
 
         Assert.AreSame(failure, Assert.ThrowsExactly<InvalidOperationException>(() => owner.ApplyFolderChanges(
             [new LibraryFolderPathChange { OldFolderPath = source, NewFolderPath = parent + @"\Destination" }],
-            [removed], FailingReplacements())));
+            [removed], [], FailingDeltas())));
 
         LibraryResourceIndexSnapshot after = owner.CaptureSnapshot();
         Assert.AreSame(before.Index, after.Index);
@@ -665,6 +544,20 @@ public sealed class LibraryResourceIndexOwnerTests
         CollectionAssert.AreEqual(new[] { parent, source, removed }, after.DirectoryLookupCache.GetDirectoriesByAudioRelativeHash(17u).ToArray());
         CollectionAssert.AreEqual(new[] { parent, source, removed }, after.DirectoryLookupCache.GetDirectoriesByImageRelativeHash(23u).ToArray());
         CollectionAssert.AreEqual(new[] { parent, source, removed }, after.DirectoryLookupCache.GetDirectoriesByMovieRelativeHash(31u).ToArray());
+    }
+
+    /// <summary>三種類すべてで、全照合値と自己所有の両方から一つを外し、別の一つを足す差分を作ります。</summary>
+    private static DirectoryResourceDelta CreateReplacingDelta(string directory, uint removed, uint added)
+    {
+        var delta = new DirectoryResourceDelta(directory);
+        foreach (ResourceCategoryDelta category in new[] { delta.Audio, delta.Image, delta.Movie })
+        {
+            category.RemovedAll.Add(removed);
+            category.RemovedSelfOwned.Add(removed);
+            category.AddedAll.Add(added);
+            category.AddedSelfOwned.Add(added);
+        }
+        return delta;
     }
 
     private static LibraryResourceIndex CreateFullResourceIndex(params string[] directories)

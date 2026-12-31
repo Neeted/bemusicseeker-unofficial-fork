@@ -531,7 +531,6 @@ public sealed class OwnedChartCollectionLibraryMutationTests
             package.ReplaceChartEntries([pending, candidateOnly, outsideDestination, failedCandidate, prefixCandidate]);
             BmsLibraryPackageInstallService.RefreshPendingResourceHealth([candidateOnly, outsideDestination, failedCandidate, prefixCandidate], package, before.DirectoryLookupCache);
             Assert.AreEqual(100, candidateOnly.Chart.WAVHealth);
-            File.WriteAllText(Path.Combine(pendingDirectory, "shared.wav"), "added after registration");
             var entryMutations = new List<string>();
             before.DirectoryLookupCache.EntryStoreMutationObserver = path => entryMutations.Add(path);
 
@@ -570,7 +569,7 @@ public sealed class OwnedChartCollectionLibraryMutationTests
             CollectionAssert.AreEqual(new[] { folders[0], folders[2], root }, entryMutations);
             CollectionAssert.AreEqual(new[] { folders[1] }, after.DirectoryLookupCache.GetDirectoriesByAudioRelativeHash(shared).ToArray());
             CollectionAssert.AreEqual(folders, before.DirectoryLookupCache.GetDirectoriesByAudioRelativeHash(shared).ToArray());
-            LibraryResourceIndexTestSupport.AssertEntry(after.DirectoryLookupCache, root, ["B/shared.wav", "Sibling/keep.wav", "pending/shared.wav"], [], [], [], [], []);
+            LibraryResourceIndexTestSupport.AssertEntry(after.DirectoryLookupCache, root, ["B/shared.wav", "Sibling/keep.wav"], [], [], [], [], []);
             LibraryResourceIndexTestSupport.AssertEntry(before.DirectoryLookupCache, root, ["A/shared.wav", "B/shared.wav", "C/shared.wav", "Sibling/keep.wav"], [], [], [], [], []);
             Assert.AreSame(before.DirectoryLookupCache.GetEntryOrNull(siblingDirectory), after.DirectoryLookupCache.GetEntryOrNull(siblingDirectory));
             CollectionAssert.AreEqual(new[] { root }, after.DirectoryLookupCache.GetDirectoriesByAudioRelativeHash(LibraryResourceIndexTestSupport.ResourceHash("B/shared.wav")).ToArray());

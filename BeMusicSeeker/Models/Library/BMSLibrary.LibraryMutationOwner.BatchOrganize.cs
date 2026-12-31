@@ -719,9 +719,9 @@ internal sealed partial class LibraryMutationOwner
                 out _,
                 out _,
                 out _,
-                out IReadOnlyList<string> deletedFolderPaths);
+                out IReadOnlyList<DeletedResourceFolder> deletedFolders);
             AppendLibraryChartRemovalToSession(
-                session, catalogFacts, packageReferenceFacts, filesystemOutcome, deletedFolderPaths,
+                session, catalogFacts, packageReferenceFacts, filesystemOutcome, deletedFolders,
                 LibraryStorageRowPathNotificationPolicy.Suppressed);
             var deleted = new HashSet<string>(
                 filesystemOutcome.Targets.Where(target => target.State == LibraryChartRemovalState.Confirmed).Select(target => target.Path),

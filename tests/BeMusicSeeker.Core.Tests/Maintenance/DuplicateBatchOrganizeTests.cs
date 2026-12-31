@@ -42,6 +42,7 @@ public sealed class DuplicateBatchOrganizeTests
                 BuildSequentialEquivalenceTree(rig);
                 rig.Start();
             }
+            LibraryResourceIndexSnapshot before = LibraryResourceIndexTestSupport.ReplaceFromFilesystem(batch.Library, batch.Root);
             try
             {
                 (string Keep, string[] Sources)[] groups = [("K", ["A", "B"]), ("K2", ["C"])];
@@ -64,6 +65,10 @@ public sealed class DuplicateBatchOrganizeTests
                 AssertSameTree(stepwise.Tree(), batch.Tree());
                 CollectionAssert.AreEquivalent(stepwise.SongRows(), batch.SongRows());
                 Assert.AreEqual(1, result.Receipt.SessionReceipt.ApplyCounts.CatalogApplyCount);
+                // 複数の統合元・統合先を一世代にまとめても、最終配置から作り直した資源索引と一致します。
+                LibraryResourceIndexSnapshot after = LibraryResourceIndexTestSupport.GetOwner(batch.Library).CaptureSnapshot();
+                Assert.AreEqual(before.Generation + 1, after.Generation);
+                LibraryResourceIndexTestSupport.AssertMatchesFilesystem(before.DirectoryLookupCache, after.DirectoryLookupCache, batch.Root);
             }
             finally
             {

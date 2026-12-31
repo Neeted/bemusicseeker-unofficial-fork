@@ -42,7 +42,7 @@ internal static class BmsLibraryFolderRenameRefreshTestSupport
             foreach (string resource in new[] { "sound.wav", "image.png", "movie.mpg" }) { File.WriteAllText(Path.Combine(source, resource), resource); }
             File.WriteAllText(Path.Combine(oldParent, "own.wav"), "parent owned");
             File.WriteAllText(Path.Combine(sibling, "keep.wav"), "sibling resource");
-            var port = new AncestorEnumerationPort(common);
+            var port = new RecordingRootFileEnumerator();
             var library = new TestBmsLibrary(databaseScope, songDbPath, null, null, new TestFileMutationService(), new RecordingDialogService(),
                 uiScheduler ?? new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher), () => new BmsLibraryOptionsSnapshot { OperationModeLR2DB = false },
                 settings: TestBmsFactory.CreateRootSettings([common]), rootFileEnumerator: port)
@@ -77,9 +77,9 @@ internal static class BmsLibraryFolderRenameRefreshTestSupport
                 Assert.IsFalse(library.OperationAdmission.IsActive);
                 Assert.AreEqual(before.Generation + 1, after.Generation);
                 Assert.AreEqual(1, receipt.ApplyCounts.ReverseLookupApplyCount);
-                Assert.AreEqual(1, port.Calls);
-                CollectionAssert.AreEqual(new[] { common }, port.LastRoots);
-                Assert.AreEqual(parentCharts + 9, port.TotalFiles);
+                // 列挙は移動したフォルダだけで、祖先の譜面・資源やほかのEntryの数に依存しません。
+                CollectionAssert.AreEqual(new[] { destination }, port.Requests.Single());
+                Assert.AreEqual(4, port.TotalFiles);
                 Assert.IsTrue(visits <= before.DirectoryLookupCache.Count, "既存の移動key照合以外に全Entry訪問を追加しない");
                 Assert.AreEqual(1, mutations.Count(path => path == common));
                 Assert.AreEqual(1, mutations.Count(path => path == oldParent));
@@ -129,30 +129,6 @@ internal static class BmsLibraryFolderRenameRefreshTestSupport
                 library.RequestShutdown("ancestor-refresh-test");
             }
         });
-    }
-
-    /// <summary>必要な祖先要求だけで故障を返し、それ以外では実FS列挙を使います。Sessionや完成索引は代替しません。</summary>
-    internal sealed class AncestorEnumerationPort(string ancestor, int failureKind = -1) : IRootFileEnumerator
-    {
-        internal int Calls { get; private set; }
-        internal int TotalFiles { get; private set; }
-        internal string[] LastRoots { get; private set; } = [];
-        internal IOException Failure { get; } = new("required ancestor enumeration failed");
-
-        public RootFileEnumerationResult EnumerateFiles(IEnumerable<string> rootDirectories, IEnumerable<RootFileEnumerationGroup> groups, bool verboseLog = false)
-        {
-            string[] roots = rootDirectories.ToArray();
-            if (roots.Contains(ancestor, StringComparer.OrdinalIgnoreCase))
-            {
-                Calls++;
-                LastRoots = roots;
-                if (failureKind == 2) { throw Failure; }
-                if (failureKind >= 0) { return new RootFileEnumerationResult { Success = failureKind == 1, IsComplete = failureKind != 1, ErrorReason = failureKind == 0 ? "ancestor-input-fault" : string.Empty, IncompleteReason = failureKind == 1 ? "ancestor-incomplete" : string.Empty }; }
-            }
-            RootFileEnumerationResult result = new FastRootFileEnumerator().EnumerateFiles(roots, groups, verboseLog);
-            TotalFiles += result.TotalFileCount;
-            return result;
-        }
     }
 
     /// <summary>捕捉後に移転した所持項目の共通現在値を、同じ短命識別で検査します。</summary>

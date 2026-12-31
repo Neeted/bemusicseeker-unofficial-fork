@@ -117,20 +117,22 @@ internal sealed class LibraryResourceIndexOwner
     internal LibraryResourceIndexMovedFoldersResult UpdateMovedFolderReferences(
         IEnumerable<LibraryFolderPathChange> movedFolders)
     {
-        return ApplyFolderChanges(movedFolders, [], []);
+        return ApplyFolderChanges(movedFolders, [], [], []);
     }
 
     /// <summary>
-    /// 成功したsubtreeの移動・除去と、最終FSから選択済みのEntry置換を一つの未公開索引へ適用し、一世代だけ公開します。
+    /// 成功したsubtreeの移動・除去、Entry一件ごとの除去、Entryごとの差分を、この順に一つの未公開索引へ適用し、一世代だけ公開します。
     /// </summary>
     /// <param name="movedFolders">既存hashを移転する成功済みの旧新scope。</param>
     /// <param name="removedSourceDirectories">成功済み削除・統合元のsubtree。</param>
-    /// <param name="directoryReplacements">置換するEntryと取得済みscan。nullのscanはそのEntryだけの除去を表します。</param>
-    /// <remarks>FS取得は呼出し元で完了させます。列挙失敗では旧snapshotを維持し、同値の除去・再追加では公開しません。</remarks>
+    /// <param name="removedDirectories">配下のEntryを残し、完全一致のEntryだけを除くフォルダ。</param>
+    /// <param name="deltas">適用後に存在するEntryへの差分。Entryがなければ新しく作ります。</param>
+    /// <remarks>FS取得は呼出し元で完了させます。列挙失敗では旧snapshotを維持し、最終内容が同値なら公開しません。</remarks>
     internal LibraryResourceIndexMovedFoldersResult ApplyFolderChanges(
         IEnumerable<LibraryFolderPathChange> movedFolders,
         IEnumerable<string> removedSourceDirectories,
-        IEnumerable<KeyValuePair<string, ChartScanResult>> directoryReplacements)
+        IEnumerable<string> removedDirectories,
+        IEnumerable<DirectoryResourceDelta> deltas)
     {
         var stopwatch = Stopwatch.StartNew();
         List<LibraryFolderPathChange> moves = [.. (movedFolders ?? [])
@@ -142,7 +144,7 @@ internal sealed class LibraryResourceIndexOwner
 
         lock (gate)
         {
-            // 移動時の既存全key照合だけを維持し、削除・祖先置換のためには全keyを複製しません。
+            // 移動時の既存全key照合だけを維持し、削除・差分のためには全keyを複製しません。
             List<string> lookupKeys = moves.Count == 0 ? [] : [.. currentSnapshot.DirectoryLookupCache.Keys];
             var movesByOldPath = moves.ToDictionary(
                 move => NormalizeDirectoryPath(move.OldFolderPath),
@@ -173,15 +175,18 @@ internal sealed class LibraryResourceIndexOwner
                     affectedDirectories.Add(replacement.Value);
                 }
                 DirectoryResourceLookupCache.ReverseLookupMutationResult result = cache.ReplaceDirsWithResult(replacements);
-                var removedDirectories = new List<string>();
-                result = result.Combine(cache.RemoveUnderSourceDirectories(removedSourceDirectories, removedDirectories));
-                affectedDirectories.UnionWith(removedDirectories);
-                foreach (KeyValuePair<string, ChartScanResult> replacement in directoryReplacements ?? [])
+                var removedUnderSources = new List<string>();
+                result = result.Combine(cache.RemoveUnderSourceDirectories(removedSourceDirectories, removedUnderSources));
+                affectedDirectories.UnionWith(removedUnderSources);
+                foreach (string removedDirectory in removedDirectories ?? [])
                 {
-                    affectedDirectories.Add(replacement.Key);
-                    result = result.Combine(replacement.Value == null
-                        ? cache.RemoveDirWithResult(replacement.Key)
-                        : cache.AddDir(replacement.Key, replacement.Value));
+                    affectedDirectories.Add(removedDirectory);
+                    result = result.Combine(cache.RemoveDirWithResult(removedDirectory));
+                }
+                foreach (DirectoryResourceDelta delta in deltas ?? [])
+                {
+                    affectedDirectories.Add(delta.DirectoryPath);
+                    result = result.Combine(cache.ApplyDelta(delta));
                 }
                 return previousCache.HasSameDirectoryEntries(cache, affectedDirectories)
                     ? DirectoryResourceLookupCache.ReverseLookupMutationResult.Empty
@@ -222,52 +227,6 @@ internal sealed class LibraryResourceIndexOwner
         {
             return MutateCurrentUnsafe(cache => cache.RemoveUnderSourceDirectories(sourceDirectories));
         }
-    }
-
-    /// <summary>
-    /// Adds every chart directory in a completed scan to the current resource index.
-    /// </summary>
-    internal LibraryResourceIndexMutationReceipt AddScanDirectories(ChartScanResult scan)
-    {
-        lock (gate)
-        {
-            return MutateCurrentUnsafe(cache => cache.AddScanDirectories(scan));
-        }
-    }
-
-    /// <summary>
-    /// Atomically removes a source subtree and adds a replacement scan as one resource-index generation.
-    /// </summary>
-    /// <remarks>
-    /// Both changes are applied to an unpublished structural copy. If scan enumeration throws, the
-    /// previously published snapshot remains current and the exception is propagated to the caller.
-    /// </remarks>
-    internal LibraryResourceIndexMutationReceipt ReplaceSourceDirectoryWithScan(
-        string sourceDirectory,
-        ChartScanResult replacementScan)
-    {
-        return ReplaceSourceDirectoryWithDirectories(
-            sourceDirectory,
-            replacementScan?.ChartDirectories,
-            replacementScan);
-    }
-
-    /// <summary>
-    /// 元subtreeの除去と選択Entryの置換を、共通の一括変更経路へ渡します。
-    /// </summary>
-    /// <remarks>
-    /// The explicit directory sequence is the command input and is enumerated only against the
-    /// unpublished clone; enumeration failure therefore cannot partially publish source removal.
-    /// </remarks>
-    internal LibraryResourceIndexMutationReceipt ReplaceSourceDirectoryWithDirectories(
-        string sourceDirectory,
-        IEnumerable<string> replacementDirectories,
-        ChartScanResult replacementScan)
-    {
-        return ApplyFolderChanges([], [sourceDirectory], (replacementDirectories ?? [])
-            .Where(path => replacementScan != null && !string.IsNullOrWhiteSpace(path))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(path => new KeyValuePair<string, ChartScanResult>(path, replacementScan))).Receipt;
     }
 
     /// <summary>

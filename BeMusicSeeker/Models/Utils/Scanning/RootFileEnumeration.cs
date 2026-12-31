@@ -268,7 +268,8 @@ internal static class RootFileEnumerationService
     {
         try
         {
-            string rootPaths = string.Join(" | ", roots);
+            const int maxLoggedRoots = 20;
+            string rootPaths = string.Join(" | ", roots.Take(maxLoggedRoots)) + (roots.Count > maxLoggedRoots ? " | ..." : "");
             foreach (RootFileEnumerationGroup group in groups)
             {
                 Ribbit.Logging.NLogWrapper.FileLogger?.Info(
@@ -331,13 +332,22 @@ internal static class RootFileEnumerationService
             .OrderBy(path => path.Length)
             .ThenBy(path => path, StringComparer.OrdinalIgnoreCase)];
 
+        // ライブラリの変更では数千の兄弟フォルダが渡るため、採用済みのルートを総当たりせず、自身から上位へ辿って照合します。
         var normalizedRoots = new List<string>(roots.Count);
+        var adoptedRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string root in roots)
         {
-            if (normalizedRoots.Any(existing => IsSameOrDescendant(root, existing)))
+            string comparisonPath = NormalizeDirectoryForComparison(root);
+            bool isCovered = false;
+            for (string ancestor = comparisonPath; !isCovered && !string.IsNullOrEmpty(ancestor); ancestor = Path.GetDirectoryName(ancestor))
+            {
+                isCovered = adoptedRoots.Contains(ancestor);
+            }
+            if (isCovered)
             {
                 continue;
             }
+            adoptedRoots.Add(comparisonPath);
             normalizedRoots.Add(root);
         }
         return normalizedRoots;
@@ -441,18 +451,6 @@ internal static class RootFileEnumerationService
             fallbackResult.IncompleteReason = reason;
         }
         return fallbackResult;
-    }
-
-    private static bool IsSameOrDescendant(string candidate, string root)
-    {
-        if (string.IsNullOrWhiteSpace(candidate) || string.IsNullOrWhiteSpace(root))
-        {
-            return false;
-        }
-
-        string normalizedCandidate = NormalizeDirectoryForComparison(candidate);
-        string normalizedRoot = NormalizeDirectoryForComparison(root);
-        return LongPathFileSystem.IsSameOrDescendantNormalizedDirectoryPath(normalizedCandidate, normalizedRoot);
     }
 
     private static string NormalizeDirectoryForComparison(string path)

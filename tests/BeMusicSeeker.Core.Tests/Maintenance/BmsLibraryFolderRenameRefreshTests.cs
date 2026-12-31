@@ -348,7 +348,7 @@ public sealed class BmsLibraryFolderRenameRefreshTests
 
     /// <summary>
     /// 実改名/別親移動で旧新親と共通祖先の六分類を最終FSへ揃え、兄弟・移動hash・旧snapshotを保持します。
-    /// 背景Entryと同一親の譜面を別々に増やしても、必要祖先の取得・置換を譜面数倍にしません。
+    /// 背景Entryと同一親の譜面を別々に増やしても、列挙と祖先への反映を譜面数倍にしません。
     /// </summary>
     [TestMethod]
     [DataRow(false, 16, 3)]
@@ -360,7 +360,7 @@ public sealed class BmsLibraryFolderRenameRefreshTests
     public void FolderMutation_RefreshesExistingAncestorsOnceFromFinalFilesystem(bool move, int backgroundEntries, int parentCharts)
         => AssertFinalFilesystemAncestors(databaseScope, move, backgroundEntries, parentCharts, uiScheduler: new TestUiScheduler(() => null));
 
-    /// <summary>必要祖先のfalse/incomplete/取得例外は必須反映失敗とし、成功FS・確定DB・成功集合と旧索引世代を同時に保持します。</summary>
+    /// <summary>祖先の整合に必要な移動先の列挙のfalse/incomplete/取得例外は必須反映失敗とし、成功FS・確定DB・成功集合と旧索引世代を同時に保持します。</summary>
     [TestMethod]
     [DataRow(0)] // Success=false、例外なし
     [DataRow(1)] // Success=trueでもIsComplete=false
@@ -377,7 +377,7 @@ public sealed class BmsLibraryFolderRenameRefreshTests
             ChartFile target = LibraryResourceIndexTestSupport.CreateChart(source, "target.bms");
             ChartFile keep = LibraryResourceIndexTestSupport.CreateChart(sibling, "keep.bms");
             File.WriteAllText(Path.Combine(source, "sound.wav"), "resource");
-            var port = new AncestorEnumerationPort(parent, failureKind);
+            var port = new RecordingRootFileEnumerator(destination, (EnumerationFault)(failureKind + 1));
             var library = new TestBmsLibrary(databaseScope,
                 songDbPath,
                 null,
@@ -419,44 +419,11 @@ public sealed class BmsLibraryFolderRenameRefreshTests
                 using LR2SongDBExtended db = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath).OpenSongDbReadOnly();
                 Assert.IsNull(db.Find<LR2SongDB.song>(target.Path));
                 Assert.IsNotNull(db.Find<LR2SongDB.song>(Path.Combine(destination, "target.bms")));
-                Assert.AreEqual(1, port.Calls);
+                Assert.AreEqual(1, port.Faults);
+                Assert.AreEqual(1, port.Requests.Count);
                 Assert.IsFalse(library.OperationAdmission.IsActive);
             }
             finally { library.RequestShutdown("ancestor-failure-test"); }
-        });
-    }
-
-    /// <summary>既存祖先Entryがなければ新しい必須取得を作らず、任意索引を構築しない従来の改名を維持します。</summary>
-    [TestMethod]
-    public void FolderMutation_WithoutExistingAncestorDoesNotRequireNewScan()
-    {
-        WithTemporarySongDb(databaseScope, songDbPath =>
-        {
-            string parent = Path.GetDirectoryName(songDbPath) ?? throw new InvalidOperationException();
-            string source = Path.Combine(parent, "Child");
-            ChartFile target = LibraryResourceIndexTestSupport.CreateChart(source, "target.bms");
-            var port = new AncestorEnumerationPort(parent, 2);
-            var library = new TestBmsLibrary(databaseScope,
-                songDbPath,
-                null,
-                null,
-                new TestFileMutationService(),
-                new RecordingDialogService(),
-                new TestUiScheduler(() => null),
-                () => new BmsLibraryOptionsSnapshot { OperationModeLR2DB = false },
-                rootFileEnumerator: port)
-            { BmsCharts = [target] };
-            new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath).UpsertSongs([target]);
-            try
-            {
-                LibraryMutationSessionReceipt receipt = library.RenameChartFolderWithReceipt(source, "Renamed", new LibraryOperationNotices(), reportAtTerminal: true);
-                Assert.IsTrue(receipt.DurableCommit);
-                Assert.IsNull(receipt.FinalizationFailure);
-                Assert.AreEqual(0, port.Calls);
-                Assert.AreEqual(1, LibraryResourceIndexTestSupport.GetOwner(library).CaptureSnapshot().DirectoryLookupCache.Count);
-                Assert.IsNotNull(LibraryResourceIndexTestSupport.GetOwner(library).CaptureSnapshot().DirectoryLookupCache.GetEntryOrNull(Path.Combine(parent, "Renamed")));
-            }
-            finally { library.RequestShutdown("ancestor-not-built-test"); }
         });
     }
 
@@ -833,7 +800,8 @@ public sealed class BmsLibraryFolderRenameRefreshTests
                 {
                     CatalogApplyCount = 1,
                     PackageReferenceApplyCount = 1,
-                    ReverseLookupApplyCount = 1,
+                    // 索引に Entry のあるフォルダがなく、譜面を失った事実を反映する先がありません。
+                    ReverseLookupApplyCount = 0,
                     Lr2SyncCount = 1,
                     RequiredPublicationCount = 1
                 }, receipt.ApplyCounts);

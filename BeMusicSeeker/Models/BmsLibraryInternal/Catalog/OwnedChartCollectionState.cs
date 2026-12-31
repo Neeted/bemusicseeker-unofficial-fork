@@ -669,6 +669,11 @@ internal sealed class OwnedChartCollectionState
             .Where(chart => chart != null)];
     }
 
+    /// <summary>指定したフォルダの直下に、有効な譜面拡張子の所持譜面があるかを返します。無効な拡張子で残した行は数えません。</summary>
+    internal bool HasSupportedChartDirectlyIn(string directoryPath)
+        => CreateLibraryChartRefIndexSnapshot().GetDirectChartRefsInRealPaths([directoryPath])
+            .Exists(chart => ChartFileKindResolver.IsSupportedChartFilePath(chart.Path));
+
     internal List<ChartFile> CreateSnapshotForSubtreeDirectory(
         string directoryPath,
         bool includeWarningSnapshot = false,

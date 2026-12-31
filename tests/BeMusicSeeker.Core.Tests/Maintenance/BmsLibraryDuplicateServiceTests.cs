@@ -856,6 +856,7 @@ public sealed class BmsLibraryDuplicateServiceTests
                     }
                 }
             };
+            var enumerator = new RecordingRootFileEnumerator();
             var library = new TestBmsLibrary(databaseScope,
                 songDbPath,
                 null,
@@ -863,7 +864,9 @@ public sealed class BmsLibraryDuplicateServiceTests
                 filesystem,
                 new RecordingDialogService(),
                 new TestUiScheduler(() => null),
-                settings: TestBmsFactory.CreateRootSettings([common]))
+                () => new BmsLibraryOptionsSnapshot { OperationModeLR2DB = false },
+                settings: TestBmsFactory.CreateRootSettings([common]),
+                rootFileEnumerator: enumerator)
             { BmsCharts = charts };
             new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath).UpsertSongs(charts);
             LibraryResourceIndexOwner owner = LibraryResourceIndexTestSupport.GetOwner(library);
@@ -875,6 +878,8 @@ public sealed class BmsLibraryDuplicateServiceTests
                 DuplicateMergeMaintenanceReceipt receipt = library.MergeChartDirectory(source, destination, notices: new LibraryOperationNotices(), operationId: 1, reportAtTerminal: true);
                 LibraryResourceIndexSnapshot after = owner.CaptureSnapshot();
                 Assert.IsTrue(cleanupReached);
+                // 統合先は最初の譜面が入るため、統合元は残った資源を祖先へ戻すために読みます。祖先は読みません。
+                CollectionAssert.AreEquivalent(cleanupFails ? new[] { destination, source } : [destination], enumerator.Requests.Single());
                 Assert.IsTrue(receipt.MergeApplied, receipt.SessionReceipt.PrimaryFailure?.ToString());
                 Assert.IsNull(receipt.SessionReceipt.FinalizationFailure);
                 CollectionAssert.AreEqual(new[] { destination, Path.Combine(destination, "Sub"), sibling },

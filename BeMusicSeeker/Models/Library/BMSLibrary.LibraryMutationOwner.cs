@@ -137,7 +137,7 @@ internal sealed partial class LibraryMutationOwner
     /// </remarks>
     /// <param name="bmsRootRegistrations">物理成功と承認からLibraryが求めた最終利用者一覧を保存・公開する主体。</param>
     /// <param name="applyMergeFolderMaintenance">統合と同じ生存権限で必須保守を行い、公開通知を既存の延期先へ渡す処理。</param>
-    /// <param name="rootFileEnumerator">必須祖先の最終FSを取得する既存列挙境界。任意scanのスキップ契約は変えません。</param>
+    /// <param name="rootFileEnumerator">資源索引へ反映するフォルダのファイルを読む列挙境界。</param>
     internal LibraryMutationOwner(
         LibraryFileOperationSynchronization synchronization,
         BmsLibraryLibraryFileOperationsService libraryFileOperationsService,
@@ -521,7 +521,7 @@ internal sealed partial class LibraryMutationOwner
         out int removedChartCount,
         out int folderDeleteCount,
         out int fileDeleteCount,
-        out IReadOnlyList<string> deletedFolderPaths,
+        out IReadOnlyList<DeletedResourceFolder> deletedFolders,
         ChartDeletionProgressControl progressControl = null)
     {
         ArgumentNullException.ThrowIfNull(mutationCapability);
@@ -572,13 +572,16 @@ internal sealed partial class LibraryMutationOwner
                 validTargets);
         }
 
+        DirectoryResourceLookupCache resourceIndex = resourceIndexOwner.CaptureSnapshot().DirectoryLookupCache;
+        var folderResources = new Dictionary<string, DeletedResourceFolder>(StringComparer.OrdinalIgnoreCase);
         LibraryChartRemovalExecutionResult execution = libraryFileOperationsService.ExecuteLibraryChartRemovalPlan(
             plan,
             sendToRecycleBin,
             fileMutationService,
             targetOnlyFileMutationOptions,
             recursiveDirectoryTreeFileMutationOptions,
-            progressControl);
+            progressControl,
+            folderPath => folderResources[folderPath] = DeletedResourceFolder.CaptureBeforeDelete(folderPath, resourceIndex, rootFileEnumerator));
         targetFacts.AddRange(execution.Targets);
         targetFacts.AddRange(prepared.RejectedTargets);
         targetFacts.AddRange(unresolved.Select(failure => new LibraryChartRemovalTarget(
@@ -595,12 +598,12 @@ internal sealed partial class LibraryMutationOwner
         }
         List<LibraryDeleteFailure> operationFailures = [.. unresolved, .. execution.Failures];
         var installDestinationChanges = new List<LibraryInstallDestinationChange>();
-        HashSet<string> deletedFolders = new(execution.DeletedFolderPaths, StringComparer.OrdinalIgnoreCase);
+        HashSet<string> deletedFolderPaths = new(execution.DeletedFolderPaths, StringComparer.OrdinalIgnoreCase);
         // Deleted folders use filesystem identity; the follow-up state targets are exact catalog rows.
         var clearedInstallTargets = new HashSet<string>(StringComparer.Ordinal);
         foreach (LibraryChartRemovalInstallDestinationTarget target in plan.InstallDestinationTargets ?? [])
         {
-            if (target == null || !deletedFolders.Contains(target.FolderPath))
+            if (target == null || !deletedFolderPaths.Contains(target.FolderPath))
             {
                 continue;
             }
@@ -638,10 +641,7 @@ internal sealed partial class LibraryMutationOwner
         }
         // Only successful filesystem subtrees are forwarded to the operation session.
         // The resource index itself must not change before the catalog durable point.
-        deletedFolderPaths = Array.AsReadOnly((execution.DeletedFolderPaths ?? [])
-            .Where(path => !string.IsNullOrWhiteSpace(path))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray());
+        deletedFolders = Array.AsReadOnly(deletedFolderPaths.Select(path => folderResources[path]).ToArray());
         failures = operationFailures;
         packageReferenceFacts = new LibraryPackageReferenceFacts(installDestinationChanges, []);
         removedChartCount = execution.RemovedTargetIndexes.Distinct().Count();
@@ -661,13 +661,13 @@ internal sealed partial class LibraryMutationOwner
         LibraryCatalogMutationFacts catalogFacts,
         LibraryPackageReferenceFacts packageReferenceFacts,
         LibraryChartRemovalOutcome filesystemOutcome,
-        IReadOnlyList<string> deletedFolderPaths,
+        IReadOnlyList<DeletedResourceFolder> deletedFolders,
         LibraryStorageRowPathNotificationPolicy notificationPolicy)
     {
         session.AppendCatalogChange(catalogFacts, packageReferenceFacts, filesystemOutcome.Targets
             .Where(target => target.State == LibraryChartRemovalState.Confirmed)
             .Select(target => new LibraryMutationSessionTarget(target.Path, string.Empty)), notificationPolicy);
-        session.AppendResourceDirectoryRemovals(deletedFolderPaths);
+        session.AppendResourceDirectoryRemovals(deletedFolders);
     }
 
     private LibraryChartRemovalOutcome RemoveLibraryChartsCore(
@@ -697,8 +697,9 @@ internal sealed partial class LibraryMutationOwner
             out int removedChartCount,
             out int folderDeleteCount,
             out int fileDeleteCount,
-            out IReadOnlyList<string> deletedFolderPaths,
+            out IReadOnlyList<DeletedResourceFolder> deletedFolders,
             progressControl);
+        string[] deletedFolderPaths = [.. deletedFolders.Select(folder => folder.Path)];
         progressControl?.EnterApplying();
         string resultLog = "delete_library_result input=" + inputChartCount
             + " canonical=" + canonicalChartCount
@@ -716,7 +717,7 @@ internal sealed partial class LibraryMutationOwner
         {
             using LibraryMutationSession session = BeginLibraryMutationSession(mutationCapability, "delete_library", postLeaseNotifications, notices);
             AppendLibraryChartRemovalToSession(
-                session, catalogFacts, packageReferenceFacts, filesystemOutcome, deletedFolderPaths,
+                session, catalogFacts, packageReferenceFacts, filesystemOutcome, deletedFolders,
                 LibraryStorageRowPathNotificationPolicy.Notify);
             sessionReceipt = session.Commit();
         }
@@ -741,7 +742,7 @@ internal sealed partial class LibraryMutationOwner
         postLeaseNotifications.Add(() => LogInstallPerformance(resultLog));
         // Commitも同じ変更事実がすべて空なら反映を行わないため、保護だけの要求を反映未確認として報告しません。
         return new LibraryChartRemovalOutcome(filesystemOutcome.Targets, sessionReceipt,
-            catalogApplyAttempted: catalogFacts.HasChanges || packageReferenceFacts.HasChanges || deletedFolderPaths.Count > 0,
+            catalogApplyAttempted: catalogFacts.HasChanges || packageReferenceFacts.HasChanges || deletedFolderPaths.Length > 0,
             registrationFailure: registrationFailure, catalogFailure: catalogFailure, deletedFolderPaths: deletedFolderPaths)
         { IsCanceled = filesystemOutcome.IsCanceled };
     }
@@ -1230,7 +1231,7 @@ internal sealed partial class LibraryMutationOwner
                 out int removedChartCount,
                 out int folderDeleteCount,
                 out int fileDeleteCount,
-                out IReadOnlyList<string> deletedFolderPaths);
+                out IReadOnlyList<DeletedResourceFolder> deletedFolders);
             result.Failures.AddRange(removalFailures);
             result.ApprovedRemovedCount = filesystemOutcome.ConfirmedChartCount;
             session.AppendCatalogChange(
@@ -1239,7 +1240,7 @@ internal sealed partial class LibraryMutationOwner
                 filesystemOutcome.Targets
                     .Where(target => target.State == LibraryChartRemovalState.Confirmed)
                     .Select(target => new LibraryMutationSessionTarget(target.Path, string.Empty)));
-            session.AppendResourceDirectoryRemovals(deletedFolderPaths);
+            session.AppendResourceDirectoryRemovals(deletedFolders);
             session.AppendItemFailures(filesystemOutcome.Targets
                 .Where(target => target.State != LibraryChartRemovalState.Confirmed)
                 .Select(target => new LibraryMutationSessionItemFailure(

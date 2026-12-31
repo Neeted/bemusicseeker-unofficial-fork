@@ -123,6 +123,15 @@ internal sealed class DirectoryResourceLookupCache
 
         public uint[] SelfOwnedMovieRelativePathHashArray => [.. selfOwnedMovieRelativePathHashArray];
 
+        /// <summary>音声の全照合値と自己所有の照合値を、複製せずに返します。呼出し元は配列を変更しません。</summary>
+        internal (uint[] All, uint[] SelfOwned) AudioHashes => (audioRelativePathHashArray, selfOwnedAudioRelativePathHashArray);
+
+        /// <summary>画像の全照合値と自己所有の照合値を、複製せずに返します。呼出し元は配列を変更しません。</summary>
+        internal (uint[] All, uint[] SelfOwned) ImageHashes => (imageRelativePathHashArray, selfOwnedImageRelativePathHashArray);
+
+        /// <summary>動画の全照合値と自己所有の照合値を、複製せずに返します。呼出し元は配列を変更しません。</summary>
+        internal (uint[] All, uint[] SelfOwned) MovieHashes => (movieRelativePathHashArray, selfOwnedMovieRelativePathHashArray);
+
         /// <summary>
         /// フォルダが自身で所有する音声キー（整列・重複排除済み）を、複製せずに読み取り専用で返します。
         /// 大規模な走査で、フォルダごとの配列の複製を避けるための口です。呼出し側は内容を書き換えられません。
@@ -680,14 +689,110 @@ internal sealed class DirectoryResourceLookupCache
         return mutation;
     }
 
-    internal ReverseLookupMutationResult AddScanDirectories(ChartScanResult scan)
+    /// <summary>
+    /// Entry一件へ、照合値の除去と追加を適用します。Entryがなければ、追加する値だけで作ります。
+    /// </summary>
+    /// <remarks>
+    /// 自己所有を先に確定し、配下すべての値は「(以前の値 − 除去) ∪ 追加 ∪ 新しい自己所有」とします。照合値は32bitのため、
+    /// 子の資源を外すときに別の資源の値と一致し得ますが、自己所有の値はこの順序で必ず残ります。
+    /// 逆引きは、値が変わったキーだけを更新し、変わらないキーでの候補の位置を保ちます。配下の資源が多い祖先でも、
+    /// 処理するキーは差分の件数に比例します。
+    /// </remarks>
+    internal ReverseLookupMutationResult ApplyDelta(DirectoryResourceDelta delta)
     {
-        ReverseLookupMutationResult mutation = ReverseLookupMutationResult.Empty;
-        foreach (string chartDirectory in scan?.ChartDirectories ?? [])
+        ArgumentNullException.ThrowIfNull(delta);
+        Entry oldEntry;
+        string directoryPath;
+        ResourceCategoryChange audio;
+        ResourceCategoryChange image;
+        ResourceCategoryChange movie;
+        lock (lockEntries)
         {
-            mutation = mutation.Combine(AddDir(chartDirectory, scan));
+            entries.TryGetValue(delta.DirectoryPath, out oldEntry);
+            directoryPath = entries.GetStoredPathOrNull(delta.DirectoryPath) ?? delta.DirectoryPath;
+            audio = ResourceCategoryChange.Create(oldEntry?.AudioHashes ?? default, delta.Audio);
+            image = ResourceCategoryChange.Create(oldEntry?.ImageHashes ?? default, delta.Image);
+            movie = ResourceCategoryChange.Create(oldEntry?.MovieHashes ?? default, delta.Movie);
+            if (oldEntry != null && !audio.Changed && !image.Changed && !movie.Changed)
+            {
+                return ReverseLookupMutationResult.Empty;
+            }
+            entries.Set(directoryPath, Entry.FromSortedDistinctArrays(
+                audio.All, image.All, movie.All, audio.SelfOwned, image.SelfOwned, movie.SelfOwned, takeOwnership: true));
         }
-        return mutation;
+        int updatedHashCount;
+        bool maintainedFullReverseLookup;
+        lock (lockLazyDirectoriesByHash)
+        {
+            updatedHashCount = ApplyDirectoryChangeToCachedHashes(ReverseLookupCategory.Audio, directoryPath, audio.Added, directoryPath, audio.Removed)
+                + ApplyDirectoryChangeToCachedHashes(ReverseLookupCategory.Image, directoryPath, image.Added, directoryPath, image.Removed)
+                + ApplyDirectoryChangeToCachedHashes(ReverseLookupCategory.Movie, directoryPath, movie.Added, directoryPath, movie.Removed);
+            maintainedFullReverseLookup = isFullReverseLookupBuilt;
+        }
+        return new ReverseLookupMutationResult(
+            changed: true,
+            addedDirectoryCount: 1,
+            removedDirectoryCount: oldEntry == null ? 0 : 1,
+            replacedDirectoryCount: 0,
+            updatedHashCount: updatedHashCount,
+            cancelledWarmup: false,
+            maintainedFullReverseLookup: maintainedFullReverseLookup,
+            requiresDeferredWarmup: false);
+    }
+
+    /// <summary>一種類の資源の、適用後の照合値と、配下すべての値で実際に変わったキーです。</summary>
+    private readonly record struct ResourceCategoryChange(uint[] All, uint[] SelfOwned, uint[] Added, uint[] Removed, bool Changed)
+    {
+        internal static ResourceCategoryChange Create((uint[] All, uint[] SelfOwned) old, ResourceCategoryDelta delta)
+        {
+            uint[] oldAll = old.All ?? [];
+            uint[] oldSelfOwned = old.SelfOwned ?? [];
+            uint[] addedSelfOwned = EverythingResourceIndexBuilder.ToSortedDistinct(delta.AddedSelfOwned);
+            uint[] selfOwned = Merge(
+                oldSelfOwned,
+                [.. EverythingResourceIndexBuilder.ToSortedDistinct(delta.RemovedSelfOwned).Where(hash => Contains(oldSelfOwned, hash) && !Contains(addedSelfOwned, hash))],
+                [.. addedSelfOwned.Where(hash => !Contains(oldSelfOwned, hash))]);
+
+            uint[] addedAll = EverythingResourceIndexBuilder.ToSortedDistinct(delta.AddedAll);
+            uint[] removed = [.. EverythingResourceIndexBuilder.ToSortedDistinct(delta.RemovedAll)
+                .Where(hash => Contains(oldAll, hash) && !Contains(addedAll, hash) && !Contains(selfOwned, hash))];
+            uint[] added = [.. addedAll.Where(hash => !Contains(oldAll, hash))];
+            uint[] all = Merge(oldAll, removed, added);
+            // 子の譜面フォルダの資源を含まない大半の場合は両者が一致するため、初回構築と同じく一つの配列を使います。
+            uint[] sharedSelfOwned = selfOwned.Length == all.Length ? all : selfOwned;
+            return new ResourceCategoryChange(all, sharedSelfOwned, added, removed,
+                !ReferenceEquals(all, oldAll) || !ReferenceEquals(selfOwned, oldSelfOwned));
+        }
+
+        private static bool Contains(uint[] sortedHashes, uint hash) => Array.BinarySearch(sortedHashes, hash) >= 0;
+
+        /// <summary>整列済みの値から除去し、追加します。除去する値は必ず含まれ、追加する値は含まれないものだけを渡します。変更がなければ同じ配列を返します。</summary>
+        private static uint[] Merge(uint[] source, uint[] removed, uint[] added)
+        {
+            if (removed.Length == 0 && added.Length == 0)
+            {
+                return source;
+            }
+            uint[] merged = new uint[source.Length - removed.Length + added.Length];
+            int removedIndex = 0;
+            int addedIndex = 0;
+            int count = 0;
+            foreach (uint hash in source)
+            {
+                if (removedIndex < removed.Length && removed[removedIndex] == hash)
+                {
+                    removedIndex++;
+                    continue;
+                }
+                while (addedIndex < added.Length && added[addedIndex] < hash)
+                {
+                    merged[count++] = added[addedIndex++];
+                }
+                merged[count++] = hash;
+            }
+            added.AsSpan(addedIndex).CopyTo(merged.AsSpan(count));
+            return merged;
+        }
     }
 
     public bool RemoveDir(string directoryPath)

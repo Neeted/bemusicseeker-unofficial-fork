@@ -71,7 +71,7 @@ internal enum LibraryMutationCommitPhase
     StorageApply,
     /// <summary>入力元の後片付けと、導入項目への反映。</summary>
     SourceCleanup,
-    /// <summary>導入先・祖先の走査。</summary>
+    /// <summary>資源索引への反映に必要なフォルダの列挙。</summary>
     ResourceScan,
     /// <summary>資源索引の反映。</summary>
     ResourceIndexApply,

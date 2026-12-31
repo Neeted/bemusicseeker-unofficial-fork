@@ -433,13 +433,15 @@ internal sealed class BmsLibraryLibraryFileOperationsService
 
     /// <summary>準備済みindexと物理scopeの計画を実行します。子の実成功だけを親再帰削除の条件とし、失敗した子を親から再試行しません。成功factsは呼出元が一回のsessionへ反映します。</summary>
     /// <param name="progressControl">対象の処理前に取消を照会し、件数を伝える窓口です。取消後は残りの対象に触れず、結果にも加えません。</param>
+    /// <param name="beforeFolderDelete">フォルダごとの削除の直前に、消える前の内容を読むための窓口です。例外を投げず、削除の可否も変えません。</param>
     internal LibraryChartRemovalExecutionResult ExecuteLibraryChartRemovalPlan(
         LibraryChartRemovalPlan plan,
         bool sendToRecycleBin,
         IFileMutationService fileMutationService,
         FileMutationOptions targetOnlyFileMutationOptions,
         FileMutationOptions recursiveDirectoryTreeFileMutationOptions,
-        ChartDeletionProgressControl progressControl = null)
+        ChartDeletionProgressControl progressControl = null,
+        Action<string> beforeFolderDelete = null)
     {
         var result = new LibraryChartRemovalExecutionResult();
         if (plan == null)
@@ -496,6 +498,7 @@ internal sealed class BmsLibraryLibraryFileOperationsService
                     RecordFolderTargets(folder, LibraryChartRemovalState.NotExecuted);
                     continue;
                 }
+                beforeFolderDelete?.Invoke(folder.Path);
                 try
                 {
                     fileMutationService.DeleteDirectoryShell(

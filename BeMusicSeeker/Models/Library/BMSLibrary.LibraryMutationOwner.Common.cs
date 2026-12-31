@@ -331,11 +331,10 @@ internal sealed partial class LibraryMutationOwner
         if (replacementEvent.ProtectedSearchRoots.Count > 0)
         {
             // directory keyだけを一度選別します。親entryの解除で残存する子rootを失わないようexact除去します。
-            KeyValuePair<string, ChartScanResult>[] removals = resourceIndexOwner.CaptureSnapshot().DirectoryLookupCache.Keys
+            string[] removals = [.. resourceIndexOwner.CaptureSnapshot().DirectoryLookupCache.Keys
                 .Where(path => !replacementEvent.ProtectedSearchRoots.Any(root =>
-                    LongPathFileSystem.IsSameOrDescendantDirectoryPath(path, root)))
-                .Select(path => new KeyValuePair<string, ChartScanResult>(path, null)).ToArray();
-            resourceIndexOwner.ApplyFolderChanges([], [], removals);
+                    LongPathFileSystem.IsSameOrDescendantDirectoryPath(path, root)))];
+            resourceIndexOwner.ApplyFolderChanges([], [], removals, []);
         }
         else
         {

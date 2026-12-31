@@ -1017,7 +1017,8 @@ public partial class BMSLibrary
             new PackageInstallSessionPhysicalMutation(
                 preparedCommit,
                 applyLiveState: null,
-                destinationDirectory: null),
+                destinationDirectory: null,
+                plan),
             failureReceipt: null);
     }
 

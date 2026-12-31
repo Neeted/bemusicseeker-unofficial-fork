@@ -98,7 +98,7 @@ SQLite ネイティブのbusy待機60秒とSQLの外側で再試行しない契�
 
 必須反映と後片付けの両方に失敗した場合は、両方を保持します。必須反映の失敗を単なる後片付け警告へ格下げしません。局所的な `FileDbMutationReceipt` と、操作全体の `LibraryMutationSessionReceipt` は混同しません。
 
-導入のカタログ確定・局所的な物理完了後に導入先走査か逆引き索引反映で例外が出た場合も、必須反映失敗です。
+導入のカタログ確定・局所的な物理完了後に導入先の列挙か逆引き索引反映で例外が出た場合も、必須反映失敗です。
 
 - セッションの `FinalizationFailure` に実原因を残し、`DurableCommit`・`HasRequiredFailure`・`HasDurableFinalizationFailure` を `true` にします。確定対象、確認候補、発生済みの後片付け失敗、変更済みのファイル・DB・現在値を保持します。
 - 依存する必須保守・集合状態反映と完全成功の公開を止め、補償・物理処理の再実行・再確定はしません。
@@ -125,7 +125,7 @@ flowchart TB
 
 必須反映と後片付けの両方が失敗したときは、必須反映失敗に後片付けの失敗も保持します。永続確定後の失敗から補償へ戻る矢印はありません。確定前の失敗でも、既に成功した別の保存先まで戻ったとは保証しません。
 
-必要祖先の最終ファイル取得は、[物理フォルダ変更の索引更新](mutations.md#操作ごとの反映範囲)を成立させる必須反映です。falseや不完全結果も既存の `FinalizationFailure` とし、例外では元原因を保持します。同じセッションの配下変更や祖先項目の部分結果を先行公開せず、旧スナップショット・六分類・逆引き・世代を保ちます。成功済みファイルと確定DB・成功集合は保持し、巻戻し、永続修復状態、予約や再試行を追加しません。新しい必須祖先を要しない既存の導入・任意走査にあるスキップ方針は維持します。
+[資源索引への反映](mutations.md#資源索引への反映)に必要な列挙は必須反映です。falseや不完全結果も既存の `FinalizationFailure` とし、例外では元原因を保持します。同じセッションの配下変更や祖先項目の部分結果を先行公開せず、旧スナップショット・六分類・逆引き・世代を保ちます。成功済みファイルと確定DB・成功集合は保持し、巻戻し、永続修復状態、予約や再試行を追加しません。外側の祖先に影響しない導入先・統合先の任意の列挙だけは、失敗しても見送ります。
 
 ### 型衝突の拒否
 
@@ -170,7 +170,7 @@ flowchart TB
 
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
-| 必要祖先の最終ファイル取得の失敗と旧スナップショットの保持 | `LibraryMutationSession`、`LibraryResourceIndexOwner.ApplyFolderChanges` | [`BmsLibraryFolderRenameRefreshTests.FolderMutation_RequiredAncestorFailureKeepsDurableFilesystemAndPriorIndex`](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/BmsLibraryFolderRenameRefreshTests.cs) が、必要祖先がfalse・不完全・取得例外の場合の実ファイル・DB・成功集合と旧スナップショット世代の同時保持を確認する。既存祖先なしで新たな走査を要しない場合は同ファイルの `FolderMutation_WithoutExistingAncestorDoesNotRequireNewScan`、後続の置換列挙の非公開は [`LibraryResourceIndexOwnerTests.ApplyFolderChanges_LateReplacementEnumerationFailureKeepsPriorSnapshot`](../../../tests/BeMusicSeeker.Core.Tests/Resources/LibraryResourceIndexOwnerTests.cs) が分担する。 |
+| 資源索引への反映に必要な列挙の失敗と旧スナップショットの保持 | `LibraryMutationSession`、`LibraryResourceIndexOwner.ApplyFolderChanges` | [`BmsLibraryFolderRenameRefreshTests.FolderMutation_RequiredAncestorFailureKeepsDurableFilesystemAndPriorIndex`](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/BmsLibraryFolderRenameRefreshTests.cs) が、移動先の列挙がfalse・不完全・取得例外の場合の実ファイル・DB・成功集合と旧スナップショット世代の同時保持を確認する。最後の譜面の削除・フォルダ削除の直前・統合元の残存での失敗と、任意の列挙の見送りは [`LibraryMutationResourceIndexTests`](../../../tests/BeMusicSeeker.Core.Tests/Resources/LibraryMutationResourceIndexTests.cs) の `RequiredEnumerationFailure_KeepsPriorIndexAndCommittedChange` と `OptionalMergeDestinationFailure_SkipsOnlyTheNewEntry`、後続の差分の入力の失敗時の非公開は [`LibraryResourceIndexOwnerTests.ApplyFolderChanges_LateDeltaEnumerationFailureKeepsPriorSnapshot`](../../../tests/BeMusicSeeker.Core.Tests/Resources/LibraryResourceIndexOwnerTests.cs) が分担する。 |
 | 実移動の確定、診断計画の非混入、部分失敗 | `FolderMoveBatch`、`LibraryMutationSession` | `FolderAutoRenameWorkflowOwnerTests.PreparedAutoRename_UsesPhysicalTargetsForAdmissionAndPlaybackStop` と `BmsLibraryFolderRenameRefreshTests.AutoRenamePreparedPlans_DiagnosticsDoNotBlockDisjointPhysicalMoves` が実ファイル/SQLiteの接続と非対象の保全を、`ApplyAutoRenamePlans_UnexpectedMoveFailureCommitsConfirmedPrefixAndStopsSuffix` が部分失敗を確認する。 |
 | 後続通常先を保つ保護採番と確定後の消費 | `BmsLibraryPackageInstallService`、`FileDbMutationExecutor` | `BmsLibraryPackageInstallServiceTests.InstallPendingPackages_ProtectedNamesPreserveWholeBatchAndStoredPendingRemoval` は独立先行成功と衝突パッケージを一変更セッションへ通し、実バイト列・song・導入表・所持/保留・受付終端を確認する。`MovePackageFilesWithReceipt_SmartSameComponentDeletesSourceDuringFinalize` は通常同等と実在suffix同内容を永続確定後だけ消費する。正逆/3拡張子/親ディレクトリの条件は[導入の対応表](drop-install.md#実装とテストの対応)へ分担し、型衝突・確定失敗・回収の既存系列を維持する。 |
 | 残存物の追加削除を実ファイルの裏付けに限る | `BmsLibraryPackageInstallService.TryBuildVerifiedResidualCleanupFiles`、`IInstalledChartLookupIndex.GetPathsByPrimaryHash` | `BmsLibraryPackageInstallServiceTests.MovePackageFilesWithReceipt_RetainsResiduals_WhenIndependentOwnershipHasNoActualFile` は、独立した所持がDB上だけ（実ファイル欠落）なら残存物と元の親を残して導入は成功し、欠落と実在が混ざる場合は候補の順序によらず削除することを確認する。`InstallPendingPackagesToEstimatedDestinations_MixedPackageSourceCleanupHonorsSetting` は、所持側の実ファイルが欠落した混在パッケージで、新しい譜面を導入しつつ所持済み側の元ファイルと元フォルダを残すことを確認する。フォルダ統合の見送りは[重複整理の対応表](duplicate-files.md#実装とテストの対応)が分担する。 |

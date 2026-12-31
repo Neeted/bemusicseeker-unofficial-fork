@@ -182,24 +182,6 @@ public sealed class BmsLibraryPackageInstallServiceExistingChartMaintenanceTests
     private static bool HasWavMissing(ResourceHealthIndexSnapshot snapshot, ChartFile chart)
         => snapshot.GetProjection(chart.Kind, chart.Path, chart.Md5).Warnings.Any(warning => warning.Kind == ChartWarningKind.ResourceWavMissing);
 
-    /// <summary>指定した走査要求だけを失敗させ、それ以外は実FSを列挙します。</summary>
-    private sealed class FailingEnumerator(string failingRoot, bool throwFailure) : IRootFileEnumerator
-    {
-        internal int Failures { get; private set; }
-
-        public RootFileEnumerationResult EnumerateFiles(IEnumerable<string> rootDirectories, IEnumerable<RootFileEnumerationGroup> groups, bool verboseLog = false)
-        {
-            string[] roots = rootDirectories.ToArray();
-            if (roots.Contains(failingRoot, StringComparer.OrdinalIgnoreCase))
-            {
-                Failures++;
-                if (throwFailure) { throw new IOException("injected enumeration failure"); }
-                return new RootFileEnumerationResult { Success = false, IsComplete = true, ErrorReason = "injected" };
-            }
-            return new FastRootFileEnumerator().EnumerateFiles(roots, groups, verboseLog);
-        }
-    }
-
     /// <summary>
     /// 推定先導入で、資源を置いた導入先の配下（直下・子階層）と、資源索引に Entry がある祖先の直下の所持譜面だけを再評価し、
     /// 導入先を含まない別の子階層・Entry のない祖先の直下・無関係なフォルダの所持譜面を評価しない。追加した譜面は新規解析で保存し、
@@ -715,12 +697,12 @@ public sealed class BmsLibraryPackageInstallServiceExistingChartMaintenanceTests
 
     /// <summary>
     /// 一回の推定先導入で、音声・画像・動画を一件でも置いた導入先の配下と、その資源へ届く祖先の直下だけを再評価し、
-    /// 譜面とTXTだけを置いた導入先の配下・祖先直下・別の子階層は評価しない。資源を置かない導入先でも走査と索引の更新は行い、追加した譜面を最終配置で評価する。
+    /// 譜面とTXTだけを置いた導入先の配下・祖先直下・別の子階層は評価しない。資源を置かない導入先でも索引の更新は行い、追加した譜面を最終配置で評価する。
     /// 操作全体での一括判定、同じ導入先での先勝ち・後勝ち、資源を置いた子階層を参照する親の漏れ、走査ごと省く誤りを検出する。
     /// </summary>
     /// <remarks>
     /// 保守行を実配置より少ない存在数で保存し、直りと残りで評価の有無を観測する。P と P2 は資源索引にあり、Lib はない。
-    /// P2/F の音源は索引の構築後に外から置き、追加した譜面の充足で走査の実行を観測する。
+    /// P2/F は譜面のない音源だけのフォルダで、追加した譜面の充足で導入先の列挙と Entry の作成を観測する。
     /// </remarks>
     [TestMethod]
     public void EstimatedInstall_MixedDestinations_ReevaluatesOnlyChartsReachableFromPlacedResources()
@@ -735,10 +717,10 @@ public sealed class BmsLibraryPackageInstallServiceExistingChartMaintenanceTests
             string s = CreateBmsFile(sub, "s.bms", "#TITLE s\n#BPM 120\n#WAV01 two.wav\n#00111:01");
             string o = CreateBmsFile(other, "o.bms", ToneReference + "\n#COMMENT o");
             string q = CreateBmsFile(parent2, "q.bms", "#TITLE q\n#BPM 120\n#WAV01 F/tone.wav\n#00111:01");
-            string f = CreateBmsFile(textOnly, "f.bms", ToneReference + "\n#COMMENT f");
+            string f = CreateBmsFile(Path.Combine(textOnly, "under"), "f.bms", "#TITLE f\n#BPM 120\n#WAV01 ../tone.wav\n#00111:01");
             string i = CreateBmsFile(image, "i.bms", ToneReference + "\n#COMMENT i");
             string v = CreateBmsFile(movie, "v.bms", ToneReference + "\n#COMMENT v");
-            foreach (string directory in new[] { other, image, movie }) { File.WriteAllBytes(Path.Combine(directory, "tone.wav"), [1]); }
+            foreach (string directory in new[] { other, image, movie, textOnly }) { File.WriteAllBytes(Path.Combine(directory, "tone.wav"), [1]); }
             string[] evaluated = [p, d, s, i, v], skipped = [o, q, f];
             ChartFile[] owned = [.. evaluated.Concat(skipped).Select(path => Owned(path, 0))];
             (string Destination, string? Resource)[] inputs =
@@ -758,7 +740,6 @@ public sealed class BmsLibraryPackageInstallServiceExistingChartMaintenanceTests
             Seed(scope, songDb, owned, [.. packages]);
             CreateAudit(scope, songDb);
             TestBmsLibrary library = CreateLibrary(scope, songDb, lib, null, owned, packages, indexRoots: [parent, parent2]);
-            File.WriteAllBytes(Path.Combine(textOnly, "tone.wav"), [1]);
             try
             {
                 Assert.IsTrue(owned.All(chart => ReadMaintenance(scope, songDb, chart.Path)!.wav_files_existing == 0), "全ての既存譜面の保守行は古い。");
@@ -777,7 +758,7 @@ public sealed class BmsLibraryPackageInstallServiceExistingChartMaintenanceTests
                     Assert.AreEqual(0, AuditCount(scope, songDb, "maintenance", path), path + " は保存しない。");
                 }
                 foreach (string path in added) { Assert.IsNotNull(ReadMaintenance(scope, songDb, path), path + " は新規解析で保存する。"); }
-                Assert.AreEqual(1, ReadMaintenance(scope, songDb, added[4])!.wav_files_existing, "資源を置かない導入先でも走査し、追加譜面を最終配置で評価する。");
+                Assert.AreEqual(1, ReadMaintenance(scope, songDb, added[4])!.wav_files_existing, "資源を置かない導入先でも Entry を作り、追加譜面を最終配置で評価する。");
             }
             finally { library.RequestShutdown("existing-maintenance-placed-resources"); }
         });
@@ -969,12 +950,13 @@ public sealed class BmsLibraryPackageInstallServiceExistingChartMaintenanceTests
     }
 
     /// <summary>
-    /// 必須の祖先走査が不完全または例外で失敗したとき、導入後の保守を呼ばず（追加・既存とも保守行を書かない）、
+    /// 譜面フォルダになる導入先の列挙が、外側に Entry のある祖先があるために必須で、不完全または例外で失敗したとき、導入後の保守を呼ばず（追加・既存とも保守行を書かない）、
     /// 必須反映失敗にして資源索引の世代を変えず、表示を公開しない。失敗しても保守を走らせる誤りを検出する。
-    /// 任意の導入先走査が失敗した場合は、その導入先の既存譜面だけを対象から外し、追加した譜面は新規解析し、必須反映失敗にしない。
+    /// 外側に Entry のある祖先がない任意の列挙が失敗した場合は、その導入先の既存譜面だけを対象から外し、追加した譜面は新規解析し、必須反映失敗にしない。
     /// </summary>
-    /// <remarks>requiredWithoutResource は資源を置かない導入で required と同じ失敗にし、再評価の省略が走査まで省く誤りを検出する。
-    /// mode: required は Entry がある祖先を含む走査要求を不完全にする、requiredThrow は同じ要求で例外にする、optional は祖先がない導入先の走査を失敗させる。</remarks>
+    /// <remarks>requiredWithoutResource は資源を置かない導入で required と同じ失敗にし、再評価の省略が列挙まで省く誤りを検出する。
+    /// 列挙は、譜面のない導入先へ最初の譜面を置く場合に行うため、導入先の既存譜面は子フォルダに置く。
+    /// mode: required は導入先の列挙を失敗にする、requiredThrow は同じ要求で例外にする、optional は祖先がない導入先の列挙を失敗させる。</remarks>
     [TestMethod]
     [DataRow("required")]
     [DataRow("requiredThrow")]
@@ -988,7 +970,7 @@ public sealed class BmsLibraryPackageInstallServiceExistingChartMaintenanceTests
             string lib = Path.Combine(root, "Lib"), parent = Path.Combine(lib, "P"), dest = Path.Combine(parent, "D");
             bool optional = mode == "optional";
             if (optional) { dest = Path.Combine(Path.Combine(root, "Free"), "D"); }
-            string d = CreateBmsFile(dest, "d.bms", ToneReference);
+            string d = CreateBmsFile(Path.Combine(dest, "sub"), "d.bms", "#TITLE d\n#BPM 120\n#WAV01 ../tone.wav\n#00111:01");
             string p = CreateBmsFile(parent, "p.bms", "#TITLE p\n#BPM 120\n#WAV01 D/tone.wav\n#00111:01");
             string source = Path.Combine(root, "Pending");
             CreateBmsFile(source, "n.bms", ToneReference + "\n#COMMENT n");
@@ -997,7 +979,7 @@ public sealed class BmsLibraryPackageInstallServiceExistingChartMaintenanceTests
             ChartPackage package = Package(source, dest, "n.bms");
             Seed(scope, songDb, owned, package);
             CreateAudit(scope, songDb);
-            var enumerator = new FailingEnumerator(optional ? dest : parent, mode == "requiredThrow");
+            var enumerator = new RecordingRootFileEnumerator(dest, mode == "requiredThrow" ? EnumerationFault.Throw : EnumerationFault.Unsuccessful);
             TestBmsLibrary library = CreateLibrary(scope, songDb, lib, enumerator, owned, [package], indexRoots: optional ? [root] : [parent]);
             try
             {
@@ -1008,7 +990,7 @@ public sealed class BmsLibraryPackageInstallServiceExistingChartMaintenanceTests
                 string added = Path.Combine(dest, "n.bms");
 
                 Assert.IsTrue(result.SessionReceipt.DurableCommit);
-                Assert.IsTrue(enumerator.Failures > 0, "注入した走査失敗に到達する。");
+                Assert.IsTrue(enumerator.Faults > 0, "注入した列挙の失敗に到達する。");
                 if (optional)
                 {
                     Assert.IsFalse(result.SessionReceipt.HasRequiredFailure, result.SessionReceipt.PrimaryFailure?.ToString());

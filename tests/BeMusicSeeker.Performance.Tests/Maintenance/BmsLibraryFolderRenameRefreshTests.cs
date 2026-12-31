@@ -8,7 +8,7 @@ public sealed class BmsLibraryFolderRenameRefreshTests
 {
     private readonly ApplicationDatabaseScope databaseScope = new();
 
-    /// <summary>背景Entryと同一親の譜面を別々に増やしても、必要祖先の取得・置換を譜面数倍にせず対象外を維持します。</summary>
+    /// <summary>背景Entryと同一親の譜面を別々に増やしても、列挙と祖先への反映を譜面数倍にせず対象外を維持します。</summary>
     [TestMethod, TestCategory("Suite.folder-mutation")]
     [DataRow(4096, 1)]
     [DataRow(0, 256)]

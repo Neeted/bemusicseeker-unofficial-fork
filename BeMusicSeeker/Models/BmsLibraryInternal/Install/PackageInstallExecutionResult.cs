@@ -66,16 +66,19 @@ internal sealed class PackageInstallSessionPhysicalMutation
     /// <param name="preparedCommit">stage/promotion 済み executor state。</param>
     /// <param name="applyLiveState">canonical internal apply 成功後に package live state を進める callback。</param>
     /// <param name="destinationDirectory">operation-level resource scan に追加する成功 destination root。</param>
-    /// <param name="mayHavePlacedResources">音声・画像・動画を置いた可能性があるかどうか。一件も置いていないと確定できた場合だけ偽にします。</param>
+    /// <param name="plan">配置と後片付けの計画。物理配置に成功した計画だけを渡します。</param>
     internal PackageInstallSessionPhysicalMutation(
         FileDbMutationPreparedCommit preparedCommit,
         Action<IReadOnlyDictionary<(ChartFileKind Kind, string Path), ChartFile>> applyLiveState,
-        string destinationDirectory, IEnumerable<string> successfulTextDirectories = null, bool mayHavePlacedResources = true)
+        string destinationDirectory, FileDbMutationPlan plan, IEnumerable<string> successfulTextDirectories = null)
     {
         this.preparedCommit = preparedCommit ?? throw new ArgumentNullException(nameof(preparedCommit));
         this.applyLiveState = applyLiveState;
         DestinationDirectory = destinationDirectory;
-        MayHavePlacedResources = mayHavePlacedResources;
+        ArgumentNullException.ThrowIfNull(plan);
+        PlacedFiles = [.. plan.Paths.Where(path => !path.IsDirectory).Select(path => path.DestinationPath)];
+        PlacedDirectories = [.. plan.Paths.Where(path => path.IsDirectory).Select(path => path.DestinationPath)];
+        CleanupFiles = plan.SourceCleanupPaths;
         SuccessfulTextDirectories = Array.AsReadOnly((successfulTextDirectories ?? []).ToArray());
     }
 
@@ -83,7 +86,17 @@ internal sealed class PackageInstallSessionPhysicalMutation
     internal string DestinationDirectory { get; }
 
     /// <summary>導入先へ音声・画像・動画を置いた可能性があるかどうか。偽の導入先は既存譜面の充足率を変えません。</summary>
-    internal bool MayHavePlacedResources { get; }
+    /// <remarks>フォルダごとの移動は中身を列挙していないため、置いた可能性ありとします。</remarks>
+    internal bool MayHavePlacedResources => PlacedDirectories.Count > 0 || PlacedFiles.Any(ChartResourceExtensions.IsResourceFile);
+
+    /// <summary>一件ずつ置いたファイルの、採番後の実際の宛先です。上書きした宛先も含みます。</summary>
+    internal IReadOnlyList<string> PlacedFiles { get; }
+
+    /// <summary>中身を列挙せずにフォルダごと置いた宛先です。</summary>
+    internal IReadOnlyList<string> PlacedDirectories { get; }
+
+    /// <summary>確定後に後片付けする入力元のファイルです。片付けに失敗したファイルは残り得ます。</summary>
+    internal IReadOnlyList<string> CleanupFiles { get; }
 
     /// <summary>Prepare成功の非directory TXTの確定宛先親です。</summary>
     internal IReadOnlyList<string> SuccessfulTextDirectories { get; }
