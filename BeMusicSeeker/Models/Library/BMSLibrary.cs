@@ -9046,53 +9046,63 @@ public partial class BMSLibrary : ObservableObject
         return [.. md5s.Distinct(StringComparer.OrdinalIgnoreCase).Select(md5 => md5.ToLowerInvariant())];
     }
 
+    /// <summary>
+    /// 同じフォルダの譜面のタイトルまたはアーティストから、共通部分を名前として選びます。組の先に来る文字列から難易度などの末尾の括弧を除いて二件ずつ比較し、先頭の共通部分から担当者の表記などを除いた候補のうち、長さと出現数で最も有力なものを返します。
+    /// 共通部分がなければ元の文字列から選び、入力がなければ null を返します。
+    /// </summary>
+    /// <remarks>組合せの数は件数の二乗で増えるため、正規化は入力の要素ごと、組の先に対する括弧の除去は組の先ごと、候補の後処理は同じ候補ごとに一回だけ行います。</remarks>
     public static string GetLongestCommonChartInfo(IEnumerable<string> strings)
     {
-        List<string> list = [.. (from s in strings.Where(s => !string.IsNullOrWhiteSpace(s)).SelectMany((s1, i) => from input in strings.Skip(i + 1)
-                                                                                                                                   select new string[2]
-                                                                                                                                   {
-                    s1.NaturalNormalizationForFileName(),
-                    input.NaturalNormalizationForFileName()
-                                                                                                                                   }).Select(delegate (string[] c)
-                                                                                                                               {
-                                                                                                                                   Match match = endKakkoRegex.Match(c[0]);
-                                                                                                                                   if (match.Success && kakkoInnerRegex.IsMatch(match.Groups[0].Value))
-                                                                                                                                   {
-                                                                                                                                       c[0] = c[0].ReplaceFromEnd(match.Groups[0].Value, string.Empty);
-                                                                                                                                   }
-                                                                                                                                   return c[0].LongestCommonSubstringHeadFixed(c[1]).Trim();
-                                                                                                                               })
-                             where !string.IsNullOrWhiteSpace(s) && s.Length > 1
-                             select s)];
-        if (list.Count == 0)
+        string[] source = [.. strings];
+        string[] normalized = new string[source.Length];
+        string Normalize(int index) => normalized[index] ??= source[index].NaturalNormalizationForFileName();
+
+        var candidates = new List<string>();
+        // 比較相手の開始位置は、空白を除いた順番を元の列へ当てはめる。空白が混ざる場合の既存の結果を変えないため、位置を補正しない。
+        int nonBlankIndex = 0;
+        for (int index = 0; index < source.Length; index++)
         {
-            list = [.. strings.Select(delegate (string s)
+            if (string.IsNullOrWhiteSpace(source[index])) { continue; }
+            string head = null;
+            for (int other = ++nonBlankIndex; other < source.Length; other++)
             {
-                s = s.NaturalNormalizationForFileName().Trim();
-                Match match = endKakkoRegex.Match(s);
-                if (match.Success && kakkoInnerRegex.IsMatch(match.Groups[0].Value))
-                {
-                    s = s.ReplaceFromEnd(match.Groups[0].Value, string.Empty);
-                }
-                return s;
-            })];
+                head ??= RemoveTrailingChartVariant(Normalize(index));
+                string common = head.LongestCommonSubstringHeadFixed(Normalize(other)).Trim();
+                if (common.Length > 1) { candidates.Add(common); }
+            }
         }
-        list = [.. list.Select(delegate (string s)
+        if (candidates.Count == 0)
         {
-            s = customTrimStartRegex1.Replace(s, string.Empty);
-            s = customDeleteRegex1.Replace(s.Trim(), string.Empty);
-            s = customTrimEndRegex1.Replace(s, string.Empty);
-            s = customTrimEndRegex2.Replace(s, string.Empty);
-            s = s.ReplaceInvalidFileNameCharsByWide();
-            s = customMatchRegex1.Replace(s, m => m.Value.Trim());
-            s = customMatchRegex2.Replace(s, m => "[" + m.Groups[1].Value.Trim() + "]");
-            s = doubleSpacesRegex.Replace(s, string.Empty).Trim();
-            return s;
-        })];
-        return (from s in list
-                group s by s into g
-                orderby Math.Pow(g.Key.Length, 0.65) * (double)g.Count() descending
-                select g.Key).FirstOrDefault();
+            for (int index = 0; index < source.Length; index++) { candidates.Add(RemoveTrailingChartVariant(Normalize(index))); }
+        }
+        return candidates.GroupBy(candidate => candidate)
+            .Select(group => (Name: CleanCommonChartInfo(group.Key), Count: group.Count()))
+            .GroupBy(item => item.Name, item => item.Count)
+            .OrderByDescending(group => Math.Pow(group.Key.Length, 0.65) * group.Sum())
+            .Select(group => group.Key)
+            .FirstOrDefault();
+    }
+
+    /// <summary>末尾の括弧が難易度やプレイ形式を表す場合だけ取り除きます。</summary>
+    private static string RemoveTrailingChartVariant(string text)
+    {
+        Match match = endKakkoRegex.Match(text);
+        return match.Success && kakkoInnerRegex.IsMatch(match.Groups[0].Value)
+            ? text.ReplaceFromEnd(match.Groups[0].Value, string.Empty)
+            : text;
+    }
+
+    /// <summary>名前の候補から、担当者の表記や余分な記号を取り除き、フォルダ名に使える文字へ整えます。</summary>
+    private static string CleanCommonChartInfo(string text)
+    {
+        text = customTrimStartRegex1.Replace(text, string.Empty);
+        text = customDeleteRegex1.Replace(text.Trim(), string.Empty);
+        text = customTrimEndRegex1.Replace(text, string.Empty);
+        text = customTrimEndRegex2.Replace(text, string.Empty);
+        text = text.ReplaceInvalidFileNameCharsByWide();
+        text = customMatchRegex1.Replace(text, m => m.Value.Trim());
+        text = customMatchRegex2.Replace(text, m => "[" + m.Groups[1].Value.Trim() + "]");
+        return doubleSpacesRegex.Replace(text, string.Empty).Trim();
     }
 
     private string CreateChartFolderPathFromCharts(IEnumerable<ChartFile> chartFiles, string parentDir)

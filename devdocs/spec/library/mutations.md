@@ -177,6 +177,17 @@
 
 確認の取消と、変更0件の案内は設けません。
 
+#### 自動命名で使う共通名
+
+命名書式の `%TITLE%` と `%ARTIST%` には、対象の譜面のタイトルとアーティストからそれぞれ選んだ共通名を使います。対象は、自動改名ではフォルダ直下の譜面、導入時のフォルダ作成では下位フォルダを含む導入対象の譜面です。選び方は共通です。
+
+- 文字の幅を揃え、二件ずつ先頭から一致する部分を候補にします。組の先に来る文字列は、難易度やプレイ形式を表す末尾の括弧を除いて比較します。一文字以下の一致は候補にしません。
+- 空の値は組の先にしません。組の先より前に空の値があると、その数だけ比較相手の開始位置が前へずれ、同じ譜面どうしの組も候補になります。意図した規則ではありませんが、既存の命名結果を変えないために維持します。
+- 候補が一つもなければ、各文字列から末尾の括弧を除いたものを候補にします。
+- 担当者の表記や余分な記号を除き、ファイル名に使えない文字を全角へ換えた後、長さの0.65乗と出現数の積が最大の候補を選びます。同点なら先に現れた候補です。
+
+比較の組は譜面数の二乗で増えるため、正規化は譜面の値ごと、組の先に対する括弧の除去は組の先ごと、候補の後処理は同じ候補ごとに一回だけ行います。
+
 #### 登録ルートの保護
 
 手動改名、選択および全件の自動改名、譜面一覧からのフォルダ移動では、確定済みの利用者BMSルート登録から、移動元が登録ルート本体またはその祖先かを判定し、該当するものを実際の移動から除きます。
@@ -697,6 +708,7 @@ sequenceDiagram
 | 終端の分類・件数、型衝突・復旧・回収先の全文表示、表示失敗と多言語通知 | [`FileDbMutationReport`](../../../BeMusicSeeker/ViewModels/ChartOperations/FileDbMutationReport.cs) | [`FileDbMutationReportTests`](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/FileDbMutationReportTests.cs)、[`LocalizationResourceParityTests`](../../../tests/BeMusicSeeker.Core.Tests/Localization/LocalizationResourceParityTests.cs) |
 | 自動フォルダ名変更の承認、進捗、成功・失敗の終端 | [`FolderAutoRenameWorkflowOwner`](../../../BeMusicSeeker/ViewModels/Maintenance/FolderAutoRenameWorkflowOwner.cs) | [`FolderAutoRenameWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Windows.Tests/Maintenance/FolderAutoRenameWorkflowOwnerTests.cs)。`SelectedRequest_IntermediateProgressSubscriberFailureStillCompletesAndReturnsIdle` は、中間進捗の通知失敗後も処理・成功終端・アイドル復帰が続くことを確認する。 |
 | 自動改名の確認・改名・反映の段階、確認中の排他と活動の寿命 | `FolderAutoRenameWorkflowOwner`、`BMSLibrary.PrepareAutoRenameBatch`、`BmsLibraryLibraryFileOperationsService.BuildAutoRenamePlansForSourceFolders`、`AutoRenameBatchCoordinator` | `FolderAutoRenameWorkflowOwnerTests.SelectedRequest_CaseOnlyRenamesMixedSubtreeWithProductionFileSystem` は本番接続で段階の順序、再生停止中の表示と活動を確認する。`Preparation_ShowsCheckingAndHoldsActivityUntilEveryNonMutatingTerminal` と `AllRequestWithoutActionableTargets_ClearsCheckingWithoutMutation` は、P拒否・準備の失敗・世代の失効・変更0件での行の消去と活動・Lの解放を確認する。`BmsLibraryLibraryFileOperationsServiceTests.BuildAutoRenamePlans_ReportsCheckedTargetsIncludingUnchangedOnly` は確認の件数の範囲を確認する。`BmsLibraryFolderRenameRefreshTests` の `RenameRegisteredAncestor_PreservesRegistrationAndReloadsSafeResults` は通知中にモデルの排他を保持しないこと、`AutoRenameChartFolders_BatchesMultipleFolderMutationsIntoOneRefresh`・`ApplyAutoRenamePlans_UnexpectedMoveFailureCommitsConfirmedPrefixAndStopsSuffix`・`AutoRenameChartFolders_FirstMoveFailureDoesNotEnterApplying` は反映段階の開始条件を確認する。活動の終了と重複準備の待機の順序は `AcceptedChangeDuplicatePreparationTests.SuppressionRelease_DuplicateSelectionJoinsRegisteredPreparation` が確認する。名前の計算とファイルシステム確認が排他の外にあることは、静的レビューで確認する。 |
+| 自動命名で使う共通名の選択 | `BMSLibrary.GetLongestCommonChartInfo` | [`BmsLibraryCommonChartNameTests`](../../../tests/BeMusicSeeker.Core.Tests/Library/BmsLibraryCommonChartNameTests.cs) が、組の作り方、括弧の除去、候補の重みと同点、後処理、空の入力の結果を固定する。 |
 | フォルダ移動の実対象・診断対象、条件付きPと停止順序 | `FolderMoveBatch`、`FolderAutoRenameWorkflowOwner`、`LibraryFolderMoveCoordinator` | `FolderAutoRenameWorkflowOwnerTests.PreparedAutoRename_UsesPhysicalTargetsForAdmissionAndPlaybackStop` は本番窓口からP競合・実ファイル/SQLite・通知終端・次要求へ接続し、失敗/変更なし交差と実交差を区別する。`BmsLibraryFolderRenameRefreshTests.AutoRenamePreparedPlans_DiagnosticsDoNotBlockDisjointPhysicalMoves` は正常二件の確定結果と診断・非対象保全を確認する。手動改名の既存 `RegularChartFolderRenameTests.FolderRename_ManagedPlaylistBusyRejectsBeforePlaybackStopAndFreshRequestSucceeds` と名前正規化の既存 `BmsLibraryLibraryFileOperationsServiceTests.BuildAutoRenamePlans_ReservesDestinationsAfterFolderNameNormalization` も維持する。 |
 | ルート移動の本番の保存窓口準備結果からP・停止・実適用への接続 | `SelectedChartMutationWorkflowOwner.MoveAsync`、`BmsLibrarySelectedChartMutationStore` | `SelectedChartMutationWorkflowOwnerTests.MoveAsync_RealPreparedRootMovePreservesTargetsAndAcceptsFreshRequest` は、実P保持中も非交差対象の停止へ到達し、停止中に空の除外先を消しても実対象へ戻さないことを確認する。実ファイル/SQLite/現在値・事前構築照合表と非対象を検査し、保存後の通知までLを保持し、終端後の新しい明示要求だけを実行する。既存の記録用の保存窓口による成功順序、交差Busy・失敗と複数対象の下位保証は維持する。 |
 | 譜面移動の宛先と一段の候補 | [`ChartMoveDestinations`](../../../BeMusicSeeker/Models/BmsLibraryInternal/Catalog/ChartMoveDestinations.cs)、[`MainWindow.ChartMoveMenu`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.ChartMoveMenu.cs)、`SelectedChartMutationWorkflowOwner.MoveAsync` | [`ChartMoveDestinationTests`](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/ChartMoveDestinationTests.cs) が実際のフォルダと所持索引で、直下所持と非所持、経路、範囲と消失、一段の照合を確認する。[`ChartMoveDestinationLinkTests`](../../../tests/BeMusicSeeker.Compatibility.Tests/FileOperations/ChartMoveDestinationLinkTests.cs) が実ジャンクション・ディレクトリシンボリックリンクで検査範囲を確認する。[`MainWindowSelectedChartContextMenuWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowSelectedChartContextMenuWpfTests.cs) がコンパイル済みメニューで先読みの範囲と矢印、展開入力とその失効、失敗案内、宛先の選択、ピッカーを確認する。[`SelectedChartMutationWorkflowOwnerTests`](../../../tests/BeMusicSeeker.Windows.Tests/ChartOperations/SelectedChartMutationWorkflowOwnerTests.cs) の `MoveAsync_RealSubfolderRequiresCurrentDestinationAndPersistsWholeFolder` が表示後の消失を確認前に拒否し、有効な下位の宛先を一回確認して実ファイル・SQLiteに反映することを確認する。 |
