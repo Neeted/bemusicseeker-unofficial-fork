@@ -182,11 +182,21 @@ internal sealed partial class PackageInstallWorkflowOwner
 
     private readonly object statusPublicationGate = new();
 
+    private static readonly TimeSpan ActiveProgressInterval = TimeSpan.FromMilliseconds(150);
+
+    private readonly TimeProvider progressClock;
+
     private ActiveStatusPublication activeStatusPublication;
 
     private long latestStatusSequenceGeneration = long.MinValue;
 
     private long latestStatusSequence;
+
+    private long deliveredStatusGeneration = long.MinValue;
+
+    private DropInstallQueueStatusSnapshot deliveredStatus;
+
+    private long deliveredStatusTimestamp;
 
     /// <summary>共通の変更受付、再生停止、UI通知を接続し、各バッチの停止待ちから導入・queue終端までを所有します。</summary>
     internal PackageInstallWorkflowOwner(
@@ -197,7 +207,8 @@ internal sealed partial class PackageInstallWorkflowOwner
         IChartMutationPlaybackPort playback,
         Func<Action, bool> tryDispatchToUi,
         Action<Exception> reportNotificationFailure = null,
-        DroppedInstallIngressMaterializer droppedInstallIngressMaterializer = null)
+        DroppedInstallIngressMaterializer droppedInstallIngressMaterializer = null,
+        TimeProvider progressClock = null)
     {
         this.dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
         this.chartFileOperations = chartFileOperations ?? throw new ArgumentNullException(nameof(chartFileOperations));
@@ -206,6 +217,7 @@ internal sealed partial class PackageInstallWorkflowOwner
         this.playback = playback ?? throw new ArgumentNullException(nameof(playback));
         this.tryDispatchToUi = tryDispatchToUi ?? throw new ArgumentNullException(nameof(tryDispatchToUi));
         this.reportNotificationFailure = reportNotificationFailure;
+        this.progressClock = progressClock ?? TimeProvider.System;
         this.droppedInstallIngressMaterializer = droppedInstallIngressMaterializer
             ?? CreateProductionDroppedInstallIngressMaterializer();
         lock (syncRoot)
@@ -292,6 +304,7 @@ internal sealed partial class PackageInstallWorkflowOwner
     internal void AttachLibrary(BMSLibrary nextLibrary)
     {
         QueueProcessorContext previousQueue;
+        long nextGeneration;
         lock (syncRoot)
         {
             PruneIdleRetiredQueuesUnsafe();
@@ -300,13 +313,14 @@ internal sealed partial class PackageInstallWorkflowOwner
                 return;
             }
             library = nextLibrary;
-            Interlocked.Increment(ref generation);
+            nextGeneration = Interlocked.Increment(ref generation);
             previousQueue = queueProcessors[queueProcessors.Count - 1];
             previousQueue.AcceptingAdmissions = false;
-            queueProcessors.Add(CreateQueueProcessorUnsafe(generation, nextLibrary));
+            queueProcessors.Add(CreateQueueProcessorUnsafe(nextGeneration, nextLibrary));
         }
+        RetireOldStatusPublication(nextGeneration);
         previousQueue.Processor.CancelAll();
-        DispatchNotification(() => StatusChanged?.Invoke(new DropInstallQueueStatusSnapshot()));
+        DispatchNotification(() => DeliverQueueStatus(nextGeneration, new DropInstallQueueStatusSnapshot()));
     }
 
     internal void DetachLibrary()
@@ -481,16 +495,18 @@ internal sealed partial class PackageInstallWorkflowOwner
     internal void RequestShutdown()
     {
         QueueProcessorContext[] queues;
+        long nextGeneration;
         lock (syncRoot)
         {
             Volatile.Write(ref shutdownState, 1);
-            Interlocked.Increment(ref generation);
+            nextGeneration = Interlocked.Increment(ref generation);
             queues = [.. queueProcessors];
             foreach (QueueProcessorContext queue in queues)
             {
                 queue.AcceptingAdmissions = false;
             }
         }
+        RetireOldStatusPublication(nextGeneration);
         foreach (QueueProcessorContext queue in queues)
         {
             queue.Processor.CancelAll();
@@ -532,7 +548,7 @@ internal sealed partial class PackageInstallWorkflowOwner
         string[] paths = [.. request.Paths.Where(path => !string.IsNullOrWhiteSpace(path))];
         if (paths.Length == 0) { return; }
 
-        var progressWriter = new PackageInstallProgressWriter(this, context);
+        var progressWriter = new PackageInstallProgressWriter(this, context, request.BatchId);
         using LibraryFileMutationCapability capability = chartFileOperations.CreateMutationCapability(context.OperationLease);
         void DeferNotification(Action notification, Exception failure, int noticeCount)
             => QueueTerminalNotification(context, notification, failure, noticeCount);
@@ -551,6 +567,10 @@ internal sealed partial class PackageInstallWorkflowOwner
         DeferInstallTerminal(currentGeneration, currentLibrary, request.BatchId, request.OriginalPaths,
             commandResult, terminalFailure, DeferNotification);
         DeferBatchTerminal(currentGeneration, currentLibrary, request.BatchId, commandResult, terminalFailure, DeferNotification);
+        if (terminalFailure == null && commandResult is { PendingCount: int pending, HasRequiredFailure: false, CompletedWithCleanupFailure: false })
+        {
+            context.Processor.ReportActiveBatchCompletion(request.BatchId, commandResult.RegisteredPackages.Count, pending);
+        }
     }
 
     /// <summary>実導入の確定結果を、呼出元が受付を解放してから既存の通知経路へ配送します。</summary>
@@ -723,14 +743,14 @@ internal sealed partial class PackageInstallWorkflowOwner
         {
             DispatchInstallTerminal(context.Generation, context.Library, terminal);
         }
-        if (!IsCurrentGeneration(context.Generation, null, allowNullLibrary: true))
-        {
-            return;
-        }
         bool schedule;
         ActiveStatusPublication publication = null;
         lock (statusPublicationGate)
         {
+            if (!IsCurrentGeneration(context.Generation, null, allowNullLibrary: true))
+            {
+                return;
+            }
             if (latestStatusSequenceGeneration != context.Generation)
             {
                 latestStatusSequenceGeneration = context.Generation;
@@ -748,6 +768,11 @@ internal sealed partial class PackageInstallWorkflowOwner
                     && activeStatusPublication.Generation == context.Generation)
                 {
                     activeStatusPublication.TerminalQueued = true;
+                    if (activeStatusPublication.StopDelay())
+                    {
+                        activeStatusPublication.Superseded = true;
+                        activeStatusPublication = null;
+                    }
                 }
                 schedule = false;
             }
@@ -761,33 +786,72 @@ internal sealed partial class PackageInstallWorkflowOwner
                     if (publication != null)
                     {
                         publication.Superseded = true;
+                        publication.StopDelay();
                     }
                     publication = new ActiveStatusPublication(context.Generation, copy);
+                    TimeSpan delay = TimeSpan.Zero;
+                    if (deliveredStatusGeneration == context.Generation && CanCoalesceActiveStatus(deliveredStatus, copy))
+                    {
+                        delay = ActiveProgressInterval - progressClock.GetElapsedTime(deliveredStatusTimestamp);
+                    }
+                    if (delay > TimeSpan.Zero)
+                    {
+                        publication.DelayTimer = progressClock.CreateTimer(_ => DispatchDelayedQueueStatus(publication),
+                            null, delay, Timeout.InfiniteTimeSpan);
+                    }
                     activeStatusPublication = publication;
-                    schedule = true;
+                    schedule = publication.DelayTimer == null;
                 }
                 else
                 {
+                    schedule = !CanCoalesceActiveStatus(publication.Snapshot, copy) && publication.StopDelay();
                     publication.Snapshot = copy;
-                    schedule = false;
                 }
             }
         }
         if (!copy.IsActive)
         {
-            DispatchNotification(() =>
-            {
-                if (IsCurrentGeneration(context.Generation, null, allowNullLibrary: true))
-                {
-                    StatusChanged?.Invoke(copy);
-                }
-            });
+            DispatchNotification(() => DeliverQueueStatus(context.Generation, copy));
             return;
         }
         if (!schedule)
         {
             return;
         }
+        DispatchActiveQueueStatus(publication);
+    }
+
+    private static bool CanCoalesceActiveStatus(DropInstallQueueStatusSnapshot previous, DropInstallQueueStatusSnapshot next) =>
+        previous is { IsActive: true } && previous.BatchId == next.BatchId
+        && previous.CanCancel == next.CanCancel && previous.Stage?.Kind == next.Stage?.Kind
+        && previous.Stage?.Total == next.Stage?.Total
+        && (previous.Stage?.Kind != PackageInstallProgressKind.SourceProcessed
+            || previous.CompletedPathCount != 0 || next.CompletedPathCount == 0);
+
+    private void DispatchDelayedQueueStatus(ActiveStatusPublication publication)
+    {
+        lock (statusPublicationGate)
+        {
+            if (!publication.StopDelay()) { return; }
+        }
+        DispatchActiveQueueStatus(publication);
+    }
+
+    private void RetireOldStatusPublication(long currentGeneration)
+    {
+        lock (statusPublicationGate)
+        {
+            if (activeStatusPublication is { } publication && publication.Generation < currentGeneration)
+            {
+                publication.Superseded = true;
+                publication.StopDelay();
+                activeStatusPublication = null;
+            }
+        }
+    }
+
+    private void DispatchActiveQueueStatus(ActiveStatusPublication publication)
+    {
         if (!DispatchNotification(() => DrainActiveQueueStatus(publication)))
         {
             lock (statusPublicationGate)
@@ -814,12 +878,32 @@ internal sealed partial class PackageInstallWorkflowOwner
             {
                 activeStatusPublication = null;
             }
+            if (!TryRecordDeliveredStatusUnsafe(publication.Generation, snapshot)) { return; }
         }
-        if (snapshot != null
-            && IsCurrentGeneration(publication.Generation, null, allowNullLibrary: true))
+        StatusChanged?.Invoke(snapshot);
+    }
+
+    private void DeliverQueueStatus(long expectedGeneration, DropInstallQueueStatusSnapshot snapshot)
+    {
+        lock (statusPublicationGate)
         {
-            StatusChanged?.Invoke(snapshot);
+            if (!TryRecordDeliveredStatusUnsafe(expectedGeneration, snapshot)) { return; }
         }
+        StatusChanged?.Invoke(snapshot);
+    }
+
+    private bool TryRecordDeliveredStatusUnsafe(long expectedGeneration, DropInstallQueueStatusSnapshot snapshot)
+    {
+        if (!IsCurrentGeneration(expectedGeneration, null, allowNullLibrary: true)
+            || (deliveredStatusGeneration == expectedGeneration && snapshot.Sequence <= deliveredStatus.Sequence))
+        {
+            return false;
+        }
+        // 同一工程を次の配送間隔へ集約できるよう、投入枠の解放と表示済み時刻の記録は一緒に行います。
+        deliveredStatusGeneration = expectedGeneration;
+        deliveredStatus = snapshot;
+        deliveredStatusTimestamp = progressClock.GetTimestamp();
+        return true;
     }
 
     private sealed class ActiveStatusPublication
@@ -839,6 +923,16 @@ internal sealed partial class PackageInstallWorkflowOwner
         internal bool TerminalQueued { get; set; }
 
         internal bool Superseded { get; set; }
+
+        internal ITimer DelayTimer { get; set; }
+
+        internal bool StopDelay()
+        {
+            if (DelayTimer == null) { return false; }
+            DelayTimer.Dispose();
+            DelayTimer = null;
+            return true;
+        }
     }
 
     /// <summary>
@@ -852,16 +946,18 @@ internal sealed partial class PackageInstallWorkflowOwner
 
         private readonly QueueProcessorContext context;
 
-        private int completedPathCount;
+        private readonly Guid batchId;
 
         private int sealedState;
 
         internal PackageInstallProgressWriter(
             PackageInstallWorkflowOwner owner,
-            QueueProcessorContext context)
+            QueueProcessorContext context,
+            Guid batchId)
         {
             this.owner = owner ?? throw new ArgumentNullException(nameof(owner));
             this.context = context ?? throw new ArgumentNullException(nameof(context));
+            this.batchId = batchId;
         }
 
         public void TryWrite(PackageInstallProgressUpdate update)
@@ -873,19 +969,7 @@ internal sealed partial class PackageInstallWorkflowOwner
 
             try
             {
-                switch (update.Kind)
-                {
-                    case PackageInstallProgressKind.SourceProcessed:
-                        int processed = Interlocked.Increment(ref completedPathCount);
-                        context.Processor.ReportActiveBatchProgress(processed);
-                        break;
-                    case PackageInstallProgressKind.ArchiveExtractStarted:
-                        context.Processor.ReportActiveBatchCurrentWork(
-                            update.Index,
-                            update.Total,
-                            GetInstallPathDisplayName(update.Path));
-                        break;
-                }
+                context.Processor.ReportActiveBatchProgress(batchId, update);
             }
             catch (Exception exception)
             {
@@ -1047,17 +1131,6 @@ internal sealed partial class PackageInstallWorkflowOwner
         /// </summary>
         internal bool AcceptingAdmissions { get; set; } = true;
 
-    }
-
-    private static string GetInstallPathDisplayName(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return string.Empty;
-        }
-        string trimmed = path.TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar);
-        string fileName = System.IO.Path.GetFileName(trimmed);
-        return string.IsNullOrWhiteSpace(fileName) ? path : fileName;
     }
 
     private static DroppedInstallIngressMaterializer CreateProductionDroppedInstallIngressMaterializer()

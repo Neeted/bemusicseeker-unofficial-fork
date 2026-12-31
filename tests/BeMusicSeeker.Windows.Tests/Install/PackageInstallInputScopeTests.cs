@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO;
 using System.IO.Compression;
 using System.Text;
@@ -14,6 +15,7 @@ namespace BeMusicSeeker.Tests;
 public sealed partial class PackageInstallWorkflowOwnerTests
 {
     /// <summary>譜面と内包ZIPのfolder／全選択を実確保・保留登録・通常推定・後段導入へ通します。a・bは同じTITLE・ARTIST（Song／Artist）なので規則4でfolderの一式です。投入前の独立treeと照合し、ZIP自身を同梱して内部譜面を別packageへ二重生成しないことを確認します。</summary>
+    /// <remarks>保留の実体は確保先に置き、取込みの表示には元フォルダのパスを使います。全選択を親にまとめる前は不定の準備中とし、取込みの総数を途中で変えません。</remarks>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -32,10 +34,13 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         Dictionary<string, byte[]> expected = CaptureArchiveTree(source);
         Dictionary<string, byte[]> destinationBefore = CaptureArchiveTree(fixture.Destination);
         string[] selected = selectAll ? Directory.GetFileSystemEntries(source) : [source];
+        Assert.AreEqual(selectAll ? 3 : 1, selected.Length);
         await fixture.InitializeAsync();
         int ownedBefore = fixture.Library.BmsCharts.Count;
         bool registered = false;
         string staged = Path.Combine(fixture.Root, "Ingress", "Pack");
+        var progress = new ConcurrentQueue<DropInstallQueueStatusSnapshot>();
+        fixture.Owner.StatusChanged += progress.Enqueue;
         fixture.Observer.Applied = () =>
         {
             if (registered) { return; }
@@ -54,9 +59,18 @@ public sealed partial class PackageInstallWorkflowOwnerTests
             Assert.IsTrue(acquisition.Succeeded, acquisition.Exception?.ToString());
             await fixture.Owner.WaitForIdleAsync();
         }
-        finally { fixture.Observer.Applied = null; }
+        finally
+        {
+            fixture.Owner.StatusChanged -= progress.Enqueue;
+            fixture.Observer.Applied = null;
+        }
         Assert.IsTrue(registered, "通常登録後・後段導入前の推定適用へ到達します。");
         Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
+        Assert.IsTrue(progress.First().Stage is { Kind: PackageInstallProgressKind.Prepare, Index: 0, Total: 0 });
+        CollectionAssert.AreEqual(new[] { (source, 0, 1), (source, 1, 1) },
+            progress.Where(snapshot => snapshot.Stage?.Kind == PackageInstallProgressKind.SourceProcessed)
+                .Select(snapshot => snapshot.Stage.GetValueOrDefault())
+                .Select(stage => (stage.Path, stage.Index, stage.Total)).ToArray());
         Assert.IsNotNull(fixture.Result?.EstimatedInstallReceipt);
         Assert.IsTrue(fixture.Result.EstimatedInstallReceipt.DurableCommit);
         Assert.AreEqual(1, fixture.Result.EstimatedInstallReceipt.ApplyCounts.InstalledTargetApplyCount);
@@ -76,6 +90,7 @@ public sealed partial class PackageInstallWorkflowOwnerTests
     }
 
     /// <summary>部分譜面＋ZIPと、直下譜面なしの全ZIP選択は従来の個別展開を維持します。未選択兄弟の混入、親一式への誤統合、書庫順序の変更を実確保から保留DBまで確認します。</summary>
+    /// <remarks>実コピー後も展開・取込みの表示には元入力のフルパスを使い、展開して得た別の検出対象を元書庫へ置換しないことを確認します。</remarks>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -102,20 +117,35 @@ public sealed partial class PackageInstallWorkflowOwnerTests
             selected = [Path.Combine(source, "a.bms"), firstArchive];
         }
         Dictionary<string, byte[]> expected = CaptureArchiveTree(source);
-        var extractedNames = new System.Collections.Generic.List<string>();
-        fixture.Files.BeforeTimestamp = path => extractedNames.Add(Path.GetFileName(path));
+        var extractedPaths = new System.Collections.Generic.List<string>();
+        fixture.Files.BeforeTimestamp = extractedPaths.Add;
         await fixture.InitializeAsync();
+        var progress = new ConcurrentQueue<DropInstallQueueStatusSnapshot>();
+        fixture.Owner.StatusChanged += progress.Enqueue;
+        string staged = Path.Combine(fixture.Root, "Ingress", "Pack");
         try
         {
             DroppedInstallIngressAcquisitionResult acquisition = fixture.Owner.AcquireAndTryEnqueueDroppedPaths(selected);
             Assert.IsTrue(acquisition.Succeeded, acquisition.Exception?.ToString());
             await fixture.Owner.WaitForIdleAsync();
+            CollectionAssert.AreEqual(selected.Select(path => Path.Combine(staged, Path.GetFileName(path))).ToArray(), acquisition.Request.Paths);
         }
-        finally { fixture.Files.BeforeTimestamp = null; }
+        finally
+        {
+            fixture.Owner.StatusChanged -= progress.Enqueue;
+            fixture.Files.BeforeTimestamp = null;
+        }
         Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
         Assert.AreEqual(2, fixture.Library.ChartPackagesPending.Count);
-        CollectionAssert.AreEqual(chartless ? new[] { "first.bms", "second.bms" } : new[] { "first.bms" }, extractedNames.ToArray());
-        string staged = Path.Combine(fixture.Root, "Ingress", "Pack");
+        CollectionAssert.AreEqual(chartless ? new[] { "first.bms", "second.bms" } : new[] { "first.bms" }, extractedPaths.Select(Path.GetFileName).ToArray());
+        PackageInstallProgressUpdate[] stages = progress.Where(snapshot => snapshot.Stage.HasValue)
+            .Select(snapshot => snapshot.Stage.GetValueOrDefault()).ToArray();
+        CollectionAssert.AreEqual(chartless ? selected : new[] { firstArchive },
+            stages.Where(stage => stage.Kind == PackageInstallProgressKind.ArchiveExtractStarted).Select(stage => stage.Path).ToArray());
+        CollectionAssert.AreEqual(selected,
+            stages.Where(stage => stage.Kind == PackageInstallProgressKind.SourceProcessed && stage.Index > 0).Select(stage => stage.Path).ToArray());
+        Assert.AreEqual(chartless ? Path.GetDirectoryName(extractedPaths[0]) : selected[0],
+            stages.First(stage => stage.Kind == PackageInstallProgressKind.Discover).Path);
         Assert.IsFalse(fixture.Library.ChartPackagesPending.Any(package => package.path == staged));
         CollectionAssert.AreEquivalent(chartless ? new[] { "first.bms", "second.bms" } : new[] { "a.bms", "first.bms" },
             fixture.Library.ChartPackagesPending.SelectMany(package => package.ChartEntries).Select(entry => Path.GetFileName(entry.Chart.Path)).ToArray());
@@ -236,7 +266,7 @@ public sealed partial class PackageInstallWorkflowOwnerTests
     }
 
     /// <summary>同物理入力の二回の実取込みで、完全読取時だけ旧BMS/BMSON単体を一式へ登録置換します。DST非継承・同内容の指定文字コード保持・無関係保留を確認し、読取り・準備後取消・実DB失敗では旧群を先行変更しません。</summary>
-    /// <remarks>a.bmsはwindows-1252のバイト列で書き、指定文字コードを引き継いだ2回目の発見でbmsonと同じTITLE「Café」・ARTISTになるため規則4で一式です。preview音声は1回目の部分選択を昇格させるので使いません。</remarks>
+    /// <remarks>a.bmsはwindows-1252のバイト列で書き、指定文字コードを引き継いだ2回目の発見でbmsonと同じTITLE「Café」・ARTISTになるため規則4で一式です。両譜面とも旧保留なので一式への統合だけでは今回の保留数は増えません。preview音声は1回目の部分選択を昇格させるので使いません。</remarks>
     [TestMethod]
     [DataRow("success", false)]
     [DataRow("success", true)]
@@ -247,7 +277,8 @@ public sealed partial class PackageInstallWorkflowOwnerTests
     public async Task ProductionImport_ReplacesSamePhysicalPendingScopeOnlyAfterAcceptedCompleteRead(string failureKind, bool selectAll)
     {
         var databaseScope = new ApplicationDatabaseScope();
-        await using var fixture = new AutomaticContinuationFixture(databaseScope, false, false);
+        var port = new ObservingInstallMutationPort();
+        await using var fixture = new AutomaticContinuationFixture(databaseScope, false, false, mutationPort: port);
         string source = fixture.WriteInput("Reimport", "a.bms", "a");
         string a = Path.Combine(source, "a.bms");
         File.WriteAllText(a, CreateValidBmsText("Café").Replace("sound.wav", "missing-a.wav"), Encoding.GetEncoding("windows-1252"));
@@ -262,7 +293,7 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         await fixture.Owner.WaitForIdleAsync();
         Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
         ChartPackage[] originals = fixture.Library.ChartPackagesPending.ToArray();
-        Assert.AreEqual(3, originals.Length);
+        CollectionAssert.AreEquivalent(new[] { a, b, unrelated }, originals.Select(package => package.path).ToArray());
         ChartPackage first = originals.Single(package => package.path == a);
         ChartPackage other = originals.Single(package => package.path == unrelated);
         PackageChartEntry oldEntry = first.ChartEntries.Single();
@@ -314,6 +345,9 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         if (failureKind == "success")
         {
             Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
+            Assert.AreEqual(2, port.CompletedCount);
+            Assert.IsNotNull(port.LatestResult);
+            Assert.AreEqual(0, port.LatestResult.PendingCount);
             ChartPackage replacement = fixture.Library.ChartPackagesPending.Single(package => package.path == source);
             Assert.AreEqual(2, replacement.ChartEntries.Count);
             Assert.IsTrue(replacement.ChartEntries.All(entry => string.IsNullOrWhiteSpace(entry.Chart.InstallDestination)));

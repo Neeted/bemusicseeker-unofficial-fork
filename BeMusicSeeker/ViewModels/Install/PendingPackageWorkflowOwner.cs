@@ -185,6 +185,9 @@ internal interface IPendingPackageStore
     /// <summary>受理済み操作の明示権限を物理変更へ渡す窓口を返します。呼出元が実処理・後片付けまで元leaseを保持します。</summary>
     IPendingPackageStore ForAcceptedOperation(LibraryFileMutationCapability capability) => this;
 
+    /// <summary>導入を実行するモデルの進捗通知先を返し、呼出元が準備から必須後処理まで所有します。</summary>
+    BMSLibrary.ManualEstimatedInstallProgressWriter CreateManualInstallProgress(BMSLibrary library) => null;
+
     /// <summary>一操作の候補方針で保留パッケージを推定します。既所持だけの対象も含みます。</summary>
     void SearchPackages(
         BMSLibrary library,
@@ -246,10 +249,12 @@ internal interface IPendingPackageStore
         LibraryOperationNotices notices);
 
     /// <summary>保留パッケージの手動導入を実行し、変更セッションを含む集約結果を返します。</summary>
+    /// <param name="progressWriter">受付から実終端までの同じ手動導入行へ工程を届けます。</param>
     PendingInstallBatchResult ManualInstallPackagesWithReceipt(
         BMSLibrary library,
         IReadOnlyList<ChartPackage> packages,
-        LibraryOperationNotices notices);
+        LibraryOperationNotices notices,
+        IPackageInstallProgressWriter progressWriter = null);
 
     bool IsPendingSectionEmpty(BMSLibrary library);
 
@@ -1041,11 +1046,11 @@ internal sealed class PendingPackageWorkflowOwner
                 case PendingInstallPackageOperationKind.ForceInstall:
                     ISet<ChartPackage> approvedPackages = await ConfirmNormalInstallOverridesAsync(packages);
                     return await ExecuteInstallAsync(
-                        (library, operationStore) => operationStore.ForceInstallPackagesWithReceipt(library, packages, approvedPackages, notices),
+                        (library, operationStore, _) => operationStore.ForceInstallPackagesWithReceipt(library, packages, approvedPackages, notices),
                         acquiredOperationGate, noticeContext, packages.Where(approvedPackages.Contains).ToArray(), forceInstall: true, hasInstallRefusal: hasInstallRefusal);
                 case PendingInstallPackageOperationKind.ManualInstall:
                     return await ExecuteInstallAsync(
-                        (library, operationStore) => (operationStore.ManualInstallPackagesWithReceipt(library, packages, notices)
+                        (library, operationStore, progress) => (operationStore.ManualInstallPackagesWithReceipt(library, packages, notices, progress)
                             ?? throw new InvalidOperationException("Pending manual install returned no batch result."))
                             .SessionReceipt ?? throw new InvalidOperationException("Pending manual install returned no session receipt."),
                         acquiredOperationGate, noticeContext, packages, forceInstall: false, hasInstallRefusal: hasInstallRefusal);
@@ -1060,19 +1065,20 @@ internal sealed class PendingPackageWorkflowOwner
     }
 
     private async Task<PendingPackageMutationResult> ExecuteInstallAsync(
-        Func<BMSLibrary, IPendingPackageStore, LibraryMutationSessionReceipt> mutationWithReceipt,
+        Func<BMSLibrary, IPendingPackageStore, IPackageInstallProgressWriter, LibraryMutationSessionReceipt> mutationWithReceipt,
         IDisposable acquiredOperationGate, NoticeContext noticeContext, IReadOnlyList<ChartPackage> packages, bool forceInstall, bool hasInstallRefusal)
     {
         bool pendingSectionEmpty = false;
         LibraryMutationSessionReceipt sessionReceipt = null;
         bool viewApplyRequired = false;
+        IPackageInstallProgressWriter progressWriter = null;
         try
         {
             bool executed = await Task.Run(() => Execute(
                 (library, operationStore) =>
                 {
                     viewApplyRequired = true;
-                    sessionReceipt = mutationWithReceipt(library, operationStore)
+                    sessionReceipt = mutationWithReceipt(library, operationStore, progressWriter)
                         ?? throw new InvalidOperationException("Pending install returned no session receipt.");
                 },
                 noticeContext,
@@ -1081,7 +1087,8 @@ internal sealed class PendingPackageWorkflowOwner
                 captureMutationFacts: (library, operationStore) => pendingSectionEmpty = operationStore.IsPendingSectionEmpty(library),
                 onRefreshSuppressionStarted: () => viewApplyRequired = true,
                 acquiredOperationGate: acquiredOperationGate,
-                releaseAcquiredOperationGate: false));
+                releaseAcquiredOperationGate: false,
+                captureManualInstallProgress: forceInstall || packages.Count == 0 ? null : progress => progressWriter = progress));
             if (!executed)
             {
                 return PendingPackageMutationResult.Rejected;
@@ -1452,6 +1459,7 @@ internal sealed class PendingPackageWorkflowOwner
     /// 呼出元の操作が、自分の受付（借用した外側の受付を含む）を解放した後に <see cref="FileDbMutationReport.RequestOperationNotices"/> で一度だけまとめて依頼します。
     /// </summary>
     /// <param name="noticeContext">この操作の案内の収集先と、操作が使ったライブラリの記録。</param>
+    /// <param name="captureManualInstallProgress">手動導入の準備から必須後処理まで同じ通知先を使う場合に指定します。</param>
     private async Task<bool> Execute(
         Action<BMSLibrary, IPendingPackageStore> mutation,
         NoticeContext noticeContext,
@@ -1462,7 +1470,8 @@ internal sealed class PendingPackageWorkflowOwner
         IDisposable acquiredOperationGate = null,
         bool releaseAcquiredOperationGate = true, IEnumerable<string> physicalPaths = null, bool recursivePhysicalPaths = true,
         IReadOnlyList<ChartPackage> physicalPackages = null, bool forceInstall = false, bool overwriteResources = false,
-        Action onRefreshSuppressionStarted = null)
+        Action onRefreshSuppressionStarted = null,
+        Action<IPackageInstallProgressWriter> captureManualInstallProgress = null)
     {
         IDisposable operationGate = acquiredOperationGate;
         if (operationGate == null
@@ -1494,6 +1503,8 @@ internal sealed class PendingPackageWorkflowOwner
         }
         using LibraryFileMutationCapability capability = chartFileOperations.CreateMutationCapability(operationGate);
         IPendingPackageStore operationStore = store.ForAcceptedOperation(capability);
+        using BMSLibrary.ManualEstimatedInstallProgressWriter manualProgress = captureManualInstallProgress == null
+            ? null : operationStore.CreateManualInstallProgress(library);
         LibraryFileMutationLease playlistLease = null;
         LibraryFileMutationCapability playlistCapability = null;
         LibraryFileMutationCapability combinedCapability = null;
@@ -1504,6 +1515,11 @@ internal sealed class PendingPackageWorkflowOwner
         var failures = new List<ExceptionDispatchInfo>();
         try
         {
+            if (manualProgress != null)
+            {
+                captureManualInstallProgress(manualProgress);
+                manualProgress.TryWrite(new(PackageInstallProgressKind.Prepare, string.Empty, 0, 0));
+            }
             // 対象別受付Pの使用中は、活動・再生停止・変更へ進まず、受付の解放後に案内と同じ経路で一度だけ警告します。
             if (physicalPackages != null)
             {
@@ -1537,6 +1553,10 @@ internal sealed class PendingPackageWorkflowOwner
         }
         finally
         {
+            if (suppressionStarted)
+            {
+                manualProgress?.TryWrite(new(PackageInstallProgressKind.FinalizeInstall, string.Empty, 0, 0));
+            }
             if (mutationAttempted && captureMutationFacts != null && library != null)
             {
                 CaptureCleanupFailure(() => captureMutationFacts(library, operationStore), failures);
@@ -1813,6 +1833,10 @@ internal sealed class BmsLibraryPendingPackageStore : IPendingPackageStore
     public IPendingPackageStore ForAcceptedOperation(LibraryFileMutationCapability capability)
         => new BmsLibraryPendingPackageStore(capability, preparedDestinations, preparedOptions, estimatedInstallPreparation);
 
+    /// <summary>実ライブラリの手動導入行を、受理済みの外側操作へ貸し出します。</summary>
+    public BMSLibrary.ManualEstimatedInstallProgressWriter CreateManualInstallProgress(BMSLibrary library)
+        => library.CreateManualEstimatedInstallProgressWriter();
+
     /// <summary>固定した実scopeが管理領域と交差する場合だけPを取得し、外側へ所有を渡します。</summary>
     public bool TryBeginPhysicalMutation(BMSLibrary library, IEnumerable<string> paths, bool recursive, out LibraryFileMutationLease lease)
         => library.TryEnterManagedOutputMutation(paths, recursive, out lease, capability);
@@ -1934,13 +1958,15 @@ internal sealed class BmsLibraryPendingPackageStore : IPendingPackageStore
     }
 
     /// <summary>P判定と共有した準備を再列挙せず実行し、推定導入の集約結果を操作終端へ返します。</summary>
+    /// <param name="progressWriter">外側の手動導入が準備・後処理まで所有する進捗通知先です。</param>
     public PendingInstallBatchResult ManualInstallPackagesWithReceipt(
         BMSLibrary library,
         IReadOnlyList<ChartPackage> packages,
-        LibraryOperationNotices notices)
+        LibraryOperationNotices notices,
+        IPackageInstallProgressWriter progressWriter = null)
     {
         return library.InstallPendingPackagesToEstimatedDestinationsWithReceipt(packages, notices, reportAtTerminal: true, capability: capability,
-            preparedOptions: preparedOptions, preparation: estimatedInstallPreparation);
+            preparedOptions: preparedOptions, preparation: estimatedInstallPreparation, progressWriter: progressWriter);
     }
 
     public bool IsPendingSectionEmpty(BMSLibrary library)

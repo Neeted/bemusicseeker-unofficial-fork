@@ -657,6 +657,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         viewModel.PlayHistory.AttachLanguagePresentation();
         viewModel.MainChartList.AttachLanguagePresentation();
         viewModel.ProgressHub?.AttachLanguagePresentation();
+        viewModel.ProgressHub?.AttachInstallTimePresentation(Dispatcher);
         viewModel.ChartFilters.AttachKeywordSearchPresentation();
         viewModel.PlaylistWorkspace.AttachPlaylistSummaryKeywordSearchPresentation();
         viewModel.DuplicateMergeCandidateList.AttachKeywordSearchPresentation();
@@ -685,6 +686,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         subscribedViewModel.PlayHistory.DetachLanguagePresentation();
         subscribedViewModel.MainChartList.DetachLanguagePresentation();
         subscribedViewModel.ProgressHub?.DetachLanguagePresentation();
+        subscribedViewModel.ProgressHub?.DetachInstallTimePresentation();
         subscribedViewModel.PlaylistWorkspace.DetachPlaylistSummaryKeywordSearchPresentation();
         subscribedViewModel.DuplicateMergeCandidateList.DetachKeywordSearchPresentation();
         subscribedViewModel.SplitPlacementMergeCandidateList.DetachKeywordSearchPresentation();

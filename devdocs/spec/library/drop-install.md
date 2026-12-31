@@ -287,13 +287,36 @@ WPFの対応形式は `DataFormats.FileDrop` です。ドラッグ中は `GetDat
 
 非同期の結果通知がawait後に失敗しても、元の操作結果は保持し、通知失敗を既存ログへ報告します。通知失敗でDispatcherを終了させず、既に解放した受付と次の明示要求を妨げません。
 
-導入の進捗表示は、一要求の完了パス数と総パス数を示します。`Drop_install_queue_label_format` の引数はこの順序の2値です。辞書間の書式対応は[全件共通検査](../development/test-authoring.md#表示リソースの検査)で確認します。
-
 新規パッケージに採用した名前付き親参照が一件でもあれば、全資源要求設定OFF・音声0/0でもそのパッケージ全体を警告付きで保留します。別パッケージへは波及せず、全譜面が最低音源充足率を満たす場合の[新規探索の省略](install-estimation.md#自動推定と並列処理)も変えません。
 
 同パス・SHAの保留固定指定を先に適用し、通常資源と発見用PREVIEWは同じ採用復号と[原文の分類](parser-compatibility.md#原文の分類)で照合します。ルート付きPREVIEWは原文で除外し、対象外・非照合・任意画像の後続定義は発見・共有率に含めません。補助画像・previewだけでは入れ子と判定しません。
 
+#### 導入の進捗
+
+ドロップした一要求は、取込みから自動推定、推定先への配置、必須の反映と後片付けまで[同じ進捗行](../runtime/progress.md)を使います。実行する工程だけを表示し、工程が変わった時点で処理名、対象、件数とゲージを一緒に切り替えます。新規配置後と推定先への配置後にそれぞれ反映があれば、どちらも表示します。保留から単独で行う再推定や推定先への一括導入は、それぞれ独立した操作として表示します。
+
+| 工程 | ゲージと件数 |
+| --- | --- |
+| 取込み、書庫の展開 | 全項目選択を親フォルダにまとめるなど、投入元が確定するまでは不定の準備表示にします。取込みでは確定した投入元の処理済み数と総数を示します。展開中は実書庫だけを数え、展開中の書庫を処理済みに含めません。 |
+| パッケージの検出 | 総数が未確定のため、不定のゲージと検出済み件数を表示します。 |
+| 確認、新規配置、推定、推定先への配置 | 各工程で処理したパッケージ数とその工程の対象数。 |
+| リソースの再検査、譜面情報の解析 | 各工程で処理した譜面数とその工程の対象譜面数。 |
+| ライブラリ更新や最終反映など件数のない処理 | 不定のゲージと処理名を表示します。前の工程の満杯のゲージは残しません。 |
+
+対象名と配置中の導入先名を表示し、ツールチップで元のパスを確認できます。経過時間は操作を通して数えます。保留から推定先へ一括導入するときは、確認後の準備から反映と後片付けまでを含めます。進捗のための事前走査は行いません。同一工程の頻繁な更新は集約し、次の処理に時間がかかるときも集約した最新値を表示します。工程が変わっても取消の対象と受付条件を維持します。
+
+ドロップでは、[受付中の入力確保](#受付中の入力確保)を終えて導入要求を受理したところから進捗と経過時間を表示します。正常に終わると、今回導入したパッケージ数と今回の登録分のうち保留に残った数を短時間表示します。自動推定後に導入したパッケージは導入数だけに含めます。既存の保留を整理したときは、旧保留の範囲内の譜面だけを登録し直した単位を今回の保留数に含めません。旧範囲外の譜面も含む新しい保留は一件と数えます。辞書間の書式対応は[全件共通検査](../development/test-authoring.md#表示リソースの検査)で確認します。
+
 ## 実装とテストの対応
+
+**導入の進捗**
+
+| 条件と期待結果 | 実装 | テスト |
+| --- | --- | --- |
+| 一時領域の入力を確保しても、取込みと書庫展開の対象には元のパスを表示する。新規配置では処理した件数を順に通知する | [入力の確保](../../../BeMusicSeeker/ViewModels/Install/DroppedInstallIngressMaterializer.cs)、[展開と配置](../../../BeMusicSeeker/Models/BmsLibraryInternal/Install/BmsLibraryPackageInstallService.cs) | [一時入力の表示](../../../tests/BeMusicSeeker.Windows.Tests/Install/PackageInstallInputScopeTests.cs)、[複数パッケージの配置](../../../tests/BeMusicSeeker.Core.Tests/Install/BmsLibraryPackageInstallServiceTests.cs) |
+| 自動推定を含む導入で処理中の工程を伝え、反映中も進捗を更新する | [導入処理](../../../BeMusicSeeker/Models/Library/BMSLibrary.PackageInstall.cs)、[進捗通知](../../../BeMusicSeeker/Models/BmsLibraryInternal/Install/PackageInstallProgressContracts.cs) | [導入と推定](../../../tests/BeMusicSeeker.Core.Tests/Install/PackageInstallWorkflowOwnerAutomaticContinuationTests.cs)、[再検査と解析](../../../tests/BeMusicSeeker.Core.Tests/Install/BmsLibraryPackageInstallServiceExistingChartMaintenanceTests.cs) |
+| 保留からの推定と導入で、後続処理中にも最新の件数を表示し、導入の準備から後片付けまで行を維持する | [保留の操作](../../../BeMusicSeeker/ViewModels/Install/PendingPackageWorkflowOwner.cs)、[進捗の集約](../../../BeMusicSeeker/Models/BmsLibraryInternal/Install/PackageLifecycleOwner.cs) | [手動推定の通知期限と一括導入の表示期間](../../../tests/BeMusicSeeker.Core.Tests/Install/PendingPackageWorkflowOwnerTests.cs) |
+| 工程によって件数の単位と表示対象を切り替え、同じ導入の取消対象を維持する | [導入の受付と通知](../../../BeMusicSeeker/ViewModels/Install/PackageInstallWorkflowOwner.cs)、[進捗行](../../../BeMusicSeeker/ViewModels/MainWindow/OperationProgressHubViewModel.Install.cs) | [行の内容](../../../tests/BeMusicSeeker.Core.Tests/MainWindow/OperationProgressHubViewModelTests.cs)、[画面の表示と取消](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowProgressStatusBarWpfTests.cs) |
 
 **サブフォルダ譜面の整理**
 

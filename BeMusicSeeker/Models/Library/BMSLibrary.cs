@@ -583,6 +583,7 @@ public partial class BMSLibrary : ObservableObject
     internal void RequestStop(string reason)
     {
         Interlocked.Exchange(ref shutdownRequested, 1);
+        packageLifecycleOwner.StopInstallEstimationProgress();
         GetLr2SynchronizationRuntimeState().RequestShutdown();
         rankingRefreshShutdownCancellation.Cancel();
         bmsRootRegistrations.Published -= BmsRootRegistrationsPublished;
@@ -2611,7 +2612,8 @@ public partial class BMSLibrary : ObservableObject
         IChartFileScanner chartFileScanner = null,
         IRootFileEnumerator rootFileEnumerator = null,
         ChartFileOperationSynchronizer operationAdmission = null,
-        ChartFileOperationSynchronizer playlistOperationAdmission = null)
+        ChartFileOperationSynchronizer playlistOperationAdmission = null,
+        TimeProvider installEstimationProgressClock = null)
     {
         ArgumentNullException.ThrowIfNull(dialogService);
         if (_lr2SongDB == null)
@@ -2722,7 +2724,8 @@ public partial class BMSLibrary : ObservableObject
             () => RaisePropertyChanged(() => ChartPackagesInstalled),
             exception => NLogWrapper.FileLogger?.Warn(
                 exception,
-                "package_collection_post_guard_publication_failed"));
+                "package_collection_post_guard_publication_failed"),
+            installEstimationProgressClock);
         libraryFileOperationSynchronization = new(
             new LibraryFileOperationMutationBoundary(lr2SynchronizationOwner),
             rwlockBMSFilesInitializedAll,
@@ -3122,9 +3125,17 @@ public partial class BMSLibrary : ObservableObject
         return packageLifecycleOwner.GetInstallEstimationProgressSnapshot();
     }
 
-    private void SetInstallEstimationProgress(InstallEstimationProgressSource source, int totalWorkCount, int completedWorkCount, string currentDisplayName)
+    private void SetInstallEstimationProgress(InstallEstimationProgressSource source, int totalWorkCount, int completedWorkCount,
+        string currentPath, IPackageInstallProgressWriter progressWriter = null)
     {
-        packageLifecycleOwner.SetInstallEstimationProgress(source, totalWorkCount, completedWorkCount, currentDisplayName);
+        if (progressWriter == null)
+        {
+            packageLifecycleOwner.SetInstallEstimationProgress(source, totalWorkCount, completedWorkCount, currentPath);
+        }
+        else
+        {
+            progressWriter.TryWrite(new(PackageInstallProgressKind.Estimate, currentPath ?? string.Empty, completedWorkCount, totalWorkCount));
+        }
         if (installEstimationExecutionObserver != null)
         {
             installEstimationExecutionObserver.ObserveProgress(new InstallEstimationProgressObservation(
@@ -3132,13 +3143,13 @@ public partial class BMSLibrary : ObservableObject
                 source,
                 Math.Max(totalWorkCount, 0),
                 Math.Max(0, Math.Min(completedWorkCount, Math.Max(totalWorkCount, 0))),
-                currentDisplayName ?? string.Empty));
+                PendingInstallEstimateBatchRequest.GetDisplayName(currentPath)));
         }
     }
 
-    private void ClearInstallEstimationProgress()
+    private void ClearInstallEstimationProgress(bool publishSnapshot = true)
     {
-        packageLifecycleOwner.ClearInstallEstimationProgress();
+        if (publishSnapshot) { packageLifecycleOwner.ClearInstallEstimationProgress(); }
         if (installEstimationExecutionObserver != null)
         {
             installEstimationExecutionObserver.ObserveProgress(new InstallEstimationProgressObservation(
@@ -3151,7 +3162,8 @@ public partial class BMSLibrary : ObservableObject
     }
 
     /// <summary>全推定Taskの終端を待ち、今回実適用した有限の自動導入対象だけを正常時に返します。</summary>
-    private IReadOnlyList<ChartPackage> ProcessPendingInstallEstimateBatch(PendingInstallEstimateBatchRequest request, CancellationToken token)
+    private IReadOnlyList<ChartPackage> ProcessPendingInstallEstimateBatch(PendingInstallEstimateBatchRequest request, CancellationToken token,
+        IPackageInstallProgressWriter progressWriter)
     {
         if (request == null)
         {
@@ -3185,7 +3197,7 @@ public partial class BMSLibrary : ObservableObject
         try
         {
             {
-                SetInstallEstimationProgress(ToInstallEstimationProgressSource(request.Source), request.PackageCount, 0, request.DisplayName ?? string.Empty);
+                SetInstallEstimationProgress(ToInstallEstimationProgressSource(request.Source), request.PackageCount, 0, request.Packages[0].path, progressWriter);
                 PendingInstallEstimateBatchCapture evaluationCapture =
                     CapturePendingInstallEstimateBatch(request);
                 ProcessPendingInstallEstimateEvaluationPipeline(
@@ -3197,7 +3209,7 @@ public partial class BMSLibrary : ObservableObject
                     executionPolicy,
                     ref completed,
                     ref lowConfidenceCount,
-                    ref firstVisibleInteraction, automaticTargets);
+                    ref firstVisibleInteraction, automaticTargets, progressWriter);
             }
             stopwatch.Stop();
             LogInstallPerformance("pending_estimate_batch done source=" + source + " packages=" + request.PackageCount + " totalPackages=" + request.TotalPackageCount + " deferredPackages=" + request.DeferredPackageCount + " packageDegree=" + executionPolicy.WorkItemDegree + " estimated=" + completed + " completed=" + (completed + request.DeferredPackageCount) + " elapsedMs=" + stopwatch.ElapsedMilliseconds + " lowConfidence=" + lowConfidenceCount);
@@ -3214,10 +3226,11 @@ public partial class BMSLibrary : ObservableObject
         }
         finally
         {
-            ClearInstallEstimationProgress();
+            ClearInstallEstimationProgress(publishSnapshot: false);
         }
         token.ThrowIfCancellationRequested();
         if (automaticTargets == null) { return []; }
+        progressWriter.TryWrite(new(PackageInstallProgressKind.Prepare, string.Empty, 0, 0));
         using (rwlockBMSFilesInitializedAll.GetReaderGuard())
         using (rwlockPendingInstallCharts.GetReaderGuard())
         using (rwlockBMSFiles.GetReaderGuard())
@@ -3404,7 +3417,8 @@ public partial class BMSLibrary : ObservableObject
         ref int completed,
         ref int lowConfidenceCount,
         ref PerformanceInteraction? firstVisibleInteraction,
-        AutomaticInstallEstimateTargets automaticTargets = null)
+        AutomaticInstallEstimateTargets automaticTargets = null,
+        IPackageInstallProgressWriter progressWriter = null)
     {
         executionPolicy ??= InstallEstimationExecutionPolicy.ForSingleWorkItem();
         List<(PendingInstallEstimateEvaluationRequest Request, Task<PendingInstallEstimateEvaluationResult> Task)> inFlight = [];
@@ -3447,7 +3461,7 @@ public partial class BMSLibrary : ObservableObject
                 PendingInstallEstimateEvaluationResult result = item.Task.GetAwaiter().GetResult();
                 inFlight.RemoveAt(slot);
                 ApplyPendingInstallEstimateEvaluationResult(request, source, item.Request, result,
-                    executionPolicy, token, ref completed, ref lowConfidenceCount, ref firstVisibleInteraction, automaticTargets);
+                    executionPolicy, token, ref completed, ref lowConfidenceCount, ref firstVisibleInteraction, automaticTargets, progressWriter);
                 searchingRequests.Remove(item.Request);
                 nextApplyIndex++;
             }
@@ -3626,14 +3640,16 @@ public partial class BMSLibrary : ObservableObject
         ref int completed,
         ref int lowConfidenceCount,
         ref PerformanceInteraction? firstVisibleInteraction,
-        AutomaticInstallEstimateTargets automaticTargets = null)
+        AutomaticInstallEstimateTargets automaticTargets = null,
+        IPackageInstallProgressWriter progressWriter = null)
     {
         PendingInstallEstimateEvaluationRequest request = evaluationResult?.Request;
         List<PackageChartEntry> dispatchedSearchingEntries = [.. (dispatchedRequest?.TargetEntries ?? [])
             .Where(entry => entry != null)
             .Distinct()];
         string currentDisplayName = request?.DisplayName ?? string.Empty;
-        SetInstallEstimationProgress(ToInstallEstimationProgressSource(batchRequest.Source), batchRequest.PackageCount, completed, currentDisplayName);
+        string currentPath = request?.Package?.path ?? string.Empty;
+        SetInstallEstimationProgress(ToInstallEstimationProgressSource(batchRequest.Source), batchRequest.PackageCount, completed, currentPath, progressWriter);
         bool isLowConfidence = false;
         List<Func<Action>> notificationDeferrals =
             DeferPackageEntryNotifications((request?.Package?.ChartEntries ?? []).Concat(dispatchedSearchingEntries));
@@ -3676,7 +3692,7 @@ public partial class BMSLibrary : ObservableObject
         {
             lowConfidenceCount++;
         }
-        SetInstallEstimationProgress(ToInstallEstimationProgressSource(batchRequest.Source), batchRequest.PackageCount, completed, currentDisplayName);
+        SetInstallEstimationProgress(ToInstallEstimationProgressSource(batchRequest.Source), batchRequest.PackageCount, completed, currentPath, progressWriter);
         LogInstallPerformance("pending_estimate_batch progress source=" + source + " packageDegree=" + executionPolicy.WorkItemDegree + " completed=" + completed + "/" + batchRequest.PackageCount + " current=" + currentDisplayName);
     }
 
@@ -6148,11 +6164,13 @@ public partial class BMSLibrary : ObservableObject
     /// <param name="reason">ログと通知の理由。</param>
     /// <param name="charts">導入した譜面。</param>
     /// <param name="postLeaseNotificationObserver">外側の変更予約の解放後に実行する通知の受取先。</param>
+    /// <param name="progressWriter">導入操作へ詳細解析の進捗を渡す任意の通知先。</param>
     /// <returns>構築結果と確定した digest facts。</returns>
     internal ChartInfoInlineBuildResult BuildAndPersistInlineChartInfoForInstalledCharts(
         string reason,
         IEnumerable<ChartFile> charts,
-        Action<Action> postLeaseNotificationObserver = null)
+        Action<Action> postLeaseNotificationObserver = null,
+        IPackageInstallProgressWriter progressWriter = null)
     {
         ChartInfoInlineBuildResult result = null;
         List<Action> publicationEffects = [];
@@ -6160,7 +6178,8 @@ public partial class BMSLibrary : ObservableObject
         {
             using (libraryMutationOwner.BeginOwnedDigestMutationWindow())
             {
-                result = catalogChartInfoOwner.BuildInline(reason, charts, publicationEffects.Add);
+                result = catalogChartInfoOwner.BuildInline(
+                    reason, charts, publicationEffects.Add, progressWriter: progressWriter);
             }
             foreach (Action publicationEffect in publicationEffects)
             {
@@ -7491,24 +7510,28 @@ public partial class BMSLibrary : ObservableObject
     }
 
     /// <summary>推定導入に伴う保守を実行し、読込み失敗の案内を延期先へ渡します。テストが成功・失敗の両経路を直接確かめるため内部公開です。</summary>
+    /// <param name="progressWriter">導入操作へ再検査の進捗を渡す任意の通知先。</param>
     internal PendingEstimatedInstallPostGuardResult ApplyEstimatedInstallMaintenanceForDeferredDispatch(
         IEnumerable<ChartFile> charts,
         EstimatedInstallDeferredFeedback deferredFeedback,
         out Action publishAfterGuard,
-        IReadOnlySet<string> resourceScanPaths = null)
+        IReadOnlySet<string> resourceScanPaths = null,
+        IPackageInstallProgressWriter progressWriter = null)
     {
         return libraryMutationOwner.ApplyEstimatedInstallMaintenanceForDeferredDispatch(
             BuildEstimatedInstallMaintenanceTargets(charts),
             deferredFeedback,
             out publishAfterGuard,
-            resourceScanPaths);
+            resourceScanPaths,
+            progressWriter);
     }
 
     private PendingEstimatedInstallPostGuardResult BuildEstimatedInstallInlineChartInfoForDeferredDispatch(
         string reason,
         IEnumerable<ChartFile> charts,
         EstimatedInstallDeferredFeedback deferredFeedback,
-        out Action publishAfterGuard)
+        out Action publishAfterGuard,
+        IPackageInstallProgressWriter progressWriter = null)
     {
         List<ChartFile> targets = [.. (charts ?? []).Where(chart => chart != null)];
         List<Action> ownerPublicationEffects = [];
@@ -7523,7 +7546,8 @@ public partial class BMSLibrary : ObservableObject
                     targets,
                     ownerPublicationEffects.Add,
                     deferredFeedback.LogInstallPerformance,
-                    message => deferredFeedback.LogInstallWarning(null, message));
+                    message => deferredFeedback.LogInstallWarning(null, message),
+                    progressWriter);
             }
             catch (Exception exception)
             {
@@ -7630,7 +7654,8 @@ public partial class BMSLibrary : ObservableObject
         string resourceHealthMutationReason,
         Action<Action> postLeaseNotificationObserver,
         MaintenanceReadFailureCollector readFailures = null,
-        IReadOnlySet<string> resourceScanPaths = null)
+        IReadOnlySet<string> resourceScanPaths = null,
+        IPackageInstallProgressWriter progressWriter = null)
     {
         return libraryMutationOwner.ApplyCatalogMaintenanceUnderExistingReservation(
             charts,
@@ -7638,7 +7663,8 @@ public partial class BMSLibrary : ObservableObject
             resourceHealthMutationReason,
             postLeaseNotificationObserver,
             readFailures,
-            resourceScanPaths);
+            resourceScanPaths,
+            progressWriter);
     }
 
     private MaintenanceWorkflowResult ApplyOwnedCatalogMaintenance(

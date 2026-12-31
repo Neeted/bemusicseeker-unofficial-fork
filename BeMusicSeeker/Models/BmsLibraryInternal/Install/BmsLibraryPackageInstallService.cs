@@ -1330,7 +1330,7 @@ internal sealed partial class BmsLibraryPackageInstallService
             }
             finally
             {
-                progressWriter.TryWrite(PackageInstallProgressUpdate.SourceProcessed());
+                progressWriter.TryWrite(PackageInstallProgressUpdate.SourceProcessed(installPath, i + 1, installSources.Length));
             }
         }
         return expandedPaths;
@@ -2593,6 +2593,7 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// <param name="requireCompleteUsedResourcesForAutoInstall">音声以外の使用画像・動画・補助画像も必須にする場合はtrue。音源の条件は変えません。今回の操作で捕捉済みの値を渡します。</param>
     /// <param name="autoNewInstallMinAudioHealth">各譜面の同梱分の音源充足率に要求する最低値。90～100の範囲外は自動新規導入を許可しません。今回の操作で捕捉済みの値を渡します。</param>
     /// <param name="intakeOptions">新規入力に対するサブフォルダ譜面の設定です。実変更が必要なら分類を呼出元へ引き継ぎます。省略時は分類のみ行います。</param>
+    /// <param name="progressWriter">実際のパッケージ検出と確認の通知先です。</param>
     public AutoInstallWorkflowResult PrepareAutoInstallWorkflow(
         IEnumerable<string> installPaths,
         IEnumerable<ChartPackage> currentPendingPackages,
@@ -2600,7 +2601,7 @@ internal sealed partial class BmsLibraryPackageInstallService
         Func<ChartFile, bool> isInstalledChart,
         IPrimaryHashLookup installedChartLookup = null,
         CancellationToken token = default, bool requireCompleteUsedResourcesForAutoInstall = false, IReadOnlySet<string> fullySelectedDirectories = null,
-        int autoNewInstallMinAudioHealth = 99, BmsLibraryOptionsSnapshot intakeOptions = null)
+        int autoNewInstallMinAudioHealth = 99, BmsLibraryOptionsSnapshot intakeOptions = null, IPackageInstallProgressWriter progressWriter = null)
     {
         var result = new AutoInstallWorkflowResult();
         var totalStopwatch = Stopwatch.StartNew();
@@ -2655,6 +2656,14 @@ internal sealed partial class BmsLibraryPackageInstallService
             !HasDirectoryAncestor(path, oldDirectories, includeSelf: true)
             && !HasDirectoryAncestor(path, explicitDirectories, includeSelf: false))];
         var discoveries = new List<ChartPackageDiscoveryResult>();
+        int detected = 0;
+        void AddDiscovery(ChartPackageDiscoveryResult discovery)
+        {
+            discoveries.Add(discovery);
+            detected += discovery.Packages.Count;
+            progressWriter?.TryWrite(new(PackageInstallProgressKind.Discover,
+                discovery.SourceDirectory ?? discovery.Packages.LastOrDefault()?.path ?? string.Empty, detected, 0));
+        }
         foreach (IGrouping<string, string> group in remainingInputPaths.GroupBy(Path.GetDirectoryName, StringComparer.OrdinalIgnoreCase))
         {
             if (string.IsNullOrWhiteSpace(group.Key))
@@ -2662,13 +2671,13 @@ internal sealed partial class BmsLibraryPackageInstallService
                 // drive/share rootの明示directoryは、全項目選択の親がなくてもそれ自身を探索します。
                 foreach (string directory in group.Where(LongPathFileSystem.DirectoryExists))
                 {
-                    discoveries.Add(DiscoverDirectory(directory, recursive: false, token: token, sourceScopes: sourceScopes, fixedEncodingSource: fixedEncodingSource));
+                    AddDiscovery(DiscoverDirectory(directory, recursive: false, token: token, sourceScopes: sourceScopes, fixedEncodingSource: fixedEncodingSource));
                 }
                 continue;
             }
             if (fullySelectedDirectories.Contains(group.Key))
             {
-                discoveries.Add(DiscoverDirectory(group.Key, recursive: false, token: token, sourceScopes: sourceScopes, fixedEncodingSource: fixedEncodingSource));
+                AddDiscovery(DiscoverDirectory(group.Key, recursive: false, token: token, sourceScopes: sourceScopes, fixedEncodingSource: fixedEncodingSource));
                 continue;
             }
             List<string> chartPaths = [.. group.Where(path => LongPathFileSystem.FileExists(path) && ChartFileKindResolver.IsSupportedChartFilePath(path))];
@@ -2695,7 +2704,7 @@ internal sealed partial class BmsLibraryPackageInstallService
             }
             if (promote && direct.IsComplete)
             {
-                discoveries.Add(DiscoverDirectory(group.Key, recursive: false, directCharts, parentEntries, token, sourceScopes: sourceScopes, fixedEncodingSource: fixedEncodingSource));
+                AddDiscovery(DiscoverDirectory(group.Key, recursive: false, directCharts, parentEntries, token, sourceScopes: sourceScopes, fixedEncodingSource: fixedEncodingSource));
             }
             else
             {
@@ -2704,12 +2713,12 @@ internal sealed partial class BmsLibraryPackageInstallService
                     direct.Packages.AddRange(directCharts.Select(entry => CreatePackageWithKnownCharts(entry.Chart.Path, deleteParent: false, [entry])));
                 }
                 if (!direct.IsComplete) { direct.IncompleteScopes.Add(group.Key); }
-                discoveries.Add(direct);
+                AddDiscovery(direct);
                 if (direct.IsComplete)
                 {
                     foreach (string directory in group.Where(LongPathFileSystem.DirectoryExists))
                     {
-                        discoveries.Add(DiscoverDirectory(directory, recursive: false, token: token, sourceScopes: sourceScopes, fixedEncodingSource: fixedEncodingSource));
+                        AddDiscovery(DiscoverDirectory(directory, recursive: false, token: token, sourceScopes: sourceScopes, fixedEncodingSource: fixedEncodingSource));
                     }
                 }
             }
@@ -2780,6 +2789,8 @@ internal sealed partial class BmsLibraryPackageInstallService
         discoveredPackages.RemoveAll(rejectedPackages.Contains);
         result.PendingPackageNormalizations.RemoveAll(rejectedGroups.Contains);
         result.DiscoveredPackages.AddRange(discoveredPackages);
+        progressWriter?.TryWrite(new(PackageInstallProgressKind.Discover,
+            discoveredPackages.LastOrDefault()?.path ?? string.Empty, discoveredPackages.Count, 0));
         if (discoveredPackages.Count == 0 && !normalizations.Any(group => group.IsComplete))
         {
             totalStopwatch.Stop();
@@ -2789,9 +2800,18 @@ internal sealed partial class BmsLibraryPackageInstallService
 
         List<string> incompleteScopes = [.. discoveries.SelectMany(discovery => discovery.IncompleteScopes),
             .. normalizations.Where(group => !group.IsComplete).Select(group => group.RootPath)];
-        foreach (PendingPackageNormalizationGroup normalization in result.PendingPackageNormalizations.Where(group => group.IsComplete && !group.IsInputConnected))
+        foreach (PendingPackageNormalizationGroup normalization in result.PendingPackageNormalizations.Where(group => group.IsComplete))
         {
-            result.RegistrationOnlyPackages.UnionWith(normalization.Packages);
+            if (!normalization.IsInputConnected)
+            {
+                result.RegistrationOnlyPackages.UnionWith(normalization.Packages);
+                continue;
+            }
+            // 旧親の分割は登録の付け替えです。逆に子から親へまとめるときは、旧範囲外の譜面があれば今回の一件に含めます。
+            bool previouslyPendingRoot = oldDirectories.Contains(normalization.RootPath);
+            result.PreviouslyPendingPackages.UnionWith(normalization.Packages.Where(package =>
+                previouslyPendingRoot || package.ChartEntries.All(entry => sourceScopes.ContainsKey(entry.Chart.Path)
+                    || HasDirectoryAncestor(entry.Chart.Path, oldDirectories, includeSelf: false))));
         }
         if (discoveredPackages.Any(PendingPackageScopeObservation.IsDirectoryPackage))
         {
@@ -2831,7 +2851,7 @@ internal sealed partial class BmsLibraryPackageInstallService
         if (result.NestedChartAdjustments.Count == 0)
         {
             ClassifyInstallPackages(result, discoveredPackages, isInstalledChart, installedChartLookup,
-                requireCompleteUsedResourcesForAutoInstall, autoNewInstallMinAudioHealth);
+                requireCompleteUsedResourcesForAutoInstall, autoNewInstallMinAudioHealth, progressWriter: progressWriter);
         }
         totalStopwatch.Stop();
         result.TotalMs = totalStopwatch.ElapsedMilliseconds;
@@ -2888,14 +2908,19 @@ internal sealed partial class BmsLibraryPackageInstallService
                 || path.StartsWith(directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>発見済み作品を新規導入候補と要推定の保留候補に分類します。既存保留の整理や入力の再探索は行いません。</summary>
+    /// <param name="progressWriter">確認の対象と処理済みパッケージ数の通知先です。</param>
     internal static void ClassifyInstallPackages(AutoInstallWorkflowResult result, List<ChartPackage> discoveredPackages,
         Func<ChartFile, bool> isInstalledChart, IPrimaryHashLookup installedChartLookup, bool requireCompleteUsedResourcesForAutoInstall,
-        int autoNewInstallMinAudioHealth, bool reuseInspectedSource = false)
+        int autoNewInstallMinAudioHealth, bool reuseInspectedSource = false, IPackageInstallProgressWriter progressWriter = null)
     {
         var classificationStopwatch = Stopwatch.StartNew();
         var installedCheckStopwatch = Stopwatch.StartNew();
         Dictionary<ChartPackage, bool> pendingByPackage = [];
         IPrimaryHashLookup installedHashes = installedChartLookup ?? EmptyPrimaryHashLookup.Instance;
+        if (discoveredPackages.Count > 0)
+        {
+            progressWriter?.TryWrite(new(PackageInstallProgressKind.Classify, discoveredPackages[0].path, 0, discoveredPackages.Count));
+        }
         foreach (ChartPackage pkg in discoveredPackages)
         {
             bool hasInstalledChart = false;
@@ -2918,6 +2943,7 @@ internal sealed partial class BmsLibraryPackageInstallService
 
         var warningClassificationStopwatch = Stopwatch.StartNew();
         DirectoryResourceLookupCache retainedDestinationCache = null;
+        int processed = 0;
         foreach (ChartPackage pkg in discoveredPackages)
         {
             bool isSingleFilePackage = !PendingPackageScopeObservation.IsDirectoryPackage(pkg);
@@ -2952,6 +2978,7 @@ internal sealed partial class BmsLibraryPackageInstallService
                 // 同一単位で保った指定先の現在評価は、旧配置投影のコピーではなく通常の配置評価で作ります。
                 RefreshPendingResourceHealth(pkg.ChartEntries, pkg, retainedDestinationCache ??= new DirectoryResourceLookupCache());
             }
+            progressWriter?.TryWrite(new(PackageInstallProgressKind.Classify, pkg.path, ++processed, discoveredPackages.Count));
         }
         warningClassificationStopwatch.Stop();
         result.WarningClassificationMs = warningClassificationStopwatch.ElapsedMilliseconds;
@@ -3045,6 +3072,7 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// <param name="installPackages">一件分の physical install を session へ append する callback。</param>
     /// <param name="mutationSession">外側 ingress が所有する唯一の install mutation session。</param>
     /// <param name="token">cancellation token。</param>
+    /// <param name="progressWriter">新規配置の対象・宛先・処理済み数の通知先です。</param>
     /// <returns>session commit 前の auto-install aggregate。</returns>
     internal AutoInstallApplyResult ApplyAutoInstallWorkflowForMutationSession(
         AutoInstallWorkflowResult workflow,
@@ -3052,7 +3080,8 @@ internal sealed partial class BmsLibraryPackageInstallService
         bool canAutoInstallImmediately,
         Func<IEnumerable<ChartPackage>, AutoInstallCandidateApplyResult> installPackages,
         LibraryMutationOwner.LibraryMutationSession mutationSession,
-        CancellationToken token = default)
+        CancellationToken token = default,
+        IPackageInstallProgressWriter progressWriter = null)
     {
         ArgumentNullException.ThrowIfNull(mutationSession);
         var result = new AutoInstallApplyResult();
@@ -3090,6 +3119,9 @@ internal sealed partial class BmsLibraryPackageInstallService
                     }
 
                     ChartPackage package = candidates[candidateIndex];
+                    workflow.PreparedDestinations.TryGetValue(package, out string destination);
+                    progressWriter?.TryWrite(new(PackageInstallProgressKind.InstallNew,
+                        package.path, candidateIndex, candidates.Count, destination ?? string.Empty));
                     try
                     {
                         List<string> packageHashes = [.. (package.ChartEntries ?? [])
@@ -3169,6 +3201,11 @@ internal sealed partial class BmsLibraryPackageInstallService
                             unprocessedPackages.Select(unprocessedPackage =>
                                 new LibraryMutationSessionTarget(unprocessedPackage.path, destinationPath: null)));
                         break;
+                    }
+                    finally
+                    {
+                        progressWriter?.TryWrite(new(PackageInstallProgressKind.InstallNew,
+                            package.path, candidateIndex + 1, candidates.Count, destination ?? string.Empty));
                     }
                 }
             }
@@ -3439,6 +3476,7 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// <param name="mutationSession">外側 ingress が所有する唯一の mutation session。</param>
     /// <param name="logInfo">診断ログ callback。</param>
     /// <param name="countComponentMoveTargets">resource-only component の物理移動対象数を返す callback。</param>
+    /// <param name="progressWriter">推定先配置の対象・宛先・処理済み数の通知先です。</param>
     /// <returns>session commit 前の physical success / failure aggregate。</returns>
     internal PendingInstallBatchResult ExecuteEstimatedInstallBatchPlanForMutationSession(
         PendingInstallBatchPlan plan,
@@ -3448,7 +3486,8 @@ internal sealed partial class BmsLibraryPackageInstallService
         LibraryMutationOwner.LibraryMutationSession mutationSession,
         Action<string> logInfo = null,
         Func<ChartPackage, string, ISet<string>, int> countComponentMoveTargets = null,
-        CancellationToken token = default)
+        CancellationToken token = default,
+        IPackageInstallProgressWriter progressWriter = null)
     {
         ArgumentNullException.ThrowIfNull(mutationSession);
         var result = new PendingInstallBatchResult();
@@ -3478,8 +3517,11 @@ internal sealed partial class BmsLibraryPackageInstallService
             {
                 result.FailedPackages.Add(originalPackage);
                 logInfo?.Invoke("estimated_install blocked_resource_bearing_nested path=" + originalPackage.path);
+                progressWriter?.TryWrite(new(PackageInstallProgressKind.InstallEstimated,
+                    originalPackage.path, packageIndex + 1, plan.SelectedPendingPackages.Count));
                 continue;
             }
+            string destination = string.Empty;
             try
             {
                 var itemStopwatch = Stopwatch.StartNew();
@@ -3491,6 +3533,9 @@ internal sealed partial class BmsLibraryPackageInstallService
                     itemStopwatch.Stop();
                     continue;
                 }
+                destination = item.DestinationDirectory;
+                progressWriter?.TryWrite(new(PackageInstallProgressKind.InstallEstimated,
+                    originalPackage.path, packageIndex, plan.SelectedPendingPackages.Count, destination));
 
                 if (item.IsResourceOnlyInstall
                     && (countComponentMoveTargets?.Invoke(
@@ -3611,6 +3656,11 @@ internal sealed partial class BmsLibraryPackageInstallService
                         .Where(package => package != null)
                         .Select(package => new LibraryMutationSessionTarget(package.path, null)));
                 break;
+            }
+            finally
+            {
+                progressWriter?.TryWrite(new(PackageInstallProgressKind.InstallEstimated,
+                    originalPackage.path, packageIndex + 1, plan.SelectedPendingPackages.Count, destination));
             }
         }
         plan.CleanupOnlyCandidateCount = plan.CleanupOnlyCandidates.Count;

@@ -335,6 +335,124 @@ public sealed class MainWindowProgressStatusBarWpfTests
         });
     }
 
+    /// <summary>導入工程の件数、末尾名と全文、経過、取消、言語、正常終端が同じcompiledステータス行へ反映されることを確認します。</summary>
+    [TestMethod]
+    public void InstallStages_UpdateActualGaugeAndKeepTheDisplayedBatch()
+    {
+        CultureInfo? previous = Resources.Culture;
+        var cancelled = new List<Guid>();
+        var terminals = new MainWindowProgressStatusBarTerminals(cancelled.Add, _ => { }, _ => { }, () => { }, _ => { });
+        try
+        {
+            RunConstructorOnlyWithStatusBarTerminals(terminals, (viewModel, window, host) =>
+            {
+                ResourceService.Current.ChangeCulture("ja-JP");
+                OperationProgressHubViewModel hub = viewModel.ProgressHub;
+                ItemsControl rows = GetNamedElement<ItemsControl>(window, "progressRows");
+                var batchId = Guid.NewGuid();
+                const string source = @"C:\intake\folder\source.zip";
+                const string target = @"C:\work\temporary\packed-folder\";
+                const string destination = @"D:\bms\library\installed-folder\";
+                Assert.IsFalse(hub.HasRows);
+
+                void Layout()
+                {
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    host.UpdateLayout();
+                }
+                void Show(PackageInstallProgressUpdate stage)
+                {
+                    hub.UpdateDropInstallStatus(new() { IsActive = true, Stage = stage, CanCancel = true, BatchId = batchId });
+                    Layout();
+                }
+                ProgressBar InstallGauge() => FindVisualChildren<ProgressBar>(rows)
+                    .Single(gauge => gauge.DataContext is OperationProgressRow { Key: "install" });
+                TextBlock InstallText() => FindVisualChildren<TextBlock>(rows)
+                    .Single(text => text.DataContext is OperationProgressRow { Key: "install" } && text.Inlines.Count > 0);
+                string RenderedInstallText() => string.Concat(InstallText().Inlines.OfType<Run>().Select(run => run.Text));
+                Button InstallCancel() => FindVisualChildren<Button>(rows)
+                    .Single(button => button.IsVisible && button.DataContext is OperationProgressRow { Key: "install" });
+
+                Show(PackageInstallProgressUpdate.ArchiveExtractStarted(source, 2, 3));
+                Button cancel = InstallCancel();
+                ProgressBar gauge = InstallGauge();
+                Assert.AreEqual(1d, gauge.Value);
+                Assert.AreEqual(3d, gauge.Maximum);
+                Assert.IsFalse(gauge.IsIndeterminate);
+                StringAssert.Contains(RenderedInstallText(), "source.zip");
+
+                Show(new(PackageInstallProgressKind.Discover, "", 13, 0));
+                Assert.AreSame(gauge, InstallGauge());
+                Assert.AreSame(cancel, InstallCancel());
+                Assert.IsTrue(gauge.IsIndeterminate);
+                Assert.AreEqual(1d, gauge.Maximum);
+                StringAssert.Contains(RenderedInstallText(), string.Format(Resources.Install_discovered_format, 13));
+                Assert.IsFalse(RenderedInstallText().Contains("source.zip", StringComparison.Ordinal));
+
+                Show(new(PackageInstallProgressKind.InstallEstimated, target, 2, 8, destination));
+                Assert.IsFalse(gauge.IsIndeterminate);
+                Assert.AreEqual(2d, gauge.Value);
+                Assert.AreEqual(8d, gauge.Maximum);
+                TextBlock placing = InstallText();
+                string japanese = RenderedInstallText();
+                StringAssert.Contains(japanese, Resources.Install_stage_InstallEstimated);
+                StringAssert.Contains(japanese, "packed-folder → installed-folder");
+                Assert.IsFalse(japanese.Contains(target, StringComparison.Ordinal));
+                var row = (OperationProgressRow)placing.DataContext;
+                Assert.IsTrue(row.ElapsedSuffix.Length > 0);
+                Assert.AreEqual(row.Label + row.ElapsedSuffix + " " + row.Detail, japanese);
+                var grid = (Grid)VisualTreeHelper.GetParent(placing);
+                StringAssert.Contains((string)grid.ToolTip, target);
+                StringAssert.Contains((string)grid.ToolTip, destination);
+
+                ResourceService.Current.ChangeCulture("en-US");
+                Layout();
+                Assert.AreNotEqual(japanese, RenderedInstallText());
+                StringAssert.Contains(RenderedInstallText(), Resources.Install_stage_InstallEstimated);
+                StringAssert.Contains((string)grid.ToolTip, destination);
+                Assert.AreSame(cancel, InstallCancel());
+                cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, cancel));
+                CollectionAssert.AreEqual(new[] { batchId }, cancelled);
+
+                hub.UpdateInstallEstimationProgress(new() { IsActive = true, Source = InstallEstimationProgressSource.AutoInstall, TotalWorkCount = 2 });
+                Assert.AreEqual(1, hub.Rows.Count);
+                hub.UpdateInstallEstimationProgress(new()
+                {
+                    IsActive = true,
+                    Source = InstallEstimationProgressSource.ManualReestimate,
+                    Stage = new(PackageInstallProgressKind.Rescan, "pending.bms", 2, 17)
+                });
+                Layout();
+                ProgressBar manual = FindVisualChildren<ProgressBar>(rows)
+                    .Single(bar => bar.DataContext is OperationProgressRow { Key: "install_estimated" });
+                Assert.AreEqual(17d, manual.Maximum);
+                Assert.AreEqual(2d, manual.Value);
+                Assert.AreSame(cancel, InstallCancel());
+
+                hub.UpdateDropInstallStatus(new() { Completion = (3, 7) });
+                Layout();
+                Assert.IsFalse(InstallGauge().IsVisible);
+                Assert.IsFalse(cancel.IsVisible);
+                Assert.IsTrue(manual.IsVisible);
+                StringAssert.Contains(RenderedInstallText(), string.Format(Resources.Install_completed_format, 3, 7));
+                cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, cancel));
+                CollectionAssert.AreEqual(new[] { batchId }, cancelled);
+                hub.UpdateInstallEstimationProgress(new());
+                Layout();
+                Assert.IsFalse(manual.IsVisible);
+            });
+        }
+        finally
+        {
+            TestUiDispatcherHost.Invoke(() =>
+            {
+                ResourceService.Current.ChangeCulture(previous?.Name ?? "ja-JP");
+                Resources.Culture = previous;
+            });
+            TestUiDispatcherHost.ProcessQueuedBackground();
+        }
+    }
+
     /// <summary>起動・導入推定・詳細読込の同時進捗を実status barへ描画し、長文の全文tooltipと階層・可変幅・必要高さを保つことを確認し、行の重なりや固定幅による内容欠落を検出します。</summary>
     [TestMethod]
     public void ProgressStatusBar_RendersConcurrentRowsWithFlexibleLabelWidthAndMeasuredHeight()

@@ -29,7 +29,10 @@ public sealed record OperationProgressRow(
     public bool IsChild => !string.IsNullOrEmpty(ParentKey);
 
     /// <summary>省略された対象と診断理由を参照できるツールチップを取得します。</summary>
-    public string FullText => Label + " " + Detail + (string.IsNullOrWhiteSpace(ToolTip) ? string.Empty : "\n" + ToolTip);
+    public string FullText => Label + ElapsedSuffix + " " + Detail + (string.IsNullOrWhiteSpace(ToolTip) ? string.Empty : "\n" + ToolTip);
+
+    /// <summary>処理名の後ろに表示する経過時間です。経過表示を持つ行だけ、区切りの空白と操作全体の時間を返します。</summary>
+    public string ElapsedSuffix { get; init; } = string.Empty;
 
     /// <summary>末尾の取消操作を表示するかを取得します。</summary>
     public bool CanCancel => Action is OperationProgressAction.CancelInstall

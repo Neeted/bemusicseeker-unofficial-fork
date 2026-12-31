@@ -13,10 +13,8 @@ using Ribbit.Logging;
 namespace BeMusicSeeker.ViewModels;
 
 /// <summary>既存の処理通知から共通行を投影し、独立した処理を同時に表示します。</summary>
-public sealed class OperationProgressHubViewModel : ViewModel
+public sealed partial class OperationProgressHubViewModel : ViewModel
 {
-    private DropInstallQueueStatusSnapshot dropInstallQueueStatus = new();
-    private InstallEstimationProgressSnapshot installEstimationProgress = new();
     private PlaylistUrlDownloadStatusSnapshot playlistUrlDownloadStatus = PlaylistUrlDownloadStatusSnapshot.Inactive;
     private PlaylistUrlDownloadStatusSnapshot latestPlaylistUrlDownloadStatus = PlaylistUrlDownloadStatusSnapshot.Inactive;
     private MaintenanceWorkflowProgress maintenanceProgress;
@@ -56,8 +54,9 @@ public sealed class OperationProgressHubViewModel : ViewModel
     public StartupProgressWorkflowOwner StartupProgress { get; }
 
     /// <summary>親進捗の正本と表示更新を接続します。</summary>
-    internal OperationProgressHubViewModel(StartupProgressWorkflowOwner startupProgress)
+    internal OperationProgressHubViewModel(StartupProgressWorkflowOwner startupProgress, TimeProvider installProgressClock = null)
     {
+        this.installProgressClock = installProgressClock ?? TimeProvider.System;
         StartupProgress = startupProgress ?? throw new ArgumentNullException(nameof(startupProgress));
         StartupProgress.PropertyChanged += StartupProgressPropertyChanged;
     }
@@ -75,7 +74,7 @@ public sealed class OperationProgressHubViewModel : ViewModel
         }
 
         workflowProgressSourcesAttached = true;
-        packageInstallWorkflow.StatusChanged += status => { dropInstallQueueStatus = status ?? new(); RaiseRowsChanged(); };
+        packageInstallWorkflow.StatusChanged += UpdateDropInstallStatus;
         maintenanceRescanWorkflow.ProgressChanged += status =>
         {
             maintenanceProgress = status;
@@ -351,16 +350,6 @@ public sealed class OperationProgressHubViewModel : ViewModel
     /// <summary>新しい操作が開始されたとき旧後続グループ親行を消します。</summary>
     internal void ResetStartupBackgroundInitializationPresentation() { startupBackgroundOperationToken = 0; RaiseRowsChanged(); }
 
-    /// <summary>導入先推定キューを、推定詳細と一つの仕事として反映します。</summary>
-
-
-    /// <summary>実行中の導入先推定の詳細を反映します。</summary>
-    internal void UpdateInstallEstimationProgress(InstallEstimationProgressSnapshot snapshot)
-    {
-        installEstimationProgress = snapshot?.Clone() ?? new();
-        RaiseRowsChanged();
-    }
-
     /// <summary>LR2専用状態を他の行と同時に反映します。</summary>
     internal void UpdateLr2SongDbSyncStatus(Lr2SongDbSyncRuntimeStatus status)
     {
@@ -513,28 +502,7 @@ public sealed class OperationProgressHubViewModel : ViewModel
                     status.CanCancel ? OperationProgressAction.CancelUrlDownload : OperationProgressAction.None)
                 { ExecutionId = status.ExecutionId });
             }
-            if (dropInstallQueueStatus.IsActive)
-            {
-                DropInstallQueueStatusSnapshot status = dropInstallQueueStatus;
-                int workTotal = Math.Max(0, status.CurrentWorkTotal);
-                int workIndex = Math.Max(0, status.CurrentWorkIndex);
-                bool showWork = status.IsCurrentWorkInProgress && workTotal > 0 && workIndex > 0;
-                int total = showWork ? workTotal : Math.Max(0, status.TotalPathCount);
-                int completed = showWork ? Math.Min(workIndex, total) : Math.Max(0, status.CompletedPathCount);
-                rows.Add(new("install", string.Format(BeMusicSeeker.Properties.Resources.Drop_install_queue_label_format,
-                    Math.Max(0, status.CompletedPathCount), Math.Max(0, status.TotalPathCount)),
-                    GetDropInstallQueueSubLabel(status), completed, Math.Max(1, total), total <= 0,
-                    status.CanCancel ? OperationProgressAction.CancelInstall : OperationProgressAction.None)
-                { InstallBatchId = status.BatchId });
-            }
-            if (installEstimationProgress.IsActive)
-            {
-                int total = installEstimationProgress.TotalWorkCount;
-                int completed = installEstimationProgress.CompletedWorkCount;
-                rows.Add(new("estimate", string.Format(BeMusicSeeker.Properties.Resources.Install_estimation_label_format,
-                    Math.Max(0, completed), Math.Max(0, total)), installEstimationProgress.CurrentDisplayName,
-                    Math.Max(0, completed), Math.Max(1, total), total <= 0));
-            }
+            AddInstallRows(rows);
             foreach (KeyValuePair<string, PlaylistSyncProgressSnapshot> pair in playlistStatuses.OrderBy(x => x.Key, StringComparer.Ordinal))
             {
                 PlaylistSyncProgressSnapshot status = pair.Value;
@@ -828,7 +796,7 @@ public sealed class OperationProgressHubViewModel : ViewModel
             return 3;
         }
 
-        if (key == "estimate")
+        if (key is "estimate" or "install_estimated")
         {
             return 4;
         }
@@ -953,14 +921,4 @@ public sealed class OperationProgressHubViewModel : ViewModel
         }
     }
 
-    private static string GetDropInstallQueueSubLabel(DropInstallQueueStatusSnapshot snapshot)
-    {
-        if (snapshot.IsCurrentWorkInProgress && snapshot.CurrentWorkIndex > 0 && snapshot.CurrentWorkTotal > 0)
-        {
-            return string.Format(BeMusicSeeker.Properties.Resources.Drop_install_queue_extracting_sub_label_format,
-                Math.Max(0, snapshot.CurrentWorkIndex), Math.Max(0, snapshot.CurrentWorkTotal), snapshot.CurrentWorkDisplayName ?? string.Empty);
-        }
-
-        return snapshot.CurrentDisplayName ?? string.Empty;
-    }
 }

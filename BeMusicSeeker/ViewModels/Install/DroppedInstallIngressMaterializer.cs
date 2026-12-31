@@ -155,6 +155,8 @@ internal sealed class DroppedInstallIngressMaterializer
             ingressRoot = NormalizeDirectoryPath(createManagedIngressRoot());
             string[] durablePaths = new string[normalizedPaths.Length];
             var mappedPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            // 書庫の番号と全項目選択をまとめた後の投入順は、元の入力番号と一致しません。
+            var originalByIngressPath = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             for (int index = 0; index < normalizedPaths.Length; index++)
             {
                 string source = normalizedPaths[index];
@@ -177,6 +179,7 @@ internal sealed class DroppedInstallIngressMaterializer
                 }
                 durablePaths[index] = destination;
                 mappedPaths[copySource] = destination;
+                originalByIngressPath.TryAdd(destination, originals[index]);
             }
 
             foreach ((string source, bool isDirectory) in GetMinimalCopySources(transientSources))
@@ -194,15 +197,23 @@ internal sealed class DroppedInstallIngressMaterializer
                 }
             }
 
+            string MapSelectedDirectory(string directory)
+            {
+                if (!IsExternalTransientSource(directory)) { return directory; }
+                string destination = LongPathFileSystem.NormalizePathForStorage(
+                    Path.Combine(ingressRoot, Path.GetRelativePath(systemTempRoot, directory)));
+                originalByIngressPath.TryAdd(destination, directory);
+                return destination;
+            }
+
             var request = new DroppedInstallBatchRequest(
                 durablePaths,
                 originals,
                 [ingressRoot],
                 deleteManagedIngressRoot,
                 reportCleanupFailure,
-                fullySelectedDirectories.Select(directory => IsExternalTransientSource(directory)
-                    ? LongPathFileSystem.NormalizePathForStorage(Path.Combine(ingressRoot, Path.GetRelativePath(systemTempRoot, directory)))
-                    : directory).ToFrozenSet(StringComparer.OrdinalIgnoreCase));
+                fullySelectedDirectories.Select(MapSelectedDirectory).ToFrozenSet(StringComparer.OrdinalIgnoreCase),
+                originalByIngressPath.AsReadOnly());
             ingressRoot = null;
             return DroppedInstallIngressAcquisitionResult.Success(request);
         }

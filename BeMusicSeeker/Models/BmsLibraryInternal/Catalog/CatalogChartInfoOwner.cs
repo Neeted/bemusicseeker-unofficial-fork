@@ -1713,13 +1713,15 @@ internal sealed class CatalogChartInfoOwner
     /// <param name="deferPublication">DBとindex更新後の公開処理を呼び出し元の解放境界へ渡すcallback。</param>
     /// <param name="logOverride">通常ログの任意override。</param>
     /// <param name="warningLogOverride">警告ログの任意override。</param>
+    /// <param name="progressWriter">導入操作へ評価対象の譜面数と処理済み数を渡す任意の通知先。</param>
     /// <returns>構築結果と確定したdigest facts。</returns>
     internal ChartInfoInlineBuildResult BuildInline(
         string reason,
         IEnumerable<ChartFile> charts,
         Action<Action> deferPublication = null,
         Action<string> logOverride = null,
-        Action<string> warningLogOverride = null)
+        Action<string> warningLogOverride = null,
+        IPackageInstallProgressWriter progressWriter = null)
     {
         EnsureWorkflowConfigured();
         Action<string> effectiveLog = logOverride ?? LogPerformance;
@@ -1737,7 +1739,8 @@ internal sealed class CatalogChartInfoOwner
             workflowDbGateway,
             targetCharts,
             effectiveLog,
-            effectiveWarningLog);
+            effectiveWarningLog,
+            progressWriter);
         ChartFile[] updatedCharts = [.. result.StorageApplications.Select(application => application.CreateCurrentValue())];
         CatalogChartInfoStorageWriteReceipt writeReceipt = workflowMutationOwner.ApplyChartInfoStorageWrite(
             new CatalogChartInfoStorageWriteRequest(

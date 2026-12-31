@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.Utils;
 using Ribbit.Logging;
 
@@ -34,13 +35,9 @@ internal sealed class DropInstallQueueProcessor(Func<DroppedInstallBatchRequest,
 
     private int activeCompletedPathCount;
 
-    private bool activeCurrentWorkInProgress;
+    private PackageInstallProgressUpdate? activeStage;
 
-    private int activeCurrentWorkIndex;
-
-    private int activeCurrentWorkTotal;
-
-    private string activeCurrentWorkDisplayName = string.Empty;
+    private (int Installed, int Pending)? activeCompletion;
 
     private long statusSequence;
 
@@ -210,42 +207,40 @@ internal sealed class DropInstallQueueProcessor(Func<DroppedInstallBatchRequest,
         }
     }
 
-    public void ReportActiveBatchProgress(int completedPathCount)
+    /// <summary>報告したバッチが現在も実行中の場合に、一工程の表示値をまとめて更新します。</summary>
+    internal void ReportActiveBatchProgress(Guid batchId, PackageInstallProgressUpdate update)
     {
         DropInstallQueueStatusSnapshot snapshot;
         lock (syncRoot)
         {
-            if (activeBatch == null)
+            if (activeBatch?.BatchId != batchId || cancelRequested)
             {
                 return;
             }
-            activeCompletedPathCount = Math.Max(0, Math.Min(completedPathCount, activeBatch.PathCount));
-            if (activeCurrentWorkInProgress)
+            if (update.Kind == PackageInstallProgressKind.SourceProcessed)
             {
-                ClearActiveCurrentWorkUnsafe();
+                // 旧形式の完了通知には総数がないため、バッチが所有する入力数を使います。
+                int total = update.Total > 0 ? update.Total : activeBatch.PathCount;
+                int completed = update.Total > 0 ? update.Index : activeCompletedPathCount + 1;
+                activeCompletedPathCount = Math.Clamp(completed, 0, total);
+                update = update with { Index = activeCompletedPathCount, Total = total };
             }
+            activeStage = update with { Path = activeBatch.GetProgressPath(update.Path) };
             snapshot = CaptureStatusSnapshotUnsafe();
         }
         statusChanged(snapshot);
     }
 
-    public void ReportActiveBatchCurrentWork(int currentPathIndex, int totalPathCount, string displayName)
+    /// <summary>現在のバッチの確定件数を終端配送まで保持します。</summary>
+    internal void ReportActiveBatchCompletion(Guid batchId, int installed, int pending)
     {
-        DropInstallQueueStatusSnapshot snapshot;
         lock (syncRoot)
         {
-            if (activeBatch == null)
+            if (activeBatch?.BatchId == batchId && !cancelRequested)
             {
-                return;
+                activeCompletion = (installed, pending);
             }
-            int normalizedTotalPathCount = Math.Max(0, totalPathCount);
-            activeCurrentWorkInProgress = currentPathIndex > 0 && normalizedTotalPathCount > 0;
-            activeCurrentWorkIndex = Math.Max(0, Math.Min(currentPathIndex, normalizedTotalPathCount));
-            activeCurrentWorkTotal = normalizedTotalPathCount;
-            activeCurrentWorkDisplayName = displayName ?? string.Empty;
-            snapshot = CaptureStatusSnapshotUnsafe();
         }
-        statusChanged(snapshot);
     }
 
     private void StartWorker()
@@ -269,7 +264,8 @@ internal sealed class DropInstallQueueProcessor(Func<DroppedInstallBatchRequest,
                     workerRunning = false;
                     activeBatch = null;
                     activeCompletedPathCount = 0;
-                    ClearActiveCurrentWorkUnsafe();
+                    activeStage = null;
+                    activeCompletion = null;
                     activeCancellationTokenSource?.Dispose();
                     activeCancellationTokenSource = null;
                     snapshot = cancelRequested
@@ -286,7 +282,8 @@ internal sealed class DropInstallQueueProcessor(Func<DroppedInstallBatchRequest,
                     pendingBatch = null;
                     activeBatch = batch;
                     activeCompletedPathCount = 0;
-                    ClearActiveCurrentWorkUnsafe();
+                    activeStage = null;
+                    activeCompletion = null;
                     activeCancellationTokenSource?.Dispose();
                     activeCancellationTokenSource = new CancellationTokenSource();
                     cancellationTokenSource = activeCancellationTokenSource;
@@ -326,7 +323,7 @@ internal sealed class DropInstallQueueProcessor(Func<DroppedInstallBatchRequest,
                 {
                     activeBatch = null;
                     activeCompletedPathCount = 0;
-                    ClearActiveCurrentWorkUnsafe();
+                    activeStage = null;
                     activeCancellationTokenSource?.Dispose();
                     activeCancellationTokenSource = null;
                     shouldExit = cancelRequested || pendingBatch == null;
@@ -335,7 +332,7 @@ internal sealed class DropInstallQueueProcessor(Func<DroppedInstallBatchRequest,
                         workerRunning = false;
                         snapshot = cancelRequested
                             ? TryCompleteCancellationUnsafe()
-                            : CaptureStatusSnapshotUnsafe();
+                            : CaptureStatusSnapshotUnsafe(activeCompletion);
                         terminalCompletion = snapshot == null ? null : idleCompletion;
                     }
                     else
@@ -343,6 +340,7 @@ internal sealed class DropInstallQueueProcessor(Func<DroppedInstallBatchRequest,
                         snapshot = CaptureStatusSnapshotUnsafe();
                         terminalCompletion = null;
                     }
+                    activeCompletion = null;
                 }
 
                 if (snapshot != null)
@@ -424,7 +422,7 @@ internal sealed class DropInstallQueueProcessor(Func<DroppedInstallBatchRequest,
         return CaptureStatusSnapshotUnsafe();
     }
 
-    private DropInstallQueueStatusSnapshot CaptureStatusSnapshotUnsafe()
+    private DropInstallQueueStatusSnapshot CaptureStatusSnapshotUnsafe((int Installed, int Pending)? completion = null)
     {
         DroppedInstallBatchRequest displayedBatch = activeBatch ?? pendingBatch;
         return new DropInstallQueueStatusSnapshot
@@ -434,13 +432,14 @@ internal sealed class DropInstallQueueProcessor(Func<DroppedInstallBatchRequest,
             IsActive = displayedBatch != null,
             CanCancel = displayedBatch != null && !cancelRequested,
             IsCancellationRequested = cancelRequested,
-            TotalPathCount = displayedBatch?.PathCount ?? 0,
             CompletedPathCount = (activeBatch != null) ? activeCompletedPathCount : 0,
-            CurrentDisplayName = displayedBatch?.DisplayName ?? string.Empty,
-            IsCurrentWorkInProgress = activeBatch != null && activeCurrentWorkInProgress,
-            CurrentWorkIndex = (activeBatch != null) ? activeCurrentWorkIndex : 0,
-            CurrentWorkTotal = (activeBatch != null) ? activeCurrentWorkTotal : 0,
-            CurrentWorkDisplayName = (activeBatch != null) ? activeCurrentWorkDisplayName : string.Empty
+            // 直下全項目を選択した入力は後で親にまとまるため、受付時の件数を取込み総数に使いません。
+            Stage = activeStage ?? (displayedBatch != null
+                ? new PackageInstallProgressUpdate(PackageInstallProgressKind.Prepare,
+                    displayedBatch.OriginalPaths.Length > 0 ? displayedBatch.OriginalPaths[0] : displayedBatch.Paths[0],
+                    0, 0)
+                : null),
+            Completion = completion
         };
     }
 
@@ -463,14 +462,6 @@ internal sealed class DropInstallQueueProcessor(Func<DroppedInstallBatchRequest,
         TaskCompletionSource<bool> completion = CreatePendingCompletion();
         completion.SetResult(true);
         return completion;
-    }
-
-    private void ClearActiveCurrentWorkUnsafe()
-    {
-        activeCurrentWorkInProgress = false;
-        activeCurrentWorkIndex = 0;
-        activeCurrentWorkTotal = 0;
-        activeCurrentWorkDisplayName = string.Empty;
     }
 
     private static void AbandonRequests(IEnumerable<DroppedInstallBatchRequest> requests)

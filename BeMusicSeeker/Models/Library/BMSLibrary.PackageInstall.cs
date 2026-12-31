@@ -212,6 +212,8 @@ public partial class BMSLibrary
             };
         }
         string[] paths = installPaths == null ? null : [.. installPaths];
+        IPackageInstallProgressWriter installProgress = collection == null ? progressWriter : null;
+        HashSet<ChartPackage> committedPendingPackages = collection == null ? [] : null;
         AutoInstallWorkflowResult workflow = null;
         List<string> ownedInputPaths = paths == null || collection != null ? [] : [.. paths];
         bool inputsTransferred = false;
@@ -284,6 +286,7 @@ public partial class BMSLibrary
                 token.ThrowIfCancellationRequested();
                 if (workflow.NestedChartAdjustments.Count > 0)
                 {
+                    installProgress?.TryWrite(new(PackageInstallProgressKind.Prepare, string.Empty, 0, 0));
                     foreach ((ChartPackage package, List<NestedChartAdjustment> adjustments) in workflow.NestedChartAdjustments)
                     {
                         if (TryAdmitPhysicalPaths(adjustments.SelectMany(change => new[] { change.SourcePath, change.DestinationPath }), recursive: false))
@@ -304,10 +307,12 @@ public partial class BMSLibrary
                                 fileMutationService, targetOnlyFileMutationOptions, token, workflowFailures.Add);
                         }
                         BmsLibraryPackageInstallService.ClassifyInstallPackages(workflow, workflow.DiscoveredPackages, null, workflow.InstalledChartLookup,
-                            options.RequireCompleteUsedResourcesForAutoInstall, options.AutoNewInstallMinAudioHealth);
+                            options.RequireCompleteUsedResourcesForAutoInstall, options.AutoNewInstallMinAudioHealth, progressWriter: installProgress);
                         workflow.TotalMs += workflow.ClassificationMs;
                     }).ConfigureAwait(false);
                 }
+                // 確認の件数は、宛先決定・物理範囲の確認・再生停止待ちには引き継ぎません。
+                installProgress?.TryWrite(new(PackageInstallProgressKind.Prepare, string.Empty, 0, 0));
                 IReadOnlyList<string> searchRoots = GetAvailableSearchRoots(options);
                 bool canInstall = !options.KeepInstallablePackagesPending && searchRoots.Count > 0
                     && LongPathFileSystem.DirectoryExists(searchRoots[0]) && catalogFileMutationAdmissionOwner.IsConverged;
@@ -338,9 +343,9 @@ public partial class BMSLibrary
                 PackageInstallCommandResult committedResult = null;
                 try
                 {
-                    PackageInstallCommandResult command = InstallChartPackagesAutoCore(stage, token, progressWriter, notices,
+                    PackageInstallCommandResult command = InstallChartPackagesAutoCore(stage, token, installProgress, notices,
                         out estimateRequest, reportAtTerminal, combinedAuthority ?? authority,
-                        committed => committedResult = committed, () => inputsTransferred = true);
+                        committed => committedResult = committed, () => inputsTransferred = true, committedPendingPackages);
                     return new PackageInstallCommandResult(command.RegisteredPackages, command.SessionReceipt,
                         command.EstimationFailure);
                 }
@@ -377,7 +382,7 @@ public partial class BMSLibrary
                 {
                     IReadOnlyList<ChartPackage> targets = [];
                     Exception failure = null;
-                    try { targets = ProcessPendingInstallEstimateBatch(estimateRequest, token); }
+                    try { targets = ProcessPendingInstallEstimateBatch(estimateRequest, token, installProgress ?? CollectionInspectionProgress.Instance); }
                     catch (Exception exception) { failure = exception; }
                     return (targets, failure);
                 }).ConfigureAwait(false);
@@ -419,11 +424,15 @@ public partial class BMSLibrary
                                 reportAtTerminal: true, capability: combinedAuthority ?? authority, preparedOptions: options, token: token,
                                 preparation: preparation, committedResultObserver: committed =>
                                 {
+                                    bool completedInstall = committed.HasDurableCommit && !committed.SessionReceipt.HasDurableFinalizationFailure;
+                                    if (completedInstall)
+                                    {
+                                        committedPendingPackages?.ExceptWith(committed.PendingPackagesToRemove);
+                                    }
                                     operationResult = new PackageInstallCommandResult(operationResult.RegisteredPackages.Concat(
-                                        committed.HasDurableCommit && !committed.SessionReceipt.HasDurableFinalizationFailure
-                                            ? committed.DeferredInstalledPackages : []), operationResult.SessionReceipt,
+                                        completedInstall ? committed.DeferredInstalledPackages : []), operationResult.SessionReceipt,
                                         operationResult.EstimationFailure, committed.SessionReceipt, collectionPendingReceipt: operationResult.CollectionPendingReceipt);
-                                });
+                                }, progressWriter: installProgress ?? CollectionInspectionProgress.Instance);
                         }).ConfigureAwait(false);
                         unprocessedPackages.AddRange(installed.UnprocessedPackages);
                         if (installed.Cancelled) { workflowFailures.Add(new OperationCanceledException(token)); }
@@ -442,6 +451,8 @@ public partial class BMSLibrary
         catch (Exception exception) { workflowFailures.Add(exception); }
         finally
         {
+            // 後段の配置がないときも、管理入力の回収から受付解放まで推定の満了表示を残しません。
+            installProgress?.TryWrite(new(PackageInstallProgressKind.FinalizeInstall, string.Empty, 0, 0));
             if (!collectionPendingResolved && collection != null && workflow?.CollectionPendingAfterPlacement is { } overlooked)
             {
                 collection.DeferredPendingRecoveryPaths = [.. overlooked.Candidates.Select(package => package.path)];
@@ -461,10 +472,14 @@ public partial class BMSLibrary
             playlistCapability?.Dispose();
             if (!callerOwnsPlaylistLease) { playlistLease?.Dispose(); }
         }
+        bool completedNormally = workflow is { HasInputFailure: false }
+            && !token.IsCancellationRequested && !operationResult.HasRequiredFailure
+            && !operationResult.CompletedWithCleanupFailure && operationResult.DestinationTypeConflicts.Count == 0
+            && unprocessedPackages.Count == 0 && workflowFailures.Count == 0 && inputCleanupFailures.Count == 0;
         return new PackageInstallCommandResult(operationResult.RegisteredPackages, operationResult.SessionReceipt,
             operationResult.EstimationFailure,
             operationResult.EstimatedInstallReceipt, unprocessedPackages, workflowFailures, inputCleanupFailures,
-            operationResult.CollectionPendingReceipt);
+            operationResult.CollectionPendingReceipt, pendingCount: completedNormally ? committedPendingPackages?.Count : null);
     }
 
     /// <summary>元の全項目選択を親directory入力へまとめてから、同じ受理Lで書庫展開と候補・索引の一回準備を行います。正常展開した管理元書庫だけを消費し、導入・停止は行わず短いモデル保護を解放して返します。</summary>
@@ -475,9 +490,17 @@ public partial class BMSLibrary
         IReadOnlyList<string> registeredBmsRoots = lr2SearchRootSnapshotOwner.CaptureForUpdate(options).RequestedRoots;
         fullySelectedDirectories ??= PackageInstallInputSelection.Capture(installPaths);
         IReadOnlyList<string> sourcePaths = PackageInstallInputSelection.NormalizeForExpansion(installPaths, fullySelectedDirectories);
+        if (sourcePaths.Count > 0)
+        {
+            progressWriter.TryWrite(PackageInstallProgressUpdate.SourceProcessed(sourcePaths[0], 0, sourcePaths.Count));
+        }
         List<string> expandedPaths = packageInstallService.ExpandInstallSourcesWithProgress(sourcePaths,
             fileMutationService, targetOnlyFileMutationOptions, info => NLogWrapper.FileLogger?.Info(info),
             notices, progressWriter, token, observeCreatedInput);
+        if (expandedPaths.Count > 0 && !token.IsCancellationRequested)
+        {
+            progressWriter.TryWrite(new(PackageInstallProgressKind.Discover, expandedPaths[0], 0, 0));
+        }
         List<ChartPackage> pending;
         InstalledChartLookupIndexSnapshot installed;
         using (rwlockBMSFilesInitializedAll.GetReaderGuard())
@@ -494,11 +517,13 @@ public partial class BMSLibrary
         }
         AutoInstallWorkflowResult workflow = packageInstallService.PrepareAutoInstallWorkflow(expandedPaths, pending,
             registeredBmsRoots, IsInstalled, installed, token, options.RequireCompleteUsedResourcesForAutoInstall, fullySelectedDirectories,
-            options.AutoNewInstallMinAudioHealth, options);
+            options.AutoNewInstallMinAudioHealth, options, progressWriter);
         workflow.OptionsSnapshot = options;
         workflow.PendingPackageSnapshot = pending;
         workflow.InstalledChartLookup = installed;
         workflow.ExpandedInstallPaths = expandedPaths;
+        // 通常導入では、投入元1件につき展開後の入力が1件残ります。書庫拒否は既存の個別案内へ届けます。
+        workflow.HasInputFailure = expandedPaths.Count != sourcePaths.Count;
         return workflow;
     }
 
@@ -512,6 +537,7 @@ public partial class BMSLibrary
     /// <param name="capability">同ownerの生存L/P権限。省略時は本入口が取得します。</param>
     /// <param name="committedResultObserver">確定直後の登録・receiptを受け取る外側。後続公開や回収の例外でも確定事実を終端結果へ保持します。</param>
     /// <param name="transferInputs">適用開始時に入力保全の責任を既存の変更セッションへ渡します。以後外側は未引渡し入力として回収しません。</param>
+    /// <param name="committedPendingPackages">今回の登録で増えた保留パッケージだけを、確定後に呼出元へ返す操作内集合です。</param>
     /// <returns>登録対象と確定receipt。確定後の準備失敗も元例外を含め、確定済み変更を保持します。</returns>
     /// <remarks>この境界では推定を開始しません。唯一の呼出元が準備・停止から推定・cleanupの実終端まで論理受付を保持します。</remarks>
     private PackageInstallCommandResult InstallChartPackagesAutoCore(
@@ -522,10 +548,10 @@ public partial class BMSLibrary
         out PendingInstallEstimateBatchRequest estimateRequest,
         bool reportAtTerminal = false, LibraryFileMutationCapability capability = null,
         Action<PackageInstallCommandResult> committedResultObserver = null,
-        Action transferInputs = null)
+        Action transferInputs = null,
+        HashSet<ChartPackage> committedPendingPackages = null)
     {
         estimateRequest = null;
-        ArgumentNullException.ThrowIfNull(progressWriter);
         ArgumentNullException.ThrowIfNull(notices);
         ArgumentNullException.ThrowIfNull(workflow);
         BmsLibraryOptionsSnapshot options = workflow.OptionsSnapshot;
@@ -539,6 +565,7 @@ public partial class BMSLibrary
         if (workflow.ExpandedInstallPaths.Any(path => !LongPathFileSystem.EntryExists(path))
             || workflow.DiscoveredPackages.Any(package => !LongPathFileSystem.EntryExists(package.path)))
         {
+            workflow.HasInputFailure = true;
             notices.Add(new OperationDialogMessage(Resources.Warn_InstallAbortedFilesNotFound, Resources.MessageBoxTitle_Warning, MessageBoxButton.OK, MessageBoxImage.Hand, MessageBoxResult.OK));
             return CreatePackageInstallCommandResult(registeredPackages, null);
         }
@@ -615,7 +642,8 @@ public partial class BMSLibrary
                     mutationSession,
                     deferredMaintenanceCharts,
                     postLeaseEffects,
-                    notices);
+                    notices,
+                    progressWriter);
                 transferInputs?.Invoke();
                 AutoInstallApplyResult applyResult = packageInstallService.ApplyAutoInstallWorkflowForMutationSession(
                     workflow,
@@ -646,7 +674,9 @@ public partial class BMSLibrary
                             installExecutionResult.AddedCharts);
                     },
                     mutationSession,
-                    token);
+                    token,
+                    progressWriter);
+                progressWriter?.TryWrite(new(PackageInstallProgressKind.Apply, string.Empty, 0, 0));
                 mutationSession.AppendInstallPathsToDelete(applyResult.InstallRowsToDelete);
                 mutationSession.AppendInstallRowsToUpsert(applyResult.InstallRowsToUpsert);
 
@@ -671,6 +701,7 @@ public partial class BMSLibrary
                         scope => postLeaseEffects.Add(scope.Dispose),
                         () =>
                         {
+                            progressWriter?.TryWrite(new(PackageInstallProgressKind.FinalizeInstall, string.Empty, 0, 0));
                             if (hasPendingMutation)
                             {
                                 packageLifecycleOwner.ApplyPendingPackageMutationDelta(
@@ -701,6 +732,11 @@ public partial class BMSLibrary
                 registeredPackages = publishInstalledSuccess
                     ? [.. deferredInstalledPackages]
                     : [];
+                if (publishInstalledSuccess && committedPendingPackages != null && applyResult.PendingPackagesToAdd.Count > 0)
+                {
+                    committedPendingPackages.UnionWith(applyResult.PendingPackagesToAdd.Where(package =>
+                        !workflow.RegistrationOnlyPackages.Contains(package) && !workflow.PreviouslyPendingPackages.Contains(package)));
+                }
                 if (sessionReceipt.DurableCommit)
                 {
                     committedResultObserver?.Invoke(new PackageInstallCommandResult(registeredPackages, sessionReceipt));
@@ -1092,7 +1128,8 @@ public partial class BMSLibrary
         LibraryMutationOwner.LibraryMutationSession mutationSession,
         List<ChartFile> deferredMaintenanceCharts,
         ICollection<Action> postLeaseEffects,
-        LibraryOperationNotices notices)
+        LibraryOperationNotices notices,
+        IPackageInstallProgressWriter progressWriter = null)
     {
         ArgumentNullException.ThrowIfNull(mutationSession);
         ArgumentNullException.ThrowIfNull(notices);
@@ -1115,7 +1152,8 @@ public partial class BMSLibrary
                     resourceHealthMutationReason: "install_package",
                     postLeaseNotificationObserver: postLeaseEffects.Add,
                     readFailures: readFailures,
-                    resourceScanPaths: CreatePathSet(existingCharts));
+                    resourceScanPaths: CreatePathSet(existingCharts),
+                    progressWriter: progressWriter);
             }
             finally
             {
@@ -1127,7 +1165,8 @@ public partial class BMSLibrary
                 BuildAndPersistInlineChartInfoForInstalledCharts(
                     "install_package_inline",
                     installedTargets.Charts,
-                    postLeaseEffects.Add);
+                    postLeaseEffects.Add,
+                    progressWriter: progressWriter);
             }
         });
     }
@@ -1550,13 +1589,13 @@ public partial class BMSLibrary
         var stopwatch = Stopwatch.StartNew();
         string displayName = PendingInstallEstimateBatchRequest.GetDisplayName(package.path);
         LogInstallPerformance("manual_estimate_progress start kind=package total=1 current=" + displayName);
-        SetInstallEstimationProgress(InstallEstimationProgressSource.ManualReestimate, 1, 0, displayName);
+        SetInstallEstimationProgress(InstallEstimationProgressSource.ManualReestimate, 1, 0, package.path);
         try
         {
             {
                 SearchEstimatedInstallationDirectoryCore(package, candidatePolicy, optionsSnapshot);
             }
-            SetInstallEstimationProgress(InstallEstimationProgressSource.ManualReestimate, 1, 1, displayName);
+            SetInstallEstimationProgress(InstallEstimationProgressSource.ManualReestimate, 1, 1, package.path);
         }
         finally
         {
@@ -1614,12 +1653,11 @@ public partial class BMSLibrary
         {
             if (packageList.Count == 1)
             {
-                string displayName = PendingInstallEstimateBatchRequest.GetDisplayName(packageList[0].path);
-                SetInstallEstimationProgress(InstallEstimationProgressSource.ManualReestimate, 1, 0, displayName);
+                SetInstallEstimationProgress(InstallEstimationProgressSource.ManualReestimate, 1, 0, packageList[0].path);
                 {
                     SearchEstimatedInstallationDirectoryCore(packageList[0], candidatePolicy, optionsSnapshot);
                 }
-                SetInstallEstimationProgress(InstallEstimationProgressSource.ManualReestimate, 1, 1, displayName);
+                SetInstallEstimationProgress(InstallEstimationProgressSource.ManualReestimate, 1, 1, packageList[0].path);
             }
             else
             {
@@ -1656,7 +1694,7 @@ public partial class BMSLibrary
         var stopwatch = Stopwatch.StartNew();
         LogInstallPerformance("pending_estimate_batch start source=" + source + " packages=" + request.PackageCount + " totalPackages=" + request.TotalPackageCount + " deferredPackages=" + request.DeferredPackageCount + " packageDegree=" + executionPolicy.WorkItemDegree + " display=" + (request.DisplayName ?? string.Empty));
         {
-            SetInstallEstimationProgress(InstallEstimationProgressSource.ManualReestimate, request.PackageCount, 0, request.DisplayName ?? string.Empty);
+            SetInstallEstimationProgress(InstallEstimationProgressSource.ManualReestimate, request.PackageCount, 0, request.Packages[0].path);
             PendingInstallEstimateBatchCapture evaluationCapture =
                 CapturePendingInstallEstimateBatch(request);
             ProcessPendingInstallEstimateEvaluationPipeline(
@@ -1735,13 +1773,13 @@ public partial class BMSLibrary
         var stopwatch = Stopwatch.StartNew();
         string displayName = PendingInstallEstimateBatchRequest.GetDisplayName(chartEntry.Chart.Path);
         LogInstallPerformance("manual_estimate_progress start kind=chart total=1 current=" + displayName);
-        SetInstallEstimationProgress(InstallEstimationProgressSource.ManualReestimate, 1, 0, displayName);
+        SetInstallEstimationProgress(InstallEstimationProgressSource.ManualReestimate, 1, 0, chartEntry.Chart.Path);
         try
         {
             {
                 SearchEstimatedInstallationDirectoryCore(chartEntry, asParallel, fixMode, optionsSnapshot: optionsSnapshot);
             }
-            SetInstallEstimationProgress(InstallEstimationProgressSource.ManualReestimate, 1, 1, displayName);
+            SetInstallEstimationProgress(InstallEstimationProgressSource.ManualReestimate, 1, 1, chartEntry.Chart.Path);
         }
         finally
         {
@@ -1796,10 +1834,8 @@ public partial class BMSLibrary
                     for (int i = 0; i < totalWorkCount; i++)
                     {
                         object workItem = workItems[i];
-                        string displayName = workItem is ChartPackage package
-                            ? PendingInstallEstimateBatchRequest.GetDisplayName(package.path)
-                            : PendingInstallEstimateBatchRequest.GetDisplayName(((PackageChartEntry)workItem).Chart.Path);
-                        SetInstallEstimationProgress(InstallEstimationProgressSource.ManualReestimate, totalWorkCount, i, displayName);
+                        string path = workItem is ChartPackage package ? package.path : ((PackageChartEntry)workItem).Chart.Path;
+                        SetInstallEstimationProgress(InstallEstimationProgressSource.ManualReestimate, totalWorkCount, i, path);
                         if (workItem is ChartPackage targetPackage)
                         {
                             SearchEstimatedInstallationDirectoryCore(targetPackage, optionsSnapshot: optionsSnapshot);
@@ -1808,7 +1844,7 @@ public partial class BMSLibrary
                         {
                             SearchEstimatedInstallationDirectoryCore((PackageChartEntry)workItem, asParallel, fixMode, optionsSnapshot: optionsSnapshot);
                         }
-                        SetInstallEstimationProgress(InstallEstimationProgressSource.ManualReestimate, totalWorkCount, i + 1, displayName);
+                        SetInstallEstimationProgress(InstallEstimationProgressSource.ManualReestimate, totalWorkCount, i + 1, path);
                     }
                 }
             }
@@ -1857,10 +1893,9 @@ public partial class BMSLibrary
                 for (int i = 0; i < totalWorkCount; i++)
                 {
                     PackageChartEntry targetEntry = targetEntries[i];
-                    string displayName = PendingInstallEstimateBatchRequest.GetDisplayName(targetEntry.Chart.Path);
-                    SetInstallEstimationProgress(InstallEstimationProgressSource.ManualReestimate, totalWorkCount, i, displayName);
+                    SetInstallEstimationProgress(InstallEstimationProgressSource.ManualReestimate, totalWorkCount, i, targetEntry.Chart.Path);
                     SearchEstimatedInstallationDirectoryCore(targetEntry, asParallel, candidatePolicy: candidatePolicy, optionsSnapshot: optionsSnapshot);
-                    SetInstallEstimationProgress(InstallEstimationProgressSource.ManualReestimate, totalWorkCount, i + 1, displayName);
+                    SetInstallEstimationProgress(InstallEstimationProgressSource.ManualReestimate, totalWorkCount, i + 1, targetEntry.Chart.Path);
                 }
             }
         }
@@ -2323,7 +2358,8 @@ public partial class BMSLibrary
         LibraryMutationOwner.LibraryMutationSession mutationSession,
         LibraryOperationNotices notices,
         bool reportAtTerminal = false, CancellationToken token = default,
-        Action<PendingInstallBatchResult> committedResultObserver = null)
+        Action<PendingInstallBatchResult> committedResultObserver = null,
+        IPackageInstallProgressWriter progressWriter = null)
     {
         ArgumentNullException.ThrowIfNull(preparation);
         ArgumentNullException.ThrowIfNull(notices);
@@ -2387,7 +2423,8 @@ public partial class BMSLibrary
                     [.. deferredMaintenanceCharts, .. existingCharts],
                     deferredFeedback,
                     out maintenancePublication,
-                    CreatePathSet(existingCharts));
+                    CreatePathSet(existingCharts),
+                    progressWriter: progressWriter);
                 maintenanceReceipt.ThrowIfFailed();
                 List<ChartFile> targets =
                     BuildEstimatedInstallMaintenanceTargets(deferredMaintenanceCharts);
@@ -2397,7 +2434,8 @@ public partial class BMSLibrary
                     "install_package_estimated_inline",
                     inlineTargets,
                     deferredFeedback,
-                    out inlineChartInfoPublication);
+                    out inlineChartInfoPublication,
+                    progressWriter: progressWriter);
                 inlineChartInfoReceipt.ThrowIfFailed();
             }
             finally
@@ -2448,7 +2486,7 @@ public partial class BMSLibrary
                     package,
                     destinationDirectory,
                     excludedComponentPaths,
-                    componentFilesByPackage), token: token);
+                    componentFilesByPackage), token: token, progressWriter: progressWriter);
         batchResult.DeferredMaintenanceCharts.AddRange(deferredMaintenanceCharts);
         batchResult.DeferredInstalledPackages.AddRange(deferredInstalledPackages);
 
@@ -2461,6 +2499,7 @@ public partial class BMSLibrary
             || batchResult.DeferredInstalledPackages.Count > 0
             || batchResult.PackagesToClearInstallDestinations.Count > 0)
         {
+            progressWriter?.TryWrite(new(PackageInstallProgressKind.Apply, string.Empty, 0, 0));
             List<ChartPackage> currentPendingPackages;
             using (PendingEstimatedInstallMutationLease.Acquire(
                 rwlockBMSFilesInitializedAll.GetReaderGuard,
@@ -2479,6 +2518,7 @@ public partial class BMSLibrary
                 scope => collectionPublicationScope = scope,
                 () =>
                 {
+                    progressWriter?.TryWrite(new(PackageInstallProgressKind.FinalizeInstall, string.Empty, 0, 0));
                     // 資源のみ導入の表示は、保守後の現在値から集合反映の直前に作ります。
                     batchResult.DeferredInstalledPackages.AddRange(
                         CreateInstalledDisplayPackagesForResourceOnlyInstalls(batchResult.ResourceOnlyInstalls));
@@ -2729,8 +2769,10 @@ public partial class BMSLibrary
     /// 延期先の案内の公開は、この呼出しの戻りまでに <paramref name="notices"/> へ加え終えます。
     /// </summary>
     /// <param name="notices">この操作の案内の収集先。呼出元が戻りの後に取得して、受付の解放後に表示します。</param>
+    /// <param name="progressWriter">自動継続の一行へ工程を届ける通知先。省略時は手動導入の進捗行を公開します。</param>
     internal PendingInstallBatchResult InstallPendingPackagesToEstimatedDestinationsWithReceipt(IEnumerable<ChartPackage> packages, LibraryOperationNotices notices, bool reportAtTerminal = false, LibraryFileMutationCapability capability = null, BmsLibraryOptionsSnapshot preparedOptions = null, CancellationToken token = default,
-        PendingEstimatedInstallPreparation preparation = null, Action<PendingInstallBatchResult> committedResultObserver = null)
+        PendingEstimatedInstallPreparation preparation = null, Action<PendingInstallBatchResult> committedResultObserver = null,
+        IPackageInstallProgressWriter progressWriter = null)
     {
         if (packages == null)
         {
@@ -2759,13 +2801,14 @@ public partial class BMSLibrary
                 }
                 using LibraryFileMutationCapability mutationCapability =
                     mutationReservation.CreateMutationCapability();
+                using ManualEstimatedInstallProgressWriter manualProgress = progressWriter == null ? new ManualEstimatedInstallProgressWriter(packageLifecycleOwner) : null;
                 result = ExecutePendingPackagesToEstimatedDestinations(
                     packages,
                     mutationCapability,
                     postLeaseNotifications,
                     notices,
                     preparation ?? PreparePendingEstimatedInstall(packages, options),
-                    reportAtTerminal, token, committedResultObserver);
+                    reportAtTerminal, token, committedResultObserver, progressWriter ?? manualProgress);
             }
         }
         catch (Exception exception)
@@ -2793,7 +2836,8 @@ public partial class BMSLibrary
         LibraryOperationNotices notices,
         PendingEstimatedInstallPreparation preparation,
         bool reportAtTerminal = false, CancellationToken token = default,
-        Action<PendingInstallBatchResult> committedResultObserver = null)
+        Action<PendingInstallBatchResult> committedResultObserver = null,
+        IPackageInstallProgressWriter progressWriter = null)
     {
         if (packages == null)
         {
@@ -2823,7 +2867,7 @@ public partial class BMSLibrary
                 executionContext,
                 mutationSession,
                 notices,
-                reportAtTerminal, token, committedResultObserver);
+                reportAtTerminal, token, committedResultObserver, progressWriter);
             CompletePendingEstimatedInstallUnderGuard(
                 receipt,
                 executionContext.DeferredFeedback);
@@ -2867,6 +2911,26 @@ public partial class BMSLibrary
             ExceptionDispatchInfo.Capture(operationFailure).Throw();
         }
         return result;
+    }
+
+    /// <summary>受理済みの手動導入に、受付の解放まで保持できる進捗通知先を作ります。</summary>
+    internal ManualEstimatedInstallProgressWriter CreateManualEstimatedInstallProgressWriter() => new(packageLifecycleOwner);
+
+    /// <summary>手動導入の工程を既存の表示窓口へ渡し、受付の解放前に消去します。</summary>
+    internal sealed class ManualEstimatedInstallProgressWriter(PackageLifecycleOwner owner) : IPackageInstallProgressWriter, IDisposable
+    {
+        private bool started;
+
+        public void TryWrite(PackageInstallProgressUpdate update)
+        {
+            started = true;
+            owner.SetManualEstimatedInstallStage(update);
+        }
+
+        public void Dispose()
+        {
+            if (started) { owner.ClearInstallEstimationProgress(); }
+        }
     }
 
     /// <summary>

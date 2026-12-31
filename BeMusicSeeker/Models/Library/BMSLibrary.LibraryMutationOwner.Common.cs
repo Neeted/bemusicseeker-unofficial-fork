@@ -1731,13 +1731,15 @@ internal sealed partial class LibraryMutationOwner
     /// 外部公開だけを lease 解放後の observer へ遅延します。
     /// </summary>
     /// <param name="resourceScanPaths"><paramref name="charts"/> のうち <paramref name="kind"/> に関わらずリソーススキャンで評価する所持譜面の経路。導入で追加した譜面（新規解析）と導入先の既存譜面（リソーススキャン）を、一回の保存・反映・公開で扱う場合に渡します。</param>
+    /// <param name="progressWriter">実際の評価対象数と完了数を導入操作へ渡す任意の通知先。</param>
     internal MaintenanceWorkflowResult ApplyCatalogMaintenanceUnderExistingReservation(
         IEnumerable<ChartFile> charts,
         MaintenanceEvaluationKind kind,
         string resourceHealthMutationReason,
         Action<Action> postLeaseNotificationObserver,
         MaintenanceReadFailureCollector readFailures = null,
-        IReadOnlySet<string> resourceScanPaths = null)
+        IReadOnlySet<string> resourceScanPaths = null,
+        IPackageInstallProgressWriter progressWriter = null)
     {
         if (charts == null)
         {
@@ -1747,7 +1749,7 @@ internal sealed partial class LibraryMutationOwner
         return ApplyCatalogMaintenanceCore(
             maintenanceTargets,
             kind,
-            progressReporter: null,
+            progressReporter: CreateInstallMaintenanceProgressReporter(progressWriter),
             cancellationToken: CancellationToken.None,
             resourceHealthIndexUpdateMode: ResourceHealthIndexUpdateMode.DeltaOnUpdates,
             resourceHealthMutationReason,
@@ -1756,6 +1758,44 @@ internal sealed partial class LibraryMutationOwner
             postLeaseNotificationObserver,
             readFailures: readFailures,
             resourceScanPaths: resourceScanPaths);
+    }
+
+    /// <summary>並列評価の通知を評価済み件数順に渡し、評価後の保存を同じ導入行の反映工程に切り替えます。</summary>
+    private static Action<MaintenanceWorkflowProgress> CreateInstallMaintenanceProgressReporter(
+        IPackageInstallProgressWriter progressWriter)
+    {
+        if (progressWriter == null)
+        {
+            return null;
+        }
+
+        object gate = new object();
+        int publishedCount = -1;
+        return progress =>
+        {
+            // 保存後の完了通知は予約解放後に届き、別の工程が既に進んでいます。
+            if (progress.IsCompleted || progress.IsCanceled)
+            {
+                return;
+            }
+            lock (gate)
+            {
+                if (progress.ProcessedCount <= publishedCount)
+                {
+                    return;
+                }
+                publishedCount = progress.ProcessedCount;
+                progressWriter.TryWrite(new(
+                    PackageInstallProgressKind.Rescan,
+                    progress.CurrentPath ?? string.Empty,
+                    publishedCount,
+                    progress.TotalCount));
+                if (publishedCount == progress.TotalCount)
+                {
+                    progressWriter.TryWrite(new(PackageInstallProgressKind.Apply, string.Empty, 0, 0));
+                }
+            }
+        };
     }
 
     /// <summary>排他解放後の任意通知を公開し、通知・診断先の失敗を確定結果や残る公開へ伝播させません。</summary>
@@ -2489,12 +2529,14 @@ internal sealed partial class LibraryMutationOwner
     /// <param name="deferredFeedback">導入側の診断・dialog 接続。</param>
     /// <param name="publishAfterGuard">解放後に実行する公開 action。</param>
     /// <param name="resourceScanPaths"><paramref name="charts"/> のうち、新規解析ではなくリソーススキャンで評価する導入先の既存譜面の経路。</param>
+    /// <param name="progressWriter">実際の評価対象数と完了数を導入操作へ渡す任意の通知先。</param>
     /// <returns>対象件数と確定 failure。</returns>
     internal PendingEstimatedInstallPostGuardResult ApplyEstimatedInstallMaintenanceForDeferredDispatch(
         IEnumerable<ChartFile> charts,
         EstimatedInstallDeferredFeedback deferredFeedback,
         out Action publishAfterGuard,
-        IReadOnlySet<string> resourceScanPaths = null)
+        IReadOnlySet<string> resourceScanPaths = null,
+        IPackageInstallProgressWriter progressWriter = null)
     {
         ArgumentNullException.ThrowIfNull(deferredFeedback);
         List<ChartFile> targets = [.. (charts ?? [])
@@ -2513,7 +2555,7 @@ internal sealed partial class LibraryMutationOwner
             CatalogMaintenanceOperationReceipt ownerReceipt = catalogMaintenanceOwner.ApplyMaintenance(
                 CreateResourceMaintenanceTargetSet(targets),
                 kind: MaintenanceEvaluationKind.NewAnalysis,
-                progressReporter: null,
+                progressReporter: CreateInstallMaintenanceProgressReporter(progressWriter),
                 cancellationToken: CancellationToken.None,
                 resourceHealthIndexUpdateMode: ResourceHealthIndexUpdateMode.DeltaOnUpdates,
                 reason: "install_package_estimated",

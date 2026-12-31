@@ -8,6 +8,7 @@ using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
+using BeMusicSeeker.TestSupport.Wpf;
 using BeMusicSeeker.ViewModels;
 using BeMusicSeeker.Views.Dialogs;
 using Ribbit.Net;
@@ -328,7 +329,8 @@ public sealed class OperationProgressHubViewModelTests
         hub.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(hub.Rows)
-                && (GetPipelineRow(hub)?.Value ?? 0d) == 1)
+                && GetRow(hub, "install") is { Value: 1 } row
+                && row.Label.StartsWith(Resources.Install_stage_ArchiveExtractStarted, StringComparison.Ordinal))
             {
                 packageValueUpdated.Set();
             }
@@ -403,6 +405,166 @@ public sealed class OperationProgressHubViewModelTests
                 Directory.Delete(urlRoot, recursive: true);
             }
         }
+    }
+
+    /// <summary>同一DnDの発見・推定・配置・再検査で件数単位と対象を交換し、操作経過と取消先を維持します。手動の処理だけ独立行にします。</summary>
+    [TestMethod]
+    public void InstallStages_UpdateOneRowWithCurrentUnitAndOperationElapsed()
+    {
+        var clock = new ManualRequestTimeProvider();
+        using var hub = new OperationProgressHubViewModel(TestStartupProgressOwnerFactory.Create(), clock);
+        var batchId = Guid.NewGuid();
+        const string archive = @"C:\incoming\album.zip";
+        const string package = @"C:\tmp\unpacked\track\";
+        const string destination = @"D:\songs\album\placed\";
+        Assert.IsFalse(hub.HasRows);
+
+        OperationProgressRow Show(PackageInstallProgressUpdate stage, int value, int maximum, bool indeterminate)
+        {
+            hub.UpdateDropInstallStatus(new() { IsActive = true, Stage = stage, CanCancel = true, BatchId = batchId });
+            OperationProgressRow row = hub.Rows.Single(candidate => candidate.Key == "install");
+            Assert.AreEqual((double)value, row.Value, stage.Kind.ToString());
+            Assert.AreEqual((double)maximum, row.Maximum, stage.Kind.ToString());
+            Assert.AreEqual(indeterminate, row.IsIndeterminate, stage.Kind.ToString());
+            Assert.AreEqual(batchId, row.InstallBatchId);
+            Assert.IsTrue(row.CanCancel);
+            return row;
+        }
+
+        Show(new(PackageInstallProgressKind.SourceProcessed, archive, 0, 12), 0, 12, false);
+        OperationProgressRow extracting = Show(PackageInstallProgressUpdate.ArchiveExtractStarted(archive, 1, 3), 0, 3, false);
+        Assert.AreEqual("album.zip", extracting.Detail);
+        StringAssert.Contains(extracting.FullText, archive);
+        OperationProgressRow discovering = Show(new(PackageInstallProgressKind.Discover, "", 17, 0), 0, 1, true);
+        StringAssert.Contains(discovering.Label, string.Format(Resources.Install_discovered_format, 17));
+        Assert.AreEqual(string.Empty, discovering.Detail);
+        Assert.IsFalse(discovering.FullText.Contains(archive, StringComparison.Ordinal));
+
+        clock.Advance(TimeSpan.FromSeconds(2));
+        OperationProgressRow estimating = Show(new(PackageInstallProgressKind.Estimate, package, 5, 9), 5, 9, false);
+        StringAssert.Contains(estimating.Label, string.Format(Resources.Install_packages_format, 5, 9));
+        Assert.AreEqual(" 00:00:02", estimating.ElapsedSuffix);
+        hub.UpdateInstallEstimationProgress(new() { IsActive = true, Source = InstallEstimationProgressSource.AutoInstall, TotalWorkCount = 9 });
+        Assert.AreEqual(estimating, hub.Rows.Single());
+
+        hub.UpdateInstallEstimationProgress(new()
+        {
+            IsActive = true,
+            Source = InstallEstimationProgressSource.ManualReestimate,
+            TotalWorkCount = 4,
+            CompletedWorkCount = 1,
+            CurrentDisplayName = package
+        });
+        OperationProgressRow manual = hub.Rows.Single(row => row.Key == "estimate");
+        Assert.AreEqual("track", manual.Detail);
+        StringAssert.Contains(manual.FullText, package);
+        Assert.AreEqual(1d, manual.Value);
+        Assert.AreEqual(" 00:00:00", manual.ElapsedSuffix);
+
+        OperationProgressRow placing = Show(new(PackageInstallProgressKind.InstallEstimated, package, 1, 2, destination), 1, 2, false);
+        Assert.AreEqual("track → placed", placing.Detail);
+        StringAssert.Contains(placing.FullText, package);
+        StringAssert.Contains(placing.FullText, destination);
+        OperationProgressRow applying = Show(new(PackageInstallProgressKind.Apply, "", 0, 0), 0, 1, true);
+        Assert.AreEqual(string.Empty, applying.Detail);
+        Assert.AreEqual(string.Empty, applying.ToolTip);
+        OperationProgressRow rescanning = Show(new(PackageInstallProgressKind.Rescan, "chart.bms", 4, 23), 4, 23, false);
+        StringAssert.Contains(rescanning.Label, string.Format(Resources.Install_charts_format, 4, 23));
+        OperationProgressRow analyzing = Show(new(PackageInstallProgressKind.Analyze, "chart.bms", 2, 11), 2, 11, false);
+        StringAssert.Contains(analyzing.Label, string.Format(Resources.Install_charts_format, 2, 11));
+        OperationProgressRow finalizing = Show(new(PackageInstallProgressKind.FinalizeInstall, "", 0, 0), 0, 1, true);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        hub.RefreshInstallPresentationTime();
+        Assert.AreEqual(finalizing with { ElapsedSuffix = " 00:00:03" }, GetRow(hub, "install"));
+        Assert.AreEqual(manual with { ElapsedSuffix = " 00:00:01" }, GetRow(hub, "estimate"));
+
+        hub.UpdateInstallEstimationProgress(new()
+        {
+            IsActive = true,
+            Source = InstallEstimationProgressSource.ManualReestimate,
+            Stage = new(PackageInstallProgressKind.Prepare, "", 0, 0)
+        });
+        OperationProgressRow preparing = hub.Rows.Single(row => row.Key == "install_estimated");
+        Assert.IsTrue(preparing.IsIndeterminate);
+        Assert.AreEqual(Resources.Install_stage_Prepare, preparing.Label);
+        clock.Advance(TimeSpan.FromSeconds(7));
+        hub.UpdateInstallEstimationProgress(new()
+        {
+            IsActive = true,
+            Source = InstallEstimationProgressSource.ManualReestimate,
+            Stage = new(PackageInstallProgressKind.InstallEstimated, package, 0, 2, destination)
+        });
+        OperationProgressRow manualPlacement = hub.Rows.Single(row => row.Key == "install_estimated");
+        Assert.AreEqual("track → placed", manualPlacement.Detail);
+        Assert.AreEqual(" 00:00:07", manualPlacement.ElapsedSuffix);
+        Assert.IsNull(GetRow(hub, "estimate"));
+        hub.UpdateDropInstallStatus(new());
+        Assert.IsNull(GetRow(hub, "install"));
+        hub.UpdateInstallEstimationProgress(new());
+        Assert.IsFalse(hub.HasRows);
+    }
+
+    /// <summary>保留のみ確定した実キューの正常終端をゲージなしで表示し、期限に消去することを確認します。</summary>
+    [TestMethod]
+    public async Task InstallCompletion_ShowsConfirmedPendingOnlyUntilExpiry()
+    {
+        var clock = new ManualRequestTimeProvider();
+        using var hub = new OperationProgressHubViewModel(TestStartupProgressOwnerFactory.Create(), clock);
+        using var fixture = ProgressWorkflowFixture.Create(hub, pendingCount: 4);
+        Assert.IsFalse(hub.HasRows);
+        fixture.StartPackageProgress();
+        Assert.IsTrue(hub.Rows.Single().CanCancel);
+        fixture.ReleasePackageProgress();
+        await fixture.Package.WaitForIdleAsync();
+
+        OperationProgressRow completed = hub.Rows.Single();
+        Assert.AreEqual(string.Format(Resources.Install_completed_format, 0, 4), completed.Label);
+        Assert.IsFalse(completed.HasGauge);
+        Assert.IsFalse(completed.CanCancel);
+        Assert.AreEqual(string.Empty, completed.ElapsedSuffix);
+        clock.Advance(TimeSpan.FromSeconds(4));
+        hub.RefreshInstallPresentationTime();
+        Assert.AreEqual(completed, hub.Rows.Single());
+        clock.Advance(TimeSpan.FromSeconds(1));
+        hub.RefreshInstallPresentationTime();
+        Assert.IsFalse(hub.HasRows);
+    }
+
+    /// <summary>同一工程の連続通知を150msの一回の配送にまとめ、最後の件数・対象を保持することを確認します。</summary>
+    [TestMethod]
+    public async Task InstallProgressBurst_PublishesLatestStageInOneInterval()
+    {
+        var clock = new ManualRequestTimeProvider();
+        using var hub = new OperationProgressHubViewModel(TestStartupProgressOwnerFactory.Create(), clock);
+        IPackageInstallProgressWriter? writer = null;
+        using var fixture = ProgressWorkflowFixture.Create(hub, progressClock: clock, observeWriter: value => writer = value);
+        var latest = new TaskCompletionSource<OperationProgressRow>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delivered = new ConcurrentQueue<double>();
+        hub.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName != nameof(hub.Rows) || GetRow(hub, "install") is not { Maximum: 120 } row) { return; }
+            delivered.Enqueue(row.Value);
+            if (row.Value == 100) { latest.TrySetResult(row); }
+        };
+
+        fixture.StartPackageProgress();
+        Assert.IsNotNull(writer);
+        for (int index = 1; index <= 100; ++index)
+        {
+            writer.TryWrite(new(PackageInstallProgressKind.Classify, $"candidate-{index}", index, 120));
+        }
+        CollectionAssert.AreEqual(new[] { 1d }, delivered.ToArray());
+        Assert.AreEqual(1, clock.ActiveTimerCount);
+        clock.Advance(TimeSpan.FromMilliseconds(149));
+        Assert.IsFalse(latest.Task.IsCompleted);
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        await TestUiDispatcherHost.AwaitNotificationAsync(latest.Task, fixture.Package.WaitForIdleAsync(), "drop-install.coalesced-progress");
+        Assert.AreEqual("candidate-100", (await latest.Task).Detail);
+        CollectionAssert.AreEqual(new[] { 1d, 100d }, delivered.ToArray());
+
+        fixture.ReleasePackageProgress();
+        await fixture.Package.WaitForIdleAsync();
+        Assert.IsFalse(hub.HasRows);
     }
 
     /// <summary>総数ゼロの実導入進捗にも非ゼロ分母を与え、導入receipt終端で行を除去して稼働表示を残しません。</summary>
@@ -1838,7 +2000,8 @@ public sealed class OperationProgressHubViewModelTests
 
         internal ManualResetEventSlim FolderProgressStarted { get; }
 
-        internal static ProgressWorkflowFixture Create(OperationProgressHubViewModel hub, int packageTotalCount = 5)
+        internal static ProgressWorkflowFixture Create(OperationProgressHubViewModel hub, int packageTotalCount = 5,
+            int? pendingCount = null, TimeProvider? progressClock = null, Action<IPackageInstallProgressWriter>? observeWriter = null)
         {
             var ownedWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
             try
@@ -1865,17 +2028,18 @@ public sealed class OperationProgressHubViewModelTests
                     {
                         Interlocked.Increment(ref fixture.packageExecutionCount);
                         progressWriter.TryWrite(PackageInstallProgressUpdate.SourceProcessed());
-                        progressWriter.TryWrite(PackageInstallProgressUpdate.ArchiveExtractStarted(paths.FirstOrDefault() ?? string.Empty, 1, packageTotalCount));
+                        progressWriter.TryWrite(PackageInstallProgressUpdate.ArchiveExtractStarted(paths.FirstOrDefault() ?? string.Empty, 2, packageTotalCount));
+                        observeWriter?.Invoke(progressWriter);
                         packageProgressStarted.Set();
                         fixture.packageRelease.Wait();
-                        return new PackageInstallCommandResult([], null);
+                        return new PackageInstallCommandResult([], null, pendingCount: pendingCount);
                     }),
                     new NoOpChartMutationPlaybackPort(),
                     action =>
                     {
                         action();
                         return true;
-                    });
+                    }, progressClock: progressClock);
                 var maintenance = new ChartMaintenanceWorkflowOwner(
                     (current, progress, token, capability, readFailures) =>
                     {

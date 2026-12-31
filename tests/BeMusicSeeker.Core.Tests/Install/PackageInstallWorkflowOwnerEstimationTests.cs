@@ -712,8 +712,9 @@ public sealed partial class PackageInstallWorkflowOwnerTests
 
             StartupBackgroundTaskScheduler = (_, _, _, work) => { background.Enqueue(work); return true; }
         };
+        var port = new ObservingInstallMutationPort();
         var owner = new PackageInstallWorkflowOwner(new FileDbReportRecordingDialogs(), admission, new ChartMutationActivityOwner(),
-            new BmsLibraryPackageInstallMutationPort(), new NoOpChartMutationPlaybackPort(), action => { action(); return true; });
+            port, new NoOpChartMutationPlaybackPort(), action => { action(); return true; });
         owner.AttachLibrary(library);
         PackageInstallFailure? failure = null;
         owner.FailurePublished += value => failure = value;
@@ -738,6 +739,9 @@ public sealed partial class PackageInstallWorkflowOwnerTests
             Assert.AreEqual(0, observer.Preparations.Count);
             Assert.AreEqual(0, observer.WorkCount);
             Assert.AreEqual(2, library.ChartPackagesPending.Count);
+            Assert.IsNotNull(port.LatestResult);
+            Assert.AreEqual(cancelAfterRegistration ? (int?)null : 2, port.LatestResult.PendingCount);
+            Assert.AreEqual(0, port.LatestResult.RegisteredPackages.Count);
             string[] expectedPaths = sourceCharts;
             CollectionAssert.AreEquivalent(expectedPaths, library.ChartPackagesPending.Select(package => package.path).ToArray());
             using (LR2SongDBExtended db = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), dbPath).OpenSongDbReadOnly())

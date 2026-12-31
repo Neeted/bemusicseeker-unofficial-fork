@@ -120,6 +120,12 @@ internal sealed partial class PackageLifecycleOwner
 
 
     private int installEstimationProgressVersion;
+    private static readonly TimeSpan EstimationProgressInterval = TimeSpan.FromMilliseconds(150);
+    private readonly TimeProvider estimationProgressClock;
+    private long lastEstimationProgressNotification;
+    private ITimer estimationProgressTimer;
+    private long estimationProgressTimerVersion;
+    private bool estimationProgressStopped;
 
 
     private int installableMaintenanceRequestedVersion;
@@ -136,13 +142,15 @@ internal sealed partial class PackageLifecycleOwner
         Action<string> raisePropertyChanged,
         Func<IEnumerable<ChartPackage>, ObservableCollection<ChartPackage>> packageCollectionFactory,
         Action raiseInstalledPackagesChanged,
-        Action<Exception> collectionPublicationFailed)
+        Action<Exception> collectionPublicationFailed,
+        TimeProvider estimationProgressClock = null)
     {
         this.dbGateway = dbGateway ?? throw new ArgumentNullException(nameof(dbGateway));
         this.uiScheduler = uiScheduler ?? throw new ArgumentNullException(nameof(uiScheduler));
         this.raisePropertyChanged = raisePropertyChanged ?? throw new ArgumentNullException(nameof(raisePropertyChanged));
         this.collectionPublicationFailed = collectionPublicationFailed
             ?? throw new ArgumentNullException(nameof(collectionPublicationFailed));
+        this.estimationProgressClock = estimationProgressClock ?? TimeProvider.System;
         this.packageCollectionFactory = packageCollectionFactory ?? throw new ArgumentNullException(nameof(packageCollectionFactory));
         pendingPackages = this.packageCollectionFactory([]);
         installedPackages = this.packageCollectionFactory([]);
@@ -850,11 +858,12 @@ internal sealed partial class PackageLifecycleOwner
         }
     }
 
+    /// <summary>独立した推定で処理した件数を保持し、対象パスは画面で末尾名と全文に使います。</summary>
     internal void SetInstallEstimationProgress(
         InstallEstimationProgressSource source,
         int totalWorkCount,
         int completedWorkCount,
-        string currentDisplayName)
+        string currentPath)
     {
         UpdateInstallEstimationProgress(new InstallEstimationProgressSnapshot
         {
@@ -862,13 +871,38 @@ internal sealed partial class PackageLifecycleOwner
             Source = source,
             TotalWorkCount = Math.Max(totalWorkCount, 0),
             CompletedWorkCount = Math.Max(0, Math.Min(completedWorkCount, Math.Max(totalWorkCount, 0))),
-            CurrentDisplayName = currentDisplayName ?? string.Empty
+            CurrentDisplayName = currentPath ?? string.Empty
         });
     }
 
     internal void ClearInstallEstimationProgress()
     {
         UpdateInstallEstimationProgress(new InstallEstimationProgressSnapshot());
+    }
+
+    /// <summary>モデル停止時は保留した進捗通知を破棄し、実行中の処理からも表示を再開しません。</summary>
+    internal void StopInstallEstimationProgress()
+    {
+        lock (estimationProgressLock)
+        {
+            if (estimationProgressStopped) { return; }
+            estimationProgressStopped = true;
+            bool wasActive = installEstimationProgress.IsActive;
+            installEstimationProgress = new InstallEstimationProgressSnapshot();
+            CancelEstimationProgressTimer();
+            if (wasActive) { PublishInstallEstimationProgress(); }
+        }
+    }
+
+    /// <summary>手動の推定先導入を、既存の推定行の通知窓口で工程ごとに公開します。</summary>
+    internal void SetManualEstimatedInstallStage(PackageInstallProgressUpdate stage)
+    {
+        UpdateInstallEstimationProgress(new InstallEstimationProgressSnapshot
+        {
+            IsActive = true,
+            Source = InstallEstimationProgressSource.ManualReestimate,
+            Stage = stage
+        });
     }
 
 
@@ -883,10 +917,55 @@ internal sealed partial class PackageLifecycleOwner
     {
         lock (estimationProgressLock)
         {
-            installEstimationProgress = snapshot?.Clone() ?? new InstallEstimationProgressSnapshot();
-            installEstimationProgressVersion++;
-            QueuePropertyChanged("InstallEstimationProgressVersion");
+            if (estimationProgressStopped) { return; }
+            InstallEstimationProgressSnapshot previous = installEstimationProgress;
+            installEstimationProgress = snapshot;
+            bool sameActiveStage = previous.IsActive && snapshot.IsActive && previous.Source == snapshot.Source
+                && previous.Stage?.Kind == snapshot.Stage?.Kind && previous.Stage?.Total == snapshot.Stage?.Total
+                && previous.TotalWorkCount == snapshot.TotalWorkCount;
+            bool reachedStageTotal = snapshot.Stage is { Total: > 0 } stage
+                ? stage.Index == stage.Total
+                : snapshot.TotalWorkCount > 0 && snapshot.CompletedWorkCount == snapshot.TotalWorkCount;
+            if (sameActiveStage && !reachedStageTotal)
+            {
+                TimeSpan delay = EstimationProgressInterval - estimationProgressClock.GetElapsedTime(lastEstimationProgressNotification);
+                if (delay > TimeSpan.Zero)
+                {
+                    if (estimationProgressTimer == null)
+                    {
+                        long version = ++estimationProgressTimerVersion;
+                        estimationProgressTimer = estimationProgressClock.CreateTimer(
+                            _ => PublishDeferredInstallEstimationProgress(version), null, delay, Timeout.InfiniteTimeSpan);
+                    }
+                    return;
+                }
+            }
+            CancelEstimationProgressTimer();
+            PublishInstallEstimationProgress();
         }
+    }
+
+    private void PublishDeferredInstallEstimationProgress(long version)
+    {
+        lock (estimationProgressLock)
+        {
+            if (estimationProgressTimer == null || version != estimationProgressTimerVersion) { return; }
+            CancelEstimationProgressTimer();
+            PublishInstallEstimationProgress();
+        }
+    }
+
+    private void CancelEstimationProgressTimer()
+    {
+        estimationProgressTimer?.Dispose();
+        estimationProgressTimer = null;
+    }
+
+    private void PublishInstallEstimationProgress()
+    {
+        lastEstimationProgressNotification = estimationProgressClock.GetTimestamp();
+        installEstimationProgressVersion++;
+        QueuePropertyChanged("InstallEstimationProgressVersion");
     }
 
     private void SetInstallableMaintenanceRunning(bool value)

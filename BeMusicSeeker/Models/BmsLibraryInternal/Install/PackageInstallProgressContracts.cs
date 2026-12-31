@@ -3,27 +3,45 @@ using System;
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
 
 /// <summary>
-/// Identifies the immutable progress facts emitted while a package source
-/// batch is expanded.
+/// 投入元の処理から導入結果の反映まで、ゲージの単位を切り替える工程です。
 /// </summary>
 internal enum PackageInstallProgressKind
 {
     SourceProcessed,
-    ArchiveExtractStarted
+    ArchiveExtractStarted,
+    Prepare,
+    Discover,
+    Classify,
+    InstallNew,
+    Estimate,
+    InstallEstimated,
+    Apply,
+    Rescan,
+    Analyze,
+    FinalizeInstall
 }
 
 /// <summary>
-/// Immutable package-install progress fact. Producers may publish this value
-/// without exposing a callback, dispatcher, or mutable operation state.
+/// 導入の一工程で観測した進捗です。前の工程の件数や対象を引き継ぎません。
 /// </summary>
+/// <param name="Kind">実行中の工程。</param>
+/// <param name="Path">対象のパスまたは表示名。</param>
+/// <param name="Index">工程内の処理済み数。書庫の展開開始だけは1から始まる対象番号。</param>
+/// <param name="Total">同じ単位の総数。未確定の場合は0。</param>
+/// <param name="Destination">配置中の導入先パス。配置以外では空文字列。</param>
 internal readonly record struct PackageInstallProgressUpdate(
     PackageInstallProgressKind Kind,
     string Path,
     int Index,
-    int Total)
+    int Total,
+    string Destination = "")
 {
     internal static PackageInstallProgressUpdate SourceProcessed() =>
         new(PackageInstallProgressKind.SourceProcessed, string.Empty, 0, 0);
+
+    /// <summary>展開対象の投入元について、同じ単位の処理済み数と総数を返します。</summary>
+    internal static PackageInstallProgressUpdate SourceProcessed(string path, int processed, int total) =>
+        new(PackageInstallProgressKind.SourceProcessed, path, processed, total);
 
     internal static PackageInstallProgressUpdate ArchiveExtractStarted(
         string path,

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Windows;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
@@ -9,6 +10,7 @@ using BeMusicSeeker.TestSupport.Wpf;
 using BeMusicSeeker.ViewModels;
 using BeMusicSeeker.Views;
 using BeMusicSeeker.Views.Dialogs;
+using static BeMusicSeeker.TestSupport.Components.PackageInstallComponentTestSupport;
 using static BeMusicSeeker.TestSupport.Components.PendingPackageStoreTestFixture;
 using static BeMusicSeeker.TestSupport.Components.PendingPackageWorkflowOwnerTestSupport;
 
@@ -17,6 +19,156 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed partial class PendingPackageWorkflowOwnerTests
 {
+    /// <summary>手動再推定で後続の反映を保持しても、途中の処理済み件数と対象が集約期限に届き、実終端で消えます。</summary>
+    /// <remarks>本番の受付・推定を実ファイルとSQLiteに接続し、実適用到達と局所時計だけで途中値を観測します。</remarks>
+    [TestMethod]
+    public async Task SearchPackagesAsync_PublishesLatestProgressAtDeadlineWhileWorkContinues()
+    {
+        var clock = new ManualRequestTimeProvider();
+        await using var fixture = new AutomaticContinuationFixture(new ApplicationDatabaseScope(), enabled: false, deleteSource: false,
+            installEstimationProgressClock: clock);
+        string first = fixture.WriteInput("First", "first.bms", "first");
+        string second = fixture.WriteInput("Second", "second.bms", "second");
+        await fixture.InitializeAsync();
+        Assert.IsTrue(fixture.Owner.Enqueue([first, second]));
+        await fixture.Owner.WaitForIdleAsync();
+        Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
+        ChartPackage[] packages = [.. new[] { first, second }.Select(path => fixture.Library.ChartPackagesPending.Single(package => package.path == path))];
+        foreach (ChartPackage package in packages) { fixture.Library.RemoveInstallDestination(package.ChartEntries, package); }
+        Assert.IsTrue(packages.All(package => string.IsNullOrEmpty(package.ChartEntries.Single().Chart.InstallDestination)));
+        var notifications = new ConcurrentQueue<InstallEstimationProgressSnapshot>();
+        void ObserveProgress(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName == nameof(BMSLibrary.InstallEstimationProgressVersion))
+            {
+                notifications.Enqueue(fixture.Library.GetInstallEstimationProgressSnapshot());
+            }
+        }
+        var secondApplied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int applied = 0;
+        fixture.Observer.Applied = () =>
+        {
+            if (Interlocked.Increment(ref applied) == 2)
+            {
+                secondApplied.TrySetResult();
+                release.Task.GetAwaiter().GetResult();
+            }
+        };
+        fixture.Library.PropertyChanged += ObserveProgress;
+        PendingPackageWorkflowOwner owner = CreateOwner(() => fixture.Library, [], new BmsLibraryPendingPackageStore(), AcceptedDialogs(),
+            chartFileOperations: fixture.Library.OperationAdmission);
+        Task operation = owner.SearchPackagesAsync(packages);
+        try
+        {
+            Assert.AreSame(secondApplied.Task, await Task.WhenAny(secondApplied.Task, operation));
+            Assert.AreEqual(0, notifications.Last().CompletedWorkCount);
+            Assert.AreEqual(1, clock.ActiveTimerCount);
+
+            clock.Advance(TimeSpan.FromMilliseconds(150));
+            InstallEstimationProgressSnapshot latest = notifications.Last();
+            Assert.IsTrue(latest.IsActive);
+            Assert.AreEqual(InstallEstimationProgressSource.ManualReestimate, latest.Source);
+            Assert.IsNull(latest.Stage);
+            Assert.AreEqual(1, latest.CompletedWorkCount);
+            Assert.AreEqual(2, latest.TotalWorkCount);
+            Assert.AreEqual(second, latest.CurrentDisplayName);
+            Assert.IsFalse(operation.IsCompleted);
+        }
+        finally
+        {
+            release.TrySetResult();
+            try { await operation; }
+            finally { fixture.Library.PropertyChanged -= ObserveProgress; fixture.Observer.Applied = null; }
+        }
+        Assert.IsFalse(notifications.Last().IsActive);
+        Assert.AreEqual(0, clock.ActiveTimerCount);
+        Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
+    }
+
+    /// <summary>手動の推定先導入は再生停止待ちから後処理まで一行を保ち、物理処理の途中値は次の書込みを待たず期限で届けます。</summary>
+    /// <remarks>本番受付・準備・配置・後処理を使い、停止Task、二番目の実コピー、活動終端を保持して局所時計で途中値を確認します。</remarks>
+    [TestMethod]
+    public async Task ManualInstallPackagesAsync_KeepsProgressFromPreparationThroughCleanup()
+    {
+        var clock = new ManualRequestTimeProvider();
+        await using var fixture = new AutomaticContinuationFixture(new ApplicationDatabaseScope(), enabled: false, deleteSource: false,
+            holdPlayback: true, installEstimationProgressClock: clock);
+        string first = fixture.WriteInput("First", "first.bms", "first");
+        string second = fixture.WriteInput("Second", "second.bms", "second");
+        await fixture.InitializeAsync();
+        Assert.IsTrue(fixture.Owner.Enqueue([first, second]));
+        await fixture.Owner.WaitForIdleAsync();
+        Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
+        ChartPackage[] packages = [.. new[] { first, second }.Select(path => fixture.Library.ChartPackagesPending.Single(package => package.path == path))];
+        Assert.IsTrue(packages.All(package => package.ChartEntries.Single().Chart.InstallDestination == fixture.Destination));
+        Assert.IsFalse(fixture.PlaybackEntered.Task.IsCompleted);
+
+        var notifications = new ConcurrentQueue<InstallEstimationProgressSnapshot>();
+        void ObserveProgress(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName == nameof(BMSLibrary.InstallEstimationProgressVersion))
+            {
+                notifications.Enqueue(fixture.Library.GetInstallEstimationProgressSnapshot());
+            }
+        }
+        var copyReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseCopy = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Files.BeforeCopy = path =>
+        {
+            if ((path == second || path.StartsWith(second + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                && copyReached.TrySetResult())
+            {
+                releaseCopy.Task.GetAwaiter().GetResult();
+            }
+        };
+        var activity = new ChartMutationActivityOwner();
+        var cleanupReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseCleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        activity.ActivityChanged += (_, _) =>
+        {
+            if (!activity.IsActive && cleanupReached.TrySetResult()) { releaseCleanup.Task.GetAwaiter().GetResult(); }
+        };
+        var owner = new PendingPackageWorkflowOwner(() => fixture.Library, fixture.Library.OperationAdmission, activity,
+            fixture.Playback, AcceptedDialogs(), DefaultSettings,
+            new TestExternalShellGateway(_ => new ExplorerOpenResult(), _ => new ExplorerOpenResult()), new BmsLibraryPendingPackageStore());
+        fixture.Library.PropertyChanged += ObserveProgress;
+        Task<PendingPackageMutationResult> operation = owner.ManualInstallPackagesAsync(packages);
+        try
+        {
+            Assert.AreSame(fixture.PlaybackEntered.Task, await Task.WhenAny(fixture.PlaybackEntered.Task, cleanupReached.Task, operation));
+            Assert.AreEqual(PackageInstallProgressKind.Prepare, notifications.Last().Stage?.Kind);
+            Assert.IsTrue(fixture.Library.OperationAdmission.IsActive);
+            fixture.ReleasePlayback.TrySetResult();
+
+            Assert.AreSame(copyReached.Task, await Task.WhenAny(copyReached.Task, cleanupReached.Task, operation));
+            Assert.AreEqual(new PackageInstallProgressUpdate(PackageInstallProgressKind.InstallEstimated, first, 0, 2, fixture.Destination), notifications.Last().Stage);
+            Assert.AreEqual(1, clock.ActiveTimerCount);
+            clock.Advance(TimeSpan.FromMilliseconds(150));
+            Assert.AreEqual(new PackageInstallProgressUpdate(PackageInstallProgressKind.InstallEstimated, second, 1, 2, fixture.Destination), notifications.Last().Stage);
+            releaseCopy.TrySetResult();
+
+            Assert.AreSame(cleanupReached.Task, await Task.WhenAny(cleanupReached.Task, operation));
+            Assert.AreEqual(PackageInstallProgressKind.FinalizeInstall, notifications.Last().Stage?.Kind);
+            Assert.IsTrue(fixture.Library.OperationAdmission.IsActive);
+            Assert.IsFalse(operation.IsCompleted);
+        }
+        finally
+        {
+            fixture.ReleasePlayback.TrySetResult();
+            releaseCopy.TrySetResult();
+            releaseCleanup.TrySetResult();
+            try { await operation; }
+            finally { fixture.Library.PropertyChanged -= ObserveProgress; fixture.Files.BeforeCopy = null; }
+        }
+        Assert.IsTrue((await operation).Succeeded);
+        Assert.IsFalse(notifications.Last().IsActive);
+        Assert.AreEqual(0, clock.ActiveTimerCount);
+        Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
+        Assert.AreEqual(0, fixture.Library.ChartPackagesPending.Count);
+        Assert.AreEqual(2, fixture.Library.ChartPackagesInstalled.Count);
+    }
+
     /// <summary>同一推定対象群に確定DSTが残る間は既存skipを保ち、全DSTの明示クリア終端後の次の明示推定だけが両項目へ新宛先を適用します。</summary>
     /// <remarks>成功facts後の混在状態を入力し、実owner/storeのTask・表示公開・L終端と保留記録保持を確認します。失効factsの生成と元健康度12値の条件表は既存系列へ分担します。</remarks>
     [TestMethod]

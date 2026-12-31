@@ -46,7 +46,8 @@ internal sealed class ChartInfoInlineBuildService(
         IDictionary<string, BeMusicSeeker.Models.ChartParseFailure> currentFailures,
         IDictionary<string, ChartInfoBuildService.ChartInfoSnapshotBuildResult> evaluatedResults,
         Action<string> logInstallPerformance,
-        Action<string> logInstallPerformanceWarn)
+        Action<string> logInstallPerformanceWarn,
+        Action<int, string> reportProcessedTargets = null)
     {
         var result = new ChartInfoInlineBuildResult();
         List<InlineChartSnapshotGroup> groups = GroupTargets(charts);
@@ -66,6 +67,7 @@ internal sealed class ChartInfoInlineBuildService(
                     out ChartInfoBuildService.ChartInfoSnapshotBuildResult evaluatedResult))
                 {
                     inlineResults.Add((evaluatedResult, false));
+                    reportProcessedTargets?.Invoke(group.Targets.Count, group.Representative.Snapshot.Path);
                     continue;
                 }
                 InlineChartSnapshotTarget target = group.Representative;
@@ -84,6 +86,7 @@ internal sealed class ChartInfoInlineBuildService(
                     logInstallPerformanceWarn: logInstallPerformanceWarn);
                 evaluatedResults.Add(group.Identity, inlineResult);
                 inlineResults.Add((inlineResult, true));
+                reportProcessedTargets?.Invoke(group.Targets.Count, target.Snapshot.Path);
             }
             stopwatch.Stop();
             result.ParseMs += stopwatch.ElapsedMilliseconds;
@@ -111,14 +114,32 @@ internal sealed class ChartInfoInlineBuildService(
     }
 
     /// <summary>配置済み譜面を読み、通常の独立入力取得失敗は今回だけ除外して正常対象の保存候補を作ります。捕捉したメモリ不足は即時終了します。</summary>
+    /// <param name="progressWriter">実際の入力譜面数と評価済み数を導入操作へ渡す任意の通知先。同じ内容を再利用した譜面や読込み失敗も対象として数えます。</param>
     public ChartInfoInlineBuildResult BuildForExistingCharts(
         BmsLibraryDbGateway dbGateway,
         IEnumerable<ChartFile> charts,
         Action<string> logInstallPerformance = null,
-        Action<string> logInstallPerformanceWarn = null)
+        Action<string> logInstallPerformanceWarn = null,
+        IPackageInstallProgressWriter progressWriter = null)
     {
         var total = new ChartInfoInlineBuildResult();
         List<ChartFile> targets = [.. (charts ?? []).Where(chart => chart != null && !string.IsNullOrWhiteSpace(chart.Path))];
+        int processedCount = 0;
+        Action<int, string> reportProcessedTargets = null;
+        if (progressWriter != null && targets.Count > 0)
+        {
+            reportProcessedTargets = (count, path) =>
+            {
+                processedCount += count;
+                progressWriter.TryWrite(new(PackageInstallProgressKind.Analyze, path, processedCount, targets.Count));
+                if (processedCount == targets.Count)
+                {
+                    // 入力の評価後に詳細・digestと派生索引を確定します。
+                    progressWriter.TryWrite(new(PackageInstallProgressKind.Apply, string.Empty, 0, 0));
+                }
+            };
+            reportProcessedTargets(0, targets[0].Path);
+        }
         var evaluatedResults = new Dictionary<string, ChartInfoBuildService.ChartInfoSnapshotBuildResult>(StringComparer.OrdinalIgnoreCase);
         foreach (List<ChartFile> batch in CreateBatches(targets, batchSize))
         {
@@ -140,6 +161,7 @@ internal sealed class ChartInfoInlineBuildService(
                     total.ReadFailedCount++;
                     ChartInfoBuildService.ReportDiagnosticBestEffort(logInstallPerformanceWarn,
                         () => "chart_info_inline read_failed path=" + QuoteLogValue(target.Path) + " exception=" + ex.GetType().Name + " message=" + QuoteLogValue(ex.Message));
+                    reportProcessedTargets?.Invoke(1, target.Path);
                     continue;
                 }
                 snapshots.Add(InlineChartSnapshotTarget.FromChart(target, snapshot));
@@ -156,7 +178,8 @@ internal sealed class ChartInfoInlineBuildService(
                 currentFailures,
                 evaluatedResults,
                 logInstallPerformance,
-                logInstallPerformanceWarn);
+                logInstallPerformanceWarn,
+                reportProcessedTargets);
             Add(total, batchResult);
         }
         return total;

@@ -1371,11 +1371,53 @@ OK を選ぶと、今回の変換を WAVE で続行します。キャンセル�
   <data name="Close" xml:space="preserve">
     <value>閉じる</value>
   </data>
+  <data name="Install_stage_ArchiveExtractStarted" xml:space="preserve">
+    <value>アーカイブを展開中</value>
+  </data>
+  <data name="Install_stage_Prepare" xml:space="preserve">
+    <value>インストールを準備中</value>
+  </data>
+  <data name="Install_stage_Discover" xml:space="preserve">
+    <value>パッケージを検出中</value>
+  </data>
+  <data name="Install_stage_Classify" xml:space="preserve">
+    <value>パッケージを確認中</value>
+  </data>
+  <data name="Install_stage_InstallNew" xml:space="preserve">
+    <value>新規インストール中</value>
+  </data>
+  <data name="Install_stage_Estimate" xml:space="preserve">
+    <value>インストール先を推定中</value>
+  </data>
+  <data name="Install_stage_InstallEstimated" xml:space="preserve">
+    <value>推定先に配置中</value>
+  </data>
+  <data name="Install_stage_Apply" xml:space="preserve">
+    <value>ライブラリを更新中</value>
+  </data>
+  <data name="Install_stage_Rescan" xml:space="preserve">
+    <value>リソースを再検査中</value>
+  </data>
+  <data name="Install_stage_Analyze" xml:space="preserve">
+    <value>譜面情報を解析中</value>
+  </data>
+  <data name="Install_stage_FinalizeInstall" xml:space="preserve">
+    <value>変更を反映中</value>
+  </data>
+  <data name="Install_discovered_format" xml:space="preserve">
+    <value>{0}件検出</value>
+  </data>
+  <data name="Install_packages_format" xml:space="preserve">
+    <value>{0}/{1}件</value>
+  </data>
+  <data name="Install_charts_format" xml:space="preserve">
+    <value>{0}/{1}譜面</value>
+  </data>
+  <data name="Install_completed_format" xml:space="preserve">
+    <value>インストール完了　導入 {0}件・保留 {1}件</value>
+  </data>
   <data name="Drop_install_queue_label_format" xml:space="preserve">
     <value>パッケージ・フォルダの導入 {0}/{1}件</value>
-  </data>
-  <data name="Drop_install_queue_extracting_sub_label_format" xml:space="preserve">
-    <value>解凍中: {0}/{1} {2}</value>
   </data>
   <data name="Install_estimation_label_format" xml:space="preserve">
     <value>保留パッケージの導入先推定 {0}/{1}件</value>

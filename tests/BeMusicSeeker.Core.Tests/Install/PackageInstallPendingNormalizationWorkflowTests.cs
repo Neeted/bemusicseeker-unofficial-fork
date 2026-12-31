@@ -68,6 +68,7 @@ public sealed partial class PackageInstallWorkflowOwnerTests
     }
 
     /// <summary>legacyの親子重複を読取失敗では旧登録のまま保ち、ロック解放後の同じ親再投入だけで修復します。既存path除外・新規0件の早期終了による修復不能を検出します。</summary>
+    /// <remarks>旧親が含んでいた譜面を単体に付け替えても、今回の保留として数えません。</remarks>
     [TestMethod]
     public async Task ProductionImport_OverlappingPendingCanBeRepairedBySameRootAfterReadFailure()
     {
@@ -99,6 +100,7 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         Assert.AreEqual(2, port.CompletedCount);
         Assert.IsFalse(port.LatestResult.HasRequiredFailure);
         Assert.IsTrue(port.LatestResult.HasDurableCommit);
+        Assert.AreEqual(0, port.LatestResult.PendingCount);
         Assert.AreEqual(0, completions, "保留登録だけの正常終端からUI完了通知を追加しません。");
         CollectionAssert.AreEquivalent(new[] { a, child }, fixture.Library.ChartPackagesPending.Select(package => package.path).ToArray());
         CollectionAssert.AreEquivalent(new[] { a, child }, new BmsLibraryDbGateway(fixture.Library.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), fixture.Database).LoadInstallPackages().Select(package => package.path).ToArray());
@@ -254,6 +256,7 @@ public sealed partial class PackageInstallWorkflowOwnerTests
     }
 
     /// <summary>旧子fileから、直接fileの親昇格と明示子directoryを同時に要求します。親readlockで群が不完全なら子別探索の成功を導入へ漏らさず、旧行・指定・元bytesを保って独立正常入力だけを導入します。解放後の同じ要求で親一式へ修復できます。</summary>
+    /// <remarks>旧子を含んでも新たな譜面を取り込んだ親一式は、今回の保留として一件数えます。</remarks>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -325,6 +328,7 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         Assert.AreEqual(3, port.CompletedCount);
         Assert.IsFalse(port.LatestResult.HasRequiredFailure);
         Assert.IsTrue(port.LatestResult.HasDurableCommit);
+        Assert.AreEqual(1, port.LatestResult.PendingCount);
         ChartPackage repaired = fixture.Library.ChartPackagesPending.Single();
         Assert.AreEqual(parent, repaired.path);
         CollectionAssert.AreEquivalent(new[] { promote, Path.Combine(parent, "locked.bms"), c }, repaired.ChartEntries.Select(entry => entry.Chart.Path).ToArray());

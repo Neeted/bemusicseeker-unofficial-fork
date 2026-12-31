@@ -211,7 +211,8 @@ internal static class PendingPackageStoreTestFixture
         public PendingInstallBatchResult ManualInstallPackagesWithReceipt(
             BMSLibrary library,
             IReadOnlyList<ChartPackage> packages,
-            LibraryOperationNotices notices)
+            LibraryOperationNotices notices,
+            IPackageInstallProgressWriter? progressWriter = null)
         {
             events.Add("store-manual-install");
             LastPackages = packages;

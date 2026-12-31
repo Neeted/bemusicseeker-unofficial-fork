@@ -219,7 +219,8 @@ internal sealed class PackageInstallCommandResult
         IEnumerable<Exception> workflowFailures = null,
         IEnumerable<PackageInstallInputCleanupFailure> inputCleanupFailures = null,
         LibraryMutationSessionReceipt collectionPendingReceipt = null,
-        IEnumerable<string> collectionPendingRecoveryPaths = null)
+        IEnumerable<string> collectionPendingRecoveryPaths = null,
+        int? pendingCount = null)
     {
         EstimationFailure = estimationFailure;
         RegisteredPackages = Array.AsReadOnly([.. (registeredPackages ?? []).Where(package => package != null).Distinct()]);
@@ -230,6 +231,7 @@ internal sealed class PackageInstallCommandResult
         UnprocessedPackages = Array.AsReadOnly([.. (unprocessedPackages ?? []).Distinct()]);
         WorkflowFailures = Array.AsReadOnly([.. (workflowFailures ?? []).Where(failure => failure != null)]);
         InputCleanupFailures = Array.AsReadOnly([.. inputCleanupFailures ?? []]);
+        PendingCount = pendingCount;
     }
 
     /// <summary>自動推定自体の失敗・取消です。</summary>
@@ -238,6 +240,8 @@ internal sealed class PackageInstallCommandResult
     internal IReadOnlyList<Exception> WorkflowFailures { get; }
     /// <summary>必須反映まで成功し公開できる登録済みパッケージです。</summary>
     internal IReadOnlyList<ChartPackage> RegisteredPackages { get; }
+    /// <summary>通常のドロップ導入が正常に終わった時点で今回追加され、保留に残ったパッケージ数です。</summary>
+    internal int? PendingCount { get; }
     /// <summary>取り込み初段の確定事実です。</summary>
     internal LibraryMutationSessionReceipt SessionReceipt { get; }
     /// <summary>新規配置後に比較した自動収集の保留登録の確定事実です。セッション未開始時はnullです。</summary>

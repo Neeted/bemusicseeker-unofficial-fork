@@ -652,9 +652,37 @@ public class Resources
 
     public static string Init_column_setting => ResourceManager.GetString("Init_column_setting", resourceCulture);
 
-    public static string Drop_install_queue_label_format => ResourceManager.GetString("Drop_install_queue_label_format", resourceCulture);
+    public static string Install_stage_ArchiveExtractStarted => ResourceManager.GetString("Install_stage_ArchiveExtractStarted", resourceCulture);
 
-    public static string Drop_install_queue_extracting_sub_label_format => ResourceManager.GetString("Drop_install_queue_extracting_sub_label_format", resourceCulture);
+    public static string Install_stage_Prepare => ResourceManager.GetString("Install_stage_Prepare", resourceCulture);
+
+    public static string Install_stage_Discover => ResourceManager.GetString("Install_stage_Discover", resourceCulture);
+
+    public static string Install_stage_Classify => ResourceManager.GetString("Install_stage_Classify", resourceCulture);
+
+    public static string Install_stage_InstallNew => ResourceManager.GetString("Install_stage_InstallNew", resourceCulture);
+
+    public static string Install_stage_Estimate => ResourceManager.GetString("Install_stage_Estimate", resourceCulture);
+
+    public static string Install_stage_InstallEstimated => ResourceManager.GetString("Install_stage_InstallEstimated", resourceCulture);
+
+    public static string Install_stage_Apply => ResourceManager.GetString("Install_stage_Apply", resourceCulture);
+
+    public static string Install_stage_Rescan => ResourceManager.GetString("Install_stage_Rescan", resourceCulture);
+
+    public static string Install_stage_Analyze => ResourceManager.GetString("Install_stage_Analyze", resourceCulture);
+
+    public static string Install_stage_FinalizeInstall => ResourceManager.GetString("Install_stage_FinalizeInstall", resourceCulture);
+
+    public static string Install_discovered_format => ResourceManager.GetString("Install_discovered_format", resourceCulture);
+
+    public static string Install_packages_format => ResourceManager.GetString("Install_packages_format", resourceCulture);
+
+    public static string Install_charts_format => ResourceManager.GetString("Install_charts_format", resourceCulture);
+
+    public static string Install_completed_format => ResourceManager.GetString("Install_completed_format", resourceCulture);
+
+    public static string Drop_install_queue_label_format => ResourceManager.GetString("Drop_install_queue_label_format", resourceCulture);
 
     public static string Install_estimation_label_format => ResourceManager.GetString("Install_estimation_label_format", resourceCulture);
 

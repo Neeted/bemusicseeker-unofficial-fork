@@ -19,6 +19,7 @@ internal sealed class DroppedInstallBatchRequest
     private const int SourcesTransferredToInstaller = 3;
 
     private readonly string[] ownedIngressRoots;
+    private readonly IReadOnlyDictionary<string, string> originalByIngressPath;
     private readonly Action<string> deleteOwnedIngressRoot;
     private readonly Action<string, Exception> reportCleanupFailure;
     private readonly TaskCompletionSource<bool> dispositionCompletion =
@@ -60,17 +61,20 @@ internal sealed class DroppedInstallBatchRequest
     }
 
     /// <summary>
-    /// Creates a request whose newly acquired ingress roots are deleted only if the queue abandons the batch before installer handoff.
+    /// 導入への引渡し前に放棄されたときだけ、今回確保した入力ルートを回収する要求を作ります。
+    /// コピー先と元入力の対応は進捗表示にだけ使います。
     /// </summary>
     internal DroppedInstallBatchRequest(
         IEnumerable<string> durablePaths,
         IEnumerable<string> originalPaths,
         IEnumerable<string> ownedIngressRoots,
         Action<string> deleteOwnedIngressRoot,
-        Action<string, Exception> reportCleanupFailure, IReadOnlySet<string> fullySelectedDirectories = null)
+        Action<string, Exception> reportCleanupFailure, IReadOnlySet<string> fullySelectedDirectories = null,
+        IReadOnlyDictionary<string, string> originalByIngressPath = null)
     {
         Paths = [.. (durablePaths ?? []).Where(path => !string.IsNullOrWhiteSpace(path))];
         OriginalPaths = [.. (originalPaths ?? []).Where(path => !string.IsNullOrWhiteSpace(path))];
+        this.originalByIngressPath = originalByIngressPath;
         FullySelectedDirectories = fullySelectedDirectories?.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
         this.ownedIngressRoots = [.. (ownedIngressRoots ?? [])
             .Where(path => !string.IsNullOrWhiteSpace(path))
@@ -79,6 +83,11 @@ internal sealed class DroppedInstallBatchRequest
         this.reportCleanupFailure = reportCleanupFailure;
         DisplayName = GetDisplayName(OriginalPaths.FirstOrDefault() ?? Paths.FirstOrDefault());
     }
+
+    /// <summary>コピーした投入元と一致する対象だけを元の表示パスへ戻し、展開先など別の対象はそのまま返します。</summary>
+    internal string GetProgressPath(string path) =>
+        path != null && originalByIngressPath != null && originalByIngressPath.TryGetValue(path, out string original)
+            ? original : path;
 
     /// <summary>
     /// Transfers source lifetime responsibility to the installer immediately before the installer is invoked.

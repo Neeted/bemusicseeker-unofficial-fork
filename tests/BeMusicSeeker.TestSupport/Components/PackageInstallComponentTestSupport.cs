@@ -74,7 +74,8 @@ internal static class PackageInstallComponentTestSupport
         internal AutomaticContinuationFixture(ApplicationDatabaseScope databaseScope, bool enabled, bool deleteSource, bool holdPlayback = false,
             ChartFileOperationSynchronizer? operationAdmission = null, ChartFileOperationSynchronizer? playlistOperationAdmission = null, IUiScheduler? uiScheduler = null, bool nestedAudio = false,
             IEnumerable<string>? destinationSounds = null, bool differentDestinations = false, bool temporaryIngress = false, IEnumerable<string>? installedChartBodies = null,
-            IPackageInstallMutationPort? mutationPort = null, IEnumerable<(string Directory, string ChartBody, IEnumerable<string> Sounds)>? ownedSongs = null)
+            IPackageInstallMutationPort? mutationPort = null, IEnumerable<(string Directory, string ChartBody, IEnumerable<string> Sounds)>? ownedSongs = null,
+            TimeProvider? installEstimationProgressClock = null)
         {
             try
             {
@@ -143,7 +144,8 @@ internal static class PackageInstallComponentTestSupport
                 Library = new TestBmsLibrary(databaseScope, Database, lr2Owner, null, Files, new FileDbReportRecordingDialogs(),
                     uiScheduler ?? new TestUiScheduler(() => null), () => Options,
                     CapturedChartFileScanner.FromFixture(installedPaths, directorySounds, directorySounds.Keys),
-                    Observer, admission, playlistOperationAdmission, rootFileEnumerator: new FastRootFileEnumerator(), settings: TestBmsFactory.CreateRootSettings([LibraryRoot]))
+                    Observer, admission, playlistOperationAdmission, rootFileEnumerator: new FastRootFileEnumerator(), settings: TestBmsFactory.CreateRootSettings([LibraryRoot]),
+                    installEstimationProgressClock: installEstimationProgressClock)
                 {
 
                     StartupBackgroundTaskScheduler = (_, _, _, work) => { background.Enqueue(work); return true; }

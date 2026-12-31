@@ -1,3 +1,5 @@
+using BeMusicSeeker.Models.BmsLibraryInternal;
+
 namespace BeMusicSeeker.Models;
 
 internal sealed class InstallEstimationProgressSnapshot
@@ -12,6 +14,9 @@ internal sealed class InstallEstimationProgressSnapshot
 
     public string CurrentDisplayName { get; set; } = string.Empty;
 
+    /// <summary>手動で推定先へ導入中の工程です。再推定のみの処理ではnullです。</summary>
+    internal PackageInstallProgressUpdate? Stage { get; set; }
+
     internal InstallEstimationProgressSnapshot Clone()
     {
         return new InstallEstimationProgressSnapshot
@@ -20,7 +25,8 @@ internal sealed class InstallEstimationProgressSnapshot
             Source = Source,
             TotalWorkCount = TotalWorkCount,
             CompletedWorkCount = CompletedWorkCount,
-            CurrentDisplayName = CurrentDisplayName ?? string.Empty
+            CurrentDisplayName = CurrentDisplayName ?? string.Empty,
+            Stage = Stage
         };
     }
 }

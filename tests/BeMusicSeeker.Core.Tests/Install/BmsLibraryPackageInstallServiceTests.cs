@@ -3865,6 +3865,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
     }
     /// <summary>
     /// 自動導入の途中保留公開では先行の物理成功だけを所持と分類し、未導入の同一MD5を後続で実導入して、未実行ハッシュの予約を検出する。
+    /// 新規配置の進捗は途中で保留になる候補も処理済みに含め、成功数だけの集計や全件0の通知を検出します。
     /// </summary>
     /// <remarks>実ライブラリの保存・排他・通知経路に接続するため独立したSQLite DBと実フォルダを用いる。</remarks>
     [TestMethod]
@@ -3919,15 +3920,20 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             };
             library.PropertyChanged += captureClassification;
             PackageInstallCommandResult result;
+            var progress = new RecordingPackageInstallProgressWriter();
             try
             {
                 result = library.InstallChartPackagesAutoWithProgressAsync(
-                    [first, mixed, third], CancellationToken.None, new RecordingPackageInstallProgressWriter(), new LibraryOperationNotices()).GetAwaiter().GetResult();
+                    [first, mixed, third], CancellationToken.None, progress, new LibraryOperationNotices()).GetAwaiter().GetResult();
             }
             finally { library.PropertyChanged -= captureClassification; }
 
             Assert.IsTrue(result.HasDurableCommit);
             Assert.IsFalse(result.HasRequiredFailure);
+            CollectionAssert.AreEqual(
+                new[] { (first, 0, 3), (first, 1, 3), (mixed, 1, 3), (mixed, 2, 3), (third, 2, 3), (third, 3, 3) },
+                progress.Updates.Where(update => update.Kind == PackageInstallProgressKind.InstallNew)
+                    .Select(update => (update.Path, update.Index, update.Total)).ToArray());
             Assert.AreEqual(1, result.SessionReceipt.ApplyCounts.InstalledTargetApplyCount);
             Assert.AreEqual(2, library.ChartPackagesInstalled.Count);
             ChartPackage pending = library.ChartPackagesPending.Single();
@@ -5191,7 +5197,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
     }
 
     /// <summary>
-    /// 明示フォルダと資源のある明示譜面ファイルを共にフォルダ導入候補へ分類し、入力形状による自動導入の欠落を検出する。
+    /// 明示フォルダと資源のある明示譜面ファイルを共にフォルダ導入候補へ分類し、未確定の探索総数と確認対象の実件数を区別します。
     /// </summary>
     /// <remarks>実ファイルの存在・内容と物理操作の成否を観測するため独立した作業フォルダを用いる。</remarks>
     [TestMethod]
@@ -5212,11 +5218,13 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             File.WriteAllText(Path.Combine(filePackageDirectoryPath, "sound_single.wav"), "audio");
 
             var service = new BmsLibraryPackageInstallService();
+            var progress = new RecordingPackageInstallProgressWriter();
             AutoInstallWorkflowResult result = service.PrepareAutoInstallWorkflow(
                 [directoryPackagePath, singleFilePath],
                 [],
                 [],
-                _ => false);
+                _ => false,
+                progressWriter: progress);
 
             Assert.AreEqual(2, result.DiscoveredPackages.Count);
             Assert.AreEqual(2, result.AutoInstallCandidates.Count);
@@ -5224,6 +5232,12 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             Assert.IsTrue(Directory.Exists(result.AutoInstallCandidates[0].path));
             Assert.IsTrue(result.AutoInstallCandidates.Any(package => package.path.Equals(filePackageDirectoryPath, StringComparison.OrdinalIgnoreCase)));
             Assert.IsTrue(result.DiscoveredPackages.All(package => package.GetBmsChartsForTest().Count > 0));
+            PackageInstallProgressUpdate[] discovering = progress.Updates.Where(update => update.Kind == PackageInstallProgressKind.Discover).ToArray();
+            Assert.IsTrue(discovering.All(update => update.Total == 0));
+            Assert.AreEqual(2, discovering.Last().Index);
+            PackageInstallProgressUpdate[] confirming = progress.Updates.Where(update => update.Kind == PackageInstallProgressKind.Classify).ToArray();
+            Assert.IsTrue(confirming.All(update => update.Total == 2));
+            CollectionAssert.AreEqual(new[] { 0, 1, 2 }, confirming.Select(update => update.Index).ToArray());
         });
     }
 

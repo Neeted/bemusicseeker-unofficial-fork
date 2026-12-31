@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
@@ -11,6 +12,67 @@ namespace BeMusicSeeker.Tests;
 
 public sealed partial class PackageInstallWorkflowOwnerTests
 {
+    /// <summary>実ドロップで新規配置と自動推定先配置が同じ要求の工程として通知され、後段配置済みと以前の保留を今回の保留に数えないことを確認します。</summary>
+    /// <remarks>実ファイル・SQLiteの最終状態と実管理主体の通知・終端を使い、推定だけで終わるときも後片付けに推定の満杯表示を残さないことを確認します。</remarks>
+    [TestMethod]
+    public async Task AutomaticContinuation_ReportsExecutedStagesAndCountsOnlyThisDrop()
+    {
+        var databaseScope = new ApplicationDatabaseScope();
+        await using var fixture = new AutomaticContinuationFixture(databaseScope, enabled: false, deleteSource: false);
+        await fixture.InitializeAsync();
+        string previous = fixture.WriteInput("Previous", "previous.bms", "previous");
+        var progress = new ConcurrentQueue<DropInstallQueueStatusSnapshot>();
+        fixture.Owner.StatusChanged += progress.Enqueue;
+        Assert.IsTrue(fixture.Owner.Enqueue([previous]));
+        await fixture.Owner.WaitForIdleAsync();
+        Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
+        Assert.AreEqual(previous, fixture.Library.ChartPackagesPending.Single().path);
+        Assert.AreEqual(0, fixture.Library.ChartPackagesInstalled.Count);
+        Assert.IsTrue(progress.Any(snapshot => snapshot.Stage?.Kind == PackageInstallProgressKind.Estimate));
+        Assert.AreEqual(new PackageInstallProgressUpdate(PackageInstallProgressKind.FinalizeInstall, string.Empty, 0, 0),
+            progress.Last(snapshot => snapshot.IsActive).Stage);
+        progress.Clear();
+
+        fixture.Options = fixture.CreateOptions(true, false, keepNewPending: false);
+        string fresh = fixture.WriteInput("Fresh", "fresh.bms", "fresh");
+        File.WriteAllText(Path.Combine(fresh, "fresh.bms"), CreateValidBmsText("FreshSong"), Encoding.ASCII);
+        File.WriteAllBytes(Path.Combine(fresh, "sound.wav"), [1]);
+        string estimated = fixture.WriteInput("Estimated", "estimated.bms", "estimated");
+        string freshDestination = Path.Combine(fixture.LibraryRoot, "FreshSong");
+        Assert.IsTrue(fixture.Owner.Enqueue([fresh, estimated]));
+        await fixture.Owner.WaitForIdleAsync();
+
+        Assert.IsNull(fixture.Failure, fixture.Failure?.Exception.ToString());
+        Assert.IsNotNull(fixture.Result);
+        Assert.AreEqual(2, fixture.Result.RegisteredPackages.Count);
+        Assert.AreEqual(0, fixture.Result.PendingCount);
+        Assert.AreEqual(previous, fixture.Library.ChartPackagesPending.Single().path);
+        Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
+
+        DropInstallQueueStatusSnapshot[] snapshots = progress.ToArray();
+        DropInstallQueueStatusSnapshot[] active = snapshots.Where(snapshot => snapshot.IsActive).ToArray();
+        Assert.AreEqual(1, active.Select(snapshot => snapshot.BatchId).Distinct().Count());
+        Assert.IsFalse(snapshots.Last().IsActive);
+        PackageInstallProgressUpdate[] stages = active.Where(snapshot => snapshot.Stage.HasValue)
+            .Select(snapshot => snapshot.Stage.GetValueOrDefault()).ToArray();
+        Assert.IsTrue(stages.Any(stage => stage is { Kind: PackageInstallProgressKind.SourceProcessed, Total: 2 }));
+        Assert.IsTrue(stages.Any(stage => stage is { Kind: PackageInstallProgressKind.Discover, Total: 0 }));
+        Assert.IsTrue(stages.Any(stage => stage is { Kind: PackageInstallProgressKind.Classify, Index: 0, Total: 2 }));
+        CollectionAssert.Contains(stages, new PackageInstallProgressUpdate(PackageInstallProgressKind.InstallNew, fresh, 0, 1, freshDestination));
+        CollectionAssert.Contains(stages, new PackageInstallProgressUpdate(PackageInstallProgressKind.Estimate, estimated, 0, 1));
+        CollectionAssert.Contains(stages, new PackageInstallProgressUpdate(PackageInstallProgressKind.InstallEstimated, estimated, 0, 1, fixture.Destination));
+        int estimate = Array.FindIndex(stages, stage => stage.Kind == PackageInstallProgressKind.Estimate);
+        int estimatedPlacement = Array.FindIndex(stages, stage => stage.Kind == PackageInstallProgressKind.InstallEstimated);
+        Assert.IsTrue(Array.FindIndex(stages, stage => stage.Kind == PackageInstallProgressKind.FinalizeInstall) < estimate);
+        Assert.IsTrue(estimatedPlacement > estimate);
+        Assert.AreEqual(PackageInstallProgressKind.FinalizeInstall, stages.Last().Kind);
+
+        using LR2SongDBExtended db = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), fixture.Database).OpenSongDbReadOnly();
+        Assert.IsNotNull(db.Find<LR2SongDB.song>(Path.Combine(freshDestination, "fresh.bms")));
+        Assert.IsNotNull(db.Find<LR2SongDB.song>(Path.Combine(fixture.Destination, "estimated.bms")));
+        Assert.AreEqual(previous, db.Table<LR2SongDBExtended.install>().Single().path);
+    }
+
     /// <summary>取得済みの入力があっても、取消・ライブラリ切替後には新しい適用を開始せず、セッション終端で管理入力を回収します。</summary>
     [TestMethod]
     [DataRow(false)]
@@ -407,6 +469,7 @@ public sealed partial class PackageInstallWorkflowOwnerTests
     }
 
     /// <summary>初段保留からの後段書込みも停止の実Taskを待ち、取消は開始した一パッケージを完了して次を保留に残します。</summary>
+    /// <remarks>推定後の停止待ちは件数のない準備中に切り替え、推定の満杯表示を残しません。</remarks>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -429,11 +492,16 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         };
         await fixture.InitializeAsync();
         fixture.Options = fixture.CreateOptions(true, true, lr2: lr2, managed: lr2 ? fixture.Destination : null);
+        var progress = new ConcurrentQueue<DropInstallQueueStatusSnapshot>();
+        fixture.Owner.StatusChanged += progress.Enqueue;
         Assert.IsTrue(fixture.Owner.Enqueue([first, second]));
         Task idle = fixture.Owner.WaitForIdleAsync();
         await Task.WhenAny(fixture.PlaybackEntered.Task, idle);
         Assert.IsTrue(fixture.PlaybackEntered.Task.IsCompletedSuccessfully);
         Assert.IsFalse(idle.IsCompleted);
+        Assert.IsTrue(progress.Any(snapshot => snapshot.Stage?.Kind == PackageInstallProgressKind.Estimate));
+        Assert.AreEqual(new PackageInstallProgressUpdate(PackageInstallProgressKind.Prepare, string.Empty, 0, 0),
+            progress.Last().Stage);
         Assert.IsTrue(fixture.Library.OperationAdmission.IsActive);
         Assert.AreEqual(lr2, fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.IsActive, "後段で必要なPを先に取得し、停止Task中も保持します。");
         Assert.IsFalse(File.Exists(Path.Combine(fixture.Destination, "a.bms")));
@@ -447,6 +515,7 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         string remainingChart = processedSource == first ? "b.bms" : "a.bms";
         Assert.IsNotNull(fixture.Failure);
         Assert.IsNotNull(fixture.Result);
+        Assert.IsNull(fixture.Result.PendingCount, "取消した要求には正常終了の件数を返しません。");
         Assert.IsTrue(fixture.Result.SessionReceipt.DurableCommit);
         Assert.IsNotNull(fixture.Result.EstimatedInstallReceipt);
         Assert.IsTrue(fixture.Result.EstimatedInstallReceipt.DurableCommit);
@@ -499,6 +568,7 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         Assert.AreEqual(finalizationFails, fixture.Result.HasDurableFinalizationFailure);
         Assert.IsTrue(fixture.Result.HasDurableCommit);
         Assert.IsTrue(fixture.Result.HasRequiredFailure);
+        Assert.IsNull(fixture.Result.PendingCount, "途中で確定分があっても後段失敗を正常終了扱いしません。");
         Assert.AreEqual(1, fixture.Result.RegisteredPackages.Count);
         Assert.AreEqual(1, fixture.Library.ChartPackagesInstalled.Count);
         Assert.AreEqual(2, fixture.Library.ChartPackagesPending.Count);
@@ -584,10 +654,30 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         Assert.IsFalse(fixture.Library.OperationAdmission.IsActive);
         // Cを明示選択する新しい要求は、前回の兄弟導入に消費されず正常に完了します。
         Assert.IsTrue(fixture.Library.SetPendingInstallDestination(childBefore.Package.ChartEntries.Single(), fixture.Destination, isOwnedChartEdit: false, notices: new LibraryOperationNotices()));
-        PendingInstallBatchResult followup = fixture.Library.InstallPendingPackagesToEstimatedDestinationsWithReceipt([childBefore.Package], new LibraryOperationNotices());
+        var manualProgress = new List<InstallEstimationProgressSnapshot>();
+        void ObserveManualProgress(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName == nameof(BMSLibrary.InstallEstimationProgressVersion))
+            {
+                manualProgress.Add(fixture.Library.GetInstallEstimationProgressSnapshot());
+            }
+        }
+        fixture.Library.PropertyChanged += ObserveManualProgress;
+        PendingInstallBatchResult followup;
+        try
+        {
+            followup = fixture.Library.InstallPendingPackagesToEstimatedDestinationsWithReceipt([childBefore.Package], new LibraryOperationNotices());
+        }
+        finally { fixture.Library.PropertyChanged -= ObserveManualProgress; }
         await fixture.Owner.WaitForIdleAsync();
         Assert.IsTrue(followup.SessionReceipt.DurableCommit);
         Assert.IsFalse(followup.SessionReceipt.HasRequiredFailure);
+        Assert.IsTrue(manualProgress.First().IsActive);
+        Assert.AreEqual(InstallEstimationProgressSource.ManualReestimate, manualProgress.First().Source);
+        Assert.AreEqual(new PackageInstallProgressUpdate(PackageInstallProgressKind.InstallEstimated, child, 0, 1, fixture.Destination), manualProgress.First().Stage);
+        Assert.IsTrue(manualProgress.Any(snapshot => snapshot.Stage?.Kind == PackageInstallProgressKind.FinalizeInstall));
+        Assert.IsFalse(manualProgress.Last().IsActive);
+        Assert.IsNull(manualProgress.Last().Stage);
         Assert.IsFalse(fixture.Library.ChartPackagesPending.Contains(childBefore.Package));
         CollectionAssert.AreEqual(childBefore.ChartBytes, File.ReadAllBytes(Path.Combine(fixture.Destination, "c.bms")));
         CollectionAssert.AreEqual(new byte[] { 7, 8, 9 }, File.ReadAllBytes(Path.Combine(fixture.Destination, "c.wav")));
@@ -657,6 +747,7 @@ public sealed partial class PackageInstallWorkflowOwnerTests
     }
 
     /// <summary>管理出力と交差して子譜面の整理を拒否した後、独立作品の再生停止中にPを解放しても、拒否作品は元配置のまま保留・未処理となり、同じ取込みの推定・導入へ進みません。</summary>
+    /// <remarks>新規配置前の停止待ちは件数のない準備中とし、直前の確認の満杯表示を残しません。</remarks>
     [TestMethod]
     public async Task AutomaticContinuation_RegistersBusyNestedPackageWithoutEstimationAfterPlaylistRelease()
     {
@@ -675,6 +766,8 @@ public sealed partial class PackageInstallWorkflowOwnerTests
         await fixture.InitializeAsync();
         fixture.Options = fixture.CreateOptions(true, false, keepNewPending: false, lr2: true, managed: managed);
 
+        var progress = new ConcurrentQueue<DropInstallQueueStatusSnapshot>();
+        fixture.Owner.StatusChanged += progress.Enqueue;
         Assert.IsTrue(fixture.Library.Lr2Synchronization.PlaylistOperationAdmission.TryEnter(out IDisposable held));
         Task idle;
         try
@@ -684,6 +777,9 @@ public sealed partial class PackageInstallWorkflowOwnerTests
             await Task.WhenAny(fixture.PlaybackEntered.Task, idle);
             Assert.IsTrue(fixture.PlaybackEntered.Task.IsCompletedSuccessfully);
             Assert.IsFalse(idle.IsCompleted);
+            Assert.IsTrue(progress.Any(snapshot => snapshot.Stage?.Kind == PackageInstallProgressKind.Classify));
+            Assert.AreEqual(new PackageInstallProgressUpdate(PackageInstallProgressKind.Prepare, string.Empty, 0, 0),
+                progress.Last().Stage);
         }
         finally
         {

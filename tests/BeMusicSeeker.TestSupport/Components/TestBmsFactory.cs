@@ -173,6 +173,7 @@ internal sealed class TestBmsLibrary : BMSLibrary, IDuplicateMergeCandidateListS
     /// <param name="installEstimationExecutionObserver">起動復元から明示推定までの評価開始を観測します。</param>
     /// <param name="operationAdmission">実ownerと共有する受付。省略時は独立受付。</param>
     /// <param name="playlistOperationAdmission">実起動構成と共有するプレイリスト局所受付。</param>
+    /// <param name="installEstimationProgressClock">独立推定と推定先導入の進捗公開期限に使う局所時計です。</param>
     internal TestBmsLibrary(
         ApplicationDatabaseScope databaseScope,
         string songDbPath,
@@ -187,7 +188,8 @@ internal sealed class TestBmsLibrary : BMSLibrary, IDuplicateMergeCandidateListS
         ChartFileOperationSynchronizer operationAdmission = null,
         ChartFileOperationSynchronizer playlistOperationAdmission = null,
         Settings settings = null,
-        IRootFileEnumerator rootFileEnumerator = null)
+        IRootFileEnumerator rootFileEnumerator = null,
+        TimeProvider installEstimationProgressClock = null)
         : base(
             databaseScope,
             new BmsDatabaseLoadOptions(true, true, true),
@@ -205,7 +207,8 @@ internal sealed class TestBmsLibrary : BMSLibrary, IDuplicateMergeCandidateListS
             chartFileScanner: chartFileScanner ?? new FastDirectoryFileScanner(),
             rootFileEnumerator: rootFileEnumerator,
             operationAdmission: operationAdmission,
-            playlistOperationAdmission: playlistOperationAdmission)
+            playlistOperationAdmission: playlistOperationAdmission,
+            installEstimationProgressClock: installEstimationProgressClock)
     {
         FixtureSettings = settings;
         FixtureLr2Owner = getLR2Config;

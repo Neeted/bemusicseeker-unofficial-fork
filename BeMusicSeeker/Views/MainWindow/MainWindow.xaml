@@ -698,7 +698,7 @@
                       </ProgressBar.Style>
                     </ProgressBar>
                     <TextBlock Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
-                      <Run Text="{Binding Label, Mode=OneWay}" /><Run Text=" " /><Run Text="{Binding Detail, Mode=OneWay}" />
+                      <Run Text="{Binding Label, Mode=OneWay}" /><Run Text="{Binding ElapsedSuffix, Mode=OneWay}" /><Run Text=" " /><Run Text="{Binding Detail, Mode=OneWay}" />
                     </TextBlock>
                     <StackPanel Grid.Column="2" Orientation="Horizontal">
                       <Button MinWidth="70" MinHeight="0" Margin="8,0,0,0" Padding="8,1" Content="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Cancel, Mode=OneWay}" ClickMode="Release" Click="progressRowActionClick">

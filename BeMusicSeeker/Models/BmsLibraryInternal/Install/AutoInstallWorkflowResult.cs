@@ -15,6 +15,8 @@ internal sealed class AutoInstallWorkflowResult
     internal InstalledChartLookupIndexSnapshot InstalledChartLookup { get; set; }
     /// <summary>展開後の実入力。適用直前の存在確認に使い、正常消費された元アーカイブは含めません。</summary>
     internal List<string> ExpandedInstallPaths { get; set; }
+    /// <summary>既存の案内に出す入力失敗があり、正常終了の件数を表示できないことを表します。</summary>
+    internal bool HasInputFailure { get; set; }
     /// <summary>副作用前に固定した実宛先。名前決定と交差判断を実行時に別入力でやり直しません。</summary>
     internal Dictionary<ChartPackage, string> PreparedDestinations { get; } = [];
     /// <summary>P競合で物理変更を開始しない対象。登録済み事実と他対象の成功を維持します。</summary>
@@ -32,6 +34,9 @@ internal sealed class AutoInstallWorkflowResult
 
     /// <summary>旧群と一度の探索から作った非重複の新単位です。採用時だけ同じsessionで登録を置換します。</summary>
     internal List<PendingPackageNormalizationGroup> PendingPackageNormalizations { get; } = [];
+
+    /// <summary>旧保留の範囲だけを組み替えた単位です。今回の保留数から除き、推定・導入の資格は変えません。</summary>
+    internal HashSet<ChartPackage> PreviouslyPendingPackages { get; } = [];
 
     /// <summary>登録・保留の集計だけに使い、自動推定・導入を行わない作品です。</summary>
     internal HashSet<ChartPackage> RegistrationOnlyPackages { get; } = [];

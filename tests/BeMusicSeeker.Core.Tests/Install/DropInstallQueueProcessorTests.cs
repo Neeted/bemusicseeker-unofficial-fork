@@ -1,3 +1,4 @@
+using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Wpf;
 using BeMusicSeeker.ViewModels;
@@ -68,7 +69,7 @@ public sealed class DropInstallQueueProcessorTests
             finally { if (token.IsCancellationRequested) { secondCanceled.TrySetResult(); } }
         }, snapshot =>
         {
-            if (snapshot.IsActive && snapshot.CanCancel && snapshot.CurrentDisplayName == second.DisplayName)
+            if (snapshot.IsActive && snapshot.CanCancel && snapshot.BatchId == second.BatchId)
             {
                 presentedSecond.TrySetResult(snapshot);
             }
@@ -353,22 +354,29 @@ public sealed class DropInstallQueueProcessorTests
         }
     }
 
-    /// <summary>バッチ中の現在対象と完了数を別に公開し、対象完了・バッチ終端で表示値を消すことから古い進捗の残留を検出します。</summary>
+    /// <summary>工程切替時に前工程の対象と分母を引き継がず、他バッチの通知を無視し、正常終端だけに確定件数を載せることを確認します。</summary>
     [TestMethod]
-    public async Task ReportActiveBatchCurrentWork_ReportsAndClearsCurrentWork()
+    public async Task ReportActiveBatchProgress_ReplacesStageAndClearsItAtTerminal()
     {
         List<DropInstallQueueStatusSnapshot> snapshots = [];
         object syncRoot = new();
         var currentWorkReported = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var releaseBatch = new ManualResetEventSlim(initialState: false);
         var queueBecameInactive = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        const string archive = @"C:\queue\a.zip";
+        var archiveStage = PackageInstallProgressUpdate.ArchiveExtractStarted(archive, 1, 3);
+        var sourceStage = new PackageInstallProgressUpdate(PackageInstallProgressKind.SourceProcessed, archive, 1, 3);
+        var placementStage = new PackageInstallProgressUpdate(PackageInstallProgressKind.InstallNew, @"C:\work\song", 2, 7, @"D:\library\song");
         DropInstallQueueProcessor processor = null!;
         processor = new DropInstallQueueProcessor(
             CompleteBatch(delegate (DroppedInstallBatchRequest request, CancellationToken token)
             {
-                processor.ReportActiveBatchCurrentWork(1, 3, "a.zip");
+                processor.ReportActiveBatchProgress(request.BatchId, archiveStage);
                 releaseBatch.Wait();
-                processor.ReportActiveBatchProgress(1);
+                processor.ReportActiveBatchProgress(request.BatchId, sourceStage);
+                processor.ReportActiveBatchProgress(request.BatchId, placementStage);
+                processor.ReportActiveBatchProgress(Guid.NewGuid(), archiveStage);
+                processor.ReportActiveBatchCompletion(request.BatchId, 2, 5);
             }),
             delegate (DropInstallQueueStatusSnapshot snapshot)
             {
@@ -376,11 +384,7 @@ public sealed class DropInstallQueueProcessorTests
                 {
                     snapshots.Add(snapshot);
                 }
-                if (snapshot.IsActive
-                    && snapshot.IsCurrentWorkInProgress
-                    && snapshot.CurrentWorkIndex == 1
-                    && snapshot.CurrentWorkTotal == 3
-                    && snapshot.CurrentWorkDisplayName == "a.zip")
+                if (snapshot.IsActive && snapshot.Stage == archiveStage)
                 {
                     currentWorkReported.TrySetResult();
                 }
@@ -393,8 +397,8 @@ public sealed class DropInstallQueueProcessorTests
         Task? idle = null;
         try
         {
-            processor.TryEnqueue(new DroppedInstallBatchRequest(
-                [@"C:\queue\a.zip", @"C:\queue\b.zip", @"C:\queue\c.zip"]));
+            Assert.IsTrue(processor.TryEnqueue(new DroppedInstallBatchRequest(
+                [archive, @"C:\queue\b.zip", @"C:\queue\c.zip"])));
 
             await TestUiDispatcherHost.AwaitNotificationAsync(currentWorkReported.Task, processor.WaitForIdleAsync(), "drop-queue.currentWorkReported");
             releaseBatch.Set();
@@ -404,23 +408,17 @@ public sealed class DropInstallQueueProcessorTests
 
             lock (syncRoot)
             {
-                DropInstallQueueStatusSnapshot currentWorkSnapshot = snapshots.First(snapshot => snapshot.IsCurrentWorkInProgress);
-                Assert.AreEqual(0, currentWorkSnapshot.CompletedPathCount);
-                Assert.AreEqual(1, currentWorkSnapshot.CurrentWorkIndex);
-                Assert.AreEqual(3, currentWorkSnapshot.CurrentWorkTotal);
-                Assert.AreEqual("a.zip", currentWorkSnapshot.CurrentWorkDisplayName);
-
-                DropInstallQueueStatusSnapshot completedSnapshot = snapshots.First(snapshot => snapshot.IsActive && snapshot.CompletedPathCount == 1);
-                Assert.IsFalse(completedSnapshot.IsCurrentWorkInProgress);
-                Assert.AreEqual(0, completedSnapshot.CurrentWorkIndex);
-                Assert.AreEqual(string.Empty, completedSnapshot.CurrentWorkDisplayName);
+                DropInstallQueueStatusSnapshot archiveSnapshot = snapshots.Single(snapshot => snapshot.Stage == archiveStage);
+                Assert.AreEqual(0, archiveSnapshot.CompletedPathCount);
+                Assert.AreEqual(1, snapshots.Single(snapshot => snapshot.Stage == sourceStage).CompletedPathCount);
+                Assert.AreEqual(placementStage, snapshots[^2].Stage);
+                Assert.AreEqual(archiveSnapshot.BatchId, snapshots[^2].BatchId);
+                Assert.IsTrue(snapshots.Where(snapshot => snapshot.IsActive).All(snapshot => snapshot.Completion == null));
 
                 DropInstallQueueStatusSnapshot inactiveSnapshot = snapshots.Last();
                 Assert.IsFalse(inactiveSnapshot.IsActive);
-                Assert.IsFalse(inactiveSnapshot.IsCurrentWorkInProgress);
-                Assert.AreEqual(0, inactiveSnapshot.CurrentWorkIndex);
-                Assert.AreEqual(0, inactiveSnapshot.CurrentWorkTotal);
-                Assert.AreEqual(string.Empty, inactiveSnapshot.CurrentWorkDisplayName);
+                Assert.IsNull(inactiveSnapshot.Stage);
+                Assert.AreEqual((2, 5), inactiveSnapshot.Completion);
             }
         }
         finally

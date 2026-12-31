@@ -313,6 +313,8 @@ public sealed class BmsLibraryPackageInstallServiceExistingChartMaintenanceTests
     /// <remarks>
     /// 兄弟の譜面はファイルを削除して読めなくし、読まれれば案内が出る状態にする。自動導入は入力フォルダを登録してそのまま導入し、
     /// 導入先は書式 %TITLE% でライブラリ直下の New になる。強制導入と同じ終端処理を別の呼出し箇所で登録するため、自動導入の行で登録漏れを検出する。
+    /// 自動導入では再検査と詳細解析の実通知も記録する。Entry がある場合に異なる分母と対象、評価後の不定の反映への切替を確認し、
+    /// 追加譜面以外を詳細解析の件数に混ぜる誤りや終端で再検査へ戻る誤りを検出する。
     /// </remarks>
     [TestMethod]
     [DataRow("estimated", true)]
@@ -347,10 +349,11 @@ public sealed class BmsLibraryPackageInstallServiceExistingChartMaintenanceTests
             try
             {
                 var notices = new LibraryOperationNotices();
+                var progress = new RecordingPackageInstallProgressWriter();
                 LibraryMutationSessionReceipt? receipt = entry switch
                 {
                     "force" => library.ForceInstallPendingPackagesWithReceipt([package!], approveNormalInstallOverride: true, approvedNormalInstallOverridePackages: null, notices),
-                    "auto" => library.InstallChartPackagesAutoWithProgressAsync([source], CancellationToken.None, new RecordingPackageInstallProgressWriter(), notices)
+                    "auto" => library.InstallChartPackagesAutoWithProgressAsync([source], CancellationToken.None, progress, notices)
                         .GetAwaiter().GetResult().SessionReceipt,
                     _ => library.InstallPendingPackagesToEstimatedDestinationsWithReceipt([package!], notices).SessionReceipt
                 };
@@ -363,10 +366,42 @@ public sealed class BmsLibraryPackageInstallServiceExistingChartMaintenanceTests
                 Assert.AreEqual(0, AuditCount(scope, songDb, "maintenance", sibling));
                 Assert.AreEqual(ancestorIndexed ? 1 : 0, AuditCount(scope, songDb, "maintenance", top));
                 Assert.IsFalse(notices.Snapshot().Any(message => message.MessageBoxText.Contains(gone, StringComparison.Ordinal)), "対象外の譜面は読まない。");
-                Assert.IsNotNull(ReadMaintenance(scope, songDb, Path.Combine(dest, "New.bms")), "追加した譜面は新規解析で保存する。");
+                string installedPath = Path.Combine(dest, "New.bms");
+                Assert.IsNotNull(ReadMaintenance(scope, songDb, installedPath), "追加した譜面は新規解析で保存する。");
+                if (auto)
+                {
+                    int rescanEnd = AssertCompletedChartStage(progress.Updates, PackageInstallProgressKind.Rescan,
+                        ancestorIndexed ? [installedPath, top] : [installedPath]);
+                    int analyzeEnd = AssertCompletedChartStage(progress.Updates, PackageInstallProgressKind.Analyze, [installedPath]);
+                    int analyzeStart = progress.Updates.FindIndex(update => update.Kind == PackageInstallProgressKind.Analyze);
+                    Assert.IsLessThan(analyzeStart, rescanEnd, "再検査と反映の後に詳細解析を開始する。");
+                    Assert.AreEqual(PackageInstallProgressKind.FinalizeInstall, progress.Updates[^1].Kind);
+                    Assert.IsLessThan(progress.Updates.Count - 1, analyzeEnd);
+                    ChartFile installed = library.BmsCharts.Single(chart => chart.Path == installedPath);
+                    Assert.AreEqual(1, ChartInfoCount(scope, songDb, installed.Sha256));
+                }
             }
             finally { library.RequestShutdown("existing-maintenance-new-folder"); }
         });
+    }
+
+    /// <summary>評価の開始と全件処理を実際の譜面単位で通知し、その直後の保存では分母を引き継がないことを確認します。</summary>
+    private static int AssertCompletedChartStage(
+        List<PackageInstallProgressUpdate> updates, PackageInstallProgressKind kind, string[] targetPaths)
+    {
+        PackageInstallProgressUpdate[] stage = [.. updates.Where(update => update.Kind == kind)];
+        Assert.IsTrue(stage.Length >= 2, "評価の開始と処理済みを通知する。");
+        Assert.AreEqual(0, stage[0].Index);
+        Assert.AreEqual(targetPaths.Length, stage[^1].Index);
+        Assert.IsTrue(stage.All(update => update.Total == targetPaths.Length && targetPaths.Contains(update.Path)),
+            "工程の分母と表示対象を実際に処理する譜面に限る。");
+        Assert.IsTrue(stage.Zip(stage.Skip(1), (first, second) => first.Index < second.Index).All(increases => increases),
+            "並列処理でも処理済み件数は逆戻りしない。");
+        int stageEnd = updates.FindLastIndex(update => update.Kind == kind);
+        Assert.IsLessThan(updates.Count - 1, stageEnd);
+        Assert.AreEqual(new PackageInstallProgressUpdate(PackageInstallProgressKind.Apply, string.Empty, 0, 0),
+            updates[stageEnd + 1], "評価完了後は保存中の不定表示へ切り替える。");
+        return stageEnd;
     }
 
     /// <summary>
