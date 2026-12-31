@@ -238,6 +238,7 @@ internal static class Lr2CompatibilityEvaluator
             return false;
         }
 
+        if (rawPath.AsSpan().IndexOfAny('/', '\\') < 0) { return rawPath == ".."; }
         string normalized = rawPath.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
         foreach (string segment in normalized.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
         {
@@ -302,6 +303,12 @@ internal static class Lr2CompatibilityEvaluator
             || Path.IsPathRooted(normalized))
         {
             return false;
+        }
+        if (!normalized.Contains(Path.DirectorySeparatorChar))
+        {
+            if (normalized is "." or "..") { return false; }
+            relativePath = normalized;
+            return true;
         }
 
         var segments = new List<string>();

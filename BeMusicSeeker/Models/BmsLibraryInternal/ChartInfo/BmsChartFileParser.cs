@@ -170,10 +170,25 @@ internal static class BmsChartFileParser
         return true;
     }
 
-    private static bool TryReadResourceChannel(string line, out string channel, out string data)
+    // ASCII二文字の組を一ビットずつ記録する語数です。
+    private const int SeenIdWordCount = 128 * 128 / 64;
+
+    /// <summary>ASCII英数字二文字のIDを記録し、初出ならtrueを返します。大小文字は区別します。</summary>
+    private static bool TryMarkId(Span<ulong> seen, char high, char low)
     {
-        channel = data = string.Empty;
-        if (line.Length <= 6 || line[0] != '#' || !line.AsSpan(1, 3).ToString().All(char.IsAsciiDigit))
+        int bit = (high << 7) | low;
+        ulong mask = 1UL << (bit & 63);
+        if ((seen[bit >> 6] & mask) != 0) { return false; }
+        seen[bit >> 6] |= mask;
+        return true;
+    }
+
+    /// <summary>行頭の小節番号三桁を検査し、チャンネル二文字（大文字化済み）とデータ部を、行の複製を作らずに切り出します。</summary>
+    private static bool TryReadResourceChannel(string line, out char channelHigh, out char channelLow, out ReadOnlySpan<char> data)
+    {
+        channelHigh = channelLow = default;
+        data = default;
+        if (line.Length <= 6 || line[0] != '#' || !char.IsAsciiDigit(line[1]) || !char.IsAsciiDigit(line[2]) || !char.IsAsciiDigit(line[3]))
         {
             return false;
         }
@@ -184,9 +199,10 @@ internal static class BmsChartFileParser
             separator++;
         }
 
-        channel = line.Substring(4, 2).ToUpperInvariant();
+        channelHigh = char.ToUpperInvariant(line[4]);
+        channelLow = char.ToUpperInvariant(line[5]);
         // 軽量解析ではコロン後の原文を二文字ずつ読み、コロンがない行は行全体を使います。
-        data = separator < line.Length && line[separator] == ':' ? line[(separator + 1)..] : line;
+        data = separator < line.Length && line[separator] == ':' ? line.AsSpan(separator + 1) : line.AsSpan();
         return true;
     }
 
@@ -229,6 +245,9 @@ internal static class BmsChartFileParser
         int lineNumber = 0;
         var audioIds = new HashSet<string>();
         var visualIds = new HashSet<string>();
+        // ノートごとにIDの文字列を作ると、解析の確保量の大半を占めて並列時の回収待ちが増えるため、初出だけを文字列にします。
+        Span<ulong> seenAudioIds = stackalloc ulong[SeenIdWordCount];
+        Span<ulong> seenVisualIds = stackalloc ulong[SeenIdWordCount];
         bool base62 = false;
         bool hasMine = false;
         bool flag8 = false;
@@ -289,27 +308,28 @@ internal static class BmsChartFileParser
                 base62 = true;
             }
 
-            if (TryReadResourceChannel(resourceLine, out string channel, out string data))
+            if (TryReadResourceChannel(resourceLine, out char channelHigh, out char channelLow, out ReadOnlySpan<char> data))
             {
-                bool audio = channel == "01" || channel[0] is '1' or '2' or '3' or '4' or '5' or '6';
-                bool visual = channel is "04" or "06" or "07" or "0A";
-                bool mine = channel[0] is 'D' or 'E';
+                bool audio = channelHigh is '1' or '2' or '3' or '4' or '5' or '6' || (channelHigh == '0' && channelLow == '1');
+                bool visual = channelHigh == '0' && channelLow is '4' or '6' or '7' or 'A';
+                bool mine = channelHigh is 'D' or 'E';
                 for (int index = 0; index + 1 < data.Length; index += 2)
                 {
-                    string id = data.Substring(index, 2);
-                    if (id == "00" || !id.All(char.IsAsciiLetterOrDigit))
+                    char high = data[index];
+                    char low = data[index + 1];
+                    if ((high == '0' && low == '0') || !char.IsAsciiLetterOrDigit(high) || !char.IsAsciiLetterOrDigit(low))
                     {
                         continue;
                     }
 
-                    if (audio)
+                    if (audio && TryMarkId(seenAudioIds, high, low))
                     {
-                        audioIds.Add(id);
+                        audioIds.Add(new string([high, low]));
                     }
 
-                    if (visual)
+                    if (visual && TryMarkId(seenVisualIds, high, low))
                     {
-                        visualIds.Add(id);
+                        visualIds.Add(new string([high, low]));
                     }
 
                     if (mine)
@@ -1131,6 +1151,19 @@ internal static class BmsChartFileParser
         for (int start = 0; start < bytes.Length;)
         {
             int next = AdvancePastByteLine(bytes, FindByteLineEnd(bytes, start));
+            if (Ascii.IsValid(bytes.AsSpan(start, next - start)))
+            {
+                // ASCIIだけの行は必ず復号でき、行終端も消費されません。
+                hasPendingLine = true;
+                if (bytes[next - 1] is (byte)'\r' or (byte)'\n')
+                {
+                    yield return undecodable;
+                    undecodable = false;
+                    hasPendingLine = false;
+                }
+                start = next;
+                continue;
+            }
             undecodable |= !CanDecodeCp932(bytes, start, next - start);
             string text = encoding.GetString(bytes, start, next - start);
             hasPendingLine = true;

@@ -62,6 +62,13 @@ internal static class ChartResourcePathNormalizer
         {
             return new ChartResourcePathNormalizationResult(string.Empty, ChartResourcePathNormalizationStatus.RootedOrAbsolute);
         }
+        // 参照の大半は区切りのないファイル名です。分割と連結を省きます。
+        if (!normalized.Contains(Path.DirectorySeparatorChar))
+        {
+            return normalized == "." ? new ChartResourcePathNormalizationResult(string.Empty, ChartResourcePathNormalizationStatus.Empty)
+                : normalized == ".." ? new ChartResourcePathNormalizationResult(string.Empty, ChartResourcePathNormalizationStatus.ParentTraversalUnsupported)
+                : new ChartResourcePathNormalizationResult(NormalizeExtensionAlias(normalized), ChartResourcePathNormalizationStatus.Valid);
+        }
 
         var segments = new List<string>();
         foreach (string segment in normalized.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))

@@ -25,7 +25,7 @@ internal static class BmsEncodingDetector
             return CreateEncodingDetectionResult("utf-8", BmsEncodingDetectionOutcome.Utf8,
                 fastAscii: false, decodedText: DecodeBytes(bytes, Encoding.UTF8));
         }
-        if (IsAsciiOnly(bytes))
+        if (Ascii.IsValid(bytes))
         {
             return CreateEncodingDetectionResult("shift_jis", BmsEncodingDetectionOutcome.ShiftJis, fastAscii: true, decodedText: null);
         }
@@ -73,18 +73,6 @@ internal static class BmsEncodingDetector
         string decodedText)
     {
         return new BmsEncodingDetectionResult(encodingName, outcome, fastAscii, decodedText);
-    }
-
-    private static bool IsAsciiOnly(byte[] bytes)
-    {
-        for (int i = 0; i < bytes.Length; i++)
-        {
-            if (bytes[i] > 0x7F)
-            {
-                return false;
-            }
-        }
-        return true;
     }
 
     private static bool TryDecodeBytes(byte[] bytes, Encoding encoding, out string text)
