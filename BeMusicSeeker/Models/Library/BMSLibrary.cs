@@ -9323,17 +9323,16 @@ public partial class BMSLibrary : ObservableObject
 
     /// <summary>実変更範囲が保存済みLR2管理出力へ交差する場合だけPを非待機取得します。呼出元は停止・物理変更前に呼び、公開・通知・cleanup終端まで保持します。</summary>
     /// <param name="paths">固定した実sourceとdestination。全件譜面の走査は行いません。</param>
-    /// <param name="recursive">祖先フォルダ全体の移動・削除も交差に含めるか。</param>
     /// <param name="lease">交差時のP所有lease。非交差はnull、Busyは未取得です。</param>
     /// <param name="capability">外側の生存L権限。既存P権限があれば借用し、外側の権限を解放しません。</param>
     /// <param name="optionsSnapshot">同一取り込み操作で固定した設定。省略時は現在設定を捕捉します。</param>
     /// <returns>非交差または取得/借用成功ならtrue。Busyはfalseで返し、外側が結果を通知します。</returns>
-    internal bool TryEnterManagedOutputMutation(IEnumerable<string> paths, bool recursive,
+    internal bool TryEnterManagedOutputMutation(IEnumerable<string> paths,
         out LibraryFileMutationLease lease, LibraryFileMutationCapability capability, BmsLibraryOptionsSnapshot optionsSnapshot = null)
     {
         ArgumentNullException.ThrowIfNull(capability);
         capability.Validate(OperationAdmission);
-        return lr2SynchronizationOwner.TryEnterManagedOutputMutation(paths, recursive, out lease, capability, optionsSnapshot: optionsSnapshot);
+        return lr2SynchronizationOwner.TryEnterManagedOutputMutation(paths, out lease, capability, optionsSnapshot: optionsSnapshot);
     }
 
     /// <summary>

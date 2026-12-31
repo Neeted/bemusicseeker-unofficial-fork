@@ -124,19 +124,20 @@ internal sealed partial class LibraryMutationOwner
 
         /// <summary>実対象が保存済み管理領域と交差する場合だけPを追加取得し、セッションの物理処理・反映・cleanup終端まで保持します。</summary>
         /// <param name="paths">変更計画が実際に触る移動元・先とcleanup対象。</param>
-        /// <param name="recursive">指定領域全体を移動・削除するか。</param>
-        internal void ProtectManagedOutput(IEnumerable<string> paths, bool recursive)
+        internal void ProtectManagedOutput(IEnumerable<string> paths)
         {
-            if (!TryProtectManagedOutput(paths, recursive))
+            if (!TryProtectManagedOutput(paths))
             { throw new InvalidOperationException(BeMusicSeeker.Properties.Resources.Warn_LibraryOperationBusy); }
         }
 
         /// <summary>実scopeのPを非待機取得します。Busyはfalseで返し、物理未処理の部分結果に集約できます。</summary>
-        internal bool TryProtectManagedOutput(IEnumerable<string> paths, bool recursive)
+        /// <param name="paths">変更計画が実際に触る移動元・先とcleanup対象。</param>
+        /// <param name="optionsSnapshot">同じ操作で捕捉した設定。省略時は現在の設定を捕捉します。対象ごとに呼ぶ操作は必ず渡します。</param>
+        internal bool TryProtectManagedOutput(IEnumerable<string> paths, BmsLibraryOptionsSnapshot optionsSnapshot = null)
         {
             EnsureOpen();
             if (managedOutputLease != null) { return true; }
-            if (!owner.TryEnterManagedOutputMutation(paths, recursive, notices, out LibraryFileMutationLease lease, mutationCapability))
+            if (!owner.TryEnterManagedOutputMutation(paths, notices, out LibraryFileMutationLease lease, mutationCapability, optionsSnapshot))
             { return false; }
             if (lease == null) { return true; }
             managedOutputLease = lease;

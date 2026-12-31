@@ -263,15 +263,15 @@ public sealed class BmsLibraryMutationBoundaryTests
                 }, "前提：song.dbを読めない。");
 
                 string[] outside = [Path.Combine(root, "Source"), Path.Combine(root, "Destination")];
-                Assert.IsTrue(library.Lr2Synchronization.TryEnterManagedOutputMutation(outside, recursive: true, out acquired));
+                Assert.IsTrue(library.Lr2Synchronization.TryEnterManagedOutputMutation(outside, out acquired));
                 Assert.IsNull(acquired, "非交差ではPを取得しない。");
 
                 string[] crossing = [Path.Combine(root, "Source"), Path.Combine(managed, "Pack")];
-                Assert.IsFalse(library.Lr2Synchronization.TryEnterManagedOutputMutation(crossing, recursive: true, out acquired));
+                Assert.IsFalse(library.Lr2Synchronization.TryEnterManagedOutputMutation(crossing, out acquired));
                 Assert.IsNull(acquired);
 
                 held.Dispose();
-                Assert.IsTrue(library.Lr2Synchronization.TryEnterManagedOutputMutation(crossing, recursive: true, out acquired));
+                Assert.IsTrue(library.Lr2Synchronization.TryEnterManagedOutputMutation(crossing, out acquired));
                 Assert.IsNotNull(acquired);
                 Assert.IsTrue(playlistAdmission.IsActive);
                 acquired.Dispose();

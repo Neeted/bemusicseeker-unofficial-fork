@@ -70,7 +70,7 @@ internal static class InvalidExtensionRenameCoordinator
                     "invalid_ext_rename",
                     postLeaseNotifications,
                     notices);
-                session.ProtectManagedOutput(resolvedBatches.SelectMany(batch => batch.Targets.SelectMany(chart => new[] { chart.Path, System.IO.Path.ChangeExtension(chart.Path, batch.NewExtension) })), recursive: false);
+                session.ProtectManagedOutput(resolvedBatches.SelectMany(batch => batch.Targets.SelectMany(chart => new[] { chart.Path, System.IO.Path.ChangeExtension(chart.Path, batch.NewExtension) })));
                 for (int index = 0; index < resolvedBatches.Count; index++)
                 {
                     LibraryFileExtensionRenameBatch batch = resolvedBatches[index];
@@ -119,7 +119,7 @@ internal static class InvalidExtensionRenameCoordinator
         {
             host.RunWithPendingInvalidExtensionRenameWriteLocks(mutationCapability =>
             {
-                if (!host.TryEnterManagedOutputMutation(targetCharts.SelectMany(chart => new[] { chart.Path, System.IO.Path.ChangeExtension(chart.Path, newExt) }), recursive: false, notices, out LibraryFileMutationLease playlistLease, mutationCapability)) { return; }
+                if (!host.TryEnterManagedOutputMutation(targetCharts.SelectMany(chart => new[] { chart.Path, System.IO.Path.ChangeExtension(chart.Path, newExt) }), notices, out LibraryFileMutationLease playlistLease, mutationCapability)) { return; }
                 using LibraryFileMutationLease heldPlaylist = playlistLease;
                 PendingExtensionRenameReport result = host.RenamePendingBmsFormatChartFileExtensionsAfterAdmission(
                     targetCharts,

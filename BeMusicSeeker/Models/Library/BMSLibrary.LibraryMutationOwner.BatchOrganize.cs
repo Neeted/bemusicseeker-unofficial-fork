@@ -64,7 +64,7 @@ internal sealed partial class LibraryMutationOwner
                     .SelectMany(group => group.SourceDirectories.Prepend(group.KeepDirectory))
                     .Where(path => !string.IsNullOrWhiteSpace(path))
                     .Distinct(StringComparer.OrdinalIgnoreCase)];
-                if (!TryEnterManagedOutputMutation(protectedPaths, recursive: true, notices, out LibraryFileMutationLease playlistLease, capability))
+                if (!TryEnterManagedOutputMutation(protectedPaths, notices, out LibraryFileMutationLease playlistLease, capability))
                 {
                     return DuplicateBatchOrganizeResult.NotAdmitted(request);
                 }

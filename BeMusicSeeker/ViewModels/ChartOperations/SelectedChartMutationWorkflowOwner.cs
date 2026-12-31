@@ -59,7 +59,7 @@ internal interface ISelectedChartMutationStore
     ISelectedChartMutationStore ForAcceptedOperation(LibraryFileMutationCapability capability) => this;
 
     /// <summary>固定した実変更範囲から、停止前に条件付きPを取得します。独立代替portでは管理出力を持ちません。</summary>
-    bool TryBeginPhysicalMutation(BMSLibrary library, IEnumerable<string> paths, bool recursive, out LibraryFileMutationLease lease)
+    bool TryBeginPhysicalMutation(BMSLibrary library, IEnumerable<string> paths, out LibraryFileMutationLease lease)
     { lease = null; return true; }
 
     /// <summary>最初の確認前に、モデルの現在値・安全属性・確認候補を固定します。</summary>
@@ -405,7 +405,6 @@ internal sealed class SelectedChartMutationWorkflowOwner
                     physicalPaths: resolution.Route == ChartDeleteRoute.Library
                         ? prepared.Targets.Select(chart => chart.Path).Concat(approvedFolderPaths)
                         : pendingCharts.Select(chart => deleteContainingPackageFoldersWhenNoBms ? Path.GetDirectoryName(chart.Path) : chart.Path),
-                    recursivePhysicalPaths: true,
                     stopPlayback: resolution.Route == ChartDeleteRoute.Pending || prepared.Targets.Count > 0)).ConfigureAwait(false);
             }
             finally
@@ -632,7 +631,6 @@ internal sealed class SelectedChartMutationWorkflowOwner
                     publishMutationApplied: true,
                     acquiredOperationGate: operationGate,
                     physicalPaths: moveRequest.PreparedBatch?.Moves.SelectMany(plan => new[] { plan.SourceDirectory, plan.DestinationDirectory }),
-                    recursivePhysicalPaths: true,
                     stopPlayback: moveRequest.PreparedBatch == null || moveRequest.PreparedBatch.Moves.Count > 0));
                 operationGateTransferred = true;
                 SelectedChartMutationResult result = await task.ConfigureAwait(false);
@@ -686,7 +684,6 @@ internal sealed class SelectedChartMutationWorkflowOwner
         bool publishMutationApplied = false,
         IDisposable acquiredOperationGate = null,
         IEnumerable<string> physicalPaths = null,
-        bool recursivePhysicalPaths = false,
         bool stopPlayback = true)
     {
         IDisposable operationGate = acquiredOperationGate
@@ -720,7 +717,7 @@ internal sealed class SelectedChartMutationWorkflowOwner
             {
                 // 対象別受付Pの使用中は、活動・再生停止・変更へ進まず、解放後に所有者が一度だけ警告します。
                 physicalAdmissionBusy = !operationStore.TryBeginPhysicalMutation(
-                    library, physicalPaths, recursivePhysicalPaths, out playlistLease);
+                    library, physicalPaths, out playlistLease);
                 if (!physicalAdmissionBusy)
                 {
                     playlistCapability = playlistLease?.CreateMutationCapability();
@@ -937,8 +934,8 @@ internal sealed class BmsLibrarySelectedChartMutationStore : ISelectedChartMutat
     public ISelectedChartMutationStore ForAcceptedOperation(LibraryFileMutationCapability capability) => new BmsLibrarySelectedChartMutationStore(capability);
 
     /// <summary>本番の保存済み管理範囲で条件付きPを判定し、外側が停止・変更・通知終端まで保持するleaseを返します。</summary>
-    public bool TryBeginPhysicalMutation(BMSLibrary library, IEnumerable<string> paths, bool recursive, out LibraryFileMutationLease lease)
-        => library.TryEnterManagedOutputMutation(paths, recursive, out lease, capability);
+    public bool TryBeginPhysicalMutation(BMSLibrary library, IEnumerable<string> paths, out LibraryFileMutationLease lease)
+        => library.TryEnterManagedOutputMutation(paths, out lease, capability);
 
     /// <summary>モデルで確認前の固定削除要求を捕捉します。</summary>
     public LibraryChartRemovalPreflight PrepareLibraryChartRemoval(

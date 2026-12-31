@@ -56,7 +56,7 @@ internal sealed partial class LibraryMutationOwner
                 {
                     return DuplicateMergeMaintenanceReceipt.NotApplied;
                 }
-                if (!TryEnterManagedOutputMutation([sourceDirectory, destinationDirectory], recursive: true, notices, out LibraryFileMutationLease playlistLease, capability))
+                if (!TryEnterManagedOutputMutation([sourceDirectory, destinationDirectory], notices, out LibraryFileMutationLease playlistLease, capability))
                 {
                     return DuplicateMergeMaintenanceReceipt.NotApplied;
                 }

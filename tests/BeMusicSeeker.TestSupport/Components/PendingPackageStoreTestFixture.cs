@@ -24,7 +24,7 @@ internal static class PendingPackageStoreTestFixture
         internal int PhysicalAdmissionAttempts { get; private set; }
 
         /// <summary>指定した可否で固定済み物理scopeのPの取得を模擬します。実のleaseは作りません。</summary>
-        public bool TryBeginPhysicalMutation(BMSLibrary library, IEnumerable<string> paths, bool recursive, out LibraryFileMutationLease? lease)
+        public bool TryBeginPhysicalMutation(BMSLibrary library, IEnumerable<string> paths, out LibraryFileMutationLease? lease)
         {
             PhysicalAdmissionAttempts++;
             lease = null;

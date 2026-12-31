@@ -69,9 +69,10 @@ public partial class BMSLibrary
 
         /// <summary>実変更scopeが現行管理領域へ交差する場合だけPを非待機取得します。非交差ではleaseはnullです。</summary>
         /// <param name="paths">最初の副作用前に固定した実変更先と変更元。</param>
-        /// <param name="recursive">祖先フォルダの移動・再帰削除も交差として扱うか。</param>
         /// <param name="lease">交差時に後片付けまで保持するP。競合時は取得せずfalseを返します。</param>
-        internal bool TryEnterManagedOutputMutation(IEnumerable<string> paths, bool recursive, out LibraryFileMutationLease lease, LibraryFileMutationCapability capability = null, IEnumerable<string> recursivePaths = null, BmsLibraryOptionsSnapshot optionsSnapshot = null)
+        /// <param name="capability">外側の変更権限。Pの権限を含む場合は、判定せずに借用します。</param>
+        /// <param name="optionsSnapshot">同じ操作で捕捉した設定。省略時は現在の設定を捕捉します。捕捉は全設定の作り直しと設定ファイルの読取りを伴うため、対象ごとに呼ぶ操作は必ず渡します。</param>
+        internal bool TryEnterManagedOutputMutation(IEnumerable<string> paths, out LibraryFileMutationLease lease, LibraryFileMutationCapability capability = null, BmsLibraryOptionsSnapshot optionsSnapshot = null)
         {
             lease = null;
             BmsLibraryOptionsSnapshot options = optionsSnapshot ?? CurrentOptionsSnapshot;
@@ -81,21 +82,19 @@ public partial class BMSLibrary
                 lease = PlaylistOperationAdmission.Borrow(capability.PlaylistCapability);
                 return true;
             }
-            if (!IntersectsManagedOutput(paths, recursive, recursivePaths, options)) { return true; }
+            if (!IntersectsManagedOutput(paths, options)) { return true; }
             if (!PlaylistOperationAdmission.TryEnter(out IDisposable accepted)) { return false; }
             lease = (LibraryFileMutationLease)accepted;
             return true;
         }
 
         /// <summary>
-        /// パスが捕捉した設定の管理領域（通常・追加・ROOTの出力基点とその配下）と同一・配下か、再帰対象が管理領域を含むかを判定します。Pは取得しません。
+        /// パスが捕捉した設定の管理領域（通常・追加・ROOTの出力基点とその配下）と同一・配下・祖先のいずれかに当たるかを判定します。Pは取得しません。
         /// 表の出力先は単一名へ整形され必ず基点の直下になるため、基点だけで判定が確定します。導入では対象ごとに呼ぶので、DBや表の一覧は読みません。
         /// </summary>
         /// <param name="paths">判定する物理パス。</param>
-        /// <param name="recursive">すべてのパスについて、祖先側の移動・再帰削除も交差として扱うか。</param>
-        /// <param name="recursivePaths">個別に再帰として扱う物理パス。</param>
         /// <param name="options">同じ操作で捕捉した設定。</param>
-        private bool IntersectsManagedOutput(IEnumerable<string> paths, bool recursive, IEnumerable<string> recursivePaths, BmsLibraryOptionsSnapshot options)
+        private static bool IntersectsManagedOutput(IEnumerable<string> paths, BmsLibraryOptionsSnapshot options)
         {
             var regions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string directory in new[] { options.LR2CustomFolderOutputBaseDir, options.LR2CustomFolderOutputBaseDirRootType }
@@ -103,10 +102,8 @@ public partial class BMSLibrary
             {
                 if (!string.IsNullOrWhiteSpace(directory)) { regions.Add(directory); }
             }
-            var recursiveTargets = new HashSet<string>(recursivePaths ?? [], StringComparer.OrdinalIgnoreCase);
-            return (paths ?? []).Concat(recursiveTargets).Where(path => !string.IsNullOrWhiteSpace(path)).Any(path => regions.Any(region =>
-                CustomFolderOutputBaseSearchRootSyncService.IsSameOrNestedDirectory(path, region)
-                || ((recursive || recursiveTargets.Contains(path)) && CustomFolderOutputBaseSearchRootSyncService.IsSameOrNestedDirectory(region, path))));
+            return (paths ?? []).Where(path => !string.IsNullOrWhiteSpace(path)).Any(path =>
+                regions.Any(region => CustomFolderOutputBaseSearchRootSyncService.IsSameOrNestedDirectory(path, region)));
         }
 
         internal object RequestGate { get; } = new();
@@ -957,8 +954,7 @@ public partial class BMSLibrary
                                 .Where(path => !string.IsNullOrWhiteSpace(path))
                                 .Distinct(StringComparer.Ordinal)];
                             using LibraryFileMutationLease playlistOperation = BorrowPlaylistAuthorityForCatalogMutationSync(
-                                directoryMetadataTargets.Concat(syncInput.PruneExactDirectories),
-                                syncInput.PruneScopeDirectories,
+                                directoryMetadataTargets.Concat(syncInput.PruneExactDirectories).Concat(syncInput.PruneScopeDirectories),
                                 mutationCapability,
                                 options);
                             Lr2OwnedMutationDirectoryMetadataSurface metadataSurface =
@@ -1053,14 +1049,12 @@ public partial class BMSLibrary
         /// 出力基点は登録rootの子に置けないため、範囲が管理領域と交差するのは物理変更の対象が交差する場合に限られ、
         /// その場合は呼出し元がPを保持しています。保持していない交差は物理変更前の判定漏れを示す内部の不変条件違反として失敗させます。
         /// </summary>
-        /// <param name="exactPaths">子孫を含めず判定する書込み範囲Tと完全一致の整理対象。</param>
-        /// <param name="recursivePaths">子孫を含めて整理する範囲。</param>
+        /// <param name="paths">書込み範囲Tと、完全一致または子孫を含めて整理する対象。</param>
         /// <param name="capability">呼出し元の変更権限。Pを保持していればその権限を借用します。</param>
         /// <param name="options">同じ操作で捕捉した設定。</param>
         /// <returns>借用したPのlease。呼出し元がPを持たず非交差の場合はnull。</returns>
         private LibraryFileMutationLease BorrowPlaylistAuthorityForCatalogMutationSync(
-            IEnumerable<string> exactPaths,
-            IEnumerable<string> recursivePaths,
+            IEnumerable<string> paths,
             LibraryFileMutationCapability capability,
             BmsLibraryOptionsSnapshot options)
         {
@@ -1068,7 +1062,7 @@ public partial class BMSLibrary
             {
                 return PlaylistOperationAdmission.Borrow(capability.PlaylistCapability);
             }
-            if (IntersectsManagedOutput(exactPaths, recursive: false, recursivePaths, options))
+            if (IntersectsManagedOutput(paths, options))
             {
                 throw new InvalidOperationException(
                     "LR2 normal-folder catalog sync scope intersects the managed custom-folder output, "

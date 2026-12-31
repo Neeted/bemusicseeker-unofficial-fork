@@ -67,7 +67,7 @@ internal interface IDuplicateMaintenanceStore
     IDuplicateMaintenanceStore ForAcceptedOperation(LibraryFileMutationCapability capability) => this;
 
     /// <summary>固定実対象の条件付きPを停止前に取得します。独立代替portでは管理出力を持ちません。</summary>
-    bool TryBeginPhysicalMutation(BMSLibrary library, IEnumerable<string> paths, bool recursive, out LibraryFileMutationLease lease)
+    bool TryBeginPhysicalMutation(BMSLibrary library, IEnumerable<string> paths, out LibraryFileMutationLease lease)
     { lease = null; return true; }
 
     /// <summary>フォルダ統合の変更セッションを実行し、終端へ確定結果を返します。案内は操作の収集先へ加えます。</summary>
@@ -915,7 +915,7 @@ internal sealed partial class DuplicateMaintenanceWorkflowOwner
             if (physicalPaths != null)
             {
                 // 対象別受付Pの使用中は活動・再生停止・変更へ進まず、LとPの解放後に呼出し側が一度だけ警告します。
-                if (!operationStore.TryBeginPhysicalMutation(library, physicalPaths, true, out playlistLease))
+                if (!operationStore.TryBeginPhysicalMutation(library, physicalPaths, out playlistLease))
                 { return DuplicateMaintenanceMutationResult.RejectedBusy(selectionContext); }
                 playlistCapability = playlistLease?.CreateMutationCapability();
                 combinedCapability = capability.WithPlaylistCapability(playlistCapability);
@@ -1083,8 +1083,8 @@ internal sealed class BmsLibraryDuplicateMaintenanceStore : IDuplicateMaintenanc
     public IDuplicateMaintenanceStore ForAcceptedOperation(LibraryFileMutationCapability capability) => new BmsLibraryDuplicateMaintenanceStore(capability);
 
     /// <summary>実モデルの管理範囲からPを取得し、外側の停止・実変更・公開終端まで保持します。</summary>
-    public bool TryBeginPhysicalMutation(BMSLibrary library, IEnumerable<string> paths, bool recursive, out LibraryFileMutationLease lease)
-        => library.TryEnterManagedOutputMutation(paths, recursive, out lease, capability);
+    public bool TryBeginPhysicalMutation(BMSLibrary library, IEnumerable<string> paths, out LibraryFileMutationLease lease)
+        => library.TryEnterManagedOutputMutation(paths, out lease, capability);
 
     /// <summary>統合の確定結果を返し、操作終端でまとめて報告できるようにします。</summary>
     public DuplicateMergeMaintenanceReceipt MergeFolderWithReceipt(

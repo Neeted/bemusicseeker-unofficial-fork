@@ -811,9 +811,8 @@ internal sealed class LibraryFileScanPipelineOwner
                 catalogProjectionApplied: null,
                 enterNormalFolderMutation: (scope, targets) =>
                 {
-                    if (!lr2Synchronization.TryEnterManagedOutputMutation(targets.Concat(scope.PruneExactDirectories),
-                        recursive: false, out LibraryFileMutationLease playlistLease, capability,
-                        recursivePaths: scope.PruneScopeDirectories))
+                    if (!lr2Synchronization.TryEnterManagedOutputMutation(targets.Concat(scope.PruneExactDirectories).Concat(scope.PruneScopeDirectories),
+                        out LibraryFileMutationLease playlistLease, capability))
                     { throw new InvalidOperationException(BeMusicSeeker.Properties.Resources.Warn_LibraryOperationBusy); }
                     return playlistLease;
                 },

@@ -706,8 +706,8 @@ public sealed class DuplicateMaintenanceWorkflowOwnerTests
         public IDuplicateMaintenanceStore ForAcceptedOperation(LibraryFileMutationCapability capability)
             => new ShutdownAfterNoticeStore(inner.ForAcceptedOperation(capability), library);
 
-        public bool TryBeginPhysicalMutation(BMSLibrary target, IEnumerable<string> paths, bool recursive, out LibraryFileMutationLease? lease)
-            => inner.TryBeginPhysicalMutation(target, paths, recursive, out lease);
+        public bool TryBeginPhysicalMutation(BMSLibrary target, IEnumerable<string> paths, out LibraryFileMutationLease? lease)
+            => inner.TryBeginPhysicalMutation(target, paths, out lease);
 
         public DuplicateMergeMaintenanceReceipt MergeFolderWithReceipt(BMSLibrary target, string sourceDirectory, string destinationDirectory, long operationId, LibraryOperationNotices notices)
             => inner.MergeFolderWithReceipt(target, sourceDirectory, destinationDirectory, operationId, notices);

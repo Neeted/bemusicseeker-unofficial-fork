@@ -228,9 +228,9 @@ public partial class BMSLibrary
         bool playbackStopped = false;
         bool collectionPendingResolved = false;
 
-        bool TryAdmitPhysicalPaths(IEnumerable<string> physicalPaths, bool recursive)
+        bool TryAdmitPhysicalPaths(IEnumerable<string> physicalPaths)
         {
-            if (!TryEnterManagedOutputMutation(physicalPaths, recursive, out LibraryFileMutationLease acquired,
+            if (!TryEnterManagedOutputMutation(physicalPaths, out LibraryFileMutationLease acquired,
                 combinedAuthority ?? authority, options)) { return false; }
             if (acquired == null) { return true; }
             if (playlistLease != null) { acquired.Dispose(); return true; }
@@ -289,7 +289,7 @@ public partial class BMSLibrary
                     installProgress?.TryWrite(new(PackageInstallProgressKind.Prepare, string.Empty, 0, 0));
                     foreach ((ChartPackage package, List<NestedChartAdjustment> adjustments) in workflow.NestedChartAdjustments)
                     {
-                        if (TryAdmitPhysicalPaths(adjustments.SelectMany(change => new[] { change.SourcePath, change.DestinationPath }), recursive: false))
+                        if (TryAdmitPhysicalPaths(adjustments.SelectMany(change => new[] { change.SourcePath, change.DestinationPath })))
                         { continue; }
                         workflow.BusyPackages.Add(package);
                         workflow.RegistrationOnlyPackages.Add(package);
@@ -327,7 +327,7 @@ public partial class BMSLibrary
                         workflow.PreparedDestinations[package] = destination;
                         string[] scope = package.delete_parent
                             ? [package.path, destination, System.IO.Path.GetDirectoryName(package.path)] : [package.path, destination];
-                        if (!TryAdmitPhysicalPaths(scope, recursive: true))
+                        if (!TryAdmitPhysicalPaths(scope))
                         {
                             workflow.BusyPackages.Add(package);
                             continue;
@@ -402,7 +402,7 @@ public partial class BMSLibrary
                     {
                         if (!preparation.PhysicalScopes.TryGetValue(package, out IReadOnlyList<string> physicalPaths))
                         { permitted.Add(package); continue; }
-                        if (!TryAdmitPhysicalPaths(physicalPaths, recursive: true))
+                        if (!TryAdmitPhysicalPaths(physicalPaths))
                         {
                             unprocessedPackages.Add(package);
                             continue;
@@ -1096,7 +1096,8 @@ public partial class BMSLibrary
                     {
                         using OperationPhaseTimings<EstimatedInstallMovePhase>.Scope? admission = moveTimings?.Measure(EstimatedInstallMovePhase.Admission);
                         return mutationSession.TryProtectManagedOutput(
-                            package.delete_parent ? [source, destination, System.IO.Path.GetDirectoryName(source)] : [source, destination], recursive: true);
+                            package.delete_parent ? [source, destination, System.IO.Path.GetDirectoryName(source)] : [source, destination],
+                            optionsSnapshot);
                     },
                     preparedDestinationDirectory: preparedDestination,
                     pendingInputProtection: pendingInputProtection,
@@ -3385,12 +3386,13 @@ public partial class BMSLibrary
                 }
                 using LibraryFileMutationCapability mutationCapability =
                     mutationScope.CreateMutationCapability();
+                BmsLibraryOptionsSnapshot optionsSnapshot = CurrentOptionsSnapshot;
                 PendingZeroNoteRenameResult result = libraryMutationOwner.RenamePendingZeroNoteBmsFormatChartsAfterAdmission(
                     chartSnapshot,
                     (file, requestedPath) =>
                     {
                         if (playlistLease == null && !libraryMutationOwner.TryEnterManagedOutputMutation(
-                            [file.Path, requestedPath], recursive: false, notices, out playlistLease, mutationCapability))
+                            [file.Path, requestedPath], notices, out playlistLease, mutationCapability, optionsSnapshot))
                         { throw new InvalidOperationException(Resources.Warn_LibraryOperationBusy); }
                         return ProcessInvalidExtensionRename(file, requestedPath, removeFromLibraryOnSuccess: false);
                     },
@@ -3478,7 +3480,7 @@ public partial class BMSLibrary
                 }
                 using LibraryFileMutationCapability mutationCapability = mutationScope.CreateMutationCapability();
                 if (!libraryMutationOwner.TryEnterManagedOutputMutation(requestedTargets.Select(target => target.Path),
-                    recursive: true, notices, out playlistLease, mutationCapability)) { return; }
+                    notices, out playlistLease, mutationCapability)) { return; }
                 diagnosticEffects.Add(() => logInfo("advanced_pending_cleanup start requested=" + requestedTargets.Count + " permanent=" + !sendToRecycleBin));
 
                 PendingPackageSourceDeletionResult result = new()

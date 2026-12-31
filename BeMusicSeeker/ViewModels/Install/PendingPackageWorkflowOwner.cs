@@ -205,7 +205,7 @@ internal interface IPendingPackageStore
         PendingInstallDestinationClearRequest request);
 
     /// <summary>固定済み物理scopeの条件付きPを停止前に取得します。純portは独立した処理判定を維持します。</summary>
-    bool TryBeginPhysicalMutation(BMSLibrary library, IEnumerable<string> paths, bool recursive, out LibraryFileMutationLease lease)
+    bool TryBeginPhysicalMutation(BMSLibrary library, IEnumerable<string> paths, out LibraryFileMutationLease lease)
     { lease = null; return true; }
 
     /// <summary>
@@ -753,7 +753,7 @@ internal sealed class PendingPackageWorkflowOwner
                     noticeContext.Notices),
                 noticeContext,
                 PendingPackageRefreshScope.PackageMutation,
-                changesFiles: true, physicalPaths: repairCharts.SelectMany(chart => new[] { chart.Path, chart.InstallDestination }).Concat(approvedDuplicateRemovalChartPaths), recursivePhysicalPaths: false,
+                changesFiles: true, physicalPaths: repairCharts.SelectMany(chart => new[] { chart.Path, chart.InstallDestination }).Concat(approvedDuplicateRemovalChartPaths),
                 acquiredOperationGate: operationGate,
                 releaseAcquiredOperationGate: false));
         }
@@ -880,7 +880,7 @@ internal sealed class PendingPackageWorkflowOwner
                         cancellationToken,
                         onEachProcessed),
                     noticeContext,
-                    changesFiles: true, physicalPaths: charts.SelectMany(chart => new[] { chart.Path, System.IO.Path.ChangeExtension(chart.Path, System.IO.Path.GetExtension(chart.Path).StartsWith(".p", StringComparison.OrdinalIgnoreCase) ? ".pmx" : ".bmx") }), recursivePhysicalPaths: false,
+                    changesFiles: true, physicalPaths: charts.SelectMany(chart => new[] { chart.Path, System.IO.Path.ChangeExtension(chart.Path, System.IO.Path.GetExtension(chart.Path).StartsWith(".p", StringComparison.OrdinalIgnoreCase) ? ".pmx" : ".bmx") }),
                     acquiredOperationGate: operationGate,
                     releaseAcquiredOperationGate: false));
         }
@@ -1468,7 +1468,7 @@ internal sealed class PendingPackageWorkflowOwner
         bool requiresLibrary = true,
         Action<BMSLibrary, IPendingPackageStore> captureMutationFacts = null,
         IDisposable acquiredOperationGate = null,
-        bool releaseAcquiredOperationGate = true, IEnumerable<string> physicalPaths = null, bool recursivePhysicalPaths = true,
+        bool releaseAcquiredOperationGate = true, IEnumerable<string> physicalPaths = null,
         IReadOnlyList<ChartPackage> physicalPackages = null, bool forceInstall = false, bool overwriteResources = false,
         Action onRefreshSuppressionStarted = null,
         Action<IPackageInstallProgressWriter> captureManualInstallProgress = null)
@@ -1529,7 +1529,7 @@ internal sealed class PendingPackageWorkflowOwner
             }
             else if (physicalPaths != null)
             {
-                physicalAdmissionBusy = !operationStore.TryBeginPhysicalMutation(library, physicalPaths, recursivePhysicalPaths, out playlistLease);
+                physicalAdmissionBusy = !operationStore.TryBeginPhysicalMutation(library, physicalPaths, out playlistLease);
             }
             if (!physicalAdmissionBusy)
             {
@@ -1838,8 +1838,8 @@ internal sealed class BmsLibraryPendingPackageStore : IPendingPackageStore
         => library.CreateManualEstimatedInstallProgressWriter();
 
     /// <summary>固定した実scopeが管理領域と交差する場合だけPを取得し、外側へ所有を渡します。</summary>
-    public bool TryBeginPhysicalMutation(BMSLibrary library, IEnumerable<string> paths, bool recursive, out LibraryFileMutationLease lease)
-        => library.TryEnterManagedOutputMutation(paths, recursive, out lease, capability);
+    public bool TryBeginPhysicalMutation(BMSLibrary library, IEnumerable<string> paths, out LibraryFileMutationLease lease)
+        => library.TryEnterManagedOutputMutation(paths, out lease, capability);
 
     /// <summary>同じLで実scope・宛先・設定を捕捉し、交差Pを停止前に取得します。Busyではfalseを返し、物理実行しません。</summary>
     public bool TryPreparePackagePhysicalMutation(BMSLibrary library, IReadOnlyList<ChartPackage> packages,
@@ -1848,7 +1848,7 @@ internal sealed class BmsLibraryPendingPackageStore : IPendingPackageStore
         (IReadOnlyList<string> paths, IReadOnlyDictionary<ChartPackage, string> destinations, BmsLibraryOptionsSnapshot options,
             PendingEstimatedInstallPreparation preparation)
             = library.PreparePendingPackagePhysicalScope(packages, forceInstall, overwriteResources);
-        if (!library.TryEnterManagedOutputMutation(paths, true, out lease, capability, optionsSnapshot: options))
+        if (!library.TryEnterManagedOutputMutation(paths, out lease, capability, optionsSnapshot: options))
         {
             prepared = null;
             return false;

@@ -207,7 +207,7 @@ internal static class LibraryFolderMoveCoordinator
             }
         }
         if (!host.TryEnterManagedOutputMutation(movePlans.SelectMany(plan => new[] { plan.SourceDirectory, plan.DestinationDirectory }),
-            recursive: true, notices, out LibraryFileMutationLease playlistLease, mutationCapability)) { return LibraryMutationSessionReceipt.Empty; }
+            notices, out LibraryFileMutationLease playlistLease, mutationCapability)) { return LibraryMutationSessionReceipt.Empty; }
         using LibraryFileMutationLease playlistOperation = playlistLease;
         using LibraryFileMutationCapability playlistCapability = playlistLease?.CreateMutationCapability();
         using LibraryFileMutationCapability combinedCapability = mutationCapability.WithPlaylistCapability(playlistCapability);

@@ -221,10 +221,15 @@ internal sealed partial class LibraryMutationOwner
     }
 
     /// <summary>管理出力と交差する実変更だけPを取得します。Busyは副作用前に、この操作の収集先へ既存の警告を加えます。</summary>
-    internal bool TryEnterManagedOutputMutation(IEnumerable<string> paths, bool recursive, LibraryOperationNotices notices, out LibraryFileMutationLease lease, LibraryFileMutationCapability capability = null)
+    /// <param name="paths">最初の副作用前に固定した実変更先と変更元。</param>
+    /// <param name="notices">Busyの警告を加える、この操作の収集先。</param>
+    /// <param name="lease">交差時に後片付けまで保持するP。非交差ではnullです。</param>
+    /// <param name="capability">外側の変更権限。</param>
+    /// <param name="optionsSnapshot">同じ操作で捕捉した設定。省略時は現在の設定を捕捉します。</param>
+    internal bool TryEnterManagedOutputMutation(IEnumerable<string> paths, LibraryOperationNotices notices, out LibraryFileMutationLease lease, LibraryFileMutationCapability capability = null, BmsLibraryOptionsSnapshot optionsSnapshot = null)
     {
         ArgumentNullException.ThrowIfNull(notices);
-        if (lr2SynchronizationOwner.TryEnterManagedOutputMutation(paths, recursive, out lease, capability)) { return true; }
+        if (lr2SynchronizationOwner.TryEnterManagedOutputMutation(paths, out lease, capability, optionsSnapshot)) { return true; }
         AddNotice(notices, Resources.Warn_LibraryOperationBusy, Resources.MessageBoxTitle_Warning, MessageBoxImage.Exclamation);
         return false;
     }
@@ -1062,7 +1067,7 @@ internal sealed partial class LibraryMutationOwner
             "fix_installation_directory",
             postLeaseNotifications,
             notices);
-        session.ProtectManagedOutput(mappings.SelectMany(mapping => new[] { mapping.Original.SourcePath, mapping.DetachedChart.InstallDestination }).Concat(approvedDuplicateRemovalChartPaths ?? []), recursive: false);
+        session.ProtectManagedOutput(mappings.SelectMany(mapping => new[] { mapping.Original.SourcePath, mapping.DetachedChart.InstallDestination }).Concat(approvedDuplicateRemovalChartPaths ?? []));
         session.AppendItemFailures(result.Failures
             .Where(failure => failure?.Exception != null)
             .Select(failure => new LibraryMutationSessionItemFailure(
@@ -1861,7 +1866,7 @@ internal sealed partial class LibraryMutationOwner
         RunWithLibraryChartRemovalWriteLocks(mutationCapability =>
         {
             if (!TryEnterManagedOutputMutation(prepared.Targets.Select(target => target.Path).Concat(approvedPaths),
-                recursive: true, notices, out LibraryFileMutationLease playlistLease, mutationCapability)) { return; }
+                notices, out LibraryFileMutationLease playlistLease, mutationCapability)) { return; }
             using (playlistLease)
             using (LibraryFileMutationCapability playlistCapability = playlistLease?.CreateMutationCapability())
             using (LibraryFileMutationCapability combinedCapability = mutationCapability.WithPlaylistCapability(playlistCapability))
@@ -1889,7 +1894,7 @@ internal sealed partial class LibraryMutationOwner
         RunWithPendingInvalidExtensionRenameWriteLocks(mutationCapability =>
         {
             if (!TryEnterManagedOutputMutation(requestedCharts.Select(chart => deleteContainingPackageFoldersWhenNoBms ? System.IO.Path.GetDirectoryName(chart.Path) : chart.Path),
-                recursive: deleteContainingPackageFoldersWhenNoBms, notices, out LibraryFileMutationLease playlistLease, mutationCapability)) { return; }
+                notices, out LibraryFileMutationLease playlistLease, mutationCapability)) { return; }
             using LibraryFileMutationLease playlistOperation = playlistLease;
             PendingFileDeletionResult result = DeletePendingCharts(
                 requestedCharts,

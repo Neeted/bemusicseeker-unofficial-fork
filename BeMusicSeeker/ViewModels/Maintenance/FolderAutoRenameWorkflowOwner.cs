@@ -68,7 +68,7 @@ internal sealed class BmsLibraryFolderAutoRenameMutationPort : IFolderAutoRename
     {
         FolderMoveBatch batch = preparedBatch ?? library.PrepareAutoRenameBatch(request?.Charts ?? [], parentDirectory, allFolders);
         if (!library.TryEnterManagedOutputMutation(batch.Moves
-            .SelectMany(plan => new[] { plan.SourceDirectory, plan.DestinationDirectory }), true, out playlistLease, capability))
+            .SelectMany(plan => new[] { plan.SourceDirectory, plan.DestinationDirectory }), out playlistLease, capability))
         {
             prepared = null;
             return false;

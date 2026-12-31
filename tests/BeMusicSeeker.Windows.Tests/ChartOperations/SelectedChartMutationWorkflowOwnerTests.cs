@@ -471,7 +471,7 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
             => request.WithPreparedBatch(new FolderMoveBatch([new FolderAutoRenamePlan { SourceDirectory = Path.Combine(PlanRoot, "PlanSource"), DestinationDirectory = Path.Combine(PlanRoot, "PlanMoved", "PlanSource") }]));
 
         /// <summary>実のP受付を非待機で取得し、操作の終端まで保持するleaseとして返します。</summary>
-        public new bool TryBeginPhysicalMutation(BMSLibrary library, IEnumerable<string> paths, bool recursive, out LibraryFileMutationLease? lease)
+        public new bool TryBeginPhysicalMutation(BMSLibrary library, IEnumerable<string> paths, out LibraryFileMutationLease? lease)
         {
             lease = null;
             if (!library.Lr2Synchronization.PlaylistOperationAdmission.TryEnter(out IDisposable accepted)) { return false; }

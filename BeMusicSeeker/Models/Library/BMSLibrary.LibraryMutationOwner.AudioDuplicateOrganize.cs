@@ -65,7 +65,7 @@ internal sealed partial class LibraryMutationOwner
                 .Select(folder => folder.Folder)
                 .Where(path => !string.IsNullOrWhiteSpace(path))
                 .Distinct(StringComparer.OrdinalIgnoreCase)];
-            if (!TryEnterManagedOutputMutation(protectedPaths, recursive: true, notices, out LibraryFileMutationLease playlistLease, capability))
+            if (!TryEnterManagedOutputMutation(protectedPaths, notices, out LibraryFileMutationLease playlistLease, capability))
             {
                 return AudioDuplicateOrganizeResult.NotAdmitted(request);
             }

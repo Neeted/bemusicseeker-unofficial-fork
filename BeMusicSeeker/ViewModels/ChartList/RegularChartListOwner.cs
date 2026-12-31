@@ -1309,7 +1309,7 @@ internal sealed partial class RegularChartListOwner : IDisposable
         FolderMoveBatch batch = library.PrepareChartFolderRename(directoryName, newFolder);
         var notices = new LibraryOperationNotices();
         LibraryFileMutationLease playlistLease = null;
-        if (IsCurrentLibrary(library) && !library.TryEnterManagedOutputMutation(batch.Moves.SelectMany(plan => new[] { plan.SourceDirectory, plan.DestinationDirectory }), true, out playlistLease, libraryCapability))
+        if (IsCurrentLibrary(library) && !library.TryEnterManagedOutputMutation(batch.Moves.SelectMany(plan => new[] { plan.SourceDirectory, plan.DestinationDirectory }), out playlistLease, libraryCapability))
         {
             // 物理処理の前の受付拒否です。失敗ではないため例外にせず、理由の案内だけを受付の解放後に依頼します。
             notices.Add(new BMSLibrary.OperationDialogMessage(

@@ -47,9 +47,10 @@ internal sealed class ChartResourceFolderListings
             {
                 names.Add(Path.GetFileName(path));
             }
-            return names;
+            // 途中でフォルダが消えても列挙は例外なく終わるため、消える前の名前を残さないよう確認します。
+            return names.Count == 0 || LongPathFileSystem.DirectoryExists(directory) ? names : [];
         }
-        catch (DirectoryNotFoundException) { return names; }
+        catch (DirectoryNotFoundException) { return []; }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
         {
             // 列挙できなくても名前を指定すれば確認できる場合があるため、部分的な一覧を不在の根拠にしません。

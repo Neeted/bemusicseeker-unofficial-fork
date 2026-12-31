@@ -69,7 +69,7 @@ internal sealed class AutoRenameBatchCoordinator
             "auto_rename_folders",
             postLeaseNotifications,
             notices);
-        session.ProtectManagedOutput(batch.Moves.SelectMany(plan => new[] { plan.SourceDirectory, plan.DestinationDirectory }), recursive: true);
+        session.ProtectManagedOutput(batch.Moves.SelectMany(plan => new[] { plan.SourceDirectory, plan.DestinationDirectory }));
 
         if (planList.Any(IsDriveRootSourcePlan))
         {
