@@ -73,6 +73,12 @@ public class Resources
     /// <summary>インストール設定の説明文です。</summary>
     public static string Settings_install_file_handling_description => ResourceManager.GetString("Settings_install_file_handling_description", resourceCulture);
 
+    /// <summary>不要ファイルをインストールから除外する設定の表示名です。</summary>
+    public static string Details_exclude_unnecessary_install_files => ResourceManager.GetString("Details_exclude_unnecessary_install_files", resourceCulture);
+
+    /// <summary>インストールから除外する対象と元パッケージから削除する条件の説明です。</summary>
+    public static string Details_exclude_unnecessary_install_files_description => ResourceManager.GetString("Details_exclude_unnecessary_install_files_description", resourceCulture);
+
     /// <summary>インストール設定のセクション見出しです。</summary>
     public static string Settings_install_confirmation_section => ResourceManager.GetString("Settings_install_confirmation_section", resourceCulture);
 

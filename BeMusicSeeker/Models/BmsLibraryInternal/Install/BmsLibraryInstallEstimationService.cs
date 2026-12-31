@@ -187,7 +187,7 @@ internal sealed class BmsLibraryInstallEstimationService(BmsLibraryOptionsSnapsh
 
     private readonly BmsLibraryOptionsSnapshot options = options ?? throw new ArgumentNullException(nameof(options));
 
-    /// <summary>全譜面の所持先がそれぞれ一意で、入力相対配置から同じパッケージ根へ戻る場合だけ資源上書き先を返します。</summary>
+    /// <summary>今回の配置対象となる全譜面の所持先がそれぞれ一意で、入力相対配置から同じパッケージ根へ戻る場合だけ資源上書き先を返します。</summary>
     public InstalledOnlyPackageResolutionResult TryPrepareInstalledOnlyPackageDestination(ChartPackage package, IInstalledChartLookupIndex installedDirectoryIndex)
     {
         var result = new InstalledOnlyPackageResolutionResult();
@@ -196,7 +196,8 @@ internal sealed class BmsLibraryInstallEstimationService(BmsLibraryOptionsSnapsh
             result.Reason = InstalledDirectoryResolveReason.MissingInstallDestination;
             return result;
         }
-        List<PackageChartEntry> packageEntries = [.. (package.ChartEntries ?? [])];
+        List<PackageChartEntry> packageEntries = [.. BmsLibraryPackageInstallService.EnumeratePendingInstallEntries(
+            package, options.ExcludeUnnecessaryInstallFiles)];
         if (packageEntries.Count == 0 || installedDirectoryIndex == null || installedDirectoryIndex.HashCount == 0)
         {
             result.Reason = InstalledDirectoryResolveReason.MissingInstallDestination;

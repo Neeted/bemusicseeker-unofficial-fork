@@ -30,6 +30,9 @@ internal sealed class AutoInstallWorkflowResult
     /// <summary>不完全scopeの元原因です。正常な独立対象を処理してから既存の終端報告へ渡します。</summary>
     internal List<Exception> DiscoveryFailures { get; } = [];
 
+    /// <summary>入力の準備と発見で除外したファイルと最上位の除外ディレクトリの件数です。</summary>
+    internal int ExcludedInstallEntryCount { get; set; }
+
     public List<ChartPackage> PendingPackagesToRemove { get; } = [];
 
     /// <summary>旧群と一度の探索から作った非重複の新単位です。採用時だけ同じsessionで登録を置換します。</summary>

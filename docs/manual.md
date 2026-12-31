@@ -444,9 +444,10 @@ See [Install-Destination Estimation](#install-destination-estimation) for review
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
+| Exclude unnecessary files from installation | ON | Skip entire `__MACOSX` folders, `.DS_Store`, `desktop.ini`, `Thumbs.db`, and AppleDouble files whose names start with `._`. This also applies when installing from Pending. |
 | Enable smart overwrite | ON | Compare the size and modification time of same-name files during differential installation, resource overwrites in owned packages, and duplicate folder merges. When OFF, overwrite with the source file. See [Smart Overwrite](#smart-overwrite) for the comparison rules. |
 | Keep same-name .bmx/.pmx/.txt files with numbered names during smart overwrite | OFF | Only when smart overwrite is ON, install applicable same-name files with numbered names as needed. Identical content is not duplicated. |
-| Delete owned charts remaining in the source package after normal installation | OFF | Clean up owned charts remaining after installation and empty source folders. Unowned or unclassified remnants are retained. Moved files do not remain at the source even when OFF. |
+| Delete owned charts remaining in the source package after normal installation | OFF | Clean up owned charts remaining after installation and empty source folders. If you exclude unnecessary files, cleanup also deletes the excluded originals. Cleanup is skipped if any other remaining files are unowned or unclassified. Moved files do not remain at the source even when OFF. |
 
 #### Confirmation messages
 

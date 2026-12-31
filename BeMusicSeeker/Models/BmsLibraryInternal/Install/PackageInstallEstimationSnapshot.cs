@@ -23,6 +23,9 @@ internal sealed class PackageInstallSurfaceSnapshot
 
     public string SourceDirectory { get; set; } = string.Empty;
 
+    /// <summary>同じ入力パスでも異なる除外条件の列挙を使わないよう、取得時の設定を保持します。</summary>
+    internal bool ExcludesUnnecessaryInstallFiles { get; init; }
+
     public DirectoryResourceLookupCache.Entry BundledResources { get; set; } = new DirectoryResourceLookupCache.Entry();
 
     public DirectoryResourceLookupCache.Entry SourceCandidateResources { get; set; } = new DirectoryResourceLookupCache.Entry();
@@ -294,7 +297,9 @@ internal static class PackageInstallEstimationSnapshotBuilder
     /// <param name="packagePath">取得する物理単位です。</param>
     /// <param name="failure">属性・列挙・譜面読取りが失敗した原因です。</param>
     /// <param name="knownDirectory">同じ復元要求で属性取得済みの場合だけ渡す実kindです。source属性を再取得しません。</param>
-    internal static PackageChartDiscoverySnapshot BuildPackageChartDiscoverySnapshot(string packagePath, out Exception failure, bool? knownDirectory = null)
+    /// <param name="excludedInstallEntries">保留復元で除外規則を適用する場合に、除外した項目の集計先を渡します。</param>
+    internal static PackageChartDiscoverySnapshot BuildPackageChartDiscoverySnapshot(string packagePath, out Exception failure,
+        bool? knownDirectory = null, HashSet<string> excludedInstallEntries = null)
     {
         failure = null;
         var snapshot = new PackageChartDiscoverySnapshot();
@@ -303,11 +308,16 @@ internal static class PackageInstallEstimationSnapshotBuilder
             string normalizedPath = LongPathFileSystem.NormalizePathForStorage(packagePath);
             snapshot.SourcePath = normalizedPath;
             bool directory = knownDirectory ?? (LongPathFileSystem.GetAttributes(normalizedPath) & FileAttributes.Directory) != 0;
+            if (BmsLibraryPackageInstallService.ExcludeDiscoveryEntry(normalizedPath, directory, excludedInstallEntries))
+            {
+                snapshot.IsComplete = true;
+                return snapshot;
+            }
             IReadOnlyCollection<string> chartPaths;
             RootFileEnumerationResult enumeration = null;
             if (directory)
             {
-                enumeration = EnumerateChartsOnlyFastOnly(normalizedPath);
+                enumeration = EnumerateChartsOnlyFastOnly(normalizedPath, excludedInstallEntries);
                 chartPaths = enumeration.GetPaths(ChartDirectoryScanBuilder.ChartGroupName);
             }
             else if (ChartFileKindResolver.IsSupportedChartFilePath(normalizedPath)) { chartPaths = [normalizedPath]; }
@@ -334,15 +344,17 @@ internal static class PackageInstallEstimationSnapshotBuilder
     /// <summary>
     /// <paramref name="packagePath"/> がディレクトリ型パッケージの場合だけ再帰列挙し、上限超過以外の部分資源は従来どおり推定入力へ渡します。
     /// </summary>
-    internal static PackageInstallSurfaceSnapshot BuildPackageInstallSurfaceSnapshot(string packagePath)
+    /// <param name="excludeUnnecessaryInstallFiles">今回の導入で同梱しないファイルとディレクトリ配下を除外します。</param>
+    internal static PackageInstallSurfaceSnapshot BuildPackageInstallSurfaceSnapshot(string packagePath, bool excludeUnnecessaryInstallFiles = false)
     {
-        return BuildPackageInstallSurfaceSnapshot(packagePath, DefaultSourceSurfaceMaxVisitedFileSystemEntries);
+        return BuildPackageInstallSurfaceSnapshot(packagePath, DefaultSourceSurfaceMaxVisitedFileSystemEntries, excludeUnnecessaryInstallFiles);
     }
 
     /// <summary>
     /// ディレクトリ型パッケージだけに <paramref name="maxVisitedFileSystemEntryCount"/> を適用し、不完全な列挙の状態と観測件数を診断します。
     /// </summary>
-    internal static PackageInstallSurfaceSnapshot BuildPackageInstallSurfaceSnapshot(string packagePath, int maxVisitedFileSystemEntryCount)
+    internal static PackageInstallSurfaceSnapshot BuildPackageInstallSurfaceSnapshot(string packagePath, int maxVisitedFileSystemEntryCount,
+        bool excludeUnnecessaryInstallFiles = false)
     {
         if (string.IsNullOrWhiteSpace(packagePath))
         {
@@ -361,20 +373,19 @@ internal static class PackageInstallEstimationSnapshotBuilder
 
         if (LongPathFileSystem.DirectoryExists(normalizedPath))
         {
-            return CreateDirectoryInstallSurfaceSnapshot(normalizedPath, normalizedPath, maxVisitedFileSystemEntryCount);
+            return BuildDirectoryInstallSurfaceSnapshot(normalizedPath, normalizedPath,
+                EnumerateSourceSurfaceBounded(normalizedPath, maxVisitedFileSystemEntryCount, excludeUnnecessaryInstallFiles),
+                excludeUnnecessaryInstallFiles);
         }
 
         string sourceDirectory = ResolveSourceDirectory(normalizedPath);
-        return CreateFileInstallSurfaceSnapshot(normalizedPath, sourceDirectory);
-    }
-
-    private static PackageInstallSurfaceSnapshot CreateDirectoryInstallSurfaceSnapshot(string sourcePath, string sourceDirectory, int maxVisitedFileSystemEntryCount)
-    {
-        return BuildDirectoryInstallSurfaceSnapshot(sourcePath, sourceDirectory, EnumerateSourceSurfaceBounded(sourceDirectory, maxVisitedFileSystemEntryCount));
+        return CreateFileInstallSurfaceSnapshot(normalizedPath, sourceDirectory, excludeUnnecessaryInstallFiles);
     }
 
     /// <summary>同じ列挙結果から観測済み資源と完全性を捕捉します。通常失敗の部分資源を推定入力から除外しません。</summary>
-    internal static PackageInstallSurfaceSnapshot BuildDirectoryInstallSurfaceSnapshot(string sourcePath, string sourceDirectory, RootFileEnumerationResult enumerationResult)
+    /// <param name="excludeUnnecessaryInstallFiles">この列挙で使った不要ファイルの除外設定です。</param>
+    internal static PackageInstallSurfaceSnapshot BuildDirectoryInstallSurfaceSnapshot(string sourcePath, string sourceDirectory, RootFileEnumerationResult enumerationResult,
+        bool excludeUnnecessaryInstallFiles = false)
     {
         int chartFileCount = enumerationResult.GetPaths(ChartDirectoryScanBuilder.ChartGroupName).Count;
         int resourceFileCount = CountDistinctPaths(
@@ -411,6 +422,7 @@ internal static class PackageInstallEstimationSnapshotBuilder
         {
             SourcePath = sourcePath,
             SourceDirectory = sourceDirectory,
+            ExcludesUnnecessaryInstallFiles = excludeUnnecessaryInstallFiles,
             BundledResources = entry,
             SourceCandidateResources = entry.Clone(),
             ScanMs = enumerationResult?.EnumerationMs ?? 0L,
@@ -426,12 +438,14 @@ internal static class PackageInstallEstimationSnapshotBuilder
         };
     }
 
-    private static PackageInstallSurfaceSnapshot CreateFileInstallSurfaceSnapshot(string sourcePath, string sourceDirectory)
+    private static PackageInstallSurfaceSnapshot CreateFileInstallSurfaceSnapshot(string sourcePath, string sourceDirectory,
+        bool excludeUnnecessaryInstallFiles = false)
     {
         return new PackageInstallSurfaceSnapshot
         {
             SourcePath = sourcePath,
             SourceDirectory = sourceDirectory,
+            ExcludesUnnecessaryInstallFiles = excludeUnnecessaryInstallFiles,
             BundledResources = new DirectoryResourceLookupCache.Entry(),
             SourceCandidateResources = new DirectoryResourceLookupCache.Entry(),
             ScanMs = 0L,
@@ -460,18 +474,24 @@ internal static class PackageInstallEstimationSnapshotBuilder
             enumerationResult?.GetPaths(ChartDirectoryScanBuilder.MovieGroupName) ?? []);
     }
 
-    private static RootFileEnumerationResult EnumerateChartsOnlyFastOnly(string rootDirectory)
+    private static RootFileEnumerationResult EnumerateChartsOnlyFastOnly(string rootDirectory, HashSet<string> excludedInstallEntries)
     {
-        return new FastRootFileEnumerator().EnumerateFiles(
+        FastRootFileEnumerator enumerator = excludedInstallEntries == null
+            ? new FastRootFileEnumerator()
+            : new FastRootFileEnumerator(
+                path => BmsLibraryPackageInstallService.ExcludeDiscoveryEntry(path, directoryEntry: false, excludedInstallEntries),
+                path => BmsLibraryPackageInstallService.ExcludeDiscoveryEntry(path, directoryEntry: true, excludedInstallEntries));
+        return enumerator.EnumerateFiles(
             [rootDirectory],
             [
                 new RootFileEnumerationGroup(ChartDirectoryScanBuilder.ChartGroupName, ChartDirectoryScanBuilder.ChartExtensions)
             ]);
     }
 
-    private static RootFileEnumerationResult EnumerateSourceSurfaceBounded(string rootDirectory, int maxVisitedFileSystemEntryCount)
+    private static RootFileEnumerationResult EnumerateSourceSurfaceBounded(string rootDirectory, int maxVisitedFileSystemEntryCount,
+        bool excludeUnnecessaryInstallFiles)
     {
-        return new BoundedSourceSurfaceEnumerator(maxVisitedFileSystemEntryCount).EnumerateFiles(
+        return new BoundedSourceSurfaceEnumerator(maxVisitedFileSystemEntryCount, excludeUnnecessaryInstallFiles).EnumerateFiles(
             [rootDirectory],
             ChartDirectoryScanBuilder.CreateDefaultEnumerationGroups(includeAllFiles: false));
     }

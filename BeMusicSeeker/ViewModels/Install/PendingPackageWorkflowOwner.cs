@@ -270,7 +270,8 @@ internal interface IPendingPackageStore
         IReadOnlyList<string> approvedDuplicateRemovalChartPaths,
         LibraryOperationNotices notices);
 
-    IReadOnlyList<ChartPackage> GetInstalledOnlyPendingPackages(BMSLibrary library);
+    /// <summary>原本削除と資源上書きそれぞれの対象範囲で全譜面が所持済みの保留を取得します。</summary>
+    IReadOnlyList<ChartPackage> GetInstalledOnlyPendingPackages(BMSLibrary library, bool forResourceOverwrite = false);
 
     IReadOnlyList<ChartFile> GetPendingBmsFormatCharts(BMSLibrary library);
 
@@ -907,7 +908,7 @@ internal sealed class PendingPackageWorkflowOwner
         try
         {
             IReadOnlyList<ChartPackage> packages = await Task.Run(() => Read(
-                (library, operationStore) => operationStore.GetInstalledOnlyPendingPackages(library),
+                (library, operationStore) => operationStore.GetInstalledOnlyPendingPackages(library, forResourceOverwrite: true),
                 operationGate,
                 releaseAcquiredOperationGate: false)) ?? [];
             if (packages.Count == 0)
@@ -1993,9 +1994,10 @@ internal sealed class BmsLibraryPendingPackageStore : IPendingPackageStore
             approvedDuplicateRemovalChartPaths, notices, capability);
     }
 
-    public IReadOnlyList<ChartPackage> GetInstalledOnlyPendingPackages(BMSLibrary library)
+    /// <summary>原本削除と資源上書きの本番の候補取得へそれぞれ接続します。</summary>
+    public IReadOnlyList<ChartPackage> GetInstalledOnlyPendingPackages(BMSLibrary library, bool forResourceOverwrite = false)
     {
-        return library.GetPendingPackagesContainingOnlyInstalledCharts();
+        return library.GetPendingPackagesContainingOnlyInstalledCharts(forResourceOverwrite);
     }
 
     public IReadOnlyList<ChartFile> GetPendingBmsFormatCharts(BMSLibrary library)
@@ -2043,7 +2045,7 @@ internal sealed class BmsLibraryPendingPackageStore : IPendingPackageStore
             packages,
             notices,
             cancellationToken,
-            onEachProcessed, capability: capability);
+            onEachProcessed, capability: capability, preparedOptions: preparedOptions);
     }
 
     private static IReadOnlyList<ChartPackage> ResolvePackages(

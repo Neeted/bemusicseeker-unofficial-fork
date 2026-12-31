@@ -155,7 +155,8 @@ internal sealed partial class BmsLibraryPackageInstallService
         return targetPath.Substring(normalizedRootDirectory.Length);
     }
 
-    public ComponentMovePlanBuildResult BuildComponentMovePlan(IEnumerable<string> installComponentFiles, string destinationDirectory, ISet<string> excludedComponentPaths)
+    /// <summary>同梱ファイルの配置先を求めます。不要ファイル除外は導入の呼出元が指定します。</summary>
+    public ComponentMovePlanBuildResult BuildComponentMovePlan(IEnumerable<string> installComponentFiles, string destinationDirectory, ISet<string> excludedComponentPaths, bool excludeUnnecessaryInstallFiles = false)
     {
         var result = new ComponentMovePlanBuildResult();
         HashSet<string> excludedPathSet = ((excludedComponentPaths != null && excludedComponentPaths.Count > 0) ? new HashSet<string>(excludedComponentPaths, StringComparer.OrdinalIgnoreCase) : null);
@@ -163,6 +164,7 @@ internal sealed partial class BmsLibraryPackageInstallService
         {
             if (LongPathFileSystem.FileExists(installComponentFile))
             {
+                if (excludeUnnecessaryInstallFiles && InstallFileExclusion.IsFileExcluded(installComponentFile)) { continue; }
                 if (excludedPathSet != null && excludedPathSet.Contains(installComponentFile))
                 {
                     result.SkippedByExclusion++;
@@ -180,7 +182,10 @@ internal sealed partial class BmsLibraryPackageInstallService
                 throw new FileNotFoundException("Component path was not found.", installComponentFile);
             }
             string destinationRoot = Path.Combine(destinationDirectory, Path.GetFileName(installComponentFile));
-            foreach (string path in LongPathFileSystem.EnumerateFiles(installComponentFile, "*", System.IO.SearchOption.AllDirectories))
+            IEnumerable<string> files = excludeUnnecessaryInstallFiles
+                ? CaptureInstallSourceContents(installComponentFile, isDirectory: true).Files
+                : LongPathFileSystem.EnumerateFiles(installComponentFile, "*", System.IO.SearchOption.AllDirectories);
+            foreach (string path in files)
             {
                 if (excludedPathSet != null && excludedPathSet.Contains(path))
                 {
@@ -196,6 +201,57 @@ internal sealed partial class BmsLibraryPackageInstallService
         }
         return result;
     }
+
+    /// <summary>導入前の同梱物の件数判定に使う、不要ファイルを除いた元ファイルを捕捉します。</summary>
+    internal static IReadOnlyList<string> CaptureInstallPlacementFiles(string sourcePath, bool isDirectory)
+        => CaptureInstallSourceContents(sourcePath, isDirectory).Files;
+
+    private sealed class InstallSourceContents
+    {
+        internal List<string> Files { get; } = [];
+        internal List<string> Directories { get; } = [];
+        internal List<string> EmptyDirectories { get; } = [];
+        internal HashSet<string> ExcludedFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
+        internal List<string> ExcludedDirectories { get; } = [];
+        internal int ExcludedCount => ExcludedFiles.Count + ExcludedDirectories.Count;
+    }
+
+    private static InstallSourceContents CaptureInstallSourceContents(string sourcePath, bool isDirectory)
+    {
+        var contents = new InstallSourceContents();
+        void AddFile(string path)
+        {
+            if (InstallFileExclusion.IsFileExcluded(path)) { contents.ExcludedFiles.Add(path); }
+            else { contents.Files.Add(path); }
+        }
+        if (!isDirectory)
+        {
+            AddFile(sourcePath);
+            return contents;
+        }
+
+        Stack<string> remaining = new([LongPathFileSystem.NormalizePathForStorage(sourcePath)]);
+        while (remaining.TryPop(out string directory))
+        {
+            if (InstallFileExclusion.IsDirectoryExcluded(directory))
+            {
+                contents.ExcludedDirectories.Add(directory);
+                continue;
+            }
+            (List<string> files, List<string> children) = LongPathFileSystem.ListDirectory(directory, static _ => true);
+            contents.Directories.Add(directory);
+            if (files.Count == 0 && children.Count == 0) { contents.EmptyDirectories.Add(directory); }
+            foreach (string file in files) { AddFile(file); }
+            for (int index = children.Count - 1; index >= 0; index--) { remaining.Push(children[index]); }
+        }
+        return contents;
+    }
+
+    private static bool IsExcludedInstallSourceFile(string path, string sourcePath, InstallSourceContents contents)
+        => !string.IsNullOrWhiteSpace(path) && contents != null
+            && (contents.ExcludedFiles.Contains(path)
+                || (contents.ExcludedDirectories.Count > 0 && IsSameOrContainedPath(path, sourcePath)
+                    && InstallFileExclusion.IsDirectoryExcluded(Path.GetDirectoryName(path))));
 
     private static ISet<string> BuildComponentExclusionSet(IEnumerable<string> excludedComponentPaths, IEnumerable<PackageChartEntry> chartEntries)
     {
@@ -277,7 +333,7 @@ internal sealed partial class BmsLibraryPackageInstallService
         return destinationChartPath;
     }
 
-    /// <summary>通常候補と実譜面先を一度捕捉して型検査し、物理計画にも同じ値を渡します。新規directory一括移動は従来どおり個別component計画を作りません。</summary>
+    /// <summary>通常候補と実譜面先を一度捕捉して型検査し、物理計画にも同じ値を渡します。新規の一括移動では個別の同梱物計画を省きます。</summary>
     private ComponentMovePlanBuildResult ValidatePackageDestinationTypes(
         string sourcePath,
         bool isAutoNaming,
@@ -285,6 +341,9 @@ internal sealed partial class BmsLibraryPackageInstallService
         IEnumerable<string> installComponentFiles,
         IEnumerable<PackageChartEntry> installTargetEntries,
         ISet<string> excludedComponentPaths,
+        InstallSourceContents sourceContents,
+        bool isDirectory,
+        bool moveWholeDirectory,
         out List<KeyValuePair<string, string>> chartDestinationPaths)
     {
         chartDestinationPaths = [];
@@ -294,12 +353,26 @@ internal sealed partial class BmsLibraryPackageInstallService
             destinationDirectory,
             expectedIsDirectory: true);
 
-        if (!isAutoNaming)
+        if (!moveWholeDirectory)
         {
-            componentPlan = BuildComponentMovePlan(
-                installComponentFiles,
-                destinationDirectory,
-                excludedComponentPaths);
+            if (sourceContents == null)
+            {
+                componentPlan = BuildComponentMovePlan(installComponentFiles, destinationDirectory, excludedComponentPaths);
+            }
+            else
+            {
+                componentPlan = new ComponentMovePlanBuildResult();
+                foreach (string file in sourceContents.Files)
+                {
+                    if (excludedComponentPaths.Contains(file)) { continue; }
+                    componentPlan.PlanItems.Add(new ComponentMovePlanItem
+                    {
+                        SourcePath = file,
+                        DestinationPath = Path.Combine(destinationDirectory,
+                            PackageInstallDestinationMap.GetRelativeChartPath(sourcePath, file, isDirectory))
+                    });
+                }
+            }
             ValidateComponentDestinationTypes(componentPlan.PlanItems);
         }
 
@@ -551,10 +624,13 @@ internal sealed partial class BmsLibraryPackageInstallService
         return deduplicated;
     }
 
-    /// <summary>削除対象フォルダを再走査して全譜面が所持済みと確認できたパッケージと、所持済みの単体入力を返します。</summary>
-    public List<ChartPackage> GetPendingPackagesContainingOnlyInstalledCharts(IEnumerable<ChartPackage> pendingPackages, Func<ChartFile, bool> isInstalledChart)
+    /// <summary>対象フォルダを再走査して全譜面が所持済みと確認できたパッケージと、所持済みの単体入力を返します。</summary>
+    /// <param name="excludeUnnecessaryInstallFiles">資源上書きの候補取得だけで使います。原本削除を選ぶ操作では物理的に残っている全譜面の所持を確認します。</param>
+    public List<ChartPackage> GetPendingPackagesContainingOnlyInstalledCharts(IEnumerable<ChartPackage> pendingPackages, Func<ChartFile, bool> isInstalledChart,
+        bool excludeUnnecessaryInstallFiles = false)
     {
         List<ChartPackage> result = [];
+        HashSet<string> excludedInstallEntries = excludeUnnecessaryInstallFiles ? new(StringComparer.OrdinalIgnoreCase) : null;
         foreach (ChartPackage package in pendingPackages ?? [])
         {
             if (package == null || string.IsNullOrWhiteSpace(package.path))
@@ -564,7 +640,8 @@ internal sealed partial class BmsLibraryPackageInstallService
             List<PackageChartEntry> entries;
             if (LongPathFileSystem.DirectoryExists(package.path))
             {
-                PackageChartDiscoverySnapshot discovery = PackageInstallEstimationSnapshotBuilder.BuildPackageChartDiscoverySnapshot(package.path);
+                PackageChartDiscoverySnapshot discovery = PackageInstallEstimationSnapshotBuilder.BuildPackageChartDiscoverySnapshot(
+                    package.path, out _, excludedInstallEntries: excludedInstallEntries);
                 if (!discovery.IsComplete)
                 {
                     continue;
@@ -573,7 +650,7 @@ internal sealed partial class BmsLibraryPackageInstallService
             }
             else
             {
-                entries = package.ChartEntries;
+                entries = excludeUnnecessaryInstallFiles ? [.. EnumeratePendingInstallEntries(package, true)] : package.ChartEntries;
                 // フォルダの存在を確認できない場合に、配下の部分一覧を単体入力へ読み替えない。
                 if (entries.Any(entry => !string.Equals(package.path, entry.Chart.Path, StringComparison.OrdinalIgnoreCase)))
                 {
@@ -644,10 +721,49 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// </summary>
     /// <param name="sourceScopes">要求内で取得済みのsource属性がある場合はentry分類へ共用します。非sourceの通常探索は従来どおりです。</param>
     /// <param name="onInvalidChart">収集時に限り、入力不良と判定した譜面を発見の対象外にし、そのパスを返します。</param>
+    /// <param name="excludeUnnecessaryInstallFiles">新しい導入入力の発見で不要ファイルとその配下を除外する場合はtrueです。</param>
     internal ChartPackageDiscoveryResult SearchChartPackagesRecursivelyWithMetadata(string dirfullpath, bool recursive = false,
         IReadOnlyDictionary<string, PendingPackageScopeObservation> sourceScopes = null, CancellationToken token = default,
-        Action<string> onInvalidChart = null)
-        => DiscoverDirectory(dirfullpath, recursive, sourceScopes: sourceScopes, token: token, onInvalidChart: onInvalidChart);
+        Action<string> onInvalidChart = null, bool excludeUnnecessaryInstallFiles = false)
+    {
+        HashSet<string> excludedInstallEntries = excludeUnnecessaryInstallFiles ? new(StringComparer.OrdinalIgnoreCase) : null;
+        ChartPackageDiscoveryResult result = DiscoverDirectory(dirfullpath, recursive, sourceScopes: sourceScopes,
+            token: token, onInvalidChart: onInvalidChart, excludedInstallEntries: excludedInstallEntries);
+        result.ExcludedInstallEntryCount = excludedInstallEntries?.Count ?? 0;
+        return result;
+    }
+
+    /// <summary>導入入力を展開・発見する前に、実際の種類に応じて除外し、同じ除外ディレクトリの配下を一件にまとめます。</summary>
+    internal static bool ExcludeInstallInput(string path, HashSet<string> excludedInstallEntries)
+        => ExcludeDiscoveryEntry(LongPathFileSystem.NormalizePathForStorage(path),
+            LongPathFileSystem.DirectoryExists(path), excludedInstallEntries);
+
+    /// <summary>既知の種類で除外を判定し、同じ最上位の除外ディレクトリの配下を一件にまとめます。記録先がnullなら除外しません。</summary>
+    internal static bool ExcludeDiscoveryEntry(string path, bool directoryEntry, HashSet<string> excludedInstallEntries)
+    {
+        if (excludedInstallEntries == null
+            || !(directoryEntry ? InstallFileExclusion.IsDirectoryExcluded(path) : InstallFileExclusion.IsFileExcluded(path)))
+        {
+            return false;
+        }
+        string directory = directoryEntry ? path : Path.GetDirectoryName(path);
+        if (directoryEntry || InstallFileExclusion.IsDirectoryExcluded(directory))
+        {
+            for (string parent = Path.GetDirectoryName(directory); InstallFileExclusion.IsDirectoryExcluded(parent); parent = Path.GetDirectoryName(parent))
+            {
+                directory = parent;
+            }
+            excludedInstallEntries.Add(LongPathFileSystem.TrimTrailingDirectorySeparators(directory));
+            return true;
+        }
+        excludedInstallEntries.Add(path);
+        return true;
+    }
+
+    /// <summary>既存保留を今回配置する際の有効譜面を返します。元の保留項目は編集しません。</summary>
+    internal static IEnumerable<PackageChartEntry> EnumeratePendingInstallEntries(ChartPackage package, bool excludeUnnecessaryInstallFiles)
+        => (package?.ChartEntries ?? []).Where(entry => entry?.Chart != null
+            && (!excludeUnnecessaryInstallFiles || !InstallFileExclusion.IsFileExcluded(entry.Chart.Path)));
 
     /// <summary>収集で除外できる、解析器が譜面の内容に由来すると判定した失敗です。</summary>
     internal static bool IsCollectionChartInputFailure(string path, Exception failure)
@@ -678,10 +794,11 @@ internal sealed partial class BmsLibraryPackageInstallService
     }
 
     /// <summary>指定ディレクトリと全ての子を列挙します。譜面は読みません。取消後は残りの列挙を省き、判定側が同じ取消を先に確認します。</summary>
-    private static DiscoveryDirectory CaptureDiscoveryDirectory(string directory, string[] knownEntries, IReadOnlyDictionary<string, PendingPackageScopeObservation> sourceScopes, CancellationToken token)
+    private static DiscoveryDirectory CaptureDiscoveryDirectory(string directory, string[] knownEntries,
+        IReadOnlyDictionary<string, PendingPackageScopeObservation> sourceScopes, CancellationToken token, HashSet<string> excludedInstallEntries)
     {
         var result = new DiscoveryDirectory(directory);
-        if (token.IsCancellationRequested) { return result; }
+        if (token.IsCancellationRequested || ExcludeDiscoveryEntry(directory, directoryEntry: true, excludedInstallEntries)) { return result; }
         string[] entries;
         try { entries = knownEntries ?? [.. LongPathFileSystem.EnumerateFileSystemEntries(directory, "*", System.IO.SearchOption.TopDirectoryOnly)]; }
         catch (Exception exception) { result.ListingFailed = true; result.Failures.Add(exception); return result; }
@@ -699,22 +816,24 @@ internal sealed partial class BmsLibraryPackageInstallService
                 }
                 else { directoryEntry = (LongPathFileSystem.GetAttributes(path) & FileAttributes.Directory) != 0; }
                 if (directoryEntry) { directories.Add(path); }
+                else if (ExcludeDiscoveryEntry(path, directoryEntry: false, excludedInstallEntries)) { continue; }
                 else if (ChartFileKindResolver.IsSupportedChartFilePath(path)) { result.DirectChartPaths.Add(path); }
                 else if (IsAdjacentPreviewAudio(path)) { result.HasAdjacentPreviewAudio = true; }
             }
             catch (Exception failure) { result.Failures.Add(failure); }
         }
-        result.Children.AddRange(directories.Select(child => CaptureDiscoveryDirectory(child, null, sourceScopes, token)));
+        result.Children.AddRange(directories.Select(child => CaptureDiscoveryDirectory(child, null, sourceScopes, token, excludedInstallEntries)));
         return result;
     }
 
     /// <summary>一つのディレクトリを列挙し、譜面を先読みしながら発見します。</summary>
-    private ChartPackageDiscoveryResult DiscoverDirectory(string directory, bool recursive, IReadOnlyList<PackageChartEntry> knownDirectCharts = null, string[] knownEntries = null, CancellationToken token = default, IReadOnlyDictionary<string, PendingPackageScopeObservation> sourceScopes = null, Func<ChartFileSnapshot, ChartFile> fixedEncodingSource = null, Action<string> onInvalidChart = null)
+    private ChartPackageDiscoveryResult DiscoverDirectory(string directory, bool recursive, IReadOnlyList<PackageChartEntry> knownDirectCharts = null, string[] knownEntries = null, CancellationToken token = default, IReadOnlyDictionary<string, PendingPackageScopeObservation> sourceScopes = null, Func<ChartFileSnapshot, ChartFile> fixedEncodingSource = null, Action<string> onInvalidChart = null, HashSet<string> excludedInstallEntries = null)
     {
-        DiscoveryDirectory captured = CaptureDiscoveryDirectory(directory, knownEntries, sourceScopes, token);
+        DiscoveryDirectory captured = CaptureDiscoveryDirectory(directory, knownEntries, sourceScopes, token, excludedInstallEntries);
         var knownPaths = new HashSet<string>((knownDirectCharts ?? []).Select(entry => entry.Chart.Path), StringComparer.OrdinalIgnoreCase);
         using var readAhead = new PackageChartReadAhead(captured.ChartPaths.Where(path => !knownPaths.Contains(path)), fixedEncodingSource, token);
-        return DiscoverCapturedDirectory(captured, recursive, readAhead, knownDirectCharts, token, onInvalidChart: onInvalidChart);
+        return DiscoverCapturedDirectory(captured, recursive, readAhead, knownDirectCharts, token, onInvalidChart: onInvalidChart,
+            excludeUnnecessaryInstallFiles: excludedInstallEntries != null);
     }
 
     /// <summary>
@@ -729,7 +848,7 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// 親一式の収集先を借用する子は既読entryだけを追加し、完全性の確認後に親だけがpackageを生成します。
     /// 子の走査が不完全で譜面を持つ子の有無が確定しない場合は、一式・単体のどちらも確定しません。
     /// </remarks>
-    private ChartPackageDiscoveryResult DiscoverCapturedDirectory(DiscoveryDirectory captured, bool recursive, PackageChartReadAhead readAhead, IReadOnlyList<PackageChartEntry> knownDirectCharts = null, CancellationToken token = default, List<PackageChartEntry> enclosingWholeCharts = null, List<PackageChartEntry> observedEntries = null, Action<string> onInvalidChart = null)
+    private ChartPackageDiscoveryResult DiscoverCapturedDirectory(DiscoveryDirectory captured, bool recursive, PackageChartReadAhead readAhead, IReadOnlyList<PackageChartEntry> knownDirectCharts = null, CancellationToken token = default, List<PackageChartEntry> enclosingWholeCharts = null, List<PackageChartEntry> observedEntries = null, Action<string> onInvalidChart = null, bool excludeUnnecessaryInstallFiles = false)
     {
         string directory = captured.Path;
         observedEntries ??= [];
@@ -739,7 +858,7 @@ internal sealed partial class BmsLibraryPackageInstallService
         if (captured.Failures.Count > 0) { result.IsComplete = false; }
         if (captured.ListingFailed) { result.IncompleteScopes.Add(directory); return result; }
         var directCharts = new List<PackageChartEntry>();
-        var listings = new ChartResourceFolderListings();
+        var listings = new ChartResourceFolderListings(excludeUnnecessaryInstallFiles);
         var knownByPath = knownDirectCharts?.ToDictionary(entry => entry.Chart.Path, StringComparer.OrdinalIgnoreCase);
         bool hasResources = knownDirectCharts != null || captured.HasAdjacentPreviewAudio;
         bool containsCharts = false;
@@ -776,7 +895,8 @@ internal sealed partial class BmsLibraryPackageInstallService
         var children = new List<ChartPackageDiscoveryResult>();
         foreach (DiscoveryDirectory child in captured.Children)
         {
-            ChartPackageDiscoveryResult discovered = DiscoverCapturedDirectory(child, recursive: true, readAhead, token: token, enclosingWholeCharts: wholeCharts, observedEntries: observedEntries, onInvalidChart: onInvalidChart);
+            ChartPackageDiscoveryResult discovered = DiscoverCapturedDirectory(child, recursive: true, readAhead, token: token, enclosingWholeCharts: wholeCharts, observedEntries: observedEntries, onInvalidChart: onInvalidChart,
+                excludeUnnecessaryInstallFiles: excludeUnnecessaryInstallFiles);
             children.Add(discovered);
             result.IsComplete &= discovered.IsComplete;
             result.ContainsCharts |= discovered.ContainsCharts;
@@ -901,9 +1021,9 @@ internal sealed partial class BmsLibraryPackageInstallService
     }
 
     /// <summary>登録入口の既存評価で元配置の結果を確定し、その警告を返します。</summary>
-    internal static IReadOnlyList<ChartWarning> InitializePendingResourceHealth(PackageChartEntry entry)
+    internal static IReadOnlyList<ChartWarning> InitializePendingResourceHealth(PackageChartEntry entry, ChartResourceFolderListings listings = null)
     {
-        IReadOnlyList<ChartWarning> warnings = ApplyPendingResourceHealthProjection(entry, out ResourceHealthMaintenanceSnapshot health);
+        IReadOnlyList<ChartWarning> warnings = ApplyPendingResourceHealthProjection(entry, out ResourceHealthMaintenanceSnapshot health, listings: listings);
         entry.InitializeOriginalResourceHealth(health);
         return warnings;
     }
@@ -948,29 +1068,32 @@ internal sealed partial class BmsLibraryPackageInstallService
     }
 
     /// <summary>一操作の同梱・候補索引を共有し、実導入と同じ譜面相対配置で健康度を更新します。捕捉済み位置は同一対象entryに対応させ、既知空mapを再取得しません。packageなしでは捕捉済みの配置文脈を引き継ぎます。</summary>
+    /// <param name="excludeUnnecessaryInstallFiles">導入設定が有効の場合、資源の存在確認と新規取得する同梱索引で除外規則を使います。</param>
     internal static void RefreshPendingResourceHealth(IEnumerable<PackageChartEntry> entries, ChartPackage package, DirectoryResourceLookupCache cache, DirectoryResourceLookupCache.Entry capturedBundled = null, bool capturedBundledComplete = true,
-        IReadOnlyDictionary<PackageChartEntry, string> relativeDirectories = null)
+        IReadOnlyDictionary<PackageChartEntry, string> relativeDirectories = null, bool excludeUnnecessaryInstallFiles = false)
     {
         List<PackageChartEntry> targets = [.. (entries ?? []).Where(entry => entry?.Chart != null)];
         bool hasDestination = targets.Any(entry => !string.IsNullOrWhiteSpace(entry.Chart.InstallDestination) || entry.Chart.InstallDestinationSuggestions.Count > 0);
-        PackageInstallSurfaceSnapshot surface = capturedBundled == null ? package?.CaptureInstallEstimationSurfaceSnapshot() : null;
+        PackageInstallSurfaceSnapshot surface = capturedBundled == null ? package?.CaptureInstallEstimationSurfaceSnapshot(excludeUnnecessaryInstallFiles) : null;
         if (surface == null && hasDestination && capturedBundled == null)
-        { surface = package?.GetOrBuildInstallEstimationSurfaceSnapshot(out _); }
+        { surface = package?.GetOrBuildInstallEstimationSurfaceSnapshot(out _, excludeUnnecessaryInstallFiles); }
         // 通常失敗の観測済み資源は利用し、未観測の参照だけを未確認として扱います。
         bool bundledComplete = capturedBundled != null ? capturedBundledComplete : package == null || surface?.IsComplete == true;
         DirectoryResourceLookupCache.Entry bundled = capturedBundled ?? surface?.BundledResources;
         IReadOnlyDictionary<PackageChartEntry, string> capturedRelativeDirectories = relativeDirectories ?? CapturePendingRelativeDirectories(targets, package);
+        ChartResourceFolderListings listings = excludeUnnecessaryInstallFiles ? new(true) : null;
         foreach (PackageChartEntry entry in targets)
         {
             string relativeDirectory = capturedRelativeDirectories[entry];
             var placement = ChartResourcePlacement.Select(entry.Chart, bundled ?? entry.ResourcePlacement?.BundledResources, cache,
                 bundled != null ? bundledComplete : entry.ResourcePlacement?.BundledResourcesComplete ?? bundledComplete, relativeDirectory);
-            ApplyPendingResourceHealthProjection(entry, out _, placement);
+            ApplyPendingResourceHealthProjection(entry, out _, placement, listings);
         }
     }
 
     /// <summary>各項目の警告件数を評価します。起動時読込みでは元配置結果も明示的に確定します。</summary>
-    internal static int ApplyPendingResourceHealthProjectionToEntries(IEnumerable<PackageChartEntry> entries, bool initializeOriginal = false)
+    internal static int ApplyPendingResourceHealthProjectionToEntries(IEnumerable<PackageChartEntry> entries, bool initializeOriginal = false,
+        ChartResourceFolderListings listings = null)
     {
         int warningEntryCount = 0;
         foreach (PackageChartEntry entry in entries ?? [])
@@ -980,7 +1103,9 @@ internal sealed partial class BmsLibraryPackageInstallService
                 continue;
             }
 
-            IReadOnlyList<ChartWarning> warnings = initializeOriginal ? InitializePendingResourceHealth(entry) : ApplyPendingResourceHealthProjection(entry);
+            IReadOnlyList<ChartWarning> warnings = initializeOriginal
+                ? InitializePendingResourceHealth(entry, listings)
+                : ApplyPendingResourceHealthProjection(entry, out _, listings: listings);
             if (warnings.Count > 0)
             {
                 warningEntryCount++;
@@ -1036,7 +1161,7 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// <param name="includeUnverifiedResources">原本整理の計画で、存在を確定できない資源も自己資源に数えます。</param>
     /// <param name="listings">同じ処理の間だけ共有するフォルダの一覧です。省略時と原本整理の計画では一件ずつ確認します。</param>
     private static bool HasResourceBearingNestedCharts(IReadOnlyList<PackageChartEntry> entries, CancellationToken token,
-        bool includeUnverifiedResources = false, ChartResourceFolderListings listings = null)
+        bool includeUnverifiedResources = false, ChartResourceFolderListings listings = null, bool excludeUnnecessaryInstallFiles = false)
     {
         var chartDirectories = new HashSet<string>(entries.Select(entry => Path.GetDirectoryName(entry.Chart.Path)), StringComparer.OrdinalIgnoreCase);
         if (chartDirectories.Count < 2) { return false; }
@@ -1048,7 +1173,7 @@ internal sealed partial class BmsLibraryPackageInstallService
             string directory = Path.GetDirectoryName(entry.Chart.Path);
             if (resourceOwners.Contains(directory)) { continue; }
             var current = new ChartResourcePlacement(ChartResourcePlacementBasis.Current, directory,
-                preserveUnverifiedPhysicalResources: includeUnverifiedResources);
+                preserveUnverifiedPhysicalResources: includeUnverifiedResources, excludeUnnecessaryInstallFiles: excludeUnnecessaryInstallFiles);
             foreach (ChartResourceReference reference in entry.AcquirePackageLayoutDefinitions())
             {
                 if (reference.Usage != ChartResourceUsage.Normal || reference.Classification != ChartResourceClassification.Matchable
@@ -1472,7 +1597,7 @@ internal sealed partial class BmsLibraryPackageInstallService
         FileDbMutationReceipt receipt = MovePackageFilesWithReceipt(
             package,
             installationDirectory,
-            options,
+            options == null ? null : options with { ExcludeUnnecessaryInstallFiles = false },
             createFolderPath,
             getDisplayedExceptionMessage,
             fileMutationService,
@@ -1573,6 +1698,10 @@ internal sealed partial class BmsLibraryPackageInstallService
         { return installationDirectory; }
         List<PackageChartEntry> entries = SelectInstallTargetEntries(package?.ChartEntries,
             new HashSet<string>([package.path], StringComparer.OrdinalIgnoreCase), package.path, isSingleFile);
+        if (options?.ExcludeUnnecessaryInstallFiles == true)
+        {
+            entries.RemoveAll(entry => InstallFileExclusion.IsFileExcluded(entry.Chart.Path));
+        }
         return ResolveNewInstallDestination(entries.Select(entry => entry.Chart), options, createFolderPath, reservedDestinations);
     }
 
@@ -1603,6 +1732,7 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// <param name="onMutationScopePrepared">読み取りpreflightで実src/dstを確定した後、最初の物理副作用前に条件付きPを取得します。falseはBusyの継続可能な未処理、trueはcleanup終端まで保持する受理を表します。</param>
     /// <param name="preparedDestinationDirectory">同じ受理操作で停止前に固定した実宛先。指定時は名前計算を繰り返しません。</param>
     /// <param name="moveTimings">物理的な準備の時間を操作単位で集計する任意の診断先です。</param>
+    /// <param name="installInputReferences">不要ファイルが残る場合に追加整理から保護する、開始時の保留の元入力です。</param>
     internal PackageInstallSessionMoveResult MovePackageFilesForInstallSession(
         ChartPackage package,
         string installationDirectory,
@@ -1624,7 +1754,8 @@ internal sealed partial class BmsLibraryPackageInstallService
         Func<string, string, bool> onMutationScopePrepared = null,
         string preparedDestinationDirectory = null,
         PendingInstallInputProtection pendingInputProtection = null,
-        OperationPhaseTimings<EstimatedInstallMovePhase> moveTimings = null)
+        OperationPhaseTimings<EstimatedInstallMovePhase> moveTimings = null,
+        IReadOnlyList<PendingInstallInputReference> installInputReferences = null)
     {
         PackageInstallExecutionResult executionResult = null;
         PackageInstallSessionPhysicalMutation physicalMutation = null;
@@ -1657,7 +1788,8 @@ internal sealed partial class BmsLibraryPackageInstallService
             onMutationScopePrepared: onMutationScopePrepared,
             preparedDestinationDirectory: preparedDestinationDirectory,
             pendingInputProtection: pendingInputProtection,
-            moveTimings: moveTimings);
+            moveTimings: moveTimings,
+            installInputReferences: installInputReferences);
         return new PackageInstallSessionMoveResult(executionResult, physicalMutation, failureReceipt, isPreflightRefusal);
     }
 
@@ -1686,7 +1818,8 @@ internal sealed partial class BmsLibraryPackageInstallService
         Func<string, string, bool> onMutationScopePrepared = null,
         string preparedDestinationDirectory = null,
         PendingInstallInputProtection pendingInputProtection = null,
-        OperationPhaseTimings<EstimatedInstallMovePhase> moveTimings = null)
+        OperationPhaseTimings<EstimatedInstallMovePhase> moveTimings = null,
+        IReadOnlyList<PendingInstallInputReference> installInputReferences = null)
     {
         isPreflightRefusal = false;
         if (package == null)
@@ -1729,12 +1862,31 @@ internal sealed partial class BmsLibraryPackageInstallService
             }
 
             bool isAutoNaming = string.IsNullOrWhiteSpace(installationDirectory);
-            List<string> installComponentFiles = isSingleFile
+            InstallSourceContents sourceContents = sourceCleanupPolicy != PackageSourceCleanupPolicy.MergeOwnedSourceContents
+                && options?.ExcludeUnnecessaryInstallFiles == true
+                ? CaptureInstallSourceContents(sourcePath, isDirectory)
+                : null;
+            bool hasExcludedContents = sourceContents?.ExcludedCount > 0;
+            if (hasExcludedContents)
+            {
+                logInstallPerformance?.Invoke($"install_file_exclusion phase=placement path={sourcePath} count={sourceContents.ExcludedCount}");
+                if (pendingInputProtection == null && installInputReferences != null)
+                {
+                    pendingInputProtection = new PendingInstallInputProtection(package, installInputReferences);
+                }
+            }
+            bool moveWholeDirectory = isAutoNaming && isDirectory && !hasExcludedContents;
+            List<string> installComponentFiles = sourceContents?.Files ?? (isSingleFile
                 ? [sourcePath]
-                : [.. LongPathFileSystem.EnumerateFileSystemEntries(sourcePath)];
+                : [.. LongPathFileSystem.EnumerateFileSystemEntries(sourcePath)]);
             var installComponentPathSet = new HashSet<string>(installComponentFiles, StringComparer.OrdinalIgnoreCase);
+            IEnumerable<PackageChartEntry> chartEntries = package.ChartEntries;
+            if (hasExcludedContents)
+            {
+                chartEntries = chartEntries.Where(entry => !IsExcludedInstallSourceFile(entry?.Chart?.Path, sourcePath, sourceContents));
+            }
             (List<PackageChartEntry> installTargetEntries, ISet<string> componentExclusionPaths) = SelectPackagePlacementInputs(
-                package.ChartEntries, installComponentPathSet, sourcePath, isSingleFile,
+                chartEntries, installComponentPathSet, sourcePath, isSingleFile,
                 isAutoNaming ? null : existingHashes ?? EmptyPrimaryHashLookup.Instance, excludedComponentPaths);
 
             string destinationDirectory;
@@ -1778,6 +1930,9 @@ internal sealed partial class BmsLibraryPackageInstallService
                     installComponentFiles,
                     installTargetEntries,
                     componentExclusionPaths,
+                    sourceContents,
+                    isDirectory,
+                    moveWholeDirectory,
                     out chartDestinationPaths);
             }
             catch (FileDbMutationDestinationTypeConflictException exception)
@@ -1811,18 +1966,22 @@ internal sealed partial class BmsLibraryPackageInstallService
             var sourceCleanupDirectories = new List<FileDbMutationCleanupPathPlan>();
             var reservedTemporaryPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             List<string> sourceFilesBeforeMutation = null;
+            List<string> excludedSourceDirectories = [];
             List<string> sourceCleanupBoundaryDirectories = [sourcePath];
-            if (!isAutoNaming
+            bool verifyResidualCleanup = (!isAutoNaming || hasExcludedContents)
                 && (sourceCleanupPolicy == PackageSourceCleanupPolicy.DeleteVerifiedResidualContents
-                    || sourceCleanupPolicy == PackageSourceCleanupPolicy.MergeOwnedSourceContents))
+                    || sourceCleanupPolicy == PackageSourceCleanupPolicy.MergeOwnedSourceContents
+                    || (hasExcludedContents && TempDirectoryPublisher.IsManagedPath(sourcePath)));
+            if (verifyResidualCleanup)
             {
                 try
                 {
-                    sourceFilesBeforeMutation = isSingleFile
-                        ? [sourcePath]
-                        : [.. LongPathFileSystem.EnumerateFiles(sourcePath, "*", System.IO.SearchOption.AllDirectories)];
+                    (IReadOnlyList<string> excludedFiles, List<string> excludedDirectories) = CaptureExcludedCleanupContents(sourcePath, sourceContents);
+                    excludedSourceDirectories = excludedDirectories;
+                    sourceFilesBeforeMutation = [.. EnumerateInstallResidualSourceFiles(sourcePath, isDirectory, sourceContents), .. excludedFiles];
 
-                    if (package.delete_parent)
+                    if (package.delete_parent && !isAutoNaming
+                        && sourceCleanupPolicy != PackageSourceCleanupPolicy.PreserveUnconsumedContents)
                     {
                         string parentPath = Path.GetDirectoryName(sourcePath);
                         bool destinationSharesParentRange = !string.IsNullOrWhiteSpace(parentPath)
@@ -1854,7 +2013,7 @@ internal sealed partial class BmsLibraryPackageInstallService
                 }
             }
 
-            if (isAutoNaming && isDirectory)
+            if (moveWholeDirectory)
             {
                 mutationPaths.Add(CreateMutationPathPlan(
                     sourcePath,
@@ -1874,7 +2033,6 @@ internal sealed partial class BmsLibraryPackageInstallService
             }
             else
             {
-                componentPlan ??= BuildComponentMovePlan(installComponentFiles, destinationDirectory, componentExclusionPaths);
                 (IReadOnlyList<ComponentMovePlanItem> PlanItems, IReadOnlyList<string> SourceCleanupFiles) finalComponents = BuildFinalComponentMovePlan(componentPlan.PlanItems, chartDestinationPaths, destinationDirectory, options, logInstallPerformance);
                 sourceCleanupFiles.AddRange(finalComponents.SourceCleanupFiles);
                 foreach (ComponentMovePlanItem component in finalComponents.PlanItems)
@@ -1904,15 +2062,24 @@ internal sealed partial class BmsLibraryPackageInstallService
                         reservedTemporaryPaths));
                 }
 
+                if (isAutoNaming && sourceContents != null)
+                {
+                    foreach (string directory in sourceContents.EmptyDirectories.Where(path => !IsSamePath(path, sourcePath)))
+                    {
+                        mutationPaths.Add(CreateMutationPathPlan(directory, BuildDestinationChartPath(sourcePath, destinationDirectory, directory),
+                            isDirectory: true, destinationExists: false, reservedTemporaryPaths));
+                    }
+                }
                 if (isDirectory)
                 {
-                    foreach (string sourceDirectoryPath in LongPathFileSystem.EnumerateDirectories(
-                        sourcePath,
-                        "*",
-                        System.IO.SearchOption.AllDirectories)
-                        .OrderByDescending(path => path.Length))
+                    IEnumerable<string> sourceDirectories = sourceContents?.Directories
+                        ?? LongPathFileSystem.EnumerateDirectories(sourcePath, "*", System.IO.SearchOption.AllDirectories);
+                    foreach (string sourceDirectoryPath in sourceDirectories.OrderByDescending(path => path.Length))
                     {
-                        sourceCleanupDirectories.Add(new FileDbMutationCleanupPathPlan(sourceDirectoryPath, recursive: false));
+                        if (!IsSamePath(sourceDirectoryPath, sourcePath))
+                        {
+                            sourceCleanupDirectories.Add(new FileDbMutationCleanupPathPlan(sourceDirectoryPath, recursive: false));
+                        }
                     }
                     sourceCleanupDirectories.Add(new FileDbMutationCleanupPathPlan(sourcePath, recursive: false));
                 }
@@ -1934,7 +2101,10 @@ internal sealed partial class BmsLibraryPackageInstallService
                                     System.IO.SearchOption.AllDirectories)
                                     .OrderByDescending(path => path.Length))
                                 {
-                                    sourceCleanupDirectories.Add(new FileDbMutationCleanupPathPlan(parentDirectoryPath, recursive: false));
+                                    if (sourceContents == null || !InstallFileExclusion.IsDirectoryExcluded(parentDirectoryPath))
+                                    {
+                                        sourceCleanupDirectories.Add(new FileDbMutationCleanupPathPlan(parentDirectoryPath, recursive: false));
+                                    }
                                 }
                             }
                             catch (Exception ex)
@@ -1952,8 +2122,7 @@ internal sealed partial class BmsLibraryPackageInstallService
                     }
                 }
 
-                if (sourceCleanupPolicy == PackageSourceCleanupPolicy.DeleteVerifiedResidualContents
-                    || sourceCleanupPolicy == PackageSourceCleanupPolicy.MergeOwnedSourceContents)
+                if (verifyResidualCleanup)
                 {
                     HashSet<string> plannedDestinationChartPaths = new(
                         chartDestinationPaths
@@ -1974,10 +2143,14 @@ internal sealed partial class BmsLibraryPackageInstallService
                         sourceCleanupBoundaryDirectories,
                         sourceCleanupPolicy,
                         pendingInputProtection,
+                        sourceContents?.ExcludedDirectories,
+                        path => IsExcludedInstallSourceFile(path, sourcePath, sourceContents),
                         out List<string> verifiedResidualCleanupFiles,
                         out string residualCleanupDecisionReason))
                     {
                         sourceCleanupFiles.AddRange(verifiedResidualCleanupFiles);
+                        sourceCleanupDirectories.InsertRange(0, excludedSourceDirectories.OrderByDescending(path => path.Length)
+                            .Select(path => new FileDbMutationCleanupPathPlan(path, recursive: false)));
                         logInstallPerformance?.Invoke(
                             "package_source_cleanup verified_residuals path="
                             + sourcePath
@@ -2224,6 +2397,76 @@ internal sealed partial class BmsLibraryPackageInstallService
         return ChartFileProjection.WithInstalledPath(source, installedPath);
     }
 
+    private static IEnumerable<string> EnumerateInstallResidualSourceFiles(string sourcePath, bool isDirectory, InstallSourceContents contents)
+        => contents?.Files ?? (isDirectory ? LongPathFileSystem.EnumerateFiles(sourcePath, "*", System.IO.SearchOption.AllDirectories) : [sourcePath]);
+
+    private static (IReadOnlyList<string> Files, List<string> Directories) CaptureExcludedCleanupContents(string sourcePath, InstallSourceContents contents)
+    {
+        if (contents == null || contents.ExcludedCount == 0) { return ([], []); }
+        var checkedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void RequireLocalPath(string path)
+        {
+            for (string current = path; IsSameOrContainedPath(current, sourcePath) && checkedPaths.Add(current); current = Path.GetDirectoryName(current))
+            {
+                if ((LongPathFileSystem.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                {
+                    throw new IOException("The excluded path reaches a filesystem reparse point: " + current);
+                }
+            }
+        }
+
+        // 除外ディレクトリの中身を削除計画に加えるときは、リンク越しに本人の範囲を広げません。
+        List<string> files = [.. contents.ExcludedFiles];
+        List<string> directories = [];
+        foreach (string file in files) { RequireLocalPath(file); }
+        Stack<string> remaining = new(contents.ExcludedDirectories);
+        while (remaining.TryPop(out string directory))
+        {
+            RequireLocalPath(directory);
+            directories.Add(directory);
+            (List<string> directoryFiles, List<string> children) = LongPathFileSystem.ListDirectory(directory, static _ => true);
+            foreach (string file in directoryFiles) { RequireLocalPath(file); }
+            files.AddRange(directoryFiles);
+            foreach (string child in children) { remaining.Push(child); }
+        }
+        return (files, directories);
+    }
+
+    /// <summary>不要ファイルを含む清掃だけの導入で、通常の残存確認を通った本人の元入力だけを確定後の削除に渡します。除外がなければ従来の清掃計画を使います。</summary>
+    internal static FileDbMutationPlan TryBuildExcludedInstallCleanupPlan(string sourcePath, bool isDirectory,
+        IInstalledChartLookupIndex independentlyOwnedLookup, PendingInstallInputProtection pendingInputProtection, Action<string> logInfo)
+    {
+        InstallSourceContents contents = CaptureInstallSourceContents(sourcePath, isDirectory);
+        if (contents.ExcludedCount == 0) { return null; }
+        logInfo?.Invoke($"install_file_exclusion phase=placement path={sourcePath} count={contents.ExcludedCount}");
+
+        List<string> verifiedFiles = [];
+        List<FileDbMutationCleanupPathPlan> verifiedDirectories = [];
+        try
+        {
+            (IReadOnlyList<string> excludedFiles, List<string> directories) = CaptureExcludedCleanupContents(sourcePath, contents);
+            IEnumerable<string> files = EnumerateInstallResidualSourceFiles(sourcePath, isDirectory, contents).Concat(excludedFiles);
+            if (TryBuildVerifiedResidualCleanupFiles(files, [], independentlyOwnedLookup, null, [sourcePath],
+                PackageSourceCleanupPolicy.DeleteVerifiedResidualContents, pendingInputProtection, contents.ExcludedDirectories,
+                path => IsExcludedInstallSourceFile(path, sourcePath, contents), out verifiedFiles, out string reason))
+            {
+                verifiedDirectories.AddRange(contents.Directories.Concat(directories).OrderByDescending(path => path.Length)
+                    .Select(path => new FileDbMutationCleanupPathPlan(path, recursive: false)));
+            }
+            else
+            {
+                logInfo?.Invoke($"package_source_cleanup residuals_retained path={sourcePath} reason={reason}");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            verifiedFiles.Clear();
+            verifiedDirectories.Clear();
+            logInfo?.Invoke($"package_source_cleanup preflight_scan_failed path={sourcePath} errorType={ex.GetType().FullName} error={ex.Message}");
+        }
+        return new FileDbMutationPlan(Guid.NewGuid(), [], verifiedFiles, verifiedDirectories, recursiveSourceCleanup: false);
+    }
+
     private static bool TryBuildVerifiedResidualCleanupFiles(
         IEnumerable<string> sourceFilesBeforeMutation,
         IEnumerable<string> plannedSourceCleanupFiles,
@@ -2232,6 +2475,8 @@ internal sealed partial class BmsLibraryPackageInstallService
         IEnumerable<string> cleanupBoundaryDirectories,
         PackageSourceCleanupPolicy sourceCleanupPolicy,
         PendingInstallInputProtection pendingInputProtection,
+        IReadOnlyList<string> excludedDirectoryRoots,
+        Func<string, bool> isExcludedInstallSourceFile,
         out List<string> verifiedResidualCleanupFiles,
         out string reason)
     {
@@ -2248,13 +2493,9 @@ internal sealed partial class BmsLibraryPackageInstallService
             StringComparer.OrdinalIgnoreCase);
         List<string> residualFiles = [.. (sourceFilesBeforeMutation ?? [])
             .Where(path => !string.IsNullOrWhiteSpace(path) && !plannedCleanupPaths.Contains(path))];
-        if (residualFiles.Count == 0)
-        {
-            reason = "safe_cleanup_allowed no_residual_candidates";
-            return true;
-        }
-
-        if (residualFiles.Any(path => pendingInputProtection?.IsReferencedByOtherPackage(path) == true))
+        if (pendingInputProtection != null
+            && (residualFiles.Any(path => pendingInputProtection.IsReferencedByOtherPackage(path))
+                || (excludedDirectoryRoots ?? []).Any(path => pendingInputProtection.IsReferencedByOtherPackage(path, candidateIsDirectory: true))))
         {
             reason = "residual_referenced_by_other_pending_package";
             return false;
@@ -2262,6 +2503,11 @@ internal sealed partial class BmsLibraryPackageInstallService
 
         foreach (string residualFilePath in residualFiles)
         {
+            if (isExcludedInstallSourceFile(residualFilePath))
+            {
+                verifiedResidualCleanupFiles.Add(residualFilePath);
+                continue;
+            }
             if (!IsSupportedChartFilePath(residualFilePath))
             {
                 reason = "residual_non_chart_file path=" + residualFilePath;
@@ -2309,8 +2555,9 @@ internal sealed partial class BmsLibraryPackageInstallService
             verifiedResidualCleanupFiles.Add(residualFilePath);
         }
 
-        reason = "safe_cleanup_allowed residual_files_all_independently_owned count="
-            + verifiedResidualCleanupFiles.Count;
+        reason = verifiedResidualCleanupFiles.Count == 0
+            ? "safe_cleanup_allowed no_residual_candidates"
+            : "safe_cleanup_allowed residual_files_verified count=" + verifiedResidualCleanupFiles.Count;
         return true;
     }
 
@@ -2660,8 +2907,9 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// <param name="fullySelectedDirectories">元入力で直下全項目を選択した不変集合です。nullだけが未捕捉で、既知空は確保先から再判定しません。</param>
     /// <param name="requireCompleteUsedResourcesForAutoInstall">音声以外の使用画像・動画・補助画像も必須にする場合はtrue。音源の条件は変えません。今回の操作で捕捉済みの値を渡します。</param>
     /// <param name="autoNewInstallMinAudioHealth">各譜面の同梱分の音源充足率に要求する最低値。90～100の範囲外は自動新規導入を許可しません。今回の操作で捕捉済みの値を渡します。</param>
-    /// <param name="intakeOptions">新規入力に対するサブフォルダ譜面の設定です。実変更が必要なら分類を呼出元へ引き継ぎます。省略時は分類のみ行います。</param>
+    /// <param name="intakeOptions">受理時に捕捉した、不要ファイル除外とサブフォルダ譜面整理を含む導入設定です。</param>
     /// <param name="progressWriter">実際のパッケージ検出と確認の通知先です。</param>
+    /// <param name="excludedInstallEntries">書庫を展開する前の除外記録を引き継ぐ場合に渡します。</param>
     public AutoInstallWorkflowResult PrepareAutoInstallWorkflow(
         IEnumerable<string> installPaths,
         IEnumerable<ChartPackage> currentPendingPackages,
@@ -2669,9 +2917,12 @@ internal sealed partial class BmsLibraryPackageInstallService
         Func<ChartFile, bool> isInstalledChart,
         IPrimaryHashLookup installedChartLookup = null,
         CancellationToken token = default, bool requireCompleteUsedResourcesForAutoInstall = false, IReadOnlySet<string> fullySelectedDirectories = null,
-        int autoNewInstallMinAudioHealth = 99, BmsLibraryOptionsSnapshot intakeOptions = null, IPackageInstallProgressWriter progressWriter = null)
+        int autoNewInstallMinAudioHealth = 99, BmsLibraryOptionsSnapshot intakeOptions = null, IPackageInstallProgressWriter progressWriter = null,
+        HashSet<string> excludedInstallEntries = null)
     {
-        var result = new AutoInstallWorkflowResult();
+        var result = new AutoInstallWorkflowResult { OptionsSnapshot = intakeOptions };
+        bool excludeUnnecessaryInstallFiles = intakeOptions?.ExcludeUnnecessaryInstallFiles == true;
+        excludedInstallEntries = excludeUnnecessaryInstallFiles ? excludedInstallEntries ?? new(StringComparer.OrdinalIgnoreCase) : null;
         var totalStopwatch = Stopwatch.StartNew();
         var discoveryStopwatch = Stopwatch.StartNew();
         List<string> normalizedInstallPaths = [.. (installPaths ?? [])
@@ -2679,13 +2930,15 @@ internal sealed partial class BmsLibraryPackageInstallService
             .Distinct(StringComparer.OrdinalIgnoreCase)];
         if (token.IsCancellationRequested)
         {
+            result.ExcludedInstallEntryCount = excludedInstallEntries?.Count ?? 0;
             totalStopwatch.Stop();
             result.TotalMs = totalStopwatch.ElapsedMilliseconds;
             return result;
         }
         fullySelectedDirectories ??= PackageInstallInputSelection.Capture(normalizedInstallPaths);
         List<string> effectiveInputPaths = [.. PackageInstallInputSelection.NormalizeForExpansion(normalizedInstallPaths, fullySelectedDirectories)
-            .Select(LongPathFileSystem.NormalizePathForStorage).Distinct(StringComparer.OrdinalIgnoreCase)];
+            .Select(LongPathFileSystem.NormalizePathForStorage).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(path => !excludeUnnecessaryInstallFiles || !ExcludeInstallInput(path, excludedInstallEntries))];
         var explicitDirectories = new HashSet<string>(effectiveInputPaths.Where(LongPathFileSystem.DirectoryExists), StringComparer.OrdinalIgnoreCase);
         // 除外後の取得順とは分け、従来の親bucket出現順・直下file順・directory順を操作内だけ捕捉します。
         // 同じ親を後から指定したfileもそのbucketへ戻るため、生の入力ordinalによる全体sortは行いません。
@@ -2735,11 +2988,12 @@ internal sealed partial class BmsLibraryPackageInstallService
         // 多数のフォルダを直接選んだ入力でも並列に読めるよう、先読みはフォルダをまたいで一つにします。発見と進捗の通知は入力順です。
         void DiscoverEach(IEnumerable<string> directories)
         {
-            List<DiscoveryDirectory> captured = [.. directories.Select(directory => CaptureDiscoveryDirectory(directory, null, sourceScopes, token))];
+            List<DiscoveryDirectory> captured = [.. directories.Select(directory => CaptureDiscoveryDirectory(directory, null, sourceScopes, token, excludedInstallEntries))];
             using var readAhead = new PackageChartReadAhead(captured.SelectMany(directory => directory.ChartPaths), fixedEncodingSource, token);
             foreach (DiscoveryDirectory directory in captured)
             {
-                AddDiscovery(DiscoverCapturedDirectory(directory, recursive: false, readAhead, token: token));
+                AddDiscovery(DiscoverCapturedDirectory(directory, recursive: false, readAhead, token: token,
+                    excludeUnnecessaryInstallFiles: excludeUnnecessaryInstallFiles));
             }
         }
         foreach (IGrouping<string, string> group in remainingInputPaths.GroupBy(Path.GetDirectoryName, StringComparer.OrdinalIgnoreCase))
@@ -2752,14 +3006,15 @@ internal sealed partial class BmsLibraryPackageInstallService
             }
             if (fullySelectedDirectories.Contains(group.Key))
             {
-                AddDiscovery(DiscoverDirectory(group.Key, recursive: false, token: token, sourceScopes: sourceScopes, fixedEncodingSource: fixedEncodingSource));
+                AddDiscovery(DiscoverDirectory(group.Key, recursive: false, token: token, sourceScopes: sourceScopes, fixedEncodingSource: fixedEncodingSource,
+                    excludedInstallEntries: excludedInstallEntries));
                 continue;
             }
             List<string> chartPaths = [.. group.Where(path => LongPathFileSystem.FileExists(path) && ChartFileKindResolver.IsSupportedChartFilePath(path))];
             var direct = new ChartPackageDiscoveryResult();
             List<PackageChartEntry> directCharts = direct.ObservedEntries;
             bool promote = false;
-            var listings = new ChartResourceFolderListings();
+            var listings = new ChartResourceFolderListings(excludeUnnecessaryInstallFiles);
             string[] parentEntries = null;
             using var directReadAhead = new PackageChartReadAhead(chartPaths, fixedEncodingSource, token);
             foreach (string path in chartPaths)
@@ -2781,7 +3036,8 @@ internal sealed partial class BmsLibraryPackageInstallService
             }
             if (promote && direct.IsComplete)
             {
-                AddDiscovery(DiscoverDirectory(group.Key, recursive: false, directCharts, parentEntries, token, sourceScopes: sourceScopes, fixedEncodingSource: fixedEncodingSource));
+                AddDiscovery(DiscoverDirectory(group.Key, recursive: false, directCharts, parentEntries, token, sourceScopes: sourceScopes, fixedEncodingSource: fixedEncodingSource,
+                    excludedInstallEntries: excludedInstallEntries));
             }
             else
             {
@@ -2805,7 +3061,9 @@ internal sealed partial class BmsLibraryPackageInstallService
             if (LongPathFileSystem.TryNormalizePhysicalScopePath(discovery.SourceDirectory, out string directory)) { directoryInputs.Add(directory); }
         }
         List<PendingPackageNormalizationGroup> normalizations = DiscoverPendingPackageNormalizations(
-            normalizablePending, inputEmitPositions.Keys, directoryInputs, token, discoveries, sourceScopes, fixedEncodingSource);
+            normalizablePending, inputEmitPositions.Keys, directoryInputs, token, discoveries, sourceScopes, fixedEncodingSource,
+            excludedInstallEntries: excludedInstallEntries);
+        result.ExcludedInstallEntryCount = excludedInstallEntries?.Count ?? 0;
         result.PendingPackageNormalizations.AddRange(normalizations);
         var normalizedSources = new HashSet<ChartPackage>(normalizations.SelectMany(group => group.Sources));
         var normalizationsByRoot = normalizations.ToDictionary(group => group.RootPath, StringComparer.OrdinalIgnoreCase);
@@ -2913,7 +3171,7 @@ internal sealed partial class BmsLibraryPackageInstallService
                 try
                 {
                     List<NestedChartAdjustment> adjustments = PlanNestedChartAdjustments(package,
-                        intakeOptions.DisableZeroNoteNestedCharts, intakeOptions.MoveNestedChartsWithMissingAudio, token);
+                        intakeOptions.DisableZeroNoteNestedCharts, intakeOptions.MoveNestedChartsWithMissingAudio, token, excludeUnnecessaryInstallFiles);
                     if (adjustments.Count > 0) { result.NestedChartAdjustments.Add(package, adjustments); }
                 }
                 catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
@@ -2983,9 +3241,11 @@ internal sealed partial class BmsLibraryPackageInstallService
 
     /// <summary>発見済み作品を新規導入候補と要推定の保留候補に分類します。既存保留の整理や入力の再探索は行いません。</summary>
     /// <param name="progressWriter">確認の対象と処理済みパッケージ数の通知先です。</param>
+    /// <param name="excludeUnnecessaryInstallFiles">操作設定を持たない収集前の検査では明示します。省略時は準備済みの操作設定を使います。</param>
     internal static void ClassifyInstallPackages(AutoInstallWorkflowResult result, List<ChartPackage> discoveredPackages,
         Func<ChartFile, bool> isInstalledChart, IPrimaryHashLookup installedChartLookup, bool requireCompleteUsedResourcesForAutoInstall,
-        int autoNewInstallMinAudioHealth, bool reuseInspectedSource = false, IPackageInstallProgressWriter progressWriter = null)
+        int autoNewInstallMinAudioHealth, bool reuseInspectedSource = false, IPackageInstallProgressWriter progressWriter = null,
+        bool? excludeUnnecessaryInstallFiles = null)
     {
         var classificationStopwatch = Stopwatch.StartNew();
         var installedCheckStopwatch = Stopwatch.StartNew();
@@ -3023,11 +3283,14 @@ internal sealed partial class BmsLibraryPackageInstallService
         foreach (ChartPackage pkg in discoveredPackages)
         {
             bool isSingleFilePackage = !PendingPackageScopeObservation.IsDirectoryPackage(pkg);
+            bool excludeResources = (excludeUnnecessaryInstallFiles ?? result.OptionsSnapshot?.ExcludeUnnecessaryInstallFiles) == true
+                && !result.RegistrationOnlyPackages.Contains(pkg);
             // 入れ子の判定と健康度の評価は同じ一覧を使います。平坦なフォルダから分かれた単体は同じ親が続くため、その間だけ一覧を共有します。それ以外は持ち越さず、保持量を抑えます。
             string singleFileDirectory = isSingleFilePackage ? Path.GetDirectoryName(pkg.path) : null;
-            if (listings == null || singleFileDirectory == null || !string.Equals(singleFileDirectory, listedSingleFileDirectory, StringComparison.Ordinal))
+            if (listings == null || excludeResources != listings.ExcludesUnnecessaryInstallFiles
+                || singleFileDirectory == null || !string.Equals(singleFileDirectory, listedSingleFileDirectory, StringComparison.Ordinal))
             {
-                listings = new ChartResourceFolderListings();
+                listings = new ChartResourceFolderListings(excludeResources);
             }
             listedSingleFileDirectory = singleFileDirectory;
             if (!reuseInspectedSource) { CaptureResourceBearingNestedCharts(pkg, listings); }
@@ -3059,7 +3322,8 @@ internal sealed partial class BmsLibraryPackageInstallService
                 || entry.Chart.InstallDestinationSuggestions.Count > 0))
             {
                 // 同一単位で保った指定先の現在評価は、旧配置投影のコピーではなく通常の配置評価で作ります。
-                RefreshPendingResourceHealth(pkg.ChartEntries, pkg, retainedDestinationCache ??= new DirectoryResourceLookupCache());
+                RefreshPendingResourceHealth(pkg.ChartEntries, pkg, retainedDestinationCache ??= new DirectoryResourceLookupCache(),
+                    excludeUnnecessaryInstallFiles: excludeResources);
             }
             progressWriter?.TryWrite(new(PackageInstallProgressKind.Classify, pkg.path, ++processed, discoveredPackages.Count));
         }
@@ -3458,13 +3722,14 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// <param name="requestedPackages">ユーザーが指定した pending package の順序付き一覧です。</param>
     /// <param name="currentPendingPackages">一回列挙して要求照合と元入力範囲の捕捉に共用する全保留です。選択外・後続も追加残存整理から保護します。</param>
     /// <param name="installedChartLookup">開始時に所持している譜面 hash の lookup です。</param>
+    /// <param name="excludeUnnecessaryInstallFiles">現在の操作で除外する譜面を配置候補に含めません。</param>
     public PendingInstallBatchPlan BuildEstimatedInstallBatchPlan(
         IEnumerable<ChartPackage> requestedPackages,
         IEnumerable<ChartPackage> currentPendingPackages,
-        IPrimaryHashLookup installedChartLookup)
+        IPrimaryHashLookup installedChartLookup, bool excludeUnnecessaryInstallFiles = false)
     {
         var planStopwatch = Stopwatch.StartNew();
-        var plan = new PendingInstallBatchPlan();
+        var plan = new PendingInstallBatchPlan { ExcludeUnnecessaryInstallFiles = excludeUnnecessaryInstallFiles };
         var filterStopwatch = Stopwatch.StartNew();
         List<ChartPackage> requested = DeduplicatePackagesByPathOrReference(requestedPackages);
         var pendingByRequest = new Dictionary<ChartPackage, ChartPackage>(ReferenceEqualityComparer.Instance);
@@ -3505,8 +3770,7 @@ internal sealed partial class BmsLibraryPackageInstallService
                 continue;
             }
 
-            List<PackageChartEntry> validEntries = [.. (pendingPackage.ChartEntries ?? [])
-                .Where(entry => entry?.Chart != null)];
+            List<PackageChartEntry> validEntries = [.. EnumeratePendingInstallEntries(pendingPackage, excludeUnnecessaryInstallFiles)];
             if (validEntries.Count == 0
                 || validEntries.All(entry => string.IsNullOrWhiteSpace(entry.Chart.InstallDestination)))
             {
@@ -3537,7 +3801,8 @@ internal sealed partial class BmsLibraryPackageInstallService
         Dictionary<ChartPackage, IReadOnlyList<string>> scopes = [];
         foreach (ChartPackage package in plan.SelectedPendingPackages)
         {
-            PendingInstallBatchItem item = PrepareEstimatedInstallBatchItem(package, plan.IndependentOwnershipLookup, applyWarnings: false);
+            PendingInstallBatchItem item = PrepareEstimatedInstallBatchItem(
+                package, plan.IndependentOwnershipLookup, plan.ExcludeUnnecessaryInstallFiles, applyWarnings: false);
             if (item == null || (item.IsResourceOnlyInstall && !deleteSource
                 && countComponents(item.InstallWorkPackage, item.DestinationDirectory, item.ExcludedComponentPaths) == 0)) { continue; }
             scopes.Add(package, package.delete_parent
@@ -3610,7 +3875,7 @@ internal sealed partial class BmsLibraryPackageInstallService
                 var itemStopwatch = Stopwatch.StartNew();
                 PendingInstallBatchItem item = PrepareEstimatedInstallBatchItem(
                     originalPackage,
-                    plan.IndependentOwnershipLookup);
+                    plan.IndependentOwnershipLookup, plan.ExcludeUnnecessaryInstallFiles);
                 if (item == null)
                 {
                     itemStopwatch.Stop();
@@ -3680,7 +3945,7 @@ internal sealed partial class BmsLibraryPackageInstallService
 
                 // 入力元の後片付けで入力の配置が失われる前に、資源のみ導入の表示範囲を捕捉します。
                 ResourceOnlyInstallDisplayFact displayFact = item.IsResourceOnlyInstall
-                    ? ResourceOnlyInstallDisplayFact.Capture(originalPackage, item.DestinationDirectory)
+                    ? ResourceOnlyInstallDisplayFact.Capture(item.InstallWorkPackage, item.DestinationDirectory)
                     : null;
                 PackageInstallExecutionResult installResult = installPackage?.Invoke(item);
                 bool packageSucceeded = installResult != null
@@ -3752,11 +4017,10 @@ internal sealed partial class BmsLibraryPackageInstallService
 
     private static PendingInstallBatchItem PrepareEstimatedInstallBatchItem(
         ChartPackage originalPackage,
-        IPrimaryHashLookup installedHashes, bool applyWarnings = true)
+        IPrimaryHashLookup installedHashes, bool excludeUnnecessaryInstallFiles, bool applyWarnings = true)
     {
         if (IsInstallBlockedByResourceBearingNestedCharts(originalPackage)) { return null; }
-        List<PackageChartEntry> packageEntries = [.. (originalPackage?.ChartEntries ?? [])
-            .Where(entry => entry?.Chart != null)];
+        List<PackageChartEntry> packageEntries = [.. EnumeratePendingInstallEntries(originalPackage, excludeUnnecessaryInstallFiles)];
         if (packageEntries.Count == 0)
         {
             return null;
@@ -4013,6 +4277,7 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// 確認コールバックは導入先の有無にかかわらず評価し、拒否された対象は変更しません。
     /// pending / installed collection と install-destination clear は caller が session commit 後に一括反映します。
     /// </summary>
+    /// <param name="excludeUnnecessaryInstallFiles">有効時は今回の配置対象の譜面がない保留を見送ります。</param>
     internal ForceInstallBatchResult ForceInstallPackagesForMutationSession(
         IEnumerable<ChartPackage> packages,
         IEnumerable<ChartPackage> currentPendingPackages,
@@ -4021,7 +4286,7 @@ internal sealed partial class BmsLibraryPackageInstallService
         LibraryMutationOwner.LibraryMutationSession mutationSession,
         IInstalledChartLookupIndex baselineOwnershipLookup,
         IPrimaryHashLookup baselineHashLookup,
-        Action<string> logInfo = null)
+        Action<string> logInfo = null, bool excludeUnnecessaryInstallFiles = false)
     {
         ArgumentNullException.ThrowIfNull(mutationSession);
         var result = new ForceInstallBatchResult();
@@ -4047,6 +4312,12 @@ internal sealed partial class BmsLibraryPackageInstallService
                 continue;
             }
 
+            if (excludeUnnecessaryInstallFiles && !EnumeratePendingInstallEntries(pendingPackage, excludeUnnecessaryInstallFiles).Any())
+            {
+                result.Skipped++;
+                logInfo?.Invoke("force_install_batch skip_no_install_chart path=" + pendingPackage.path);
+                continue;
+            }
             if (IsInstallBlockedByResourceBearingNestedCharts(pendingPackage))
             {
                 result.Processed++;
@@ -4125,6 +4396,7 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// installed-only resource overwrite を一つの operation-scoped install session へ集約します。
     /// chart 追加が 0 件でも resource physical success と package lifecycle facts を保持します。
     /// </summary>
+    /// <param name="excludeUnnecessaryInstallFiles">有効時は今回の配置対象の譜面がない保留を見送ります。</param>
     internal PendingResourceOverwriteExecutionResult ExecuteInstalledOnlyResourceOverwriteForMutationSession(
         IEnumerable<ChartPackage> packages,
         IEnumerable<ChartPackage> currentPendingPackages,
@@ -4137,7 +4409,7 @@ internal sealed partial class BmsLibraryPackageInstallService
         LibraryMutationOwner.LibraryMutationSession mutationSession,
         CancellationToken token = default,
         Action onEachProcessed = null,
-        Action<string> logInfo = null)
+        Action<string> logInfo = null, bool excludeUnnecessaryInstallFiles = false)
     {
         ArgumentNullException.ThrowIfNull(mutationSession);
         var result = new PendingResourceOverwriteExecutionResult();
@@ -4168,6 +4440,14 @@ internal sealed partial class BmsLibraryPackageInstallService
                 continue;
             }
 
+            if (excludeUnnecessaryInstallFiles && !EnumeratePendingInstallEntries(pendingPackage, excludeUnnecessaryInstallFiles).Any())
+            {
+                result.Processed++;
+                result.SkippedNoComponentTarget++;
+                logInfo?.Invoke("advanced_pending_resource_overwrite skip_no_install_chart path=" + pendingPackage.path);
+                onEachProcessed?.Invoke();
+                continue;
+            }
             if (IsInstallBlockedByResourceBearingNestedCharts(pendingPackage))
             {
                 result.Failed++;
@@ -4264,7 +4544,7 @@ internal sealed partial class BmsLibraryPackageInstallService
                 }
 
                 // 入力元の後片付けで入力の配置が失われる前に、表示範囲を捕捉します。
-                var displayFact = ResourceOnlyInstallDisplayFact.Capture(pendingPackage, destinationDirectory);
+                var displayFact = ResourceOnlyInstallDisplayFact.Capture(pendingPackage, destinationDirectory, excludeUnnecessaryInstallFiles);
                 PackageInstallExecutionResult installResult = installPackage?.Invoke(
                     pendingPackage,
                     destinationDirectory);

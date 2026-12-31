@@ -463,11 +463,12 @@ internal sealed partial class PackageLifecycleOwner
     /// <param name="registeredBmsRoots">保留から除く登録済みルートです。</param>
     /// <param name="isInstalledChart">既所持警告の判定です。</param>
     /// <param name="publication">確定後に呼出元がUIへ渡す純通知です。scope・guard・transactionを保持しません。</param>
+    /// <param name="excludeUnnecessaryInstallFiles">今回の復元で不要ファイルの除外を適用します。</param>
     internal InstallTableLoadResult ReloadInstallTableWithoutPublishing(
         BmsLibraryInitializationService initializationService,
         BmsLibraryDbGateway dbGateway,
         IEnumerable<string> registeredBmsRoots,
-        Func<ChartFile, bool> isInstalledChart, out Action publication)
+        Func<ChartFile, bool> isInstalledChart, out Action publication, bool excludeUnnecessaryInstallFiles = false)
     {
         ArgumentNullException.ThrowIfNull(initializationService);
         ArgumentNullException.ThrowIfNull(dbGateway);
@@ -477,7 +478,7 @@ internal sealed partial class PackageLifecycleOwner
         ReadOnlyObservableCollection<ChartPackage> pendingView;
         try
         {
-            result = initializationService.LoadInstallTable(dbGateway, registeredBmsRoots, isInstalledChart);
+            result = initializationService.LoadInstallTable(dbGateway, registeredBmsRoots, isInstalledChart, excludeUnnecessaryInstallFiles);
             ValidatePendingPackagePathUniqueness(result.PendingPackages, result.InstallRowsToUpsert);
             pending = CreatePackageCollection(result.PendingPackages);
             installed = CreatePackageCollection([]);

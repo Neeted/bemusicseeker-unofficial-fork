@@ -467,6 +467,29 @@ public sealed class PortableSettingsPersistenceTests
     private static void AssertCollectionSources(Settings settings, params (string Id, bool IsEnabled)[] expected)
         => CollectionAssert.AreEqual(expected, BmsCollectionSource.Decode(settings.BmsCollectionSources).Select(source => (source.Id, source.IsEnabled)).ToArray());
 
+    /// <summary>新規と旧設定のキー欠損では不要ファイルの除外がONになり、明示保存したOFFが新しいreaderと次の操作へ渡ります。誤った既定値、OFFの消失、捕捉済みの値の更新を検出します。</summary>
+    [TestMethod]
+    public void InstallFileExclusionDefaultsToEnabledAndPersistsExplicitDisable()
+    {
+        using var files = new SettingsFiles();
+        Assert.IsFalse(File.Exists(files.Path));
+        Settings newSettings = TestSettingsFactory.OpenSettings(files.Path);
+        Assert.IsTrue(newSettings.ExcludeUnnecessaryInstallFiles);
+        Assert.IsTrue(BmsLibraryOptionsSnapshot.CreateCurrent(newSettings).ExcludeUnnecessaryInstallFiles);
+
+        File.WriteAllText(files.Path, Config(nameof(Settings.Lang), "en-US"));
+        Settings legacy = TestSettingsFactory.OpenSettings(files.Path);
+        Assert.IsTrue(legacy.ExcludeUnnecessaryInstallFiles);
+        var before = BmsLibraryOptionsSnapshot.CreateCurrent(legacy);
+        Assert.IsTrue(before.ExcludeUnnecessaryInstallFiles);
+
+        legacy.Commit((nameof(Settings.ExcludeUnnecessaryInstallFiles), false));
+        Settings saved = TestSettingsFactory.OpenSettings(files.Path);
+        Assert.IsFalse(saved.ExcludeUnnecessaryInstallFiles);
+        Assert.IsFalse(BmsLibraryOptionsSnapshot.CreateCurrent(saved).ExcludeUnnecessaryInstallFiles);
+        Assert.IsTrue(before.ExcludeUnnecessaryInstallFiles);
+    }
+
     /// <summary>旧設定の欠損キーは無効化OFF・移動ONで読み、反転した値を新しいreaderと操作スナップショットへ渡します。誤った既定値、二項目の取り違え、捕捉済みの値の更新を検出します。</summary>
     [TestMethod]
     public void NestedChartIntakeRoundTripsBothSettings()

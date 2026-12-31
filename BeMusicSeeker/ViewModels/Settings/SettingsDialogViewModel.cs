@@ -3107,6 +3107,20 @@ public partial class SettingsDialogViewModel : ViewModel
         }
     }
 
+    /// <summary>次のインストール操作で不要ファイルを除外するかを切り替え、この設定項目だけを保存します。</summary>
+    public bool ExcludeUnnecessaryInstallFiles
+    {
+        get => ApplicationSettings.ExcludeUnnecessaryInstallFiles;
+        set
+        {
+            if (ApplicationSettings.ExcludeUnnecessaryInstallFiles == value) { return; }
+            if (TryCommitSetting(nameof(ExcludeUnnecessaryInstallFiles), (nameof(Settings.ExcludeUnnecessaryInstallFiles), value)))
+            {
+                RaisePropertyChanged(nameof(ExcludeUnnecessaryInstallFiles));
+            }
+        }
+    }
+
     /// <summary>
     /// 推定先への通常インストール後に、元の保留パッケージフォルダを残り物ごと削除するかどうかを取得または設定します。
     /// </summary>

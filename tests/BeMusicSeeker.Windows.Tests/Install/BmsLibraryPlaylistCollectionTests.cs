@@ -188,16 +188,24 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
         finally { TempDirectoryPublisher.TryDeleteManagedPath(source); }
     }
 
-    /// <summary>同じZIPを通常ドロップと自動収集の別ライブラリへ導入し、改題・別作者を含む平坦な一式と、選択外の独立した一式のファイルとDB確定を確認します。</summary>
+    /// <summary>同じZIPを通常ドロップと自動収集の別ライブラリへ導入し、改題・別作者を含む平坦な一式と、選択外の独立した一式のファイルとDB確定を確認します。収集中に除外設定を切り替えても開始時の値で処理し、借用元を保って展開先を回収します。</summary>
     [TestMethod]
-    public async Task PlaylistCollection_UsesTheSameArchivePackagesAsAutomaticDrop()
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task PlaylistCollection_UsesTheSameArchivePackagesAsAutomaticDrop(bool excludeUnnecessaryInstallFiles)
     {
         var dropScope = new ApplicationDatabaseScope();
         var collectionScope = new ApplicationDatabaseScope();
         await using var drop = new AutomaticContinuationFixture(dropScope, true, false);
         await using var collection = new AutomaticContinuationFixture(collectionScope, true, false);
-        drop.Options = drop.CreateOptions(enabled: true, deleteSource: false, keepNewPending: false);
-        collection.Options = collection.CreateOptions(enabled: true, deleteSource: false, keepNewPending: false);
+        drop.Options = drop.CreateOptions(enabled: true, deleteSource: false, keepNewPending: false) with
+        {
+            ExcludeUnnecessaryInstallFiles = excludeUnnecessaryInstallFiles
+        };
+        collection.Options = collection.CreateOptions(enabled: true, deleteSource: false, keepNewPending: false) with
+        {
+            ExcludeUnnecessaryInstallFiles = excludeUnnecessaryInstallFiles
+        };
         await drop.InitializeAsync();
         await collection.InitializeAsync();
         string source = TempDirectoryPublisher.Get("collection-drop-parity");
@@ -209,6 +217,7 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             byte[] companion = Encoding.ASCII.GetBytes(Encoding.ASCII.GetString(Chart("Shared Remix", "tone.wav", "companion"))
                 .Replace("#ARTIST Artist", "#ARTIST Remixer"));
             byte[] independent = Chart("Standalone", "solo.wav", "independent");
+            byte[] hidden = Chart("Hidden metadata", "solo.wav", "excluded");
             var files = new Dictionary<string, byte[]>(StringComparer.Ordinal)
             {
                 ["Shared/picked.bms"] = selected,
@@ -217,23 +226,38 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
                 ["Shared/art.png"] = [3, 4],
                 ["Shared/preview.ogg"] = [5, 6],
                 ["Shared/readme.txt"] = [7, 8],
+                ["Shared/._notes.txt"] = [0x00, 0x05, 0x16, 0x08],
                 ["Standalone/other.bms"] = independent,
                 ["Standalone/solo.wav"] = [9, 10],
                 ["Standalone/readme.txt"] = [11, 12]
             };
+            var metadata = new Dictionary<string, byte[]>(StringComparer.Ordinal)
+            {
+                ["Shared/.DS_Store"] = [13],
+                ["Shared/._art.png"] = [0x00, 0x05, 0x16, 0x07],
+                ["Standalone/__mAcOsX/nested/readme.txt"] = [14]
+            };
+            if (excludeUnnecessaryInstallFiles) { metadata.Add("Standalone/__mAcOsX/nested/hidden.bms", hidden); }
             using (ZipArchive zip = ZipFile.Open(archive, ZipArchiveMode.Create))
             {
-                foreach ((string name, byte[] bytes) in files) { Put(zip, name, bytes); }
+                foreach ((string name, byte[] bytes) in files.Concat(metadata)) { Put(zip, name, bytes); }
             }
 
             string droppedArchive = Path.Combine(drop.Root, "works.zip");
             File.Copy(archive, droppedArchive);
+            byte[] archiveBytes = File.ReadAllBytes(archive);
+            Assert.AreEqual(excludeUnnecessaryInstallFiles, collection.Options.ExcludeUnnecessaryInstallFiles);
             Assert.IsTrue(drop.Owner.AcquireAndTryEnqueueDroppedPaths([droppedArchive]).Succeeded);
             await drop.Owner.WaitForIdleAsync();
             string selectedMd5 = Hash(selected);
+            string extracted;
             using (IPlaylistCollectionInstallSession session = collection.Owner.AdmitPlaylistCollection(collection.Library).Session)
             {
+                collection.Options = collection.Options with { ExcludeUnnecessaryInstallFiles = !excludeUnnecessaryInstallFiles };
                 PlaylistCollectionArtifact input = await session.InspectBorrowedAsync(archive, "works.zip", default);
+                if (excludeUnnecessaryInstallFiles) { Assert.IsFalse(input.Md5s.Contains(Hash(hidden))); }
+                extracted = Path.GetDirectoryName(input.FindChartCopies(selectedMd5).Single().path) ?? throw new AssertFailedException();
+                Assert.IsTrue(Directory.Exists(extracted));
                 PlaylistCollectionInstallResult result = await session.ApplyAsync([new(selectedMd5, input)], false, default);
                 Assert.IsNull(result.Failure, result.Failure?.ToString());
                 CollectionAssert.AreEquivalent(new[] { selectedMd5, Hash(companion) }, result.NewlyOwnedPackageMd5s.ToArray());
@@ -242,9 +266,12 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
                 Assert.IsNull(final.Failure, final.Failure?.ToString());
                 CollectionAssert.AreEquivalent(new[] { Hash(independent) }, final.NewlyOwnedPackageMd5s.ToArray());
             }
-            Assert.IsTrue(File.Exists(archive));
+            Assert.IsFalse(Directory.Exists(extracted));
+            CollectionAssert.AreEqual(archiveBytes, File.ReadAllBytes(archive));
             (string, string)[] expectedSongs = new[] { ("Shared/picked.bms", selectedMd5), ("Shared/remix.bms", Hash(companion)),
                 ("Standalone/other.bms", Hash(independent)) };
+            Dictionary<string, byte[]> expectedFiles = excludeUnnecessaryInstallFiles ? files
+                : files.Concat(metadata).ToDictionary(file => file.Key, file => file.Value, StringComparer.Ordinal);
             CollectionAssert.AreEquivalent(ReadResult(drop, dropScope), ReadResult(collection, collectionScope));
 
             (string Path, string Md5)[] ReadResult(AutomaticContinuationFixture fixture, ApplicationDatabaseScope scope)
@@ -257,8 +284,8 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
                 string Relative(string path) => Path.GetRelativePath(fixture.LibraryRoot, path).Replace('\\', '/');
                 string[] actualFiles = Directory.EnumerateDirectories(fixture.LibraryRoot).Where(directory => directory != fixture.Destination)
                     .SelectMany(directory => Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)).Select(Relative).ToArray();
-                CollectionAssert.AreEquivalent(files.Keys.ToArray(), actualFiles);
-                foreach ((string name, byte[] bytes) in files)
+                CollectionAssert.AreEquivalent(expectedFiles.Keys.ToArray(), actualFiles);
+                foreach ((string name, byte[] bytes) in expectedFiles)
                 {
                     CollectionAssert.AreEqual(bytes, File.ReadAllBytes(Path.Combine(fixture.LibraryRoot, name)), name);
                 }
@@ -1567,6 +1594,75 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
                     }
                     Assert.AreEqual(0, db.Table<LR2SongDBExtended.install>().Count());
                 }
+            }
+        }
+        finally
+        {
+            if (patchRoot != null) { TempDirectoryPublisher.TryDeleteManagedPath(patchRoot); }
+            TempDirectoryPublisher.TryDeleteManagedPath(root);
+        }
+    }
+
+    /// <summary>差分の不足音源を __MACOSX だけが補う実ZIPでは、収集開始時の設定で事前照合と導入時の本体選定を行い、除外が有効なら差分だけを保留します。</summary>
+    /// <remarks>事前照合の結果にかかわらず本体候補を導入受付へ渡し、再選択でも除外設定が適用されることを実配置とDBで確認します。</remarks>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task PlaylistCollection_ExcludesUnnecessaryAudioFromBodySelection(bool excludeUnnecessaryInstallFiles)
+    {
+        var scope = new ApplicationDatabaseScope();
+        await using var fixture = new AutomaticContinuationFixture(scope, false, false);
+        fixture.Options = fixture.Options with { ExcludeUnnecessaryInstallFiles = excludeUnnecessaryInstallFiles };
+        await fixture.InitializeAsync();
+        string root = TempDirectoryPublisher.Get("collection-body-exclusion");
+        string? patchRoot = null;
+        try
+        {
+            const string title = "Body exclusion";
+            const string neededAudio = "__MACOSX/kick.wav";
+            byte[] patch = Chart(title, neededAudio, "patch");
+            byte[] baseChart = Chart(title, "base.wav", "base");
+            byte[] audio = [7, 9];
+            string patchMd5 = Hash(patch);
+            string baseMd5 = Hash(baseChart);
+            string patchPath = Path.Combine(root, "patch.bms");
+            string archive = Path.Combine(root, "base.zip");
+            File.WriteAllBytes(patchPath, patch);
+            using (ZipArchive zip = ZipFile.Open(archive, ZipArchiveMode.Create))
+            {
+                Put(zip, "base.bms", baseChart);
+                Put(zip, "base.wav", [1]);
+                Put(zip, neededAudio, audio);
+            }
+
+            using IPlaylistCollectionInstallSession session = fixture.Owner.AdmitPlaylistCollection(fixture.Library).Session;
+            fixture.Options = fixture.Options with { ExcludeUnnecessaryInstallFiles = !excludeUnnecessaryInstallFiles };
+            PlaylistCollectionArtifact diff = await session.InspectAsync(patchPath, default);
+            string source = diff.FindChart(patchMd5).path;
+            patchRoot = Path.GetDirectoryName(source);
+            PlaylistCollectionArtifact body = await session.InspectAsync(archive, default);
+            Assert.IsTrue(body.MatchesBody(body, baseMd5));
+            Assert.IsFalse(session.IsOwned(baseMd5));
+            Assert.AreEqual(!excludeUnnecessaryInstallFiles, body.MatchesBody(diff, patchMd5));
+
+            PlaylistCollectionInstallResult result = await session.ApplyAsync([new(patchMd5, diff, body)], true, default);
+            Assert.IsNull(result.Failure, result.Failure?.ToString());
+            Assert.AreEqual(!excludeUnnecessaryInstallFiles, session.IsOwned(baseMd5));
+            string destination = Path.Combine(fixture.LibraryRoot, title);
+            using LR2SongDBExtended db = new BmsLibraryDbGateway(scope, new BmsDatabaseLoadOptions(true, true, true), fixture.Database).OpenSongDbReadOnly();
+            if (excludeUnnecessaryInstallFiles)
+            {
+                CollectionAssert.AreEquivalent(new[] { patchMd5 }, result.Pending.ToArray());
+                Assert.IsFalse(Directory.Exists(destination));
+                Assert.AreEqual(source, db.Table<LR2SongDBExtended.install>().Single().path);
+            }
+            else
+            {
+                CollectionAssert.AreEquivalent(new[] { patchMd5 }, result.Owned.ToArray());
+                Assert.IsEmpty(result.Pending);
+                Assert.AreEqual(baseMd5, db.Find<LR2SongDB.song>(Path.Combine(destination, "base.bms"))?.hash);
+                Assert.AreEqual(patchMd5, db.Find<LR2SongDB.song>(Path.Combine(destination, "patch.bms"))?.hash);
+                CollectionAssert.AreEqual(audio, File.ReadAllBytes(Path.Combine(destination, neededAudio)));
             }
         }
         finally

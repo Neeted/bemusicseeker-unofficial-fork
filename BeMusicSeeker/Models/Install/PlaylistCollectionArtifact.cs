@@ -31,15 +31,18 @@ internal sealed class PlaylistCollectionArtifact
     private readonly ILookup<string, ChartPackage> byMd5;
     private readonly IReadOnlySet<ChartPackage> installable;
     private readonly int destinationAudioThreshold;
+    private readonly bool excludeUnnecessaryInstallFiles;
 
-    /// <summary>一作品の同梱難易度を同じ入力に対応させ、別作品の物理範囲を混ぜません。入力不良で除外した譜面の集計も診断用に保持します。</summary>
+    /// <summary>一作品の同梱難易度を同じ入力に対応させ、別作品の物理範囲を混ぜません。収集開始時の本体照合条件と、入力不良で除外した譜面の集計を保持します。</summary>
     internal PlaylistCollectionArtifact(IReadOnlyList<ChartPackage> packages, IReadOnlySet<ChartPackage> installable, int destinationAudioThreshold, SevenZipFormat? openedArchiveFormat = null, string installSource = null, string installSourceRoot = null,
         PlaylistCollectionEmptyReason emptyReason = PlaylistCollectionEmptyReason.NoReadableCharts, SevenZipFormat? rejectedArchiveFormat = null,
-        bool rejectedArchiveEntriesOpened = false, int excludedChartCount = 0, IReadOnlyList<string> excludedArchiveChartPaths = null)
+        bool rejectedArchiveEntriesOpened = false, int excludedChartCount = 0, IReadOnlyList<string> excludedArchiveChartPaths = null,
+        bool excludeUnnecessaryInstallFiles = false)
     {
         Packages = packages;
         this.installable = installable;
         this.destinationAudioThreshold = destinationAudioThreshold;
+        this.excludeUnnecessaryInstallFiles = excludeUnnecessaryInstallFiles;
         IsOpenedArchive = openedArchiveFormat.HasValue;
         HasOpenedArchiveEntries = IsOpenedArchive || rejectedArchiveEntriesOpened;
         InspectedArchiveFormat = openedArchiveFormat ?? rejectedArchiveFormat;
@@ -89,18 +92,20 @@ internal sealed class PlaylistCollectionArtifact
     /// <summary>取得物の事前照合では、検査時に通常新規導入可能だったコピーを優先します。</summary>
     internal ChartPackage FindChart(string md5) => byMd5[md5].FirstOrDefault(installable.Contains) ?? byMd5[md5].FirstOrDefault();
 
-    /// <summary>取得した差分に使える本体が検査時点であるかを判定します。導入時にはその受付の所持で選び直します。</summary>
+    /// <summary>取得した差分に使える本体が、収集開始時の照合条件と検査時の候補にあるかを判定します。導入時にはその受付の所持で選び直します。</summary>
     internal bool MatchesBody(PlaylistCollectionArtifact chart, string md5, bool requireSelectedMd5 = false) =>
-        chart?.FindChart(md5) is ChartPackage diff && FindBody(diff, md5, installable, destinationAudioThreshold, requireSelectedMd5) != null;
+        chart?.FindChart(md5) is ChartPackage diff
+        && FindBody(diff, md5, installable, destinationAudioThreshold, requireSelectedMd5, excludeUnnecessaryInstallFiles) != null;
 
-    /// <summary>現在の新規候補から選択MD5を含む本体を選びます。選択MD5が必須でないときは配置後の音源充足も確認します。</summary>
-    internal ChartPackage FindBody(ChartPackage diff, string md5, IReadOnlySet<ChartPackage> candidates, int threshold, bool requireSelectedMd5)
+    /// <summary>現在の新規候補から選択MD5を含む本体を選びます。選択MD5が必須でないときは、開始時の除外設定で配置後の音源充足も確認します。</summary>
+    internal ChartPackage FindBody(ChartPackage diff, string md5, IReadOnlySet<ChartPackage> candidates, int threshold, bool requireSelectedMd5,
+        bool excludeUnnecessaryInstallFiles)
     {
         ChartPackage exact = byMd5[md5].FirstOrDefault(candidates.Contains);
         if (exact != null || requireSelectedMd5) { return exact; }
         PackageChartEntry selected = diff.ChartEntries.FirstOrDefault(entry => string.Equals(entry.Chart.Md5, md5, StringComparison.OrdinalIgnoreCase));
         if (selected == null) { return null; }
-        PackageInstallSurfaceSnapshot source = diff.GetOrBuildInstallEstimationSurfaceSnapshot(out _);
+        PackageInstallSurfaceSnapshot source = diff.GetOrBuildInstallEstimationSurfaceSnapshot(out _, excludeUnnecessaryInstallFiles);
         if (!source.IsComplete) { return null; }
         string relative = BmsLibraryPackageInstallService.CapturePendingRelativeDirectories([selected], diff)[selected];
         ChartResourceSnapshot resources = selected.ResourceSnapshot;
@@ -111,7 +116,7 @@ internal sealed class PlaylistCollectionArtifact
         ChartPackage match = null;
         foreach (ChartPackage body in Packages.Where(candidates.Contains))
         {
-            PackageInstallSurfaceSnapshot surface = body.GetOrBuildInstallEstimationSurfaceSnapshot(out _);
+            PackageInstallSurfaceSnapshot surface = body.GetOrBuildInstallEstimationSurfaceSnapshot(out _, excludeUnnecessaryInstallFiles);
             if (!surface.IsComplete) { continue; }
             var combined = new ChartResourcePlacement(ChartResourcePlacementBasis.Destination, body.path,
                 source.BundledResources, surface.BundledResources, relativeDirectory: relative);
@@ -153,9 +158,9 @@ internal sealed class PlaylistCollectionArchiveInspection(string borrowedFileNam
 /// <summary>選択MD5を含む実取得物と追加本体候補です。本体にも同じMD5が必須かを導入受付まで渡します。</summary>
 internal sealed record PlaylistCollectionInstallChoice(string Md5, PlaylistCollectionArtifact Chart, PlaylistCollectionArtifact Body = null, bool BodyRequiresSelectedMd5 = false);
 
-/// <summary>一回の収集で、新規導入の認定と導入先の自動確定に使う開始時の設定です。</summary>
+/// <summary>一回の収集で、不要ファイルの除外、新規導入の認定、導入先の自動確定に共通で使う開始時の設定です。</summary>
 internal sealed record PlaylistCollectionInstallPolicy(bool RequireCompleteUsedResourcesForAutoInstall, int AutoNewInstallMinAudioHealth,
-    int InstallDestinationAutoApplyMinAudioHealth, bool AutoApplyAmbiguousInstallDestination,
+    int InstallDestinationAutoApplyMinAudioHealth, bool AutoApplyAmbiguousInstallDestination, bool ExcludeUnnecessaryInstallFiles,
     bool DisableZeroNoteNestedCharts = false, bool MoveNestedChartsWithMissingAudio = true);
 
 /// <summary>変更受付の終端で観測した選択譜面と参加作品の所持・保留です。</summary>

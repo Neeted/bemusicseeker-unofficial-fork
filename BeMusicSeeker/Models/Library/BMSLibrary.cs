@@ -3461,7 +3461,8 @@ public partial class BMSLibrary : ObservableObject
                 PendingInstallEstimateEvaluationResult result = item.Task.GetAwaiter().GetResult();
                 inFlight.RemoveAt(slot);
                 ApplyPendingInstallEstimateEvaluationResult(request, source, item.Request, result,
-                    executionPolicy, token, ref completed, ref lowConfidenceCount, ref firstVisibleInteraction, automaticTargets, progressWriter);
+                    executionPolicy, evaluationContext.OptionsSnapshot.ExcludeUnnecessaryInstallFiles, token,
+                    ref completed, ref lowConfidenceCount, ref firstVisibleInteraction, automaticTargets, progressWriter);
                 searchingRequests.Remove(item.Request);
                 nextApplyIndex++;
             }
@@ -3636,6 +3637,7 @@ public partial class BMSLibrary : ObservableObject
         PendingInstallEstimateEvaluationRequest dispatchedRequest,
         PendingInstallEstimateEvaluationResult evaluationResult,
         InstallEstimationExecutionPolicy executionPolicy,
+        bool excludeUnnecessaryInstallFiles,
         CancellationToken token,
         ref int completed,
         ref int lowConfidenceCount,
@@ -3661,7 +3663,8 @@ public partial class BMSLibrary : ObservableObject
             using (rwlockBMSFiles.GetReaderGuard())
             using (rwlockSongDBInstall.GetWriterGuard())
             {
-                isLowConfidence = ApplyPendingInstallEstimateEvaluationResultUnsafe(evaluationResult, automaticTargets);
+                isLowConfidence = ApplyPendingInstallEstimateEvaluationResultUnsafe(
+                    evaluationResult, excludeUnnecessaryInstallFiles, automaticTargets);
             }
             installEstimationExecutionObserver?.ObserveResultApplied(new InstallEstimationAppliedObservation(
                 batchRequest.Source, request?.OrderIndex ?? -1, currentDisplayName));
@@ -3696,7 +3699,8 @@ public partial class BMSLibrary : ObservableObject
         LogInstallPerformance("pending_estimate_batch progress source=" + source + " packageDegree=" + executionPolicy.WorkItemDegree + " completed=" + completed + "/" + batchRequest.PackageCount + " current=" + currentDisplayName);
     }
 
-    private bool ApplyPendingInstallEstimateEvaluationResultUnsafe(PendingInstallEstimateEvaluationResult evaluationResult, AutomaticInstallEstimateTargets automaticTargets = null)
+    private bool ApplyPendingInstallEstimateEvaluationResultUnsafe(PendingInstallEstimateEvaluationResult evaluationResult,
+        bool excludeUnnecessaryInstallFiles, AutomaticInstallEstimateTargets automaticTargets = null)
     {
         PendingInstallEstimateEvaluationRequest request = evaluationResult?.Request;
         if (request == null)
@@ -3743,17 +3747,19 @@ public partial class BMSLibrary : ObservableObject
                 ApplySourceSurfaceScanLimitExceededToPackageUnsafe(
                     package,
                     currentTargetEntries,
-                    evaluationResult.EstimationData?.SourceSurfaceMaxVisitedFileSystemEntryCount ?? PackageInstallEstimationSnapshotBuilder.DefaultSourceSurfaceMaxVisitedFileSystemEntries);
+                    evaluationResult.EstimationData?.SourceSurfaceMaxVisitedFileSystemEntryCount ?? PackageInstallEstimationSnapshotBuilder.DefaultSourceSurfaceMaxVisitedFileSystemEntries,
+                    excludeUnnecessaryInstallFiles);
                 return false;
             case PendingInstallEstimateEvaluationOutcomeKind.EstimatedResult:
                 {
                     LogInstallEstimationEvaluation(evaluationResult.EstimationData);
                     if (request.AttemptInstalledResolve && evaluationResult.EstimationData?.Result?.HasViableDestination != true)
                     {
-                        ApplyInstalledDestinationResolveFailedToPackageUnsafe(package, currentTargetEntries);
+                        ApplyInstalledDestinationResolveFailedToPackageUnsafe(package, currentTargetEntries, excludeUnnecessaryInstallFiles);
                         return false;
                     }
-                    ApplyInstallEstimationResultToEntries(currentTargetEntries, evaluationResult.EstimationData?.Result, package);
+                    ApplyInstallEstimationResultToEntries(currentTargetEntries, evaluationResult.EstimationData?.Result,
+                        package, excludeUnnecessaryInstallFiles);
                     if (evaluationResult.EstimationData?.Result?.ShouldAutoApplyDestination == true)
                     {
                         automaticTargets?.Record(package, currentTargetEntries, evaluationResult.EstimationData.Result.DestinationDirectory);
@@ -3763,7 +3769,7 @@ public partial class BMSLibrary : ObservableObject
             case PendingInstallEstimateEvaluationOutcomeKind.NoOp:
                 if (request.AttemptInstalledResolve)
                 {
-                    ApplyInstalledDestinationResolveFailedToPackageUnsafe(package, currentTargetEntries);
+                    ApplyInstalledDestinationResolveFailedToPackageUnsafe(package, currentTargetEntries, excludeUnnecessaryInstallFiles);
                 }
                 return false;
             default:
@@ -4013,7 +4019,8 @@ public partial class BMSLibrary : ObservableObject
             PendingEstimateSourceBatchSnapshot candidateSnapshot =
                 PrepareAutomaticPendingEstimateSourcesUnsafe(packageList, options);
 
-            PendingInstallEstimatePreparationResult result = CommitPendingEstimatePreparationUnsafe(candidateSnapshot);
+            PendingInstallEstimatePreparationResult result = CommitPendingEstimatePreparationUnsafe(
+                candidateSnapshot, options.ExcludeUnnecessaryInstallFiles);
             LogInstallPerformance("pending_estimate_source_batch_build source=" + sourceLogValue
                 + " packages=" + packageList.Count
                 + " roots=" + candidateSnapshot.RootCount
@@ -4050,7 +4057,7 @@ public partial class BMSLibrary : ObservableObject
     }
 
     private PendingInstallEstimatePreparationResult CommitPendingEstimatePreparationUnsafe(
-        PendingEstimateSourceBatchSnapshot candidateSnapshot)
+        PendingEstimateSourceBatchSnapshot candidateSnapshot, bool excludeUnnecessaryInstallFiles)
     {
         var committedResult = new PendingInstallEstimatePreparationResult();
         var estimableSnapshot = new PendingEstimateSourceBatchSnapshot
@@ -4077,7 +4084,7 @@ public partial class BMSLibrary : ObservableObject
                 {
                     state.Package.DeferredEstimateReason = PendingEstimateDeferredReason.InstalledDestinationResolveFailed;
                     ApplyPackageMixedInstallWarningsToEntries(state.AlreadyInstalledEntries);
-                    ApplyInstalledDestinationResolveFailedToPackageUnsafe(state.Package, state.TargetEntries);
+                    ApplyInstalledDestinationResolveFailedToPackageUnsafe(state.Package, state.TargetEntries, excludeUnnecessaryInstallFiles);
                     committedResult.DeferredPackages.Add(state.Package);
                     continue;
                 }
@@ -4088,7 +4095,8 @@ public partial class BMSLibrary : ObservableObject
                     ApplySourceSurfaceScanLimitExceededToPackageUnsafe(
                         state.Package,
                         state.TargetEntries,
-                        state.SourceSurface?.MaxVisitedFileSystemEntryCount ?? PackageInstallEstimationSnapshotBuilder.DefaultSourceSurfaceMaxVisitedFileSystemEntries);
+                        state.SourceSurface?.MaxVisitedFileSystemEntryCount ?? PackageInstallEstimationSnapshotBuilder.DefaultSourceSurfaceMaxVisitedFileSystemEntries,
+                        excludeUnnecessaryInstallFiles);
                     committedResult.DeferredPackages.Add(state.Package);
                     continue;
                 }
@@ -4172,7 +4180,7 @@ public partial class BMSLibrary : ObservableObject
             snapshot.PackageStates.Add(state);
         }
 
-        TryPopulatePendingEstimateSourceSurfaceViewsUnsafe(rootsToScan, sourceSurfaceByRoot, snapshot);
+        TryPopulatePendingEstimateSourceSurfaceViewsUnsafe(rootsToScan, sourceSurfaceByRoot, snapshot, options.ExcludeUnnecessaryInstallFiles);
 
         foreach (PendingEstimateSourceBatchPackageState state in snapshot.PackageStates)
         {
@@ -4198,7 +4206,8 @@ public partial class BMSLibrary : ObservableObject
                 continue;
             }
 
-            PackageInstallSurfaceSnapshot fallbackSnapshot = PackageInstallEstimationSnapshotBuilder.BuildPackageInstallSurfaceSnapshot(state.Package?.path);
+            PackageInstallSurfaceSnapshot fallbackSnapshot = PackageInstallEstimationSnapshotBuilder.BuildPackageInstallSurfaceSnapshot(
+                state.Package?.path, options.ExcludeUnnecessaryInstallFiles);
             state.SourceSurface = CreateSourceSurfaceEntryView(fallbackSnapshot, state.SourceDirectory);
             state.UsesBatchSourceSurface = state.SourceSurface != null;
         }
@@ -4214,7 +4223,8 @@ public partial class BMSLibrary : ObservableObject
         return snapshot;
     }
 
-    private void TryPopulatePendingEstimateSourceSurfaceViewsUnsafe(IEnumerable<string> roots, IDictionary<string, SourceSurfaceEntryView> sourceSurfaceByRoot, PendingEstimateSourceBatchSnapshot snapshot)
+    private void TryPopulatePendingEstimateSourceSurfaceViewsUnsafe(IEnumerable<string> roots, IDictionary<string, SourceSurfaceEntryView> sourceSurfaceByRoot,
+        PendingEstimateSourceBatchSnapshot snapshot, bool excludeUnnecessaryInstallFiles)
     {
         if (sourceSurfaceByRoot == null || snapshot == null)
         {
@@ -4239,7 +4249,8 @@ public partial class BMSLibrary : ObservableObject
 
         foreach (string root in distinctRoots)
         {
-            PackageInstallSurfaceSnapshot fallbackSnapshot = PackageInstallEstimationSnapshotBuilder.BuildPackageInstallSurfaceSnapshot(root);
+            PackageInstallSurfaceSnapshot fallbackSnapshot = PackageInstallEstimationSnapshotBuilder.BuildPackageInstallSurfaceSnapshot(root,
+                excludeUnnecessaryInstallFiles);
             SourceSurfaceEntryView view = CreateSourceSurfaceEntryView(fallbackSnapshot, root);
             sourceSurfaceByRoot[root] = view;
             snapshot.TrackedFileCount += view.TrackedFileCount;
@@ -5189,12 +5200,19 @@ public partial class BMSLibrary : ObservableObject
         ValidatePendingRestorationAdmission(capability);
         ArgumentNullException.ThrowIfNull(options);
         IReadOnlyList<string> roots = lr2SearchRootSnapshotOwner.CaptureForUpdate(options).RequestedRoots;
+        InstallTableLoadResult result;
+        Action publication;
         using (rwlockPendingInstallCharts.GetWriterGuard())
         using (rwlockBMSFiles.GetReaderGuard())
         {
-            packageLifecycleOwner.ReloadInstallTableWithoutPublishing(initializationService, dbGateway, roots, ContainsInstalledChartUnsafe, out Action publication);
-            return publication;
+            result = packageLifecycleOwner.ReloadInstallTableWithoutPublishing(initializationService, dbGateway, roots,
+                ContainsInstalledChartUnsafe, out publication, options.ExcludeUnnecessaryInstallFiles);
         }
+        if (options.ExcludeUnnecessaryInstallFiles)
+        {
+            LogInstallPerformance("restore_pending discovery excludedInstallEntries=" + result.ExcludedInstallEntryCount);
+        }
+        return publication;
     }
 
     /// <summary>明示Resetの同期coreです。install以外のDB行・入力・導入済曲を変更せず、純通知だけを返します。</summary>
@@ -8385,7 +8403,8 @@ public partial class BMSLibrary : ObservableObject
         PackageInstallEstimationSnapshot resources = package == null
             ? PackageInstallEstimationSnapshotBuilder.BuildForLooseEntries(entries)
             : batchState?.SourceSurface == null ? package.GetOrBuildInstallEstimationSnapshotFromEntries(entries,
-                precomputedResources?.ChartResources, precomputedResources?.TargetChartResources)
+                precomputedResources?.ChartResources, precomputedResources?.TargetChartResources,
+                (optionsSnapshot ?? CurrentOptionsSnapshot).ExcludeUnnecessaryInstallFiles)
                 : package.BuildInstallEstimationSnapshotFromEntries(entries, PackageInstallEstimationSnapshotBuilder.BuildSharedInstallSurfaceSnapshot(
                     package.path, batchState.SourceDirectory, batchState.SourceSurface, includeBundledResources: true), false, true,
                     precomputedResources?.ChartResources, precomputedResources?.TargetChartResources);
@@ -8405,13 +8424,13 @@ public partial class BMSLibrary : ObservableObject
 
     /// <summary>パスの適用先全体へ同じ根拠を投影します。比較対象は推定と同じ未所持群を優先し、全既所持の場合だけ全群を使います。</summary>
     private (DirectoryResourceLookupCache.Entry Bundled, bool Complete) ApplyResolvedInstallDestinationPathAndMetadataToEntries(IEnumerable<PackageChartEntry> entries, string destinationDirectory, ChartPackage package,
-        IReadOnlyDictionary<PackageChartEntry, string> relativeDirectories)
+        IReadOnlyDictionary<PackageChartEntry, string> relativeDirectories, bool excludeUnnecessaryInstallFiles)
     {
         List<PackageChartEntry> targets = [.. (entries ?? []).Where(entry => entry?.Chart != null)];
         InstallEstimationMetadataProfile profile = ResolveInstallDestinationMetadataProfileUnsafe(destinationDirectory);
         List<PackageChartEntry> comparisonEntries = [.. package == null ? targets : BuildPendingPackageChartEntryPartitionUnsafe(package).ManualEstimationEntries];
         InstallEstimationMetadataProfile target = PackageInstallEstimationSnapshotBuilder.BuildTargetMetadataProfile(comparisonEntries);
-        PackageInstallSurfaceSnapshot surface = package?.CaptureInstallEstimationSurfaceSnapshot();
+        PackageInstallSurfaceSnapshot surface = package?.CaptureInstallEstimationSurfaceSnapshot(excludeUnnecessaryInstallFiles);
         DirectoryResourceLookupCache.Entry bundled = surface?.BundledResources;
         bool complete = surface?.IsComplete == true;
         if (surface == null && comparisonEntries.Count > 0)
@@ -8433,7 +8452,8 @@ public partial class BMSLibrary : ObservableObject
         return (bundled, complete);
     }
 
-    private void ApplyInstallEstimationResultToEntries(IEnumerable<PackageChartEntry> entries, InstallEstimationResult result, ChartPackage package = null)
+    private void ApplyInstallEstimationResultToEntries(IEnumerable<PackageChartEntry> entries, InstallEstimationResult result,
+        ChartPackage package, bool excludeUnnecessaryInstallFiles)
     {
         foreach (PackageChartEntry entry in (entries ?? []).Where(entry => entry?.Chart != null))
         {
@@ -8441,20 +8461,22 @@ public partial class BMSLibrary : ObservableObject
         }
         if (package != null)
         {
-            // 未取得も含め、推定時の候補入力を行とプロパティの配置文脈へそのまま渡します。
+            // 候補がない場合も、推定時と同じ除外条件で入力元の健康度を評価します。
             BmsLibraryPackageInstallService.RefreshPendingResourceHealth(entries, package, result?.PendingDirectoryLookupCache,
-                result?.PendingBundledResources, result?.PendingBundledResourcesComplete ?? true);
+                result?.PendingBundledResources, result?.PendingBundledResourcesComplete ?? true,
+                excludeUnnecessaryInstallFiles: excludeUnnecessaryInstallFiles);
         }
     }
 
     /// <summary>編集・クリア等の操作では対象パッケージの配置を、その操作で捕捉した候補索引で再評価します。推定結果の反映は評価時の入力を直接渡します。</summary>
     private void RefreshPendingResourceHealth(IEnumerable<PackageChartEntry> entries, ChartPackage package,
-        DirectoryResourceLookupCache.Entry capturedBundled = null, bool capturedBundledComplete = true,
+        bool excludeUnnecessaryInstallFiles, DirectoryResourceLookupCache.Entry capturedBundled = null, bool capturedBundledComplete = true,
         IReadOnlyDictionary<PackageChartEntry, string> relativeDirectories = null)
     {
         if (package == null) { return; }
         DirectoryResourceLookupCache cache = libraryResourceIndexOwner.CaptureSnapshot().DirectoryLookupCache;
-        BmsLibraryPackageInstallService.RefreshPendingResourceHealth(entries, package, cache, capturedBundled, capturedBundledComplete, relativeDirectories);
+        BmsLibraryPackageInstallService.RefreshPendingResourceHealth(entries, package, cache, capturedBundled, capturedBundledComplete, relativeDirectories,
+            excludeUnnecessaryInstallFiles);
     }
 
     private static bool HasPendingLowConfidenceInstallDestination(IEnumerable<PackageChartEntry> entries)
@@ -8516,7 +8538,8 @@ public partial class BMSLibrary : ObservableObject
         else
         {
             estimationSnapshot = package != null
-                ? package.GetOrBuildInstallEstimationSnapshotFromEntries(targetEntryList, precomputedResources?.ChartResources, precomputedResources?.TargetChartResources)
+                ? package.GetOrBuildInstallEstimationSnapshotFromEntries(targetEntryList, precomputedResources?.ChartResources,
+                    precomputedResources?.TargetChartResources, (optionsSnapshot ?? CurrentOptionsSnapshot).ExcludeUnnecessaryInstallFiles)
                 : PackageInstallEstimationSnapshotBuilder.BuildForLooseEntries(targetEntryList);
         }
         if (estimationSnapshot?.SourceSurfaceScanLimitExceeded == true)
@@ -8729,7 +8752,6 @@ public partial class BMSLibrary : ObservableObject
                 else
                 {
                     CreateInstallEstimationService().ClearInstallDestinations(entries);
-                    RefreshPendingResourceHealth(entries, package);
                 }
             }
         }
@@ -8766,14 +8788,15 @@ public partial class BMSLibrary : ObservableObject
                 {
                     allowStandaloneLibraryChart = isOwnedChartEdit && IsKnownLibraryChartUnsafe(targetEntry.Chart);
                 }
-                PendingInstallDestinationSelectionResult selection = CreateInstallEstimationService().ValidateInstallDestination(targetEntry,
+                BmsLibraryOptionsSnapshot options = CurrentOptionsSnapshot;
+                PendingInstallDestinationSelectionResult selection = CreateInstallEstimationService(options).ValidateInstallDestination(targetEntry,
                     isOwnedChartEdit ? [] : ChartPackagesPending, CreateKnownChartDirectorySnapshotUnsafe(), destinationDirectory, allowStandaloneLibraryChart, GetDistinctInstalledDirectoriesByPrimaryHashUnsafe);
                 if (!selection.Success)
                 {
                     notices.Add(CreateWarningNotice(selection.WarningMessage));
                     return false;
                 }
-                ApplyInstallDestinationSelectionUnsafe(selection);
+                ApplyInstallDestinationSelectionUnsafe(selection, options.ExcludeUnnecessaryInstallFiles);
                 if (!isOwnedChartEdit) { ClearDeferredEstimateReasonForEntriesUnsafe(selection.TargetEntries); }
                 targetEntries = selection.TargetEntries;
                 return true;
@@ -8782,11 +8805,12 @@ public partial class BMSLibrary : ObservableObject
     }
 
     /// <summary>検証済みの導入先を対象項目へ反映し、配置の健康度を更新します。保留の推定見送り理由は、呼出し元が操作の対象全体をまとめて解除します。</summary>
-    private void ApplyInstallDestinationSelectionUnsafe(PendingInstallDestinationSelectionResult selection)
+    private void ApplyInstallDestinationSelectionUnsafe(PendingInstallDestinationSelectionResult selection, bool excludeUnnecessaryInstallFiles)
     {
         IReadOnlyDictionary<PackageChartEntry, string> relativeDirectories = BmsLibraryPackageInstallService.CapturePendingRelativeDirectories(selection.TargetEntries, selection.Package);
-        (DirectoryResourceLookupCache.Entry Bundled, bool Complete) source = ApplyResolvedInstallDestinationPathAndMetadataToEntries(selection.TargetEntries, selection.ValidatedDestinationDirectory, selection.Package, relativeDirectories);
-        RefreshPendingResourceHealth(selection.TargetEntries, selection.Package, source.Bundled, source.Complete, relativeDirectories);
+        (DirectoryResourceLookupCache.Entry Bundled, bool Complete) source = ApplyResolvedInstallDestinationPathAndMetadataToEntries(
+            selection.TargetEntries, selection.ValidatedDestinationDirectory, selection.Package, relativeDirectories, excludeUnnecessaryInstallFiles);
+        RefreshPendingResourceHealth(selection.TargetEntries, selection.Package, excludeUnnecessaryInstallFiles, source.Bundled, source.Complete, relativeDirectories);
     }
 
     private const int MaxFirstInstallCandidateFailureDetails = 5;
@@ -8816,7 +8840,8 @@ public partial class BMSLibrary : ObservableObject
                 if (targets.Count == 0) { return applied; }
                 // 所持フォルダの集合はライブラリ全体から作るため、対象ごとに作り直しません。
                 HashSet<string> knownDirectories = CreateKnownChartDirectorySnapshotUnsafe();
-                BmsLibraryInstallEstimationService service = CreateInstallEstimationService();
+                BmsLibraryOptionsSnapshot options = CurrentOptionsSnapshot;
+                BmsLibraryInstallEstimationService service = CreateInstallEstimationService(options);
                 foreach ((PackageChartEntry entry, ChartPackage package, string candidate) in targets)
                 {
                     bool allowStandaloneLibraryChart;
@@ -8831,7 +8856,7 @@ public partial class BMSLibrary : ObservableObject
                         failures.Add(selection.WarningMessage);
                         continue;
                     }
-                    ApplyInstallDestinationSelectionUnsafe(selection);
+                    ApplyInstallDestinationSelectionUnsafe(selection, options.ExcludeUnnecessaryInstallFiles);
                     applied.AddRange(selection.TargetEntries);
                 }
                 // 理由の解除は保留全体を走査するため、対象ごとに繰り返しません。

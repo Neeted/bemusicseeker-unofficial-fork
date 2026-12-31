@@ -2036,10 +2036,11 @@ internal sealed class BmsLibraryInitializationService
     /// 全保留の読取り・分類・警告を完成させた場合だけexact登録差分を返し、一件でも復元不能なら原因を伝えます。
     /// 登録ルート内の行の整理でも、入力ファイルやcatalog行は削除しません。
     /// </summary>
+    /// <param name="excludeUnnecessaryInstallFiles">今回の設定で除外する項目を保留の譜面発見と同梱資源の評価に使いません。</param>
     public InstallTableLoadResult LoadInstallTable(
         BmsLibraryDbGateway dbGateway,
         IEnumerable<string> registeredBmsRoots,
-        Func<ChartFile, bool> isInstalledChart = null)
+        Func<ChartFile, bool> isInstalledChart = null, bool excludeUnnecessaryInstallFiles = false)
     {
         ArgumentNullException.ThrowIfNull(dbGateway);
         var result = new InstallTableLoadResult();
@@ -2068,7 +2069,9 @@ internal sealed class BmsLibraryInitializationService
         foreach (PendingPackageNormalizationGroup group in groups)
         {
             if (group.RootScope.IsMissing) { continue; }
-            group.Discovery = packageService.SearchChartPackagesRecursivelyWithMetadata(group.RootPath, sourceScopes: sourceScopes);
+            group.Discovery = packageService.SearchChartPackagesRecursivelyWithMetadata(group.RootPath, sourceScopes: sourceScopes,
+                excludeUnnecessaryInstallFiles: excludeUnnecessaryInstallFiles);
+            result.ExcludedInstallEntryCount += group.Discovery.ExcludedInstallEntryCount;
             if (!group.Discovery.IsComplete)
             {
                 throw group.Discovery.Failures.FirstOrDefault()
@@ -2078,10 +2081,12 @@ internal sealed class BmsLibraryInitializationService
             BmsLibraryPackageInstallService.InheritPendingNormalizationState(group);
             result.PendingPackages.AddRange(group.Packages);
         }
+        HashSet<string> excludedInstallEntries = excludeUnnecessaryInstallFiles ? new(StringComparer.OrdinalIgnoreCase) : null;
         foreach ((string path, ChartPackage row) in units)
         {
             if (grouped.Contains(row) || sourceScopes[path].IsMissing) { continue; }
-            PackageChartDiscoverySnapshot snapshot = PackageInstallEstimationSnapshotBuilder.BuildPackageChartDiscoverySnapshot(path, out Exception failure, sourceScopes[path].IsDirectory);
+            PackageChartDiscoverySnapshot snapshot = PackageInstallEstimationSnapshotBuilder.BuildPackageChartDiscoverySnapshot(
+                path, out Exception failure, sourceScopes[path].IsDirectory, excludedInstallEntries);
             if (!snapshot.IsComplete) { throw failure ?? new IOException(string.Format(Resources.Error_PendingDiscoveryIncompleteFormat, path)); }
             List<PackageChartEntry> entries = snapshot.ChartEntries;
             if (entries.Count == 0) { continue; }
@@ -2090,6 +2095,7 @@ internal sealed class BmsLibraryInitializationService
             package.delete_parent = row.delete_parent;
             result.PendingPackages.Add(package);
         }
+        result.ExcludedInstallEntryCount += excludedInstallEntries?.Count ?? 0;
         // 先頭有効rowのboolとcanonical表記を採用し、各旧生キーは一度だけexact差分へ渡します。
         var expected = result.PendingPackages.ToDictionary(package => package.path, StringComparer.Ordinal);
         var unchanged = new HashSet<string>(StringComparer.Ordinal);
@@ -2105,7 +2111,8 @@ internal sealed class BmsLibraryInitializationService
         var warningStopwatch = Stopwatch.StartNew();
         foreach (ChartPackage package in result.PendingPackages)
         {
-            BmsLibraryPackageInstallService.CaptureResourceBearingNestedCharts(package);
+            ChartResourceFolderListings listings = excludeUnnecessaryInstallFiles ? new(true) : null;
+            BmsLibraryPackageInstallService.CaptureResourceBearingNestedCharts(package, listings);
             string path = package.path;
             bool isSingleFilePackage = sourceScopes.TryGetValue(path, out PendingPackageScopeObservation scope) && scope.IsDirectory.HasValue
                 ? scope.IsDirectory == false : !PendingPackageScopeObservation.IsDirectoryPackage(package);
@@ -2126,7 +2133,8 @@ internal sealed class BmsLibraryInitializationService
                     result.SingleFileWarningCount++;
                 }
             }
-            result.StrictWarningCount += BmsLibraryPackageInstallService.ApplyPendingResourceHealthProjectionToEntries(package.ChartEntries, initializeOriginal: true);
+            result.StrictWarningCount += BmsLibraryPackageInstallService.ApplyPendingResourceHealthProjectionToEntries(
+                package.ChartEntries, initializeOriginal: true, listings: listings);
             BmsLibraryPackageInstallService.ApplyNestedChartFileWarnings(package);
         }
         warningStopwatch.Stop();

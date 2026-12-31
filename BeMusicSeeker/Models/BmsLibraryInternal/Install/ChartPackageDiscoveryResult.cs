@@ -28,6 +28,9 @@ internal sealed class ChartPackageDiscoveryResult
     /// <summary>読取り失敗の有無と独立して、列挙済みの譜面があることを保持します。</summary>
     internal bool ContainsCharts { get; set; }
 
+    /// <summary>譜面や資源の発見対象から除外したファイルと最上位の除外ディレクトリの件数です。</summary>
+    internal int ExcludedInstallEntryCount { get; set; }
+
     /// <summary>列挙と全譜面読取りが完了したかを返します。不完全なscopeから新規導入や登録置換を始めません。</summary>
     internal bool IsComplete { get; set; } = true;
 }

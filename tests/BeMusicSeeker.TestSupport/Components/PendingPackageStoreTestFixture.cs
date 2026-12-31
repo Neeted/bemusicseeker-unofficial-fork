@@ -274,7 +274,7 @@ internal static class PendingPackageStoreTestFixture
             return RepairResult ?? new LibraryFixInstallationResult();
         }
 
-        public IReadOnlyList<ChartPackage> GetInstalledOnlyPendingPackages(BMSLibrary library)
+        public IReadOnlyList<ChartPackage> GetInstalledOnlyPendingPackages(BMSLibrary library, bool forResourceOverwrite = false)
         {
             events.Add("store-get-installed-only");
             ThrowIfConfigured();

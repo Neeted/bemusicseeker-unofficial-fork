@@ -4060,6 +4060,12 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Settings_install_file_handling_description" xml:space="preserve">
     <value>インストールではファイルの移動・上書き・削除が発生する場合があります。元の配布物を残す場合は、操作前にコピーしてください。</value>
   </data>
+  <data name="Details_exclude_unnecessary_install_files" xml:space="preserve">
+    <value>不要ファイルをインストールから除外する</value>
+  </data>
+  <data name="Details_exclude_unnecessary_install_files_description" xml:space="preserve">
+    <value>__MACOSX フォルダ、.DS_Store、desktop.ini、Thumbs.db、名前が ._ で始まる AppleDouble ファイルを導入先に含めません。通常フォルダの除外対象は、元に残る既所持譜面の削除設定が ON で、通常の整理条件を満たす場合にだけ元から削除します。</value>
+  </data>
   <data name="Settings_install_confirmation_section" xml:space="preserve">
     <value>確認メッセージ</value>
   </data>
@@ -4073,7 +4079,7 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
     <value>スマート上書きがONのときだけ適用します。同名の対象ファイルは上書きせず、必要に応じて連番付きの名前で導入します。同内容の重複は増やしません。</value>
   </data>
   <data name="Details_test_delete_pending_source_after_install_description" xml:space="preserve">
-    <value>導入後に残った既所持譜面と空の元フォルダを整理します。未所持や判定できない残存物は削除しません。OFFでも移動した元ファイルは残りません。</value>
+    <value>導入後に残った既所持譜面、不要として除外したファイルやフォルダ、空の元フォルダを整理します。除外対象以外に未所持や判定できない残存物があれば、追加の削除を見送ります。OFFでも移動した元ファイルは残りません。</value>
   </data>
   <data name="Details_show_diag_new_install_description" xml:space="preserve">
     <value>インストール先が未設定の保留パッケージを新規として導入する際の確認です。インストール先が設定済みの場合は、OFFでも確認を省略できません。</value>

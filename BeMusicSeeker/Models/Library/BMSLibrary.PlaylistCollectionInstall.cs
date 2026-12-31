@@ -14,16 +14,16 @@ public partial class BMSLibrary
 {
     private static readonly char[] collectionInvalidFileNameChars = Path.GetInvalidFileNameChars();
 
-    /// <summary>セッション開始時の新規認定と自動確定の条件を捕捉します。ライブラリの所持・配置は導入の受付時に取得します。</summary>
+    /// <summary>セッション開始時の不要ファイル除外、新規認定、自動確定の条件を捕捉します。ライブラリの所持・配置は導入の受付時に取得します。</summary>
     internal PlaylistCollectionInstallPolicy CaptureCollectionInstallPolicy()
     {
         BmsLibraryOptionsSnapshot options = CurrentOptionsSnapshot;
         return new(options.RequireCompleteUsedResourcesForAutoInstall, options.AutoNewInstallMinAudioHealth,
-            options.InstallDestinationAutoApplyMinAudioHealth, options.AutoApplyAmbiguousInstallDestination,
+            options.InstallDestinationAutoApplyMinAudioHealth, options.AutoApplyAmbiguousInstallDestination, options.ExcludeUnnecessaryInstallFiles,
             options.DisableZeroNoteNestedCharts, options.MoveNestedChartsWithMissingAudio);
     }
 
-    /// <summary>管理ファイルから実MD5と新規導入候補、入力不良で除外した譜面の集計を確定し、新しい管理領域を所有者へ渡します。借用時は実効名で調べ、原本を消費しません。</summary>
+    /// <summary>除外設定を適用して管理ファイルから実MD5と新規導入候補、入力不良で除いた譜面の集計を確定し、新しい管理領域を所有者へ渡します。借用時は実効名で調べ、原本を消費しません。</summary>
     internal PlaylistCollectionArtifact InspectCollectionFile(string path, Action<string> retainInput, CancellationToken token, PlaylistCollectionInstallPolicy policy,
         string borrowedFileName, IReadOnlyCollection<PlaylistCollectionArtifact> previouslyOpenedArchives, bool keepWholeInput = false)
     {
@@ -38,6 +38,11 @@ public partial class BMSLibrary
             && borrowedFileName.Length > SevenZipArchiveExtractor.MaximumWindowsFileNameLength)
         {
             return Empty(PlaylistCollectionEmptyReason.FileNameTooLong);
+        }
+        if (policy.ExcludeUnnecessaryInstallFiles && InstallFileExclusion.IsFileExcluded(path, borrowedFileName))
+        {
+            LogExcludedInstallEntries(1);
+            return Empty(PlaylistCollectionEmptyReason.NoReadableCharts);
         }
         var inspection = new PlaylistCollectionArchiveInspection(borrowedFileName, previouslyOpenedArchives);
         List<string> paths = packageInstallService.ExpandInstallSourcesWithProgress([path], fileMutationService,
@@ -70,9 +75,11 @@ public partial class BMSLibrary
                             }
                             LongPathFileSystem.DeleteFile(invalidPath);
                         }
-                    });
+                    }, excludeUnnecessaryInstallFiles: policy.ExcludeUnnecessaryInstallFiles);
                 token.ThrowIfCancellationRequested();
                 if (discovery.Failures.Count != 0) { throw new AggregateException(discovery.Failures); }
+                // 手動URLで導入に渡す入力は、正式取込みの再探索時に件数を記録します。
+                if (!keepWholeInput || discovery.Packages.Count == 0) { LogExcludedInstallEntries(discovery.ExcludedInstallEntryCount); }
                 if (keepWholeInput) { source = sourceRoot = expanded; }
                 packages.AddRange(discovery.Packages);
             }
@@ -114,7 +121,7 @@ public partial class BMSLibrary
                 if (registeredRoots.Any(root => LongPathFileSystem.IsSameOrDescendantDirectoryPath(package.path, root)
                     || LongPathFileSystem.IsSameOrDescendantDirectoryPath(root, package.path))) { continue; }
                 List<NestedChartAdjustment> adjustments = BmsLibraryPackageInstallService.PlanNestedChartAdjustments(package,
-                    policy.DisableZeroNoteNestedCharts, policy.MoveNestedChartsWithMissingAudio, token);
+                    policy.DisableZeroNoteNestedCharts, policy.MoveNestedChartsWithMissingAudio, token, policy.ExcludeUnnecessaryInstallFiles);
                 if (adjustments.Count == 0) { continue; }
                 BmsLibraryPackageInstallService.ApplyNestedChartAdjustments(package, adjustments, libraryFileOperationsService,
                     fileMutationService, targetOnlyFileMutationOptions, token, failures.Add);
@@ -123,13 +130,20 @@ public partial class BMSLibrary
         }
         var classified = new AutoInstallWorkflowResult();
         BmsLibraryPackageInstallService.ClassifyInstallPackages(classified, packages, null, CreateInstalledChartLookupSnapshotUnsafe(),
-            policy.RequireCompleteUsedResourcesForAutoInstall, policy.AutoNewInstallMinAudioHealth);
+            policy.RequireCompleteUsedResourcesForAutoInstall, policy.AutoNewInstallMinAudioHealth,
+            excludeUnnecessaryInstallFiles: policy.ExcludeUnnecessaryInstallFiles);
         return new(packages, classified.AutoInstallCandidates.ToHashSet(), policy.InstallDestinationAutoApplyMinAudioHealth,
             inspection.ArchiveFormat, emptyReason: emptyReason,
-            excludedChartCount: excludedChartCount, excludedArchiveChartPaths: excludedArchiveChartPaths);
+            excludedChartCount: excludedChartCount, excludedArchiveChartPaths: excludedArchiveChartPaths,
+            excludeUnnecessaryInstallFiles: policy.ExcludeUnnecessaryInstallFiles);
 
         PlaylistCollectionArtifact Empty(PlaylistCollectionEmptyReason reason, int excludedChartCount = 0)
             => new([], new HashSet<ChartPackage>(), policy.InstallDestinationAutoApplyMinAudioHealth, emptyReason: reason, excludedChartCount: excludedChartCount);
+
+        static void LogExcludedInstallEntries(int count)
+        {
+            if (count > 0) { LogInstallPerformance("auto_install discovery excludedInstallEntries=" + count); }
+        }
     }
 
     /// <summary>自動収集がLの取得後に確保するPの受付です。LR2連携時には物理パスが決まる前から保持します。</summary>
@@ -200,7 +214,8 @@ public partial class BMSLibrary
                 token.ThrowIfCancellationRequested();
                 if (pending.Contains(chart) && !registeredDifferences.Contains(chart)) { continue; }
                 ChartPackage body = newCandidates.Contains(chart) || estimated.Contains(chart) ? null
-                    : choice.Body?.FindBody(chart, choice.Md5, newCandidates, options.InstallDestinationAutoApplyMinAudioHealth, choice.BodyRequiresSelectedMd5);
+                    : choice.Body?.FindBody(chart, choice.Md5, newCandidates, options.InstallDestinationAutoApplyMinAudioHealth,
+                        choice.BodyRequiresSelectedMd5, options.ExcludeUnnecessaryInstallFiles);
                 if (body != null)
                 {
                     firstBody ??= body;

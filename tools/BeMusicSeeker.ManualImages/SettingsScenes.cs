@@ -153,6 +153,9 @@ internal static partial class SettingsScenes
         SavePage(capture, window, install, "settings-install-intake", Resources.Settings_install_import_section);
         ScrollPage(window, install, Resources.Settings_install_estimation_section);
         SavePage(capture, window, install, "settings-install-estimation", Resources.Settings_install_estimation_section);
+        // 英語の除外・元削除の説明と、末尾の確認項目を同じ図に収めます。
+        window.Height = capture.Culture.Name == "ja-JP" ? 674 : 712;
+        TestUiDispatcherHost.ProcessQueuedPresentation();
         ScrollPage(window, install, Resources.Settings_install_file_handling_section);
         SavePage(capture, window, install, "settings-install-files", Resources.Settings_install_file_handling_section, Resources.Settings_install_confirmation_section);
         window.Height = pageHeight;

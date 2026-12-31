@@ -57,6 +57,9 @@ internal sealed record BmsLibraryOptionsSnapshot
 
     public bool KeepSmartOverwriteProtectedFilesByRenaming { get; init; }
 
+    /// <summary>インストールの発見・分類・配置で不要ファイルを除外するかを、操作開始時の値で固定します。</summary>
+    public bool ExcludeUnnecessaryInstallFiles { get; init; } = true;
+
     public bool DeletePendingPackageSourceAfterInstall { get; init; }
 
     /// <summary>導入先未設定の保留パッケージを新規として導入する前に確認します。</summary>
@@ -191,6 +194,7 @@ internal sealed record BmsLibraryOptionsSnapshot
             LR2CustomFolderOutputBaseDirRootType = placement != null ? placement.LR2CustomFolderOutputBaseDirRootType : settings.LR2CustomFolderOutputBaseDirRootType,
             EnableSmartComponentOverwrite = settings.EnableSmartComponentOverwrite,
             KeepSmartOverwriteProtectedFilesByRenaming = settings.KeepSmartOverwriteProtectedFilesByRenaming,
+            ExcludeUnnecessaryInstallFiles = settings.ExcludeUnnecessaryInstallFiles,
             DeletePendingPackageSourceAfterInstall = settings.DeletePendingPackageSourceAfterInstall,
             ShowNewPackageInstallConfirmMsg = settings.ShowNewPackageInstallConfirmMsg,
             KeepInstallablePackagesPending = settings.KeepInstallablePackagesPending,

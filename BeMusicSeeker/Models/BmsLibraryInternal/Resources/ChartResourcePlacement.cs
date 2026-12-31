@@ -37,7 +37,8 @@ internal sealed class ChartResourcePlacement(
     DirectoryResourceLookupCache.Entry candidate = null,
     bool bundledComplete = true,
     string relativeDirectory = "",
-    bool preserveUnverifiedPhysicalResources = false)
+    bool preserveUnverifiedPhysicalResources = false,
+    bool excludeUnnecessaryInstallFiles = false)
 {
     /// <summary>確認基準です。</summary>
     internal ChartResourcePlacementBasis Basis { get; } = basis;
@@ -72,7 +73,8 @@ internal sealed class ChartResourcePlacement(
                 _ => []
             };
             if (extensions.Length == 0) { return null; }
-            return ChartResourceExistence.QueryWithCompatibleExtensions(Directory, key, extensions, confirmMissing: preserveUnverifiedPhysicalResources, listings);
+            return ChartResourceExistence.QueryWithCompatibleExtensions(Directory, key, extensions,
+                confirmMissing: preserveUnverifiedPhysicalResources, listings, excludeUnnecessaryInstallFiles);
         }
         uint hash = ChartResourceKeyHash.GetLookupHash(string.IsNullOrEmpty(RelativeDirectory) ? key : Path.Combine(RelativeDirectory, key));
         bool Contains(DirectoryResourceLookupCache.Entry entry) => kind switch

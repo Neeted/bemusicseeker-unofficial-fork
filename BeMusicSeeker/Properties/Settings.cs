@@ -2058,6 +2058,16 @@ internal sealed class Settings : ApplicationSettingsBase
         }
     }
 
+    /// <summary>インストールの取り込みと配置で不要ファイルを除外する設定です。設定ファイルに項目がなければ有効です。</summary>
+    [UserScopedSetting]
+    [DebuggerNonUserCode]
+    [DefaultSettingValue("True")]
+    public bool ExcludeUnnecessaryInstallFiles
+    {
+        get => (bool)this[nameof(ExcludeUnnecessaryInstallFiles)];
+        set => this[nameof(ExcludeUnnecessaryInstallFiles)] = value;
+    }
+
     /// <summary>
     /// 推定先への通常インストール後に、元の保留パッケージフォルダを残り物ごと削除するかどうかを取得または設定します。
     /// </summary>

@@ -704,7 +704,7 @@ public sealed class BmsLibraryPendingPackageRegroupTests
                 packages.Add(package);
             }
             SeedPendingPackages(library, db, packages.ToArray());
-            foreach (ChartPackage package in packages) { SeedHashSourceSurfaceLimitFixture(package); }
+            foreach (ChartPackage package in packages) { SeedHashSourceSurfaceLimitFixture(package, testSettings.ExcludeUnnecessaryInstallFiles); }
             if (batch) { library.SearchEstimatedInstallationDirectory(packages); }
             else { library.SearchEstimatedInstallationDirectory(packages.Single()); }
             foreach (ChartPackage package in packages)
@@ -722,11 +722,11 @@ public sealed class BmsLibraryPendingPackageRegroupTests
         Assert.IsTrue(observer.Progress.Any(progress => progress.CompletedWorkCount == (batch ? 2 : 1)));
     }
 
-    /// <summary>この局所fixtureだけが実builderで取得した低上限surfaceを既存package cache一フィールドへ接続します。自然な上限入力境界が使えるようになった場合、またはcache契約変更時にこの反射準備を退役します。</summary>
-    private static void SeedHashSourceSurfaceLimitFixture(ChartPackage package)
+    /// <summary>操作と同じ除外設定の低上限surfaceを実builderで作り、キャッシュへ渡します。自然な上限入力境界が使えるようになった時点で反射による準備を退役します。</summary>
+    private static void SeedHashSourceSurfaceLimitFixture(ChartPackage package, bool excludeUnnecessaryInstallFiles)
     {
         PackageInstallSurfaceSnapshot surface = PackageInstallEstimationSnapshotBuilder.BuildPackageInstallSurfaceSnapshot(package.path,
-            maxVisitedFileSystemEntryCount: 1);
+            maxVisitedFileSystemEntryCount: 1, excludeUnnecessaryInstallFiles);
         Assert.IsTrue(surface.ScanLimitExceeded);
         Assert.AreEqual(package.path, surface.SourcePath);
         Assert.IsTrue(surface.VisitedFileSystemEntryCount > surface.MaxVisitedFileSystemEntryCount);

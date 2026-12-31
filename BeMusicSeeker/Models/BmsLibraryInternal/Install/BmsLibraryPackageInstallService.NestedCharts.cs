@@ -14,15 +14,17 @@ internal sealed record NestedChartAdjustment(string SourcePath, string Destinati
 internal sealed partial class BmsLibraryPackageInstallService
 {
     /// <summary>発見済み作品の元配置を変更せず、使用音源が一つも揃わない入れ子譜面の整理候補を返します。</summary>
+    /// <param name="excludeUnnecessaryInstallFiles">今回の導入で除外する資源を、元位置と移動先の照合から外す場合はtrueです。</param>
     internal static List<NestedChartAdjustment> PlanNestedChartAdjustments(ChartPackage package, bool disableZeroNotes,
-        bool moveToRoot, CancellationToken token)
+        bool moveToRoot, CancellationToken token, bool excludeUnnecessaryInstallFiles = false)
     {
         var adjustments = new List<NestedChartAdjustment>();
         if ((!disableZeroNotes && !moveToRoot) || package.HasResourceBearingNestedCharts) { return adjustments; }
         List<PackageChartEntry> entries = package.ChartEntries;
         if (!package.HasCompleteChartDiscovery) { return adjustments; }
 
-        var atRoot = new ChartResourcePlacement(ChartResourcePlacementBasis.Current, package.path, preserveUnverifiedPhysicalResources: true);
+        var atRoot = new ChartResourcePlacement(ChartResourcePlacementBasis.Current, package.path,
+            preserveUnverifiedPhysicalResources: true, excludeUnnecessaryInstallFiles: excludeUnnecessaryInstallFiles);
         bool checkedOriginalLayout = false;
         foreach (PackageChartEntry entry in entries)
         {
@@ -33,13 +35,15 @@ internal sealed partial class BmsLibraryPackageInstallService
             if (!checkZeroNotes && !moveToRoot) { continue; }
 
             ChartResourceSnapshot resources = entry.ResourceSnapshot;
-            var current = new ChartResourcePlacement(ChartResourcePlacementBasis.Current, Path.GetDirectoryName(chart.Path), preserveUnverifiedPhysicalResources: true);
+            var current = new ChartResourcePlacement(ChartResourcePlacementBasis.Current, Path.GetDirectoryName(chart.Path),
+                preserveUnverifiedPhysicalResources: true, excludeUnnecessaryInstallFiles: excludeUnnecessaryInstallFiles);
             InstallAudioEvaluation audio = current.EvaluateAudioResources(resources);
             if (audio.Completeness != InstallAudioCompleteness.Missing || audio.Existing != 0) { continue; }
 
             if (!checkedOriginalLayout)
             {
-                if (HasResourceBearingNestedCharts(entries, token, includeUnverifiedResources: true)) { return adjustments; }
+                if (HasResourceBearingNestedCharts(entries, token, includeUnverifiedResources: true,
+                    excludeUnnecessaryInstallFiles: excludeUnnecessaryInstallFiles)) { return adjustments; }
                 checkedOriginalLayout = true;
             }
 

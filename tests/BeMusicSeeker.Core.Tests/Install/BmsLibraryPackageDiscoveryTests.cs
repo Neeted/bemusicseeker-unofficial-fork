@@ -1,6 +1,7 @@
 using System.Text;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
+using BeMusicSeeker.TestSupport.Components;
 using static BeMusicSeeker.TestSupport.Components.InstallServiceComponentTestSupport;
 
 namespace BeMusicSeeker.Tests;
@@ -8,6 +9,205 @@ namespace BeMusicSeeker.Tests;
 [TestClass]
 public sealed partial class BmsLibraryPackageInstallServiceTests
 {
+    /// <summary>大小違いを含む不要項目は一度だけ数え、除外ディレクトリとその祖先付き直接入力を発見しません。設定オフと類似名、識別子のない譜面は既存の発見を通ります。</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void InstallExclusions_DiscoverySkipsOnlyMatchingEntriesAndCountsDirectoryOnce(bool exclude)
+    {
+        WithTemporaryDirectory(root =>
+        {
+            const string Chart = "#TITLE Song\n#00111:01\n";
+            string source = Path.Combine(root, "work");
+            string chart = CreateBmsFile(source, "a.bms", Chart);
+            string similar = CreateBmsFile(Path.Combine(source, "__MACOSX-copy"), "similar.bms", Chart);
+            string sameNamedDirectory = CreateBmsFile(Path.Combine(source, ".DS_Store"), "chart.bms", Chart);
+            string legitimateForkName = CreateBmsFile(source, "._real.bms", Chart);
+            string excludedDirectory = Path.Combine(source, "__MacosX");
+            string excludedChart = CreateBmsFile(Path.Combine(excludedDirectory, "child"), "expired.bms", Chart);
+            File.WriteAllText(Path.Combine(excludedDirectory, "Thumbs.db"), "covered by the directory");
+            foreach (string file in new[] { ".dS_sToRe", "DeSkTop.InI", "THUMBS.DB" })
+            {
+                File.WriteAllText(Path.Combine(source, "__MACOSX-copy", file), "metadata");
+            }
+            string appleDouble = Path.Combine(source, "._apple.bms");
+            File.WriteAllBytes(appleDouble, [0x00, 0x05, 0x16, 0x07, 0x0a, .. Encoding.ASCII.GetBytes(Chart)]);
+
+            string[] normalCharts = [chart, similar, sameNamedDirectory, legitimateForkName];
+            string[] expected = exclude ? normalCharts : [.. normalCharts, excludedChart, appleDouble];
+            var service = new BmsLibraryPackageInstallService();
+            ChartPackageDiscoveryResult discovery = service.SearchChartPackagesRecursivelyWithMetadata(source,
+                excludeUnnecessaryInstallFiles: exclude);
+            Assert.IsTrue(discovery.IsComplete);
+            Assert.AreEqual(exclude ? 5 : 0, discovery.ExcludedInstallEntryCount);
+            CollectionAssert.AreEquivalent(expected, discovery.Packages.SelectMany(package => package.ChartEntries).Select(entry => entry.Chart.Path).ToArray());
+
+            var options = new BmsLibraryOptionsSnapshot { ExcludeUnnecessaryInstallFiles = exclude };
+            AutoInstallWorkflowResult workflow = service.PrepareAutoInstallWorkflow([source, excludedChart], [], [], _ => false,
+                intakeOptions: options);
+            Assert.AreEqual(exclude ? 5 : 0, workflow.ExcludedInstallEntryCount);
+            CollectionAssert.AreEquivalent(expected, workflow.DiscoveredPackages.SelectMany(package => package.ChartEntries).Select(entry => entry.Chart.Path).ToArray());
+            Assert.IsEmpty(workflow.DiscoveryFailures);
+        });
+    }
+
+    /// <summary>除外対象だけの直接入力は発見成功の空集合となり、除外資源の参照で同じ親の未選択譜面まで昇格させません。</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void InstallExclusions_ExcludedResourcesDoNotPromoteDirectChartInput(bool exclude)
+    {
+        WithTemporaryDirectory(root =>
+        {
+            string source = Path.Combine(root, "work");
+            string chart = CreateBmsFile(source, "a.bms", "#TITLE A\n#WAV01 __MACOSX/kick.wav\n#00111:01\n");
+            string sibling = CreateBmsFile(source, "b.bms", "#TITLE B\n#00111:01\n");
+            string excludedDirectory = Path.Combine(source, "__MACOSX");
+            string excludedChart = CreateBmsFile(Path.Combine(excludedDirectory, "child"), "c.bms", "#TITLE C\n#00111:01\n");
+            File.WriteAllBytes(Path.Combine(excludedDirectory, "kick.wav"), [0x01]);
+            var options = new BmsLibraryOptionsSnapshot { ExcludeUnnecessaryInstallFiles = exclude };
+            var service = new BmsLibraryPackageInstallService();
+
+            AutoInstallWorkflowResult direct = service.PrepareAutoInstallWorkflow([chart], [], [], _ => false, intakeOptions: options);
+            ChartPackage package = direct.DiscoveredPackages.Single();
+            Assert.AreEqual(exclude ? chart : source, package.path);
+            Assert.AreEqual(exclude ? 0 : 100, package.ChartEntries.Single(entry => entry.Chart.Path == chart).Chart.WAVHealth);
+            CollectionAssert.AreEquivalent(exclude ? new[] { chart } : new[] { chart, sibling, excludedChart },
+                package.ChartEntries.Select(entry => entry.Chart.Path).ToArray());
+
+            AutoInstallWorkflowResult excludedOnly = service.PrepareAutoInstallWorkflow([excludedChart], [], [], _ => false,
+                intakeOptions: options);
+            Assert.IsEmpty(excludedOnly.DiscoveryFailures);
+            Assert.AreEqual(exclude ? 0 : 1, excludedOnly.DiscoveredPackages.Count);
+            Assert.AreEqual(exclude ? 1 : 0, excludedOnly.ExcludedInstallEntryCount);
+            ChartPackageDiscoveryResult excludedFolder = service.SearchChartPackagesRecursivelyWithMetadata(excludedDirectory,
+                excludeUnnecessaryInstallFiles: exclude);
+            Assert.IsTrue(excludedFolder.IsComplete);
+            Assert.AreEqual(!exclude, excludedFolder.ContainsCharts);
+            Assert.AreEqual(exclude ? 1 : 0, excludedFolder.ExcludedInstallEntryCount);
+
+            PackageInstallSurfaceSnapshot surface = PackageInstallEstimationSnapshotBuilder.BuildPackageInstallSurfaceSnapshot(source,
+                excludeUnnecessaryInstallFiles: exclude);
+            Assert.IsTrue(surface.IsComplete);
+            Assert.AreEqual(exclude ? 0 : 1, surface.BundledResources.AudioFileNameHashCount);
+        });
+    }
+
+    /// <summary>自動推定の結果が候補なしでも、除外フォルダ内だけに実在する音源を保留譜面の健康度に数えず、不足警告を維持します。</summary>
+    [TestMethod]
+    public async Task InstallExclusions_AutomaticEstimateKeepsMissingAudioWarningWithoutCandidate()
+    {
+        var databaseScope = new ApplicationDatabaseScope();
+        await WithTemporarySongDbAsync(async (songDbPath, root) =>
+        {
+            string libraryRoot = Path.Combine(root, "Library");
+            Directory.CreateDirectory(libraryRoot);
+            string source = Path.Combine(root, "Input");
+            string chart = CreateBmsFile(source, "chart.bms", "#PLAYER 1\n#TITLE Exclusion\n#WAV01 __MACOSX/sound.wav\n#00111:01\n");
+            string metadata = Path.Combine(source, "__MACOSX");
+            Directory.CreateDirectory(metadata);
+            string audio = Path.Combine(metadata, "sound.wav");
+            File.WriteAllBytes(audio, [1]);
+            var options = new BmsLibraryOptionsSnapshot
+            {
+                OperationModeLR2DB = false,
+                BMSInstallDir = libraryRoot,
+                ExcludeUnnecessaryInstallFiles = true
+            };
+            int applied = 0;
+            var observer = new PackageInstallComponentTestSupport.AutomaticContinuationObserver { Applied = () => applied++ };
+            var library = new TestBmsLibrary(databaseScope, songDbPath, null, null, new RealFileMutationService(),
+                new RecordingDialogService(), new TestUiScheduler(() => null), () => options,
+                installEstimationExecutionObserver: observer, settings: TestBmsFactory.CreateRootSettings([libraryRoot]))
+            {
+                BmsCharts = [],
+                BmsonCharts = [],
+                ChartPackagesPending = CreatePackageCollection([]),
+                ChartPackagesInstalled = CreatePackageCollection([])
+            };
+            try
+            {
+                PackageInstallCommandResult result = await library.InstallChartPackagesAutoWithProgressAsync(
+                    [source], CancellationToken.None, new RecordingPackageInstallProgressWriter(), new LibraryOperationNotices());
+                Assert.IsFalse(result.HasRequiredFailure, result.EstimationFailure?.ToString());
+                Assert.AreEqual(1, applied);
+                ChartFile pending = library.ChartPackagesPending.Single().ChartEntries.Single().Chart;
+                Assert.AreEqual(chart, pending.Path);
+                Assert.IsTrue(string.IsNullOrEmpty(pending.InstallDestination));
+                Assert.IsEmpty(pending.InstallDestinationSuggestions);
+                Assert.AreEqual(0, pending.WAVHealth);
+                Assert.IsTrue(pending.Warnings.Any(warning => warning.Kind == ChartWarningKind.ResourceWavMissing));
+                Assert.IsTrue(File.Exists(audio));
+            }
+            finally
+            {
+                library.RequestShutdown("install-exclusion-automatic-estimation-test");
+            }
+        });
+    }
+
+    /// <summary>設定オフで登録した除外対象だけの旧保留は、オンにした後のどの導入入口でも、空の導入済み登録を作らず元の保留と実体を保ちます。</summary>
+    [TestMethod]
+    public async Task InstallExclusions_PendingWithNoEligibleChartsStaysPending()
+    {
+        var databaseScope = new ApplicationDatabaseScope();
+        await WithTemporarySongDbAsync(async (songDbPath, root) =>
+        {
+            string libraryRoot = Path.Combine(root, "Library");
+            string destination = Path.Combine(libraryRoot, "Target");
+            Directory.CreateDirectory(destination);
+            string source = Path.Combine(root, "Input", "__MACOSX");
+            string chart = CreateBmsFile(source, "chart.bms", "#PLAYER 1\n#TITLE Metadata\n#WAV01 sound.wav\n#00111:01\n");
+            string audio = Path.Combine(source, "sound.wav");
+            File.WriteAllBytes(audio, [1]);
+            var options = new BmsLibraryOptionsSnapshot
+            {
+                OperationModeLR2DB = false,
+                BMSInstallDir = libraryRoot,
+                KeepInstallablePackagesPending = true,
+                ExcludeUnnecessaryInstallFiles = false,
+                DeletePendingPackageSourceAfterInstall = true
+            };
+            var library = new TestBmsLibrary(databaseScope, songDbPath, null, null, new RealFileMutationService(),
+                new RecordingDialogService(), new TestUiScheduler(() => null), () => options,
+                settings: TestBmsFactory.CreateRootSettings([libraryRoot]))
+            {
+                BmsCharts = [],
+                BmsonCharts = [],
+                ChartPackagesPending = CreatePackageCollection([]),
+                ChartPackagesInstalled = CreatePackageCollection([])
+            };
+            try
+            {
+                PackageInstallCommandResult imported = await library.InstallChartPackagesAutoWithProgressAsync(
+                    [source], CancellationToken.None, new RecordingPackageInstallProgressWriter(), new LibraryOperationNotices());
+                Assert.IsFalse(imported.HasRequiredFailure);
+                ChartPackage pending = library.ChartPackagesPending.Single();
+                Assert.AreEqual(source, pending.path);
+                pending.ChartEntries.Single().SetInstallDestinationPathOnly(destination);
+
+                options = options with { ExcludeUnnecessaryInstallFiles = true };
+                Assert.IsFalse(library.ForceInstallPendingPackagesWithReceipt([pending], true, null, new LibraryOperationNotices()).HasRequiredFailure);
+                Assert.AreSame(pending, library.ChartPackagesPending.Single());
+                PendingInstallBatchResult estimated = library.InstallPendingPackagesToEstimatedDestinationsWithReceipt([pending], new LibraryOperationNotices());
+                Assert.IsEmpty(estimated.FailedPackages);
+                Assert.AreSame(pending, library.ChartPackagesPending.Single());
+                PendingInstalledOnlyResourceOverwriteResult overwrite = library.OverwritePendingInstalledOnlyPackagesResources([pending], new LibraryOperationNotices());
+                Assert.AreEqual(0, overwrite.Failed);
+                Assert.AreSame(pending, library.ChartPackagesPending.Single());
+
+                Assert.IsEmpty(library.ChartPackagesInstalled);
+                Assert.IsEmpty(Directory.GetFiles(libraryRoot, "*", SearchOption.AllDirectories));
+                Assert.IsTrue(File.Exists(chart));
+                Assert.IsTrue(File.Exists(audio));
+            }
+            finally
+            {
+                library.RequestShutdown("install-exclusion-pending-eligibility-test");
+            }
+        });
+    }
+
     /// <summary>直接file指定から補助画像・明示PREVIEWの実在・相対範囲・音声互換を確認し、通常音声の参照数・不足とPREVIEW非保存を維持します。全選択や通常音源による偶然のfolder化を使いません。</summary>
     [TestMethod]
     [DataRow("stagefile", true)]

@@ -13,6 +13,17 @@ namespace BeMusicSeeker.Models.Utils;
 /// </remarks>
 internal sealed class FastRootFileEnumerator : IRootFileEnumerator
 {
+    private readonly Predicate<string> excludeFile;
+    private readonly Predicate<string> excludeDirectory;
+
+    /// <summary>保留復元では、対象外の項目をメタデータ取得や子ディレクトリの探索の前に除外できます。</summary>
+    internal FastRootFileEnumerator(Predicate<string> excludeFile = null, Predicate<string> excludeDirectory = null)
+    {
+        this.excludeFile = excludeFile;
+        this.excludeDirectory = excludeDirectory;
+    }
+
+    /// <summary>指定された根の下で条件に一致したファイルとディレクトリを列挙します。</summary>
     public RootFileEnumerationResult EnumerateFiles(IEnumerable<string> rootDirectories, IEnumerable<RootFileEnumerationGroup> groups, bool verboseLog = false)
     {
         var result = new RootFileEnumerationResult
@@ -140,7 +151,7 @@ internal sealed class FastRootFileEnumerator : IRootFileEnumerator
         public HashSet<string> SkippedPaths { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
-    private static IEnumerable<RootFileEnumerationEntry> EnumerateAllFilesForRoot(
+    private IEnumerable<RootFileEnumerationEntry> EnumerateAllFilesForRoot(
         string root,
         string[] extensions,
         HashSet<string> metadataExtensions,
@@ -149,7 +160,8 @@ internal sealed class FastRootFileEnumerator : IRootFileEnumerator
         BrokenLinkSkipState brokenLinkSkips)
     {
         string normalizedRoot = SafeNormalizeDirectory(root, result, "root_normalize_failed");
-        if (string.IsNullOrWhiteSpace(normalizedRoot) || IsExcludedPath(normalizedRoot, excludedDirectories))
+        if (string.IsNullOrWhiteSpace(normalizedRoot) || IsExcludedPath(normalizedRoot, excludedDirectories)
+            || excludeDirectory?.Invoke(normalizedRoot) == true)
         {
             yield break;
         }
@@ -183,6 +195,7 @@ internal sealed class FastRootFileEnumerator : IRootFileEnumerator
 
                 foreach (string path in files)
                 {
+                    if (excludeFile?.Invoke(path) == true) { continue; }
                     bool needsMetadata = metadataExtensions == null || metadataExtensions.Contains(Path.GetExtension(path));
                     RootFileEnumerationEntry entry = needsMetadata
                         ? CreateEntryFromFileInfo(path, result, brokenLinkSkips)
@@ -193,7 +206,7 @@ internal sealed class FastRootFileEnumerator : IRootFileEnumerator
                     }
                 }
 
-                children.RemoveAll(child => IsExcludedPath(child, excludedDirectories));
+                children.RemoveAll(child => IsExcludedPath(child, excludedDirectories) || excludeDirectory?.Invoke(child) == true);
                 if (children.Count > 0)
                 {
                     stack.Push(children);

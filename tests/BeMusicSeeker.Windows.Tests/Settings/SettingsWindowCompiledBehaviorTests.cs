@@ -567,6 +567,50 @@ public sealed class SettingsWindowCompiledBehaviorTests
         });
     }
 
+    /// <summary>実インストールページに除外の表示名・説明と既定ONが表示され、OFFへの変更が元削除設定と独立して保存されることを確認します。表示資源や保存先の取り違えを検出します。</summary>
+    [TestMethod]
+    public void InstallPageFileExclusionBindsAndSavesIndependentlyOfSourceCleanup()
+    {
+        string path = CaseWorkspace.GetPath("user.config");
+        Settings values = SettingsMediaTestFixture.CreateValidStandaloneSettings(CaseWorkspace.RootDirectory, TestSettingsFactory.OpenSettings(path));
+        values.DeletePendingPackageSourceAfterInstall = true;
+        values.Save();
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            IUiDialogService dialogs = UndeclaredDialogs.Create();
+            using var harness = SettingsDialogHarness.Create(values, dialogs: dialogs);
+            var window = new SettingsWindow(dialogs) { DataContext = harness.Dialog };
+            try
+            {
+                scope.ShowAndWaitForContentRendered(window);
+                ((TabControl)window.FindName("settingsNavigation")).SelectedItem = window.FindName("navigationInstall");
+                Materialize(window);
+                var page = (InstallSettingsPage)SettingsTabs.SelectedPage(window);
+                SettingsCheckBoxOption option = FindLogicalDescendants<SettingsCheckBoxOption>(page).Single(row =>
+                    row.Content is CheckBox checkBox
+                        && GetBindingPath(checkBox, ToggleButton.IsCheckedProperty) == nameof(SettingsDialogViewModel.ExcludeUnnecessaryInstallFiles));
+                var check = (CheckBox)option.Content;
+                Assert.AreSame(harness.Dialog, check.DataContext);
+                Assert.IsTrue(check.IsVisible && check.IsEnabled);
+                Assert.AreEqual(Resources.Details_exclude_unnecessary_install_files, check.Content);
+                Assert.AreEqual(Resources.Details_exclude_unnecessary_install_files_description, option.Description);
+                Assert.IsTrue(check.IsChecked == true);
+                Assert.IsTrue(values.DeletePendingPackageSourceAfterInstall);
+                Assert.IsTrue(TestSettingsFactory.OpenSettings(path).DeletePendingPackageSourceAfterInstall);
+
+                check.SetCurrentValue(ToggleButton.IsCheckedProperty, false);
+                Materialize(window);
+
+                Assert.IsTrue(check.IsChecked == false);
+                Assert.IsFalse(harness.Dialog.ExcludeUnnecessaryInstallFiles);
+                Settings saved = TestSettingsFactory.OpenSettings(path);
+                Assert.IsFalse(saved.ExcludeUnnecessaryInstallFiles);
+                Assert.IsTrue(saved.DeletePendingPackageSourceAfterInstall);
+            }
+            finally { window.CloseForOwnerShutdown(); }
+        });
+    }
+
     /// <summary>実 audio control で backend・rate・format と mixer draft を変更し、能力に従う表示・AUTO への再評価・一時 null の非適用と保存前値の保持を確認します。</summary>
     [TestMethod]
     public void AudioPagesBindPlayerCapabilitiesAndIndependentEncodingOptions()

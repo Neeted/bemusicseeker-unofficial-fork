@@ -1198,6 +1198,11 @@ Depending on library size, disk speed, and Everything availability, this may tak
 </thead>
 <tbody>
 <tr>
+<td>Exclude unnecessary files from installation</td>
+<td>ON</td>
+<td>Skip entire <code>__MACOSX</code> folders, <code>.DS_Store</code>, <code>desktop.ini</code>, <code>Thumbs.db</code>, and AppleDouble files whose names start with <code>._</code>. This also applies when installing from Pending.</td>
+</tr>
+<tr>
 <td>Enable smart overwrite</td>
 <td>ON</td>
 <td>Compare the size and modification time of same-name files during differential installation, resource overwrites in owned packages, and duplicate folder merges. When OFF, overwrite with the source file. See <a href="#smart-overwrite">Smart Overwrite</a> for the comparison rules.</td>
@@ -1210,7 +1215,7 @@ Depending on library size, disk speed, and Everything availability, this may tak
 <tr>
 <td>Delete owned charts remaining in the source package after normal installation</td>
 <td>OFF</td>
-<td>Clean up owned charts remaining after installation and empty source folders. Unowned or unclassified remnants are retained. Moved files do not remain at the source even when OFF.</td>
+<td>Clean up owned charts remaining after installation and empty source folders. If you exclude unnecessary files, cleanup also deletes the excluded originals. Cleanup is skipped if any other remaining files are unowned or unclassified. Moved files do not remain at the source even when OFF.</td>
 </tr>
 </tbody>
 </table></div>

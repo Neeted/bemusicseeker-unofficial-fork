@@ -12,6 +12,9 @@ internal sealed class InstallTableLoadResult
     /// <summary>一度の探索で得た登録置換先です。自動推定や導入は開始しません。</summary>
     internal List<ChartPackage> InstallRowsToUpsert { get; } = [];
 
+    /// <summary>保留の復元で発見対象から除外した項目数です。</summary>
+    internal int ExcludedInstallEntryCount { get; set; }
+
     public int InstalledWarningCount { get; set; }
 
     public int SingleFileWarningCount { get; set; }

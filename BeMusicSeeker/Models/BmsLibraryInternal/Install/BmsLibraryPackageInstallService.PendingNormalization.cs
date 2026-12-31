@@ -10,12 +10,14 @@ internal sealed partial class BmsLibraryPackageInstallService
 {
     /// <summary>getterより先に重複の物理範囲をまとめ、群の最上位根を一度だけ現行分類へ渡します。取得済みdirectoryのentryと完全性を共用し、単独の旧保留は読みません。属性取得の正常NotFoundだけを空群とし、取得不能は原因付き不完全群へ保持します。</summary>
     /// <param name="sourceScopes">準備段階で捕捉済みのsource属性です。独立利用時だけここで一回取得し、rootを再取得しません。</param>
+    /// <param name="excludedInstallEntries">新しい入力と接続した範囲だけに適用する、今回の導入で除外した項目の記録です。</param>
     internal List<PendingPackageNormalizationGroup> DiscoverPendingPackageNormalizations(
         IEnumerable<ChartPackage> pending, IEnumerable<string> inputs = null,
         IReadOnlySet<string> directoryInputs = null, CancellationToken token = default,
         IReadOnlyList<ChartPackageDiscoveryResult> knownDiscoveries = null,
         IReadOnlyDictionary<string, PendingPackageScopeObservation> sourceScopes = null,
-        Func<ChartFileSnapshot, ChartFile> fixedEncodingSource = null)
+        Func<ChartFileSnapshot, ChartFile> fixedEncodingSource = null,
+        HashSet<string> excludedInstallEntries = null)
     {
         List<ChartPackage> sources = [.. pending ?? []];
         fixedEncodingSource ??= CapturePendingFixedEncodingSource(sources);
@@ -44,7 +46,8 @@ internal sealed partial class BmsLibraryPackageInstallService
                 continue;
             }
             group.Discovery = knownByDirectory.TryGetValue(group.RootPath, out ChartPackageDiscoveryResult known)
-                ? known : DiscoverDirectory(group.RootPath, recursive: false, token: token, sourceScopes: sourceScopes, fixedEncodingSource: fixedEncodingSource);
+                ? known : DiscoverDirectory(group.RootPath, recursive: false, token: token, sourceScopes: sourceScopes, fixedEncodingSource: fixedEncodingSource,
+                    excludedInstallEntries: group.IsInputConnected ? excludedInstallEntries : null);
             if (group.IsComplete) { group.Packages.AddRange(group.Discovery.Packages); }
             if (group.IsComplete) { InheritPendingNormalizationState(group); }
         }

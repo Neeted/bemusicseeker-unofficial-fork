@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using BeMusicSeeker.Models.Utils;
 
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
@@ -17,16 +18,22 @@ internal sealed class PendingInstallInputProtection(
     ChartPackage originalPackage,
     IReadOnlyList<PendingInstallInputReference> inputReferences)
 {
-    /// <summary>捕捉済みの別保留の単体入力またはディレクトリ本体・配下が候補を参照するかを返します。</summary>
-    internal bool IsReferencedByOtherPackage(string candidatePath)
+    /// <summary>現在の保留から元入力の種別とパスを捕捉します。モデル保護の外で呼びます。</summary>
+    internal static IReadOnlyList<PendingInstallInputReference> CaptureReferences(IEnumerable<ChartPackage> packages)
+        => [.. packages.Where(package => !string.IsNullOrWhiteSpace(package?.path))
+            .Select(package => new PendingInstallInputReference(package, package.path, LongPathFileSystem.DirectoryExists(package.path)))];
+
+    /// <summary>捕捉済みの別保留が候補を参照するかを返します。候補ディレクトリを除去する場合は、その配下を元入力とする保留も保護します。</summary>
+    internal bool IsReferencedByOtherPackage(string candidatePath, bool candidateIsDirectory = false)
     {
         foreach (PendingInstallInputReference input in inputReferences)
         {
             if (ReferenceEquals(input.Package, originalPackage)) { continue; }
             // 保留公開とFS列挙が返す通常の絶対パスを、既存の要素境界判定で比較します。
-            if (input.IsDirectory
+            if ((input.IsDirectory
                 ? LongPathFileSystem.IsSameOrDescendantNormalizedDirectoryPath(candidatePath, input.Path)
                 : string.Equals(candidatePath, input.Path, StringComparison.OrdinalIgnoreCase))
+                || (candidateIsDirectory && LongPathFileSystem.IsSameOrDescendantNormalizedDirectoryPath(input.Path, candidatePath)))
             {
                 return true;
             }

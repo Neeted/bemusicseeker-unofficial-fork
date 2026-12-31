@@ -2549,6 +2549,7 @@ public sealed class BmsLibraryDuplicateServiceTests
 
     /// <summary>
     /// 全BMSONが重複でも同梱リソースの移動と元登録の除去を一回で確定し、譜面移動がないことを無変更と扱う誤りを検出します。
+    /// 導入時の不要ファイル除外を有効にしても、フォルダ統合では除外対象と同じ名前の同梱物も内容を保って移動します。
     /// </summary>
     /// <remarks>実ファイルとSQLiteを通す確定・失敗境界を観測するため、局所フォルダと実ライブラリを使用します。</remarks>
     [TestMethod]
@@ -2567,6 +2568,18 @@ public sealed class BmsLibraryDuplicateServiceTests
             File.WriteAllText(srcChartPath, "{}");
             File.WriteAllText(dstChartPath, "{}");
             File.WriteAllText(Path.Combine(srcDir, "sound.wav"), "source resource");
+            const string metadataDirectoryName = "__MACOSX";
+            Directory.CreateDirectory(Path.Combine(srcDir, metadataDirectoryName));
+            (string RelativePath, byte[] Contents)[] installExcludedContents =
+            [
+                (".DS_Store", [1, 2, 3]),
+                ("._sound.wav", [0x00, 0x05, 0x16, 0x07, 0x42]),
+                (Path.Combine(metadataDirectoryName, "package-data.bin"), [4, 5, 6])
+            ];
+            foreach ((string relativePath, byte[] contents) in installExcludedContents)
+            {
+                File.WriteAllBytes(Path.Combine(srcDir, relativePath), contents);
+            }
             string duplicateHash = ChartTestValues.ReadBmson(srcChartPath).Md5;
             try
             {
@@ -2576,7 +2589,8 @@ public sealed class BmsLibraryDuplicateServiceTests
                     null,
                     new TestFileMutationService(),
                     new RecordingDialogService(),
-                    new TestUiScheduler(() => null));
+                    new TestUiScheduler(() => null),
+                    () => new BmsLibraryOptionsSnapshot { ExcludeUnnecessaryInstallFiles = true });
                 ChartFile sourceSong = ChartTestValues.Empty(ChartFileKind.Bmson) with
                 {
                     Path = srcChartPath,
@@ -2606,6 +2620,10 @@ public sealed class BmsLibraryDuplicateServiceTests
                 Assert.AreEqual(0, receipt.SessionReceipt.CatalogChartPathChangeCount);
                 Assert.AreEqual(1, receipt.SessionReceipt.CatalogChartRemovalCount);
                 Assert.AreEqual("source resource", File.ReadAllText(Path.Combine(dstDir, "sound.wav")));
+                foreach ((string relativePath, byte[] contents) in installExcludedContents)
+                {
+                    CollectionAssert.AreEqual(contents, File.ReadAllBytes(Path.Combine(dstDir, relativePath)), relativePath);
+                }
                 Assert.IsFalse(Directory.Exists(srcDir));
                 Assert.IsTrue(File.Exists(dstChartPath));
                 Assert.AreEqual(1, library.BmsonCharts.Count);

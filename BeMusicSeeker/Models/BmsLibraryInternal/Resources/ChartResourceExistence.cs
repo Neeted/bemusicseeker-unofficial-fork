@@ -16,7 +16,9 @@ internal static class ChartResourceExistence
 
     /// <summary>種別別の互換拡張子を通常のファイル存在確認で照合します。原本整理では全候補で見つからなかった場合だけ欠損を追加確認し、確定できなければnullを返します。</summary>
     /// <param name="listings">同じ処理の間だけ共有するフォルダの一覧です。原本整理は現在のディスクで確定するため使いません。</param>
-    internal static bool? QueryWithCompatibleExtensions(string chartDirectory, string file, IEnumerable<string> extensions, bool confirmMissing, ChartResourceFolderListings listings = null)
+    /// <param name="excludeUnnecessaryInstallFiles">一覧を使わない場合にも、今回の導入の除外規則を物理照合に適用します。</param>
+    internal static bool? QueryWithCompatibleExtensions(string chartDirectory, string file, IEnumerable<string> extensions, bool confirmMissing,
+        ChartResourceFolderListings listings = null, bool excludeUnnecessaryInstallFiles = false)
     {
         if (string.IsNullOrWhiteSpace(chartDirectory) || string.IsNullOrEmpty(file))
         {
@@ -32,6 +34,10 @@ internal static class ChartResourceExistence
                 return (extensions ?? []).Any(ext => !string.IsNullOrWhiteSpace(ext) && listings.FileExists(directory, basename + ext));
             }
             IEnumerable<string> candidates = (extensions ?? []).Where(ext => !string.IsNullOrWhiteSpace(ext)).Select(ext => directory + basename + ext);
+            if (excludeUnnecessaryInstallFiles)
+            {
+                candidates = candidates.Where(path => !InstallFileExclusion.IsFileExcluded(path));
+            }
             if (candidates.Any(LongPathFileSystem.FileExists)) { return true; }
             if (confirmMissing && !candidates.All(LongPathFileSystem.IsResourceFileDefinitelyMissing)) { return null; }
             return false;

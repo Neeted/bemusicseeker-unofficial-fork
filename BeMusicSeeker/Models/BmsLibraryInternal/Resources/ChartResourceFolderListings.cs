@@ -14,13 +14,28 @@ namespace BeMusicSeeker.Models.BmsLibraryInternal;
 /// </remarks>
 internal sealed class ChartResourceFolderListings
 {
+    /// <summary>今回の一覧が導入の除外規則を適用するかを返します。</summary>
+    internal bool ExcludesUnnecessaryInstallFiles { get; }
+
     // 大小文字を区別するフォルダの子を混ぜないよう、フォルダは表記どおりに区別します。値のnullは列挙できなかったことを表します。
     private readonly Dictionary<string, HashSet<string>> fileNamesByDirectory = new(StringComparer.Ordinal);
+
+    /// <summary>導入の発見と分類に使う場合は、今回の導入から除外するファイルを存在する資源に数えません。</summary>
+    internal ChartResourceFolderListings(bool excludeUnnecessaryInstallFiles = false)
+    {
+        ExcludesUnnecessaryInstallFiles = excludeUnnecessaryInstallFiles;
+    }
 
     /// <summary>正規化済みフォルダの直下にファイルがあるかを返します。</summary>
     /// <param name="directory">末尾に区切りを付けた正規化済みのフォルダです。</param>
     /// <param name="fileName">拡張子を含むファイル名です。</param>
     internal bool FileExists(string directory, string fileName)
+    {
+        return FileExistsCore(directory, fileName)
+            && (!ExcludesUnnecessaryInstallFiles || !InstallFileExclusion.IsFileExcluded(directory + fileName));
+    }
+
+    private bool FileExistsCore(string directory, string fileName)
     {
         if (!fileNamesByDirectory.TryGetValue(directory, out HashSet<string> names))
         {

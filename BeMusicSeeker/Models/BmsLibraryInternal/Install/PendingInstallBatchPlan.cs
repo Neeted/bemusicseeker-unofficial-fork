@@ -9,6 +9,9 @@ internal sealed class PendingInstallBatchPlan
     /// </summary>
     public List<ChartPackage> SelectedPendingPackages { get; } = [];
 
+    /// <summary>受理時に捕捉し、物理範囲の準備と配置前の再分類に使う除外設定です。</summary>
+    internal bool ExcludeUnnecessaryInstallFiles { get; init; }
+
     /// <summary>
     /// 所有 chart が既存で、resource 移動も発生しない候補です。
     /// 実行時に component snapshot を確認して追加されます。

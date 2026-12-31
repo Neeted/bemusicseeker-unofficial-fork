@@ -14,6 +14,54 @@ namespace BeMusicSeeker.Tests;
 
 public sealed partial class BmsLibraryInitializationInstallTests
 {
+    /// <summary>保留のファイル復元と重複登録整理で除外譜面を取り込まず、正常譜面の登録単位と除外項目の実体は保持します。</summary>
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public void InstallExclusions_RestoreUsesSettingInBothSavedPackagePaths(bool exclude, bool overlapping)
+    {
+        WithTemporaryLr2SongDb((root, database) =>
+        {
+            string work = Path.Combine(root, "Work");
+            string metadata = Path.Combine(work, "__MacOSX");
+            string orphanMetadata = Path.Combine(root, "Other", "__MACOSX", "child");
+            Directory.CreateDirectory(metadata);
+            Directory.CreateDirectory(orphanMetadata);
+            string chart = Path.Combine(work, "a.bms");
+            string excludedChart = Path.Combine(metadata, "b.bms");
+            string excludedSingle = Path.Combine(orphanMetadata, "c.bms");
+            File.WriteAllText(chart, CreateValidBmsText("Keep"), Encoding.ASCII);
+            File.WriteAllText(excludedChart, CreateValidBmsText("Metadata"), Encoding.ASCII);
+            File.WriteAllText(excludedSingle, CreateValidBmsText("Single metadata"), Encoding.ASCII);
+            File.WriteAllBytes(Path.Combine(work, "sound.wav"), [1]);
+            ExecuteSongDbFixtureTransaction(databaseScope, database, db =>
+            {
+                db.CreateTable<LR2SongDBExtended.install>();
+                db.Insert(new LR2SongDBExtended.install { path = work, delete_parent = true });
+                if (overlapping) { db.Insert(new LR2SongDBExtended.install { path = metadata }); }
+                db.Insert(new LR2SongDBExtended.install { path = excludedSingle });
+            });
+            var gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), database);
+            var owner = new PackageLifecycleOwner(gateway, new TestUiScheduler(() => null), _ => { },
+                packages => new ObservableCollection<ChartPackage>(packages ?? []), () => { }, _ => { });
+
+            InstallTableLoadResult result = owner.ReloadInstallTableWithoutPublishing(
+                new BmsLibraryInitializationService(), gateway, [], _ => false, out Action publication, exclude);
+            publication();
+
+            CollectionAssert.AreEquivalent(exclude ? new[] { work } : new[] { work, excludedSingle },
+                gateway.LoadInstallPackages().Select(package => package.path).ToArray());
+            ChartPackage restored = owner.PendingPackages.Single(package => package.path == work);
+            Assert.IsTrue(restored.delete_parent);
+            CollectionAssert.AreEquivalent(exclude ? new[] { chart } : new[] { chart, excludedChart },
+                restored.ChartEntries.Select(entry => entry.Chart.Path).ToArray());
+            Assert.AreEqual(exclude ? 2 : 0, result.ExcludedInstallEntryCount);
+            Assert.IsTrue(File.Exists(excludedChart));
+            Assert.IsTrue(File.Exists(excludedSingle));
+        });
+    }
+
     /// <summary>正常群・alias・正常不存在と、重複群または孤立fileのreadlock失敗が混在しても、全旧行・bool・既存一覧を保持します。完成した一部の公開やmissingだけの先行削除を検出します。</summary>
     [TestMethod]
     [DataRow(false)]

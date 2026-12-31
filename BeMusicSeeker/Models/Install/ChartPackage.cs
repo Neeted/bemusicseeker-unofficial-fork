@@ -150,10 +150,11 @@ public class ChartPackage : LR2SongDBExtended.install
     }
 
     /// <summary>同一対象列の事前捕捉入力を受け渡し、未捕捉時だけ共通builderで参照と配置を作ります。既知空列を再取得しません。</summary>
+    /// <param name="excludeUnnecessaryInstallFiles">今回の導入で持ち込まない資源を同梱入力から除外します。</param>
     internal PackageInstallEstimationSnapshot GetOrBuildInstallEstimationSnapshotFromEntries(IEnumerable<PackageChartEntry> targetEntries, ChartResourceSnapshot definedResources = null,
-        IReadOnlyList<(ChartResourceSnapshot Resources, string RelativeDirectory)> targetChartResources = null)
+        IReadOnlyList<(ChartResourceSnapshot Resources, string RelativeDirectory)> targetChartResources = null, bool excludeUnnecessaryInstallFiles = false)
     {
-        PackageInstallSurfaceSnapshot installSurfaceSnapshot = GetOrBuildInstallEstimationSurfaceSnapshot(out bool sourceSurfaceCacheHit);
+        PackageInstallSurfaceSnapshot installSurfaceSnapshot = GetOrBuildInstallEstimationSurfaceSnapshot(out bool sourceSurfaceCacheHit, excludeUnnecessaryInstallFiles);
         return PackageInstallEstimationSnapshotBuilder.Build(this, targetEntries, installSurfaceSnapshot, sourceSurfaceCacheHit, definedResources: definedResources, targetChartResources: targetChartResources);
     }
 
@@ -180,32 +181,35 @@ public class ChartPackage : LR2SongDBExtended.install
         }
     }
 
-    /// <summary>既存の入力元cacheを共有し、推定と保留配置評価で同じ同梱範囲を使います。</summary>
-    internal PackageInstallSurfaceSnapshot GetOrBuildInstallEstimationSurfaceSnapshot(out bool cacheHit)
+    /// <summary>入力パスと除外設定が一致する場合は、取得済みの同梱入力を共有します。</summary>
+    internal PackageInstallSurfaceSnapshot GetOrBuildInstallEstimationSurfaceSnapshot(out bool cacheHit, bool excludeUnnecessaryInstallFiles)
     {
         lock (installEstimationSnapshotLock)
         {
-            if (packageInstallSurfaceSnapshot == null
-                || !string.Equals(packageInstallSurfaceSnapshot.SourcePath, path ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+            PackageInstallSurfaceSnapshot snapshot = CaptureInstallEstimationSurfaceSnapshotUnsafe(excludeUnnecessaryInstallFiles);
+            cacheHit = snapshot != null;
+            if (!cacheHit)
             {
-                packageInstallSurfaceSnapshot = PackageInstallEstimationSnapshotBuilder.BuildPackageInstallSurfaceSnapshot(path);
-                cacheHit = false;
-                return packageInstallSurfaceSnapshot ?? PackageInstallSurfaceSnapshot.Empty;
+                snapshot = PackageInstallEstimationSnapshotBuilder.BuildPackageInstallSurfaceSnapshot(path, excludeUnnecessaryInstallFiles);
+                packageInstallSurfaceSnapshot = snapshot;
             }
-            cacheHit = true;
-            return packageInstallSurfaceSnapshot;
+            return snapshot;
         }
     }
 
-    /// <summary>現在の入力パスに対応する取得済み同梱入力だけを読みます。未取得時に列挙を開始しません。</summary>
-    internal PackageInstallSurfaceSnapshot CaptureInstallEstimationSurfaceSnapshot()
+    /// <summary>現在の入力パスに対応する取得済み同梱入力を読みます。除外設定を指定した場合は設定も一致する必要があります。未取得時に列挙を開始しません。</summary>
+    internal PackageInstallSurfaceSnapshot CaptureInstallEstimationSurfaceSnapshot(bool? excludeUnnecessaryInstallFiles = null)
     {
         lock (installEstimationSnapshotLock)
         {
-            return string.Equals(packageInstallSurfaceSnapshot?.SourcePath, path ?? string.Empty, StringComparison.OrdinalIgnoreCase)
-                ? packageInstallSurfaceSnapshot : null;
+            return CaptureInstallEstimationSurfaceSnapshotUnsafe(excludeUnnecessaryInstallFiles);
         }
     }
+
+    private PackageInstallSurfaceSnapshot CaptureInstallEstimationSurfaceSnapshotUnsafe(bool? excludeUnnecessaryInstallFiles)
+        => (!excludeUnnecessaryInstallFiles.HasValue || packageInstallSurfaceSnapshot?.ExcludesUnnecessaryInstallFiles == excludeUnnecessaryInstallFiles)
+            && string.Equals(packageInstallSurfaceSnapshot?.SourcePath, path ?? string.Empty, StringComparison.OrdinalIgnoreCase)
+            ? packageInstallSurfaceSnapshot : null;
 
     private PackageChartDiscoverySnapshot GetOrBuildPackageChartDiscoverySnapshot(out bool cacheHit)
     {

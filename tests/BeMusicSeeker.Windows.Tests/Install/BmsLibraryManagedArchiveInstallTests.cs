@@ -301,20 +301,30 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
     /// <summary>
     /// 同じ譜面・リソースの管理ZIP、借用ZIP、フォルダを実非同期入口へ渡します。
     /// 充足時のFS・DB・所持への導入と、不足時の保留行・入力保持・実候補への推定を確認し、全形態の等価な失敗を成功と扱いません。
+    /// 不要ファイルを混在させた管理ZIPは、その配下の譜面も除いて正常な一式だけを導入し、管理元ZIPと展開先を回収します。
     /// </summary>
     /// <remarks>実アーカイブのnative展開、実FSとSQLiteへの確定を通す。管理入力の消費と借用元の保持は、展開portの成功応答だけでは確認できない。</remarks>
     [TestMethod]
-    [DataRow("managed", true)]
-    [DataRow("borrowed", true)]
-    [DataRow("folder", true)]
-    [DataRow("managed", false)]
-    [DataRow("borrowed", false)]
-    [DataRow("folder", false)]
-    public async Task AutoInstall_ArchiveAndFolderInputsReachInstallOrPendingEstimation(string kind, bool resources)
+    [DataRow("managed", true, false)]
+    [DataRow("borrowed", true, false)]
+    [DataRow("folder", true, false)]
+    [DataRow("managed", false, false)]
+    [DataRow("borrowed", false, false)]
+    [DataRow("folder", false, false)]
+    [DataRow("managed", true, true)]
+    public async Task AutoInstall_ArchiveAndFolderInputsReachInstallOrPendingEstimation(string kind, bool resources, bool mixedWithMetadata)
     {
         using var fixture = new ManagedArchiveInstallFixture(knownCandidate: !resources);
         if (!resources) { await fixture.InitializeAsync(); }
         string input = fixture.CreateInput(kind, resources: resources);
+        if (mixedWithMetadata)
+        {
+            Assert.IsTrue(fixture.Options.ExcludeUnnecessaryInstallFiles);
+            using ZipArchive zip = ZipFile.Open(input, ZipArchiveMode.Update);
+            Put(zip, "desktop.INI", [7]);
+            Put(zip, "._sound.wav", [0x00, 0x05, 0x16, 0x07]);
+            Put(zip, "__mAcOsX/sub/metadata.bms", Encoding.ASCII.GetBytes(BmsLibraryInitializationTestSupport.CreateValidBmsText("Hidden")));
+        }
         var notices = new LibraryOperationNotices();
         PackageInstallCommandResult result = await fixture.Library.InstallChartPackagesAutoWithProgressAsync(
             [input], CancellationToken.None, new RecordingPackageInstallProgressWriter(), notices);
@@ -331,12 +341,23 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             Assert.AreEqual(1, fixture.Library.ChartPackagesInstalled.Count);
             Assert.AreEqual(1, fixture.Library.BmsCharts.Count);
             string destination = result.RegisteredPackages.Single().ChartEntries.Single().Chart.Path;
+            string destinationDirectory = Path.GetDirectoryName(destination) ?? throw new AssertFailedException();
             Assert.IsTrue(File.Exists(destination));
-            Assert.IsTrue(File.Exists(Path.Combine(Path.GetDirectoryName(destination) ?? throw new AssertFailedException(), "sound.wav")));
+            Assert.IsTrue(File.Exists(Path.Combine(destinationDirectory, "sound.wav")));
             Assert.IsNotNull(db.Find<LR2SongDB.song>(destination));
             Assert.AreEqual(1, result.SessionReceipt.ApplyCounts.InstalledTargetApplyCount);
             Assert.AreEqual(0, db.Table<LR2SongDBExtended.install>().Count());
             if (kind == "folder") { Assert.IsFalse(Directory.Exists(input), "導入成功した通常フォルダの移動消費を維持します。"); }
+            if (mixedWithMetadata)
+            {
+                Assert.HasCount(1, db.Table<LR2SongDB.song>().ToArray());
+                CollectionAssert.AreEqual(new byte[] { 1 }, File.ReadAllBytes(Path.Combine(destinationDirectory, "sound.wav")));
+                CollectionAssert.AreEquivalent(new[] { "chart.bms", "sound.wav" },
+                    Directory.EnumerateFiles(destinationDirectory, "*", SearchOption.AllDirectories)
+                        .Select(path => Path.GetRelativePath(destinationDirectory, path)).ToArray());
+                Assert.IsFalse(Directory.Exists(Path.Combine(destinationDirectory, "__mAcOsX")));
+                Assert.IsFalse(Directory.Exists(fixture.ExtractedRoots.Single()));
+            }
         }
         else
         {

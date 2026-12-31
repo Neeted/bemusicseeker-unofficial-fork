@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using BeMusicSeeker.Models.BmsLibraryInternal;
 
 namespace BeMusicSeeker.Models.Utils;
 
@@ -10,11 +11,14 @@ namespace BeMusicSeeker.Models.Utils;
 internal sealed class BoundedSourceSurfaceEnumerator : IRootFileEnumerator
 {
     private readonly int maxVisitedFileSystemEntryCount;
+    private readonly bool excludeUnnecessaryInstallFiles;
 
     /// <summary>訪問上限を指定します。1未満の値は従来どおり1項目として扱います。</summary>
-    internal BoundedSourceSurfaceEnumerator(int maxVisitedFileSystemEntryCount)
+    /// <param name="excludeUnnecessaryInstallFiles">今回の導入で除外するファイルとディレクトリ配下を探索対象から外します。</param>
+    internal BoundedSourceSurfaceEnumerator(int maxVisitedFileSystemEntryCount, bool excludeUnnecessaryInstallFiles = false)
     {
         this.maxVisitedFileSystemEntryCount = Math.Max(1, maxVisitedFileSystemEntryCount);
+        this.excludeUnnecessaryInstallFiles = excludeUnnecessaryInstallFiles;
     }
 
     /// <summary>外部失敗・上限超過を不完全として返し、内部不具合や資源不足は呼出元へ伝播します。</summary>
@@ -81,7 +85,8 @@ internal sealed class BoundedSourceSurfaceEnumerator : IRootFileEnumerator
     private bool EnumerateRoot(string root, IReadOnlyCollection<RootFileEnumerationGroup> groups, RootFileEnumerationResult result, ref int totalFileCount)
     {
         string normalizedRoot = SafeNormalizeDirectory(root, result, "root_normalize_failed");
-        if (string.IsNullOrWhiteSpace(normalizedRoot))
+        if (string.IsNullOrWhiteSpace(normalizedRoot)
+            || (excludeUnnecessaryInstallFiles && InstallFileExclusion.IsDirectoryExcluded(normalizedRoot)))
         {
             return true;
         }
@@ -118,7 +123,8 @@ internal sealed class BoundedSourceSurfaceEnumerator : IRootFileEnumerator
                 }
 
                 string normalizedPath = SafeNormalizePath(path, result, "file_normalize_failed");
-                if (string.IsNullOrWhiteSpace(normalizedPath))
+                if (string.IsNullOrWhiteSpace(normalizedPath)
+                    || (excludeUnnecessaryInstallFiles && InstallFileExclusion.IsFileExcluded(normalizedPath)))
                 {
                     continue;
                 }
@@ -166,6 +172,7 @@ internal sealed class BoundedSourceSurfaceEnumerator : IRootFileEnumerator
                 string normalizedPath = SafeNormalizeDirectory(path, result, "directory_normalize_failed");
                 if (string.IsNullOrWhiteSpace(normalizedPath)
                     || visitedDirectories.Contains(normalizedPath)
+                    || (excludeUnnecessaryInstallFiles && InstallFileExclusion.IsDirectoryExcluded(normalizedPath))
                     || IsReparsePoint(normalizedPath, result))
                 {
                     continue;

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
 
@@ -30,14 +29,16 @@ internal sealed class ResourceOnlyInstallDisplayFact
     /// </summary>
     /// <param name="package">入力パッケージ。入力元が残っている間に呼びます。</param>
     /// <param name="destinationDirectory">資源を置いた導入先。</param>
+    /// <param name="excludeUnnecessaryInstallFiles">実際の導入で除外する譜面は表示の対応先からも除外します。</param>
     /// <returns>写像先がなければ <see langword="null"/>。</returns>
-    internal static ResourceOnlyInstallDisplayFact Capture(ChartPackage package, string destinationDirectory)
+    internal static ResourceOnlyInstallDisplayFact Capture(ChartPackage package, string destinationDirectory,
+        bool excludeUnnecessaryInstallFiles = false)
     {
         if (package == null || string.IsNullOrWhiteSpace(destinationDirectory))
         {
             return null;
         }
-        List<PackageChartEntry> entries = [.. (package.ChartEntries ?? []).Where(entry => entry?.Chart != null)];
+        List<PackageChartEntry> entries = [.. BmsLibraryPackageInstallService.EnumeratePendingInstallEntries(package, excludeUnnecessaryInstallFiles)];
         IReadOnlyDictionary<PackageChartEntry, string> relativeDirectories =
             BmsLibraryPackageInstallService.CapturePendingRelativeDirectories(entries, package);
         var placements = new List<ResourceOnlyInstallPlacement>();
