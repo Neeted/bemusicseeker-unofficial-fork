@@ -38,9 +38,13 @@ internal static class SelectedChartMutationWorkflowOwnerTestSupport
         {
             ConfirmationResults = new Queue<UiDialogResult>([
                 UiDialogResult.FromMessageBoxResult(MessageBoxResult.OK)
-            ])
+            ]),
+            DeleteConfirmationResult = AcceptedDeletion(wholeFolders: false)
         };
     }
+
+    /// <summary>削除の一括確認を、フォルダごとの削除のチェックを指定した状態で承認した応答を作ります。</summary>
+    internal static UiInteractionResult<bool> AcceptedDeletion(bool wholeFolders) => new(UiInteractionStatus.Accepted, wholeFolders);
 
     /// <summary>指定された譜面と操作条件を、そのまま検証対象へ渡す操作対象にまとめます。</summary>
     internal static ChartOperationTarget CreateTarget(
@@ -145,6 +149,20 @@ internal static class SelectedChartMutationWorkflowOwnerTestSupport
 
         internal IReadOnlyList<string> WholeFolderDeletePaths { get; set; } = [];
 
+        /// <summary>登録解除の個別確認と保護の判定に使う、利用者登録のBMSルートです。</summary>
+        internal IReadOnlyList<string> RegisteredUserRoots { get; set; } = [];
+
+        /// <summary>保護の判定に使う現在の導入先です。</summary>
+        internal string InstallDirectory { get; set; } = string.Empty;
+
+        /// <summary>削除へ渡された方法です。削除を呼んでいなければnullです。</summary>
+        internal bool? SentToRecycleBin { get; private set; }
+
+        /// <summary>削除処理の途中を再現し、進捗の通知と取消の照会を各ケースから操作します。</summary>
+        internal Action<ChartDeletionProgressControl>? DeletionBody { get; set; }
+
+        internal IReadOnlyList<ChartFile> PendingCharts { get; private set; } = [];
+
         internal IReadOnlyList<string> ApprovedWholeFolderDeletePaths { get; private set; } = [];
 
         internal IReadOnlyList<LibraryChartRef> LibraryCharts { get; private set; } = [];
@@ -173,7 +191,8 @@ internal static class SelectedChartMutationWorkflowOwnerTestSupport
 
         public virtual LibraryChartRemovalPreflight PrepareLibraryChartRemoval(BMSLibrary library, IReadOnlyList<LibraryChartRef> charts)
             => new(charts.Select(chart => chart.ToChartFileIdentity()),
-                WholeFolderDeletePaths, [], charts.Count, charts.Count(chart => chart.Token == null));
+                WholeFolderDeletePaths, [], charts.Count, charts.Count(chart => chart.Token == null),
+                registeredUserRoots: RegisteredUserRoots, installDirectory: InstallDirectory);
 
         public LibraryFileExtensionRenameBatch PrepareLibraryFileExtensionRenameBatch(
             BMSLibrary library, IReadOnlyList<ChartFile> charts, string newExtension)
@@ -181,24 +200,29 @@ internal static class SelectedChartMutationWorkflowOwnerTestSupport
 
         internal LibraryChartRemovalOutcome RemovalOutcome { get; set; } = null!;
 
-        public LibraryChartRemovalOutcome RemoveLibraryCharts(BMSLibrary library, LibraryChartRemovalPreflight prepared, IReadOnlyList<string> approvedWholeFolderDeletePaths, LibraryOperationNotices notices, out Action? publication)
+        public LibraryChartRemovalOutcome RemoveLibraryCharts(BMSLibrary library, LibraryChartRemovalPreflight prepared, bool sendToRecycleBin, IReadOnlyList<string> approvedWholeFolderDeletePaths, LibraryOperationNotices notices, ChartDeletionProgressControl progressControl, out Action? publication)
         {
             publication = null;
             IReadOnlyList<LibraryChartRef> charts = prepared.Targets.Select(chart => LibraryChartRef.FromChartFile(chart)).ToArray();
             ThrowIfConfigured();
             LibraryDeleteCalls++;
+            SentToRecycleBin = sendToRecycleBin;
             events?.Add("store-library-delete");
             LibraryCharts = charts;
             ApprovedWholeFolderDeletePaths = approvedWholeFolderDeletePaths;
+            DeletionBody?.Invoke(progressControl);
             return RemovalOutcome ?? new LibraryChartRemovalOutcome(charts.Select(chart => new LibraryChartRemovalTarget(chart.Path, LibraryChartRemovalState.Confirmed)), true, true);
         }
 
-        public void RemovePendingCharts(BMSLibrary library, IReadOnlyList<ChartFile> charts, bool sendToRecycleBin, bool deleteContainingPackageFoldersWhenNoBms, LibraryOperationNotices notices)
+        public void RemovePendingCharts(BMSLibrary library, IReadOnlyList<ChartFile> charts, bool sendToRecycleBin, bool deleteContainingPackageFoldersWhenNoBms, LibraryOperationNotices notices, ChartDeletionProgressControl progressControl)
         {
             ThrowIfConfigured();
             PendingDeleteCalls++;
             events?.Add("store-pending-delete");
+            SentToRecycleBin = sendToRecycleBin;
+            PendingCharts = charts;
             DeleteContainingPackageFoldersWhenNoBms = deleteContainingPackageFoldersWhenNoBms;
+            DeletionBody?.Invoke(progressControl);
         }
 
         public virtual LibraryMutationSessionReceipt RenameLibraryChartsWithReceipt(
@@ -245,11 +269,17 @@ internal static class SelectedChartMutationWorkflowOwnerTestSupport
     }
 
     /// <summary>各実行区分が同じ準備と観測を使うための共通補助です。</summary>
-    internal sealed class FakeUiDialogService : IUiDialogService, IPendingDeleteConfirmationDialogPort
+    internal sealed class FakeUiDialogService : IUiDialogService, IChartDeleteConfirmationDialogPort
     {
         internal Queue<UiDialogResult> ConfirmationResults { get; set; } = new();
 
-        internal UiInteractionResult<bool> PendingDeleteResult { get; set; } = null!;
+        /// <summary>削除の一括確認への固定の応答です。</summary>
+        internal UiInteractionResult<bool> DeleteConfirmationResult { get; set; } = null!;
+
+        /// <summary>削除の一括確認への応答を要求ごとに決めます。設定すると固定の応答より優先します。</summary>
+        internal Func<ChartDeleteConfirmationRequest, Task<UiInteractionResult<bool>>>? DeleteConfirmationHandler { get; set; }
+
+        internal List<ChartDeleteConfirmationRequest> DeleteConfirmations { get; } = [];
 
         internal List<UiMessageRequest> Messages { get; } = [];
         internal Action? OnMessage { get; set; }
@@ -291,9 +321,10 @@ internal static class SelectedChartMutationWorkflowOwnerTestSupport
             throw new NotSupportedException();
         }
 
-        public Task<UiInteractionResult<bool>> ShowAsync()
+        public Task<UiInteractionResult<bool>> ShowAsync(ChartDeleteConfirmationRequest request)
         {
-            return Task.FromResult(PendingDeleteResult);
+            DeleteConfirmations.Add(request);
+            return DeleteConfirmationHandler?.Invoke(request) ?? Task.FromResult(DeleteConfirmationResult);
         }
 
         public Task<UiFilePickerResult> PickFileAsync(UiFilePickerRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();

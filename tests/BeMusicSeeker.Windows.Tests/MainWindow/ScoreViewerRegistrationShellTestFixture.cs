@@ -63,7 +63,8 @@ internal sealed class ScoreViewerRegistrationShellTestFixture : IScoreViewerRegi
         Action<MainWindowViewModel, MainWindow, Task> test,
         Action? observeShutdownRequest = null,
         ApplicationPathSnapshot? paths = null,
-        Action<MainWindowViewModel, Settings>? beforeShow = null)
+        Action<MainWindowViewModel, Settings>? beforeShow = null,
+        IUiDialogService? dialogService = null)
     {
         Settings settings = TestSettingsFactory.CreateIsolatedSettings(values =>
         {
@@ -80,7 +81,7 @@ internal sealed class ScoreViewerRegistrationShellTestFixture : IScoreViewerRegi
             externalShellGateway: this,
             scoreViewerRegistrationGateway: this,
             playlistWorkspaceDialogService: Dialogs,
-            dialogService: UndeclaredDialogs.Create())
+            dialogService: dialogService ?? UndeclaredDialogs.Create())
             .CreateMainWindowViewModelForTest();
         var ownership = new MainWindowTestLifetime(viewModel, lifetime.ShutdownRequested.Task);
         ownership.Run(() =>

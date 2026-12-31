@@ -1116,7 +1116,6 @@ public class Resources
     /// <summary>移動先の存在やアクセスを確認できないときの案内です。</summary>
     public static string MoveDestinationUnavailable => ResourceManager.GetString("MoveDestinationUnavailable", resourceCulture);
 
-    public static string Msg_move_to_recycle => ResourceManager.GetString("Msg_move_to_recycle", resourceCulture);
 
     public static string Msg_delete_pending_installed_only_packages_permanently => ResourceManager.GetString("Msg_delete_pending_installed_only_packages_permanently", resourceCulture);
 
@@ -2084,13 +2083,37 @@ public class Resources
     public static string Error_BmsFileMoveFailed => ResourceManager.GetString("Error_BmsFileMoveFailed", resourceCulture);
 
 
+    /// <summary>右クリックの「ファイル削除」で、ごみ箱を経由しない削除を選ぶ項目名を取得します。</summary>
+    public static string Delete_permanently => ResourceManager.GetString("Delete_permanently", resourceCulture);
+
+    /// <summary>譜面をごみ箱へ移動する確認の書式を取得します。</summary>
+    public static string ChartDelete_confirm_recycle_format => ResourceManager.GetString("ChartDelete_confirm_recycle_format", resourceCulture);
+
+    /// <summary>譜面を完全に削除する確認の書式を取得します。</summary>
+    public static string ChartDelete_confirm_permanent_format => ResourceManager.GetString("ChartDelete_confirm_permanent_format", resourceCulture);
+
+    /// <summary>完全な削除を元に戻せない警告を取得します。</summary>
+    public static string ChartDelete_confirm_permanent_warning => ResourceManager.GetString("ChartDelete_confirm_permanent_warning", resourceCulture);
+
+    /// <summary>譜面がなくなるフォルダをフォルダごと削除する選択の文言を取得します。</summary>
+    public static string ChartDelete_confirm_whole_folders => ResourceManager.GetString("ChartDelete_confirm_whole_folders", resourceCulture);
+
+    /// <summary>フォルダごとの削除に譜面以外のファイルも含む説明を取得します。</summary>
+    public static string ChartDelete_confirm_whole_folders_note => ResourceManager.GetString("ChartDelete_confirm_whole_folders_note", resourceCulture);
+
+    /// <summary>フォルダごと削除できるフォルダの件数の書式を取得します。</summary>
+    public static string ChartDelete_confirm_deletable_folders_format => ResourceManager.GetString("ChartDelete_confirm_deletable_folders_format", resourceCulture);
+
+    /// <summary>フォルダごと削除できないフォルダの件数と理由の書式を取得します。</summary>
+    public static string ChartDelete_confirm_protected_folders_format => ResourceManager.GetString("ChartDelete_confirm_protected_folders_format", resourceCulture);
+
+    /// <summary>譜面削除の進捗行の書式を取得します。</summary>
+    public static string Statusbar_progress_chart_deletion_format => ResourceManager.GetString("Statusbar_progress_chart_deletion_format", resourceCulture);
+
+    /// <summary>譜面削除の結果を反映している進捗行の文言を取得します。</summary>
+    public static string Statusbar_progress_chart_deletion_applying => ResourceManager.GetString("Statusbar_progress_chart_deletion_applying", resourceCulture);
+
     public static string Confirm_DeleteFolderWithNoBms => ResourceManager.GetString("Confirm_DeleteFolderWithNoBms", resourceCulture);
-
-
-    /// <summary>
-    /// 保留削除時に、BMSが空になるフォルダをまとめて削除するかどうかの確認文言を取得します。
-    /// </summary>
-    public static string Confirm_DeletePendingFolderWhenNoBms => ResourceManager.GetString("Confirm_DeletePendingFolderWhenNoBms", resourceCulture);
 
 
     public static string Error_FolderOrTrashDeleteFailed => ResourceManager.GetString("Error_FolderOrTrashDeleteFailed", resourceCulture);

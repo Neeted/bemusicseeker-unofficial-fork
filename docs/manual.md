@@ -764,18 +764,40 @@ Right-clicking a chart row or playlist row opens operations for the selected row
 #### Moving, Deleting, and Converting Files
 
 > [!CAUTION]
-> Moving, deleting, and renaming affect actual files. `Move to` moves the entire folder, including unselected sibling charts, audio, and images. Check the target paths and keep copies of files you want to preserve. Deleting the last chart can prompt you to move the entire folder, including bundled resources, to the Recycle Bin.
+> Moving, deleting, and renaming affect actual files. `Move to` moves the entire folder, including unselected sibling charts, audio, and images. Check the target paths and keep copies of files you want to preserve. Depending on your choice in the confirmation dialog, `Delete file` can delete an entire folder, including audio and images. Files deleted with `Delete permanently` do not go to the Recycle Bin and cannot be restored.
 
 - `Move to`: Moves the entire folder containing each selected chart to a registered BMS directory or a folder inside it. Hover over a folder or press `→` to see its subfolders. Click a folder or press `Enter` to select it, then confirm the destination. You can select a root or any intermediate folder, or use `Choose a folder…` at the top of the menu.
   Empty folders are valid destinations. Folders that directly contain a chart in your library and their descendants are excluded. You can still select a registered root itself if it contains charts. The check uses the library’s current chart list. Destination paths through junctions or symbolic links are unavailable.
 - `Remove entry`: In playlist detail, removes the selected row from the playlist.
-- `Delete file`: Lets you choose `Rename to invalid extension (*.bmx/*.pmx)` or `Move to Recycle bin`. When moving library charts to the Recycle Bin, deletion begins after you answer all confirmations. Choose `No` for whole-folder deletion to delete only the selected charts, or `Cancel` to cancel the entire operation. If you choose `No` for a child folder, choosing `Yes` for its parent still preserves both folders and their bundled files; only the selected charts are deleted.
+- `Delete file`: Lets you choose `Rename to invalid extension (*.bmx/*.pmx)`, `Move to Recycle bin`, or `Delete permanently`. For the deletion steps, see [Deleting Chart Files](#deleting-chart-files).
 - `Automatic folder renaming`: Renames the selected chart's folder according to the folder-name format in settings.
 - `Convert to audio file`: Outputs BMS / bmson chart playback as an audio file according to the recording settings in the settings dialog.
 
 Edit a chart’s `FOLDER` cell to rename its folder. Confirming the original name, including after changing it and changing it back, leaves the folder unchanged.
 
 With LR2 integration enabled, renaming or moving a folder also updates external custom folders beneath it to their new locations. When deleting or disabling charts leaves `folderinfo.txt` or custom folders in place, the LR2 folder hierarchy they require is retained.
+
+#### Deleting Chart Files
+
+> [!CAUTION]
+> Files deleted with `Delete permanently` do not go to the Recycle Bin and cannot be restored. Deleting a whole folder deletes everything in it, including audio and images, not just the charts. Keep copies of any files you need before deleting.
+
+1. Select the charts to delete, then choose how to delete them under `Delete file` in the context menu.
+
+   | Method | Behavior |
+   | --- | --- |
+   | `Move to Recycle bin` | Deleted files are moved to the Recycle Bin. |
+   | `Delete permanently` | Files are deleted without using the Recycle Bin. This can be faster when you delete a large number of charts. |
+
+2. In the confirmation dialog, check the number of charts and the list of folders that can be deleted entirely.
+3. Use `Delete the whole folder when it would have no charts left` to choose how folders are handled. When it is on, folders whose library charts are all selected are deleted together with their audio and images. When it is off, only the selected charts are deleted. It starts on for `Move to Recycle bin` and off for `Delete permanently`.
+4. Press `OK` to start deleting. If a folder to be deleted entirely contains a registered BMS directory, that directory is also unregistered, so each such folder is confirmed separately. Choose `No` to delete only the selected charts in that folder.
+
+Folders that contain the last BMS directory or the current install destination cannot be deleted entirely. They appear in a separate list in the confirmation dialog. To delete only the selected charts in them, turn off the option in step 3.
+
+For pending charts, the confirmation dialog shows only the number of charts and the option.
+
+While deletion is running, the bottom of the window shows the number of processed charts and the current target. To stop a large deletion partway, press the cancel button on the same row. Deletion stops after the current item, and only the charts deleted so far are removed from the list.
 
 #### Removing List Items and Parse Records
 
@@ -1493,7 +1515,7 @@ You can enter an owned chart's full path or its containing directory. Full paths
 #### Removing or Deleting Pending Packages
 
 > [!CAUTION]
-> `Delete file` → `Move to Recycle bin` deletes actual files. When whole-folder deletion is selected and all charts in the package are selected, bundled resources are moved too. Multi-row operations do not confirm each folder separately; check your selection.
+> `Move to Recycle bin` and `Delete permanently` under `Delete file` delete actual files. When `Delete the whole folder when it would have no charts left` is on and all charts in the package are selected, audio and images are deleted too. Files deleted with `Delete permanently` cannot be restored.
 
 `Remove from list` removes ordinary user folders or manually selected archives from Pending without deleting their source files. For application-managed temporary packages created by URL import, the temporary files are also deleted when the setting in [Temporary File Cleanup](#temporary-file-cleanup) is on.
 
@@ -2096,7 +2118,7 @@ To remove the leftover temporary files, close BeMusicSeeker, open the `BeMusicSe
 
 #### Does Removing an Item from Pending Delete the Actual Files?
 
-Ordinary user folders and manually selected source archives are not deleted by `Remove from list` alone. To delete actual files, use `Delete file` -> `Move to Recycle bin` from the context menu. However, if the package was created in BeMusicSeeker-managed temporary storage by URL import or a similar flow, removing it from Pending also deletes the temporary files when `Clean up the temporary folder automatically` is on (the default).
+Ordinary user folders and manually selected source archives are not deleted by `Remove from list` alone. To delete actual files, use `Move to Recycle bin` or `Delete permanently` under `Delete file` in the context menu. However, if the package was created in BeMusicSeeker-managed temporary storage by URL import or a similar flow, removing it from Pending also deletes the temporary files when `Clean up the temporary folder automatically` is on (the default).
 
 ### Playlists / External Sites
 

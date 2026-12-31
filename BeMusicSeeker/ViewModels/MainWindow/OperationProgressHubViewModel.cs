@@ -26,7 +26,7 @@ public sealed partial class OperationProgressHubViewModel : ViewModel
     private StartupUpdateProgressSnapshot startupUpdateProgress = StartupUpdateProgressSnapshot.Inactive;
     private bool startupUpdateProgressSourceAttached;
     private ScoreViewerRegistrationWorkflowOwner scoreViewerRegistration;
-    private int scoreViewerRegistrationFlushPosted;
+    private ChartDeletionProgressOwner chartDeletion;
     private bool workflowProgressSourcesAttached;
     private bool playlistProgressSourcesAttached;
     private long startupBackgroundOperationToken;
@@ -135,24 +135,51 @@ public sealed partial class OperationProgressHubViewModel : ViewModel
         }
 
         scoreViewerRegistration = workflow;
-        workflow.ProgressChanged += QueueRefresh;
-        if (workflow.Progress != null) { QueueRefresh(); }
+        Action queueRefresh = CreateCoalescedRefresh(uiScheduler, "ScoreViewerRegistrationProgress");
+        workflow.ProgressChanged += queueRefresh;
+        if (workflow.Progress != null) { queueRefresh(); }
+    }
+
+    /// <summary>
+    /// 右クリックの譜面削除を、取消操作つきの一行に接続します。
+    /// 削除は対象ごとに通知するため、譜面ビューアの登録と同じく一件のUI投入にまとめ、描画時点の正本を読みます。
+    /// </summary>
+    internal void AttachChartDeletionProgressSource(ChartDeletionProgressOwner deletionProgress, IUiScheduler uiScheduler)
+    {
+        ArgumentNullException.ThrowIfNull(deletionProgress);
+        ArgumentNullException.ThrowIfNull(uiScheduler);
+        if (chartDeletion != null)
+        {
+            throw new InvalidOperationException("Chart deletion progress source is already attached.");
+        }
+
+        chartDeletion = deletionProgress;
+        Action queueRefresh = CreateCoalescedRefresh(uiScheduler, "ChartDeletionProgress");
+        deletionProgress.ProgressChanged += queueRefresh;
+        if (deletionProgress.Progress != null) { queueRefresh(); }
+    }
+
+    /// <summary>作業スレッドからの通知を未実行の一件のUI投入へまとめる処理を作ります。</summary>
+    private Action CreateCoalescedRefresh(IUiScheduler uiScheduler, string operationName)
+    {
+        int posted = 0;
+        return QueueRefresh;
 
         void QueueRefresh()
         {
-            if (Interlocked.Exchange(ref scoreViewerRegistrationFlushPosted, 1) != 0) { return; }
+            if (Interlocked.Exchange(ref posted, 1) != 0) { return; }
             try
             {
                 if (uiScheduler.Schedule(Refresh, UiSchedulePriority.Background)?.IsAccepted == true) { return; }
             }
-            catch (Exception exception) { ReportPresentationFailureOnce(exception, "ScoreViewerRegistrationProgress"); }
-            Volatile.Write(ref scoreViewerRegistrationFlushPosted, 0);
+            catch (Exception exception) { ReportPresentationFailureOnce(exception, operationName); }
+            Volatile.Write(ref posted, 0);
         }
 
         void Refresh()
         {
             // 通知中の進捗変化は次の投入で拾い、その前の通知は最新の正本を読むことで集約します。
-            Volatile.Write(ref scoreViewerRegistrationFlushPosted, 0);
+            Volatile.Write(ref posted, 0);
             RaiseRowsChanged();
         }
     }
@@ -491,6 +518,10 @@ public sealed partial class OperationProgressHubViewModel : ViewModel
             {
                 rows.Add(CreateScoreViewerRegistrationRow(registration));
             }
+            if (chartDeletion?.Progress is { } deletion)
+            {
+                rows.Add(CreateChartDeletionRow(deletion));
+            }
             if (playlistUrlDownloadStatus.IsActive)
             {
                 PlaylistUrlDownloadStatusSnapshot status = playlistUrlDownloadStatus;
@@ -620,6 +651,18 @@ public sealed partial class OperationProgressHubViewModel : ViewModel
         return new("score_viewer_registration", string.Format(format, progress.Processed, progress.Total), string.Empty,
             progress.Processed, Math.Max(1, progress.Total),
             Action: progress.CanCancel ? OperationProgressAction.CancelScoreViewerRegistration : OperationProgressAction.None)
+        { ExecutionId = progress.ExecutionId };
+    }
+
+    /// <summary>譜面削除の行を現在の資源で作ります。物理処理中だけ対象と取消を示し、反映中は取消できないことを段階名で示します。</summary>
+    private static OperationProgressRow CreateChartDeletionRow(ChartDeletionProgress progress)
+    {
+        string label = progress.Phase == ChartDeletionPhase.Applying
+            ? Properties.Resources.Statusbar_progress_chart_deletion_applying
+            : string.Format(Properties.Resources.Statusbar_progress_chart_deletion_format, progress.Processed, progress.Total);
+        return new("chart_deletion", label, progress.CurrentPath, progress.Processed, Math.Max(1, progress.Total),
+            IsIndeterminate: progress.Phase == ChartDeletionPhase.Applying,
+            Action: progress.CanCancel ? OperationProgressAction.CancelChartDeletion : OperationProgressAction.None)
         { ExecutionId = progress.ExecutionId };
     }
 

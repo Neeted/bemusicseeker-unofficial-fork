@@ -1534,7 +1534,7 @@ public sealed class PlaybackPanelViewModelTests
         var store = new PhysicalChartDeletionStore();
         var mutation = new SelectedChartMutationWorkflowOwner(
             () => UninitializedBmsLibrary.Create(),
-            operations, new ChartMutationActivityOwner(), panel, new FileDbReportRecordingDialogs(), new UnusedPendingDeletionDialog(), store);
+            operations, new ChartMutationActivityOwner(), panel, new FileDbReportRecordingDialogs(), new AcceptedChartDeletionDialog(), store);
         var target = new ChartOperationTarget(CreatePlaybackTargetChart(ChartFileKind.Bms, paths[1]), null,
             ChartOperationSourceScope.Library, true, false, false, ChartOperationCapabilities.RemoveFromLibrary);
         Task<SelectedChartMutationResult>? deletion = null;
@@ -1554,7 +1554,7 @@ public sealed class PlaybackPanelViewModelTests
             await TestUiDispatcherHost.AwaitNotificationAsync(player.StartObserved.Task, start, "playback.mutation-start");
             if (!laterUiStop) { await start; }
             player.CloseCompletion = () => { entered.TrySetResult(); return cleanup.Task; };
-            deletion = mutation.DeleteAsync(new SelectedChartDeleteRequest([target], target, MainViewOperationSection.Library));
+            deletion = mutation.DeleteAsync(new SelectedChartDeleteRequest([target], target, MainViewOperationSection.Library, sendToRecycleBin: true));
             if (laterUiStop)
             {
                 await TestUiDispatcherHost.AwaitNotificationAsync(stopAccepted.Task, deletion, "playback.mutation-stop-accepted");

@@ -48,11 +48,6 @@ internal sealed class SelectedChartMutationAppliedEventArgs : SelectedChartMutat
     internal bool LibraryPathChanged { get; }
 }
 
-internal interface IPendingDeleteConfirmationDialogPort
-{
-    Task<UiInteractionResult<bool>> ShowAsync();
-}
-
 internal interface ISelectedChartMutationStore
 {
     /// <summary>受理済み権限を保持する変更不能な本番portを返します。独立代替portは自身を使えます。呼出元が実処理・後片付けまで元leaseを保持します。</summary>
@@ -68,18 +63,24 @@ internal interface ISelectedChartMutationStore
         IReadOnlyList<LibraryChartRef> charts);
 
     /// <summary>確認前の同じ固定対象を実行し、削除事実と今回root保留通知を返します。通知は例外時も実親L/P解放後finallyで公開します。案内は操作の収集先へ加えます。</summary>
+    /// <param name="sendToRecycleBin">ごみ箱へ移動するか。falseは完全に削除します。失敗しても他方の方法へ切り替えません。</param>
+    /// <param name="progressControl">対象間の取消と進捗の窓口です。</param>
     LibraryChartRemovalOutcome RemoveLibraryCharts(
         BMSLibrary library,
         LibraryChartRemovalPreflight prepared,
+        bool sendToRecycleBin,
         IReadOnlyList<string> approvedWholeFolderDeletePaths,
-        LibraryOperationNotices notices, out Action publication);
+        LibraryOperationNotices notices,
+        ChartDeletionProgressControl progressControl, out Action publication);
 
+    /// <summary>選択した保留譜面を指定の方法で削除し、成功した対象だけを保留一覧へ反映します。</summary>
     void RemovePendingCharts(
         BMSLibrary library,
         IReadOnlyList<ChartFile> charts,
         bool sendToRecycleBin,
         bool deleteContainingPackageFoldersWhenNoBms,
-        LibraryOperationNotices notices);
+        LibraryOperationNotices notices,
+        ChartDeletionProgressControl progressControl);
 
     /// <summary>最初の確認前に、通常拡張子変更の現在対象を固定します。</summary>
     LibraryFileExtensionRenameBatch PrepareLibraryFileExtensionRenameBatch(
@@ -111,17 +112,25 @@ internal interface ISelectedChartMutationStore
         LibraryOperationNotices notices);
 }
 
+/// <summary>右クリックで選んだ譜面の削除要求です。</summary>
 internal sealed class SelectedChartDeleteRequest
 {
+    /// <summary>選択と削除方法を固定します。</summary>
+    /// <param name="sendToRecycleBin">ごみ箱へ移動するか。falseは元に戻せない完全な削除です。操作ごとに選び、前回の値は引き継ぎません。</param>
     internal SelectedChartDeleteRequest(
         IEnumerable<ChartOperationTarget> selectedTargets,
         ChartOperationTarget contextTarget,
-        MainViewOperationSection section)
+        MainViewOperationSection section,
+        bool sendToRecycleBin)
     {
+        SendToRecycleBin = sendToRecycleBin;
         SelectedTargets = (selectedTargets ?? []).Where(target => target != null).ToArray();
         ContextTarget = contextTarget;
         Section = section;
     }
+
+    /// <summary>ごみ箱へ移動するかどうかを取得します。</summary>
+    internal bool SendToRecycleBin { get; }
 
     internal IReadOnlyList<ChartOperationTarget> SelectedTargets { get; }
 
@@ -261,7 +270,7 @@ internal sealed class SelectedChartMutationWorkflowOwner
     private readonly ChartMutationActivityOwner chartMutationActivity;
     private readonly IChartMutationPlaybackPort playback;
     private readonly IUiDialogService dialogs;
-    private readonly IPendingDeleteConfirmationDialogPort pendingDeleteDialog;
+    private readonly IChartDeleteConfirmationDialogPort deleteConfirmation;
     private readonly ISelectedChartMutationStore store;
 
     internal SelectedChartMutationWorkflowOwner(
@@ -270,7 +279,7 @@ internal sealed class SelectedChartMutationWorkflowOwner
         ChartMutationActivityOwner chartMutationActivity,
         IChartMutationPlaybackPort playback,
         IUiDialogService dialogs,
-        IPendingDeleteConfirmationDialogPort pendingDeleteDialog,
+        IChartDeleteConfirmationDialogPort deleteConfirmation,
         ISelectedChartMutationStore store = null)
     {
         this.libraryProvider = libraryProvider ?? throw new ArgumentNullException(nameof(libraryProvider));
@@ -278,11 +287,14 @@ internal sealed class SelectedChartMutationWorkflowOwner
         this.chartMutationActivity = chartMutationActivity ?? throw new ArgumentNullException(nameof(chartMutationActivity));
         this.playback = playback ?? throw new ArgumentNullException(nameof(playback));
         this.dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
-        this.pendingDeleteDialog = pendingDeleteDialog ?? throw new ArgumentNullException(nameof(pendingDeleteDialog));
+        this.deleteConfirmation = deleteConfirmation ?? throw new ArgumentNullException(nameof(deleteConfirmation));
         this.store = store ?? new BmsLibrarySelectedChartMutationStore();
     }
 
     internal event EventHandler<SelectedChartMutationWorkflowChangedEventArgs> WorkflowChanged;
+
+    /// <summary>実行中の削除の進捗と取消です。物理処理を始めてから反映の終端まで値を持ちます。</summary>
+    internal ChartDeletionProgressOwner DeletionProgress { get; } = new();
 
     /// <summary>UIで選択を固定し、共通受付を保持して背景で準備した同じ削除要求を確認後に実行します。</summary>
     internal async Task<SelectedChartMutationResult> DeleteAsync(SelectedChartDeleteRequest request)
@@ -329,46 +341,56 @@ internal sealed class SelectedChartMutationWorkflowOwner
                     .Where(chart => chart != null)]
                 : [];
             LibraryChartRemovalPreflight prepared = null;
+            IReadOnlyList<string> deletableFolders = [];
+            IReadOnlyList<string> protectedFolders = [];
             if (resolution.Route == ChartDeleteRoute.Library)
             {
                 BMSLibrary library = RequireLibrary();
                 LibraryChartRef[] copiedCharts = libraryCharts.ToArray();
-                prepared = await Task.Run(() => store.PrepareLibraryChartRemoval(library, copiedCharts));
-            }
-            bool deleteContainingPackageFoldersWhenNoBms = false;
-            if (resolution.Route == ChartDeleteRoute.Pending)
-            {
-                UiInteractionResult<bool> dialogResult = await pendingDeleteDialog.ShowAsync();
-                if (dialogResult == null)
+                (prepared, deletableFolders, protectedFolders) = await Task.Run(() =>
                 {
-                    return SelectedChartMutationResult.Failed(
-                        new InvalidOperationException("Pending delete confirmation returned no result."));
-                }
-                if (!dialogResult.IsAccepted)
-                {
-                    return dialogResult.Status is UiInteractionStatus.CancelledByUser or UiInteractionStatus.ClosedByUser
-                        ? SelectedChartMutationResult.Completed
-                        : SelectedChartMutationResult.Failed(
-                            dialogResult.Error ?? new InvalidOperationException(
-                                "Pending delete confirmation could not be displayed (" + dialogResult.Status + ")."));
-                }
-                deleteContainingPackageFoldersWhenNoBms = dialogResult.Value;
+                    LibraryChartRemovalPreflight preflight = store.PrepareLibraryChartRemoval(library, copiedCharts);
+                    ILookup<bool, string> candidates = preflight.WholeFolderCandidatePaths.ToLookup(preflight.IsProtectedWholeFolder);
+                    return (preflight, (IReadOnlyList<string>)[.. candidates[false]], (IReadOnlyList<string>)[.. candidates[true]]);
+                });
             }
-            else if (!await ConfirmMessageAsync(
-                BeMusicSeeker.Properties.Resources.Msg_move_to_recycle,
-                "Selected library chart deletion confirmation"))
+            UiInteractionResult<bool> confirmation = await deleteConfirmation.ShowAsync(new ChartDeleteConfirmationRequest(
+                resolution.Route == ChartDeleteRoute.Pending,
+                request.SendToRecycleBin,
+                prepared?.Targets.Count ?? pendingCharts.Select(chart => chart.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+                deletableFolders,
+                protectedFolders));
+            if (confirmation == null)
             {
-                return SelectedChartMutationResult.Completed;
+                return SelectedChartMutationResult.Failed(
+                    new InvalidOperationException("Chart deletion confirmation returned no result."));
             }
+            if (!confirmation.IsAccepted)
+            {
+                return confirmation.Status is UiInteractionStatus.CancelledByUser or UiInteractionStatus.ClosedByUser
+                    ? SelectedChartMutationResult.Completed
+                    : SelectedChartMutationResult.Failed(
+                        confirmation.Error ?? new InvalidOperationException(
+                            "Chart deletion confirmation could not be displayed (" + confirmation.Status + ")."));
+            }
+            bool deletesWholeFolders = confirmation.Value;
 
             List<string> approvedWholeFolderDeletePaths = [];
-            if (libraryCharts.Count > 0)
+            if (deletesWholeFolders && prepared != null)
             {
-                foreach (string folderPath in prepared.WholeFolderCandidatePaths)
+                // 保護フォルダへの承認も渡し、直下の譜面を未実行として報告する既存の判定に任せます。
+                approvedWholeFolderDeletePaths.AddRange(protectedFolders);
+                foreach (string folderPath in deletableFolders)
                 {
-                    MessageBoxResult decision = await ConfirmWholeFolderAsync(prepared.GetWholeFolderConfirmationMessage(folderPath));
-                    if (decision == MessageBoxResult.Cancel) { return SelectedChartMutationResult.Completed; }
-                    if (decision == MessageBoxResult.Yes) { approvedWholeFolderDeletePaths.Add(folderPath); }
+                    if (prepared.ContainsRegisteredUserRoot(folderPath))
+                    {
+                        // 登録解除は一括の承認に含めず、対象のルートを示して個別に確認します。
+                        MessageBoxResult decision = await ConfirmWholeFolderAsync(prepared.GetWholeFolderConfirmationMessage(folderPath),
+                            request.SendToRecycleBin ? MessageBoxResult.Yes : MessageBoxResult.Cancel);
+                        if (decision == MessageBoxResult.Cancel) { return SelectedChartMutationResult.Completed; }
+                        if (decision == MessageBoxResult.No) { continue; }
+                    }
+                    approvedWholeFolderDeletePaths.Add(folderPath);
                 }
             }
 
@@ -385,26 +407,37 @@ internal sealed class SelectedChartMutationWorkflowOwner
                     : SelectedChartMutationRefreshScope.Library,
                     (library, operationStore, notices) =>
                     {
-                        if (resolution.Route == ChartDeleteRoute.Pending)
+                        ChartDeletionProgressControl progressControl = DeletionProgress.Begin();
+                        try
                         {
-                            operationStore.RemovePendingCharts(
-                                library,
-                                pendingCharts,
-                                sendToRecycleBin: true,
-                                deleteContainingPackageFoldersWhenNoBms,
-                                notices);
-                            return;
-                        }
+                            if (resolution.Route == ChartDeleteRoute.Pending)
+                            {
+                                operationStore.RemovePendingCharts(
+                                    library,
+                                    pendingCharts,
+                                    request.SendToRecycleBin,
+                                    deletesWholeFolders,
+                                    notices,
+                                    progressControl);
+                                return;
+                            }
 
-                        removalOutcome = operationStore.RemoveLibraryCharts(
-                            library,
-                            prepared,
-                            approvedFolderPaths, notices, out pendingPublication);
+                            removalOutcome = operationStore.RemoveLibraryCharts(
+                                library,
+                                prepared,
+                                request.SendToRecycleBin,
+                                approvedFolderPaths, notices, progressControl, out pendingPublication);
+                        }
+                        finally
+                        {
+                            // 共通受付の解放と結果の報告より前に閉じ、次の削除の行と重ねません。
+                            DeletionProgress.End();
+                        }
                     },
                     acquiredOperationGate: operationGate,
                     physicalPaths: resolution.Route == ChartDeleteRoute.Library
                         ? prepared.Targets.Select(chart => chart.Path).Concat(approvedFolderPaths)
-                        : pendingCharts.Select(chart => deleteContainingPackageFoldersWhenNoBms ? Path.GetDirectoryName(chart.Path) : chart.Path),
+                        : pendingCharts.Select(chart => deletesWholeFolders ? Path.GetDirectoryName(chart.Path) : chart.Path),
                     stopPlayback: resolution.Route == ChartDeleteRoute.Pending || prepared.Targets.Count > 0)).ConfigureAwait(false);
             }
             finally
@@ -826,11 +859,11 @@ internal sealed class SelectedChartMutationWorkflowOwner
     }
 
     /// <summary>明示Noだけを譜面のみへ進め、Cancelと既定Yesを持つ閉鎖も要求全体の取消として区別します。</summary>
-    private async Task<MessageBoxResult> ConfirmWholeFolderAsync(string message)
+    private async Task<MessageBoxResult> ConfirmWholeFolderAsync(string message, MessageBoxResult defaultResult)
     {
         UiDialogResult result = await dialogs.ConfirmAsync(new UiConfirmationRequest(message,
             BeMusicSeeker.Properties.Resources.MessageBoxTitle_Confirm, MessageBoxButton.YesNoCancel,
-            MessageBoxImage.Question, MessageBoxResult.Yes));
+            MessageBoxImage.Question, defaultResult));
         if (result == null) { throw new InvalidOperationException("Whole-folder deletion confirmation returned no result."); }
         return result.Status switch
         {
@@ -949,13 +982,13 @@ internal sealed class BmsLibrarySelectedChartMutationStore : ISelectedChartMutat
     public LibraryChartRemovalOutcome RemoveLibraryCharts(
         BMSLibrary library,
         LibraryChartRemovalPreflight prepared,
+        bool sendToRecycleBin,
         IReadOnlyList<string> approvedWholeFolderDeletePaths,
-        LibraryOperationNotices notices, out Action publication)
+        LibraryOperationNotices notices,
+        ChartDeletionProgressControl progressControl, out Action publication)
     {
         return library.RemoveLibraryCharts(
-            prepared,
-            sendToRecycleBin: true,
-            approvedWholeFolderDeletePaths: approvedWholeFolderDeletePaths, notices: notices, capability: capability, publication: out publication);
+            prepared, sendToRecycleBin, approvedWholeFolderDeletePaths, notices, capability, out publication, progressControl);
     }
 
     public void RemovePendingCharts(
@@ -963,9 +996,10 @@ internal sealed class BmsLibrarySelectedChartMutationStore : ISelectedChartMutat
         IReadOnlyList<ChartFile> charts,
         bool sendToRecycleBin,
         bool deleteContainingPackageFoldersWhenNoBms,
-        LibraryOperationNotices notices)
+        LibraryOperationNotices notices,
+        ChartDeletionProgressControl progressControl)
     {
-        library.RemovePendingCharts(charts, notices, sendToRecycleBin, deleteContainingPackageFoldersWhenNoBms, capability);
+        library.RemovePendingCharts(charts, notices, sendToRecycleBin, deleteContainingPackageFoldersWhenNoBms, capability, progressControl);
     }
 
     public void RenamePendingCharts(

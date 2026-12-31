@@ -309,12 +309,94 @@ public sealed class DialogPresentationTests
         });
     }
 
+    /// <summary>
+    /// 削除の一括確認で、対象の区分・削除方法・フォルダの有無に応じて、件数・警告・チェックの有無と初期値・一覧・既定ボタンが変わることを確認します。
+    /// 確定では表示中のチェックの値を返し、EscキーのIsCancelを含む取消では確定しません。
+    /// </summary>
+    [TestMethod]
+    [DataRow(false, true, 2, 0)]
+    [DataRow(false, false, 2, 0)]
+    [DataRow(false, true, 0, 0)]
+    [DataRow(false, false, 0, 1)]
+    [DataRow(true, true, 0, 0)]
+    [DataRow(true, false, 0, 0)]
+    public void ChartDeleteConfirmDialog_ShowsScopeAndReturnsVisibleChoice(bool pending, bool recycle, int deletableCount, int protectedCount)
+    {
+        string[] deletable = [.. Enumerable.Range(1, deletableCount).Select(index => @"C:\Songs\Folder" + index)];
+        string[] protectedFolders = [.. Enumerable.Range(1, protectedCount).Select(index => @"C:\Protected" + index)];
+        bool offersFolders = pending || deletableCount + protectedCount > 0;
+        TestUiDispatcherHost.RunWindowTest(windowTest =>
+        {
+            var owner = new Window { Width = 240, Height = 90, Content = new Border() };
+            windowTest.ShowAndWaitForContentRendered(owner);
+            var coordinator = new UiDialogCoordinator(new UiDialogOwnerResolver(), window =>
+            {
+                windowTest.PrepareForOwnedPresentation(window);
+                return UiDialogOwnerResolver.PushActiveModal(window);
+            });
+            foreach (bool accept in new[] { true, false })
+            {
+                var operated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var request = new UiWindowDialogRequest<ChartDeleteConfirmDialog, bool>(() =>
+                {
+                    var created = new ChartDeleteConfirmDialog(new ChartDeleteConfirmationRequest(pending, recycle, 12, deletable, protectedFolders));
+                    created.ContentRendered += (_, _) => created.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+                    {
+                        try
+                        {
+                            Button target = AssertContentAndGetButton(created, accept);
+                            ((IInvokeProvider)new ButtonAutomationPeer(target).GetPattern(PatternInterface.Invoke)!).Invoke();
+                            operated.TrySetResult();
+                        }
+                        catch (Exception failure) { operated.TrySetException(failure); if (created.IsVisible) { created.Close(); } }
+                    }));
+                    return created;
+                }, created => created.DeletesWholeFolders, owner);
+                Task<UiWindowDialogResult<bool>> operation = owner.Dispatcher.InvokeAsync(() => coordinator.ShowWindowAsync(request)).Task.Unwrap();
+                TestUiDispatcherHost.AwaitTaskOnDispatcher(operation, "chart-delete-confirmation");
+                operated.Task.GetAwaiter().GetResult();
+                UiWindowDialogResult<bool> result = operation.GetAwaiter().GetResult();
+                Assert.AreEqual(accept, result.IsAccepted);
+                Assert.AreEqual(accept && offersFolders && !recycle, result.Value);
+            }
+        });
+
+        Button AssertContentAndGetButton(ChartDeleteConfirmDialog dialog, bool accept)
+        {
+            string[] texts = [.. FindVisualDescendants<TextBlock>(dialog).Where(text => text.IsVisible).Select(text => text.Text)];
+            CollectionAssert.Contains(texts, string.Format(
+                recycle ? Resources.ChartDelete_confirm_recycle_format : Resources.ChartDelete_confirm_permanent_format, 12));
+            Assert.AreEqual(!recycle, texts.Contains(Resources.ChartDelete_confirm_permanent_warning));
+            var check = (CheckBox)dialog.FindName("wholeFolderCheckBox");
+            Assert.AreEqual(offersFolders, check.IsVisible);
+            Assert.AreEqual(offersFolders && recycle, check.IsChecked);
+            AssertFolderList("deletableFolderList", deletable);
+            AssertFolderList("protectedFolderList", protectedFolders);
+            var ok = (Button)dialog.FindName("acceptButton");
+            var cancel = (Button)dialog.FindName("cancelButton");
+            Assert.AreEqual(pending && recycle, ok.IsDefault);
+            Assert.AreEqual(!(pending && recycle), cancel.IsDefault);
+            Assert.IsTrue(cancel.IsCancel, "Escはキャンセルのボタンです。");
+            // 初期値ではなく、確定時に表示しているチェックの値を返すことを観測します。
+            if (offersFolders) { check.IsChecked = !check.IsChecked; }
+            return accept ? ok : cancel;
+
+            void AssertFolderList(string name, string[] paths)
+            {
+                var list = (TextBox)dialog.FindName(name);
+                Assert.AreEqual(paths.Length > 0, list.IsVisible);
+                Assert.IsTrue(list.IsReadOnly);
+                Assert.AreEqual(string.Join(Environment.NewLine, paths), list.Text);
+            }
+        }
+    }
+
     /// <summary>各dialogの実表示で役割別styleと外部sentinel・Applicationへの非波及を確認します。設定の環境カードと通常ラジオを区別し、BMS/BMT・選択recordの確定はPrimary、取消とroot/scoreの再試行はQuietとして確認します。</summary>
     [TestMethod]
     [DataRow("SettingsWindow")]
     [DataRow("ReleaseNotesWindow")]
     [DataRow("UpdateAvailableDialog")]
-    [DataRow("PendingDeleteConfirmDialog")]
+    [DataRow("ChartDeleteConfirmDialog")]
     [DataRow("PlayHistoryFolderDisplayPresetEditDialog")]
     [DataRow("Lr2PlayHistorySchemaUninstallDialog")]
     [DataRow("ProgressDialog")]
@@ -974,10 +1056,11 @@ public sealed class DialogPresentationTests
             "SettingsWindow" => CreateSettingsWindowFixture(),
             "ReleaseNotesWindow" => CreateNativeFixture(new ReleaseNotesWindow(UndeclaredDialogs.Create()), []),
             "UpdateAvailableDialog" => CreateUpdateAvailableFixture(),
-            "PendingDeleteConfirmDialog" => CreateNativeFixture(new PendingDeleteConfirmDialog(),
+            "ChartDeleteConfirmDialog" => CreateNativeFixture(
+                new ChartDeleteConfirmDialog(new ChartDeleteConfirmationRequest(false, true, 2, [@"C:\Songs\Folder"], [@"C:\Install"])),
                 [
-                    ButtonWithAutomationId("PendingDeleteConfirm", DialogButtonRole.Primary, "pending-delete affirmative"),
-                    ButtonWithAutomationId("PendingDeleteCancel", DialogButtonRole.Quiet, "pending-delete cancel"),
+                    ButtonWithAutomationId("ChartDeleteConfirm", DialogButtonRole.Primary, "chart-delete affirmative"),
+                    ButtonWithAutomationId("ChartDeleteCancel", DialogButtonRole.Quiet, "chart-delete cancel"),
                 ]),
             "PlayHistoryFolderDisplayPresetEditDialog" => CreatePlayHistoryPresetFixture(),
             "GitHubStarPromptDialog" => CreateNativeFixture(

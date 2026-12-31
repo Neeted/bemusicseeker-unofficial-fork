@@ -8,6 +8,7 @@ using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Wpf;
 using BeMusicSeeker.ViewModels;
 using BeMusicSeeker.Views.Dialogs;
+using Microsoft.VisualBasic.FileIO;
 using static BeMusicSeeker.TestSupport.Components.OwnedChartCollectionTestSupport;
 using static BeMusicSeeker.TestSupport.Components.SelectedChartMutationWorkflowOwnerTestSupport;
 
@@ -40,22 +41,23 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
             settings.Save();
             ChartFile[] charts = [CreateFile(new string('a', 32), Path.Combine(removed, "chart.bms")),
                 CreateFile(new string('b', 32), Path.Combine(managed, "managed.bms"))];
-            foreach (ChartFile chart in charts) { File.WriteAllText(chart.Path, "#TITLE Owned\n#BPM 120\n"); }
+            // 未選択の所持譜面を残し、管理出力をフォルダごと削除の候補から外して譜面だけの削除を並存させます。
+            ChartFile kept = CreateFile(new string('c', 32), Path.Combine(Directory.CreateDirectory(Path.Combine(managed, "Kept")).FullName, "kept.bms"));
+            foreach (ChartFile chart in charts.Append(kept)) { File.WriteAllText(chart.Path, "#TITLE Owned\n#BPM 120\n"); }
             var playlist = new ChartFileOperationSynchronizer();
             var library = new TestBmsLibrary(databaseScope, songDbPath, null, null, new TestFileMutationService(), new FileDbReportRecordingDialogs(),
                 new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher), () => BmsLibraryOptionsSnapshot.CreateCurrent(settings),
                 playlistOperationAdmission: playlist, settings: settings)
-            { BmsCharts = [.. charts], BmsonCharts = [] };
-            new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath).UpsertSongs(charts);
+            { BmsCharts = [.. charts, kept], BmsonCharts = [] };
+            new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath).UpsertSongs([.. charts, kept]);
             using var observation = RootPendingPublicationObservation.Seed(library, songDbPath, retained, Path.Combine(root, "Unrelated"), playlist);
             var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var releaseStop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var presentation = new RecordingPresentation { BeforeStop = () => { stopped.TrySetResult(); return releaseStop.Task; } };
             var dialogs = new FakeUiDialogService
             {
-                ConfirmationHandler = request => Task.FromResult(UiDialogResult.FromMessageBoxResult(
-                    request.Button != MessageBoxButton.YesNoCancel ? MessageBoxResult.OK :
-                    request.MessageBoxText.Contains(managed, StringComparison.Ordinal) ? MessageBoxResult.No : MessageBoxResult.Yes))
+                DeleteConfirmationResult = AcceptedDeletion(wholeFolders: true),
+                ConfirmationHandler = _ => Task.FromResult(UiDialogResult.FromMessageBoxResult(MessageBoxResult.Yes))
             };
             var owner = new SelectedChartMutationWorkflowOwner(() => library, library.OperationAdmission,
                 new ChartMutationActivityOwner(), presentation, dialogs, dialogs, new BmsLibrarySelectedChartMutationStore());
@@ -64,7 +66,7 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
             Task<SelectedChartMutationResult>? operation = null;
             try
             {
-                operation = owner.DeleteAsync(new SelectedChartDeleteRequest(targets, targets[0], MainViewOperationSection.Library));
+                operation = owner.DeleteAsync(new SelectedChartDeleteRequest(targets, targets[0], MainViewOperationSection.Library, sendToRecycleBin: true));
                 TestUiDispatcherHost.AwaitTaskOnDispatcher(TestUiDispatcherHost.AwaitNotificationAsync(stopped.Task, operation, "root-delete-stop"), "root-delete-stop");
                 Assert.IsFalse(operation.IsCompleted);
                 Assert.IsTrue(library.OperationAdmission.IsActive);
@@ -81,9 +83,10 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
                 Assert.IsTrue(Directory.Exists(managed));
                 Assert.IsFalse(File.Exists(charts[1].Path));
                 CollectionAssert.AreEqual(new[] { retained }, new BmsRootRegistrationStore(settings, () => library.FixtureLr2Owner).CaptureUserRoots().ToArray());
-                Assert.AreEqual(0, library.BmsCharts.Count);
+                Assert.AreEqual(kept.Path, library.BmsCharts.Single().Path);
+                Assert.IsTrue(File.Exists(kept.Path));
                 using LR2SongDBExtended db = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath).OpenSongDbReadOnly();
-                Assert.AreEqual(0, db.Table<LR2SongDB.song>().Count());
+                Assert.AreEqual(kept.Path, db.Table<LR2SongDB.song>().Single().path);
             }
             finally
             {
@@ -94,11 +97,13 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
         }));
     }
 
-    /// <summary>通常削除の実prepared入口で登録解除を確認し、Yes/No/保護を実FS・SQLite・設定へ接続します。保護だけなら停止も物理対象も持たず、catalog反映も未実施として報告します。</summary>
+    /// <summary>通常削除の実prepared入口で登録解除を確認し、Yes/No/保護/フォルダごとの削除なしを実FS・SQLite・設定へ接続します。
+    /// 完全な削除も選んだ方法のまま実削除まで届きます。保護だけなら個別確認・停止・物理対象を持たず、未実行として報告します。</summary>
     [TestMethod]
     [DataRow("yes")]
     [DataRow("no")]
     [DataRow("protected")]
+    [DataRow("off")]
     public async Task DeleteAsync_RegisteredWholeRootUsesConfirmedScopeAndPersistsAfterSuccess(string decision)
     {
         await WithTemporarySongDbAsync(async songDbPath =>
@@ -115,18 +120,19 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
             settings.StandaloneBmsRootPaths = StandaloneBmsRootPathSettings.Serialize([source, retained]);
             settings.BMSRootPath = source; settings.BMSInstallDir = decision == "protected" ? source : retained; settings.Save();
             ChartFile chart = CreateFile(new string('a', 32), chartPath);
-            var library = new TestBmsLibrary(databaseScope, songDbPath, null, null, new TestFileMutationService(), settings: settings)
+            var filesystem = new TestFileMutationService();
+            var library = new TestBmsLibrary(databaseScope, songDbPath, null, null, filesystem, settings: settings)
             { BmsCharts = [chart], BmsonCharts = [] };
             new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath).UpsertSongs([chart]);
             var dialogs = new FakeUiDialogService
             {
-                ConfirmationResults = new Queue<UiDialogResult>([UiDialogResult.FromMessageBoxResult(MessageBoxResult.OK),
-                    UiDialogResult.FromMessageBoxResult(decision == "no" ? MessageBoxResult.No : MessageBoxResult.Yes)])
+                DeleteConfirmationResult = AcceptedDeletion(wholeFolders: decision != "off"),
+                ConfirmationResults = new Queue<UiDialogResult>(
+                    [UiDialogResult.FromMessageBoxResult(decision == "no" ? MessageBoxResult.No : MessageBoxResult.Yes)])
             };
             bool observedWholeConfirmation = false;
             dialogs.ConfirmationObserved = request =>
             {
-                if (request.Button != MessageBoxButton.YesNoCancel) { return; }
                 observedWholeConfirmation = true;
                 StringAssert.Contains(request.MessageBoxText, source);
                 Assert.AreEqual(string.Format(Resources.Confirm_DeleteRegisteredBmsRoots, source, source), request.MessageBoxText);
@@ -143,8 +149,14 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
                 ChartOperationCapabilities.RemoveFromLibrary);
             try
             {
-                SelectedChartMutationResult result = await owner.DeleteAsync(new SelectedChartDeleteRequest([target], target, MainViewOperationSection.Library));
-                Assert.IsTrue(observedWholeConfirmation);
+                SelectedChartMutationResult result = await owner.DeleteAsync(new SelectedChartDeleteRequest([target], target, MainViewOperationSection.Library, sendToRecycleBin: false));
+                Assert.AreEqual(decision is "yes" or "no", observedWholeConfirmation);
+                ChartDeleteConfirmationRequest confirmation = dialogs.DeleteConfirmations.Single();
+                Assert.AreEqual(1, confirmation.ChartCount);
+                CollectionAssert.AreEqual(decision == "protected" ? [] : new[] { source }, confirmation.DeletableFolderPaths.ToArray());
+                CollectionAssert.AreEqual(decision == "protected" ? new[] { source } : [], confirmation.ProtectedFolderPaths.ToArray());
+                CollectionAssert.AreEqual(decision == "yes" ? new[] { RecycleOption.DeletePermanently } : [], filesystem.DirectoryRecycleOptions);
+                CollectionAssert.AreEqual(decision is "no" or "off" ? new[] { RecycleOption.DeletePermanently } : [], filesystem.FileRecycleOptions);
                 Assert.IsFalse(library.OperationAdmission.IsActive);
                 Assert.IsFalse(activity.IsActive);
                 Assert.AreEqual(decision == "protected", File.Exists(chartPath));
@@ -208,10 +220,10 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
             int folderCount = 0;
             var dialogs = new FakeUiDialogService
             {
+                DeleteConfirmationResult = AcceptedDeletion(wholeFolders: true),
                 ConfirmationHandler = request =>
                 {
-                    if (request.Button == MessageBoxButton.OKCancel)
-                    { return Task.FromResult(UiDialogResult.FromMessageBoxResult(MessageBoxResult.OK)); }
+                    Assert.AreEqual(MessageBoxButton.YesNoCancel, request.Button);
                     if (++folderCount == 1) { return Task.FromResult(UiDialogResult.FromMessageBoxResult(MessageBoxResult.Yes)); }
                     reached.TrySetResult(true);
                     return answer.Task;
@@ -245,7 +257,7 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
             }
             try
             {
-                operation = owner.DeleteAsync(new SelectedChartDeleteRequest(targets, targets[0], MainViewOperationSection.Library));
+                operation = owner.DeleteAsync(new SelectedChartDeleteRequest(targets, targets[0], MainViewOperationSection.Library, sendToRecycleBin: true));
                 Assert.AreSame(reached.Task, await Task.WhenAny(reached.Task, operation));
                 await reached.Task;
                 Assert.IsTrue(library.OperationAdmission.IsActive);
@@ -780,12 +792,11 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
             ChartFileOperationSynchronizer gate = library.OperationAdmission;
             var activity = new ChartMutationActivityOwner();
             var presentation = new RecordingPresentation();
-            var confirmation = new TaskCompletionSource<UiDialogResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var confirmation = new TaskCompletionSource<UiInteractionResult<bool>>(TaskCreationOptions.RunContinuationsAsynchronously);
             var reached = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var dialogs = new FakeUiDialogService
             {
-                ConfirmationResults = new([UiDialogResult.FromMessageBoxResult(MessageBoxResult.No)]),
-                FirstConfirmation = scenario < 3 ? confirmation : null,
+                DeleteConfirmationHandler = _ => { reached.TrySetResult(true); return confirmation.Task; },
                 ConfirmationReached = reached
             };
             if (scenario >= 3)
@@ -809,13 +820,13 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
             {
                 if (scenario < 3)
                 {
-                    operation = owner.DeleteAsync(new SelectedChartDeleteRequest([target], target, MainViewOperationSection.Library));
+                    operation = owner.DeleteAsync(new SelectedChartDeleteRequest([target], target, MainViewOperationSection.Library, sendToRecycleBin: true));
                     await TestUiDispatcherHost.AwaitNotificationAsync(
                         reached.Task, operation, "prepared-selected-delete-confirmation");
                     Assert.IsTrue(gate.IsActive);
                     Assert.IsFalse(gate.TryEnter(out IDisposable competingLease));
                     competingLease?.Dispose();
-                    confirmation.SetResult(UiDialogResult.FromMessageBoxResult(scenario == 2 ? MessageBoxResult.Cancel : MessageBoxResult.OK));
+                    confirmation.SetResult(scenario == 2 ? new UiInteractionResult<bool>(UiInteractionStatus.CancelledByUser) : AcceptedDeletion(wholeFolders: false));
                 }
                 else
                 {
@@ -843,9 +854,7 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
                     // 成功削除で残った同じ項目を次に明示選択し、前の準備や受付が次操作を妨げないことを確認します。
                     var nextTarget = new ChartOperationTarget(remaining, null, ChartOperationSourceScope.Library,
                         true, false, false, ChartOperationCapabilities.RemoveFromLibrary);
-                    dialogs.ConfirmationResults = new([UiDialogResult.FromMessageBoxResult(MessageBoxResult.OK),
-                        UiDialogResult.FromMessageBoxResult(MessageBoxResult.No)]);
-                    operation = owner.DeleteAsync(new SelectedChartDeleteRequest([nextTarget], nextTarget, MainViewOperationSection.Library));
+                    operation = owner.DeleteAsync(new SelectedChartDeleteRequest([nextTarget], nextTarget, MainViewOperationSection.Library, sendToRecycleBin: true));
                     SelectedChartMutationResult next = await operation;
                     Assert.IsTrue(next.Succeeded);
                     Assert.AreEqual(1, next.RemovalOutcome.ConfirmedChartCount);
@@ -883,7 +892,7 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
             }
             finally
             {
-                confirmation.TrySetResult(UiDialogResult.FromMessageBoxResult(MessageBoxResult.Cancel));
+                confirmation.TrySetResult(new UiInteractionResult<bool>(UiInteractionStatus.CancelledByUser));
                 try { if (operation != null) { await operation; } }
                 finally
                 {
@@ -913,8 +922,6 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
             var gate = new ChartFileOperationSynchronizer();
             var activity = new ChartMutationActivityOwner();
             FakeUiDialogService dialogs = AcceptedMessageDialogs();
-            int confirmationCount = 0;
-            dialogs.OnConfirmation = () => confirmationCount++;
             var owner = new SelectedChartMutationWorkflowOwner(() => library, gate, activity,
                 presentation, dialogs, dialogs, store);
             owner.WorkflowChanged += presentation.OnWorkflowChanged;
@@ -924,7 +931,7 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
             ChartOperationTarget later = CreateTarget("later.bms", ChartOperationSourceScope.Library,
                 false, ChartOperationCapabilities.RemoveFromLibrary);
             var selection = new List<ChartOperationTarget> { first };
-            var request = new SelectedChartDeleteRequest(selection, first, MainViewOperationSection.Library);
+            var request = new SelectedChartDeleteRequest(selection, first, MainViewOperationSection.Library, sendToRecycleBin: true);
             var failure = new IOException("prepare failed");
             SelectedChartMutationResult? result = null;
             Task? operation = null;
@@ -943,7 +950,7 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
                     Assert.IsTrue(gate.IsActive);
                     Assert.IsFalse(gate.TryEnter(out IDisposable competing));
                     competing?.Dispose();
-                    Assert.AreEqual(0, confirmationCount);
+                    Assert.AreEqual(0, dialogs.DeleteConfirmations.Count);
                     Assert.AreEqual(0, store.LibraryDeleteCalls);
                     Assert.IsFalse(activity.IsActive);
                     Assert.AreEqual(0, presentation.Events.Count);
@@ -960,14 +967,14 @@ public sealed class SelectedChartMutationWorkflowOwnerTests
                 if (prepareFails)
                 {
                     Assert.AreSame(failure, result.Failure);
-                    Assert.AreEqual(0, confirmationCount);
+                    Assert.AreEqual(0, dialogs.DeleteConfirmations.Count);
                     Assert.AreEqual(0, store.LibraryDeleteCalls);
                     Assert.AreEqual(0, presentation.Events.Count);
                 }
                 else
                 {
                     Assert.IsTrue(result.Succeeded);
-                    Assert.AreEqual(1, confirmationCount);
+                    Assert.AreEqual(1, dialogs.DeleteConfirmations.Count);
                     Assert.AreEqual(1, store.LibraryDeleteCalls);
                     Assert.AreEqual(first.Chart.Path, store.LibraryCharts.Single().Path);
                 }

@@ -9515,11 +9515,13 @@ public partial class BMSLibrary : ObservableObject
     /// <param name="notices">この操作の案内を集める入れ物。拒否の案内を加え、呼出元が受付の解放後に表示します。</param>
     /// <param name="capability">解放まで親が所有する生存権限。</param>
     /// <param name="publication">親L/P解放後に実行する今回の純通知。scope・guard・DB更新を保持しません。</param>
+    /// <param name="progressControl">対象間の取消と進捗の窓口。nullなら最後まで処理します。</param>
     internal LibraryChartRemovalOutcome RemoveLibraryCharts(LibraryChartRemovalPreflight prepared,
-        bool sendToRecycleBin, IEnumerable<string> approvedWholeFolderDeletePaths, LibraryOperationNotices notices, LibraryFileMutationCapability capability, out Action publication)
+        bool sendToRecycleBin, IEnumerable<string> approvedWholeFolderDeletePaths, LibraryOperationNotices notices, LibraryFileMutationCapability capability, out Action publication,
+        ChartDeletionProgressControl progressControl = null)
     {
         ArgumentNullException.ThrowIfNull(capability);
-        return libraryMutationOwner.RemoveLibraryCharts(prepared, sendToRecycleBin, approvedWholeFolderDeletePaths, notices, capability, out publication);
+        return libraryMutationOwner.RemoveLibraryCharts(prepared, sendToRecycleBin, approvedWholeFolderDeletePaths, notices, capability, out publication, progressControl);
     }
 
     /// <summary>拡張子変更の確認前に生存tokenの現在値と安全属性を固定します。</summary>
@@ -9527,12 +9529,13 @@ public partial class BMSLibrary : ObservableObject
         => libraryMutationOwner.PrepareLibraryFileExtensionRenameBatch(charts, newExtension);
 
     /// <summary>保留譜面の物理削除と一括確定を実行します。受理済み権限は借用し、外側が後片付け終端まで保持します。</summary>
-    internal void RemovePendingCharts(IEnumerable<ChartFile> charts, LibraryOperationNotices notices, bool sendToRecycleBin = true, bool deleteContainingPackageFoldersWhenNoBms = false, LibraryFileMutationCapability capability = null)
+    internal void RemovePendingCharts(IEnumerable<ChartFile> charts, LibraryOperationNotices notices, bool sendToRecycleBin = true, bool deleteContainingPackageFoldersWhenNoBms = false, LibraryFileMutationCapability capability = null,
+        ChartDeletionProgressControl progressControl = null)
     {
         libraryMutationOwner.RemovePendingCharts(
             charts,
             sendToRecycleBin,
-            deleteContainingPackageFoldersWhenNoBms, notices, capability);
+            deleteContainingPackageFoldersWhenNoBms, notices, capability, progressControl);
     }
 
     private void InvokePostLeaseNotificationsBestEffort(IEnumerable<Action> notifications)

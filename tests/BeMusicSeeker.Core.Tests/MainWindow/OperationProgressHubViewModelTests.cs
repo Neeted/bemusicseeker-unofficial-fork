@@ -1906,6 +1906,48 @@ public sealed class OperationProgressHubViewModelTests
         Assert.AreEqual(0, BackfillRows(hub).Length, "終了後に保留分を反映しても行は戻りません。");
     }
 
+    /// <summary>
+    /// 多数の対象を続けて削除しても、未反映のUI投入を一件に保ち、反映時点の最後の件数と対象を表示します。
+    /// 取消の受付後と反映中は取消操作を持たず、終端後は保留した投入を反映しても行が戻りません。
+    /// </summary>
+    [TestMethod]
+    public void ChartDeletionProgress_KeepsOnePendingPostAndFollowsCancellationAndApplying()
+    {
+        var hub = new OperationProgressHubViewModel(TestStartupProgressOwnerFactory.Create());
+        var pending = new ConcurrentQueue<Action>();
+        var deletion = new ChartDeletionProgressOwner();
+        hub.AttachChartDeletionProgressSource(deletion, new RegularChartListOwnerTestSupport.ActionQueueUiScheduler(pending.Enqueue));
+        ChartDeletionProgressControl control = deletion.Begin();
+        for (int index = 0; index <= 1000; index++) { control.Report(index, 2000, "p" + index); }
+        Assert.AreEqual(1, pending.Count, "未反映の投入は一件です。");
+        DrainProgressPresentation(pending);
+        OperationProgressRow row = GetRow(hub, "chart_deletion")!;
+        Assert.AreEqual(string.Format(Resources.Statusbar_progress_chart_deletion_format, 1000, 2000), row.Label);
+        Assert.AreEqual("p1000", row.Detail);
+        Assert.AreEqual(1000d, row.Value);
+        Assert.AreEqual(2000d, row.Maximum);
+        Assert.AreEqual(OperationProgressAction.CancelChartDeletion, row.Action);
+        Assert.IsTrue(row.CanCancel);
+
+        deletion.Cancel(row.ExecutionId);
+        DrainProgressPresentation(pending);
+        Assert.AreEqual(OperationProgressAction.None, GetRow(hub, "chart_deletion")!.Action);
+        Assert.IsTrue(control.IsCancellationRequested);
+
+        control.EnterApplying();
+        DrainProgressPresentation(pending);
+        row = GetRow(hub, "chart_deletion")!;
+        Assert.AreEqual(Resources.Statusbar_progress_chart_deletion_applying, row.Label);
+        Assert.IsTrue(row.IsIndeterminate);
+        Assert.AreEqual(OperationProgressAction.None, row.Action);
+
+        control.Report(1, 1, "pending at end");
+        deletion.End();
+        control.Report(1, 1, "after end");
+        DrainProgressPresentation(pending);
+        Assert.IsNull(GetRow(hub, "chart_deletion"));
+    }
+
     private static OperationProgressRow? GetRow(OperationProgressHubViewModel hub, string key) =>
         hub.Rows.SingleOrDefault(row => row.Key == key);
 

@@ -239,6 +239,61 @@ public sealed class BmsLibraryPendingLegacyMutationTests
         });
     }
 
+    /// <summary>保留フォルダの削除中に取消すと、そのフォルダを終えてから止まり、済んだパッケージだけを保留一覧と保存行から外します。未処理の保留は失敗の案内なしで残ります。</summary>
+    [TestMethod]
+    public void RemovePendingCharts_CancellationFinishesCurrentPackageAndKeepsRemaining()
+    {
+        var databaseScope = new ApplicationDatabaseScope();
+
+        WithTemporaryDirectory(tempDirectoryPath =>
+        {
+            ChartPackage CreatePackage(string name, params string[] files)
+            {
+                string directory = Directory.CreateDirectory(Path.Combine(tempDirectoryPath, name)).FullName;
+                ChartFile[] charts = [.. files.Select((file, index) => CreateChart(directory, file, name[..1].ToLowerInvariant() + index))];
+                if (files.Length > 1) { File.WriteAllBytes(Path.Combine(directory, "preview.ogg"), [1]); }
+                return new BmsLibraryPackageInstallService().SearchChartPackagesRecursivelyWithMetadata(directory).Packages.Single();
+            }
+            ChartPackage folder = CreatePackage("Folder", "a.bms", "b.bms");
+            ChartPackage[] singles = [CreatePackage("SingleOne", "one.bms"), CreatePackage("SingleTwo", "two.bms")];
+            ChartPackage[] packages = [folder, .. singles];
+            string songDbPath = Path.Combine(tempDirectoryPath, "song.db");
+            BmsLibraryInitializationTestSupport.ExecuteSongDbFixtureTransaction(databaseScope, songDbPath, songDb =>
+            {
+                songDb.CreateTable<LR2SongDBExtended.install>();
+                foreach (ChartPackage package in packages) { songDb.InsertOrReplace(package, typeof(LR2SongDBExtended.install)); }
+            });
+            bool canceled = false;
+            var filesystem = new OwnedChartCollectionTestSupport.TestFileMutationService { BeforeDirectoryDelete = _ => canceled = true };
+            var library = new TestBmsLibrary(databaseScope, songDbPath, null, null, filesystem, new BmsLibraryInitializationTestSupport.RecordingDialogService())
+            { ChartPackagesPending = new System.Collections.ObjectModel.ObservableCollection<ChartPackage>(packages) };
+            var reports = new List<(int Processed, int Total)>();
+            int applying = 0;
+            var notices = new LibraryOperationNotices();
+
+            library.RemovePendingCharts(packages.SelectMany(package => package.ChartEntries).Select(entry => entry.Chart), notices,
+                sendToRecycleBin: false, deleteContainingPackageFoldersWhenNoBms: true, capability: null,
+                new ChartDeletionProgressControl(() => canceled, (processed, total, _) => reports.Add((processed, total)), () =>
+                {
+                    applying++;
+                    Assert.AreEqual(3, library.ChartPackagesPending.Count, "反映の開始を、保留一覧の変更より前に知らせます。");
+                }));
+
+            Assert.IsFalse(Directory.Exists(folder.path));
+            CollectionAssert.AreEqual(new[] { RecycleOption.DeletePermanently }, filesystem.DirectoryRecycleOptions);
+            Assert.AreEqual(0, filesystem.FileDeleteCalls);
+            Assert.IsTrue(singles.All(package => File.Exists(package.ChartEntries.Single().Chart.Path)));
+            CollectionAssert.AreEqual(singles, library.ChartPackagesPending.ToArray());
+            Assert.AreEqual((0, 4), reports[0]);
+            Assert.AreEqual((2, 4), reports[^1]);
+            Assert.AreEqual(1, applying);
+            Assert.AreEqual(0, notices.Snapshot().Count, "取消で残した保留を失敗として案内しません。");
+            using LR2SongDBExtended read = databaseScope.OpenSongReadOnly(songDbPath);
+            CollectionAssert.AreEquivalent(singles.Select(package => package.path).ToArray(),
+                read.Table<LR2SongDBExtended.install>().Select(row => row.path).ToArray());
+        });
+    }
+
     /// <summary>一部の譜面削除ではパッケージとリソースを残し、最後の譜面ではフォルダ全体削除の指定に応じてリソースの保持を分ける。</summary>
     /// <remarks>実ファイルで物理変更と残存を観測する。ライブラリ経由のケースでは実SQLite保存行も確認し、ごみ箱そのものは局所portで代替する。</remarks>
     // falseは最後の譜面も単体削除、trueは最後の選択時だけパッケージ全体を削除する。

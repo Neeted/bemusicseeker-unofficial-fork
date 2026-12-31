@@ -723,6 +723,82 @@ public sealed class OwnedChartCollectionLibraryMutationTests
     }
 
     /// <summary>
+    /// 実行中の一件を終えて取消に従い、済んだ対象だけをDBと所持一覧へ一回で反映します。未処理の対象は結果に含めず、取消前の失敗だけを報告します。
+    /// 反映開始の通知は、削除済みの行がDBに残る時点で一回届きます。処理中の一件の打切り、対象ごとの確定、取消の失敗扱いを検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow("during-folder")]
+    [DataRow("after-failure")]
+    [DataRow("before-first")]
+    public void RemoveLibraryCharts_CancellationKeepsProcessedResultsAndSkipsRemaining(string timing)
+    {
+        var databaseScope = new ApplicationDatabaseScope();
+        WithTemporarySongDb(songDbPath =>
+        {
+            string root = Path.GetDirectoryName(songDbPath)!;
+            // 実行計画は子を親より先にするためパスの長い順です。フォルダごと削除する側を長い名前にして先に処理させます。
+            string whole = Directory.CreateDirectory(Path.Combine(root, "A-WholeFolder")).FullName;
+            string chartOnly = Directory.CreateDirectory(Path.Combine(root, "B-Charts")).FullName;
+            ChartFile[] charts =
+            [
+                CreateFile(new string('a', 32), Path.Combine(whole, "a.bms")),
+                CreateFile(new string('b', 32), Path.Combine(whole, "b.bms")),
+                CreateFile(new string('c', 32), Path.Combine(chartOnly, "c.bms")),
+                CreateFile(new string('d', 32), Path.Combine(chartOnly, "d.bms"))
+            ];
+            foreach (ChartFile chart in charts) { File.WriteAllText(chart.Path, "#PLAYER 1"); }
+            bool canceled = timing == "before-first";
+            var failure = new IOException("folder deletion failed");
+            var filesystem = new TestFileMutationService
+            {
+                BeforeDirectoryDelete = _ =>
+                {
+                    if (timing == "during-folder") { canceled = true; }
+                    if (timing == "after-failure") { throw failure; }
+                },
+                BeforeFileDelete = _ => canceled = true
+            };
+            var library = new TestBmsLibrary(databaseScope, songDbPath, null, null, filesystem, new FileDbReportRecordingDialogs())
+            { BmsCharts = [.. charts], BmsonCharts = [] };
+            var gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), songDbPath);
+            gateway.UpsertSongs(charts);
+            int CountRows() { using LR2SongDBExtended db = gateway.OpenSongDbReadOnly(); return db.Table<LR2SongDB.song>().Count(); }
+            var reports = new List<(int Processed, int Total)>();
+            var rowsAtApplying = new List<int>();
+            var control = new ChartDeletionProgressControl(() => canceled,
+                (processed, total, _) => reports.Add((processed, total)), () => rowsAtApplying.Add(CountRows()));
+            LibraryChartRemovalPreflight prepared = library.PrepareLibraryChartRemoval(charts.Select(chart => LibraryChartRef.FromChartFile(chart)).ToArray());
+            Assert.IsTrue(library.OperationAdmission.TryEnter(out IDisposable lease));
+            LibraryChartRemovalOutcome outcome;
+            using (lease)
+            using (LibraryFileMutationCapability capability = library.OperationAdmission.CreateMutationCapability(lease))
+            {
+                outcome = library.RemoveLibraryCharts(prepared, sendToRecycleBin: false, [whole],
+                    new LibraryOperationNotices(), capability, out _, control);
+            }
+
+            ChartFile[] processedCharts = timing switch
+            {
+                "during-folder" => charts[..2],
+                "after-failure" => charts[..3],
+                _ => []
+            };
+            ChartFile[] deleted = timing switch { "during-folder" => charts[..2], "after-failure" => charts[2..3], _ => [] };
+            Assert.IsTrue(outcome.IsCanceled);
+            Assert.AreEqual(timing == "after-failure", outcome.HasError);
+            CollectionAssert.AreEquivalent(processedCharts.Select(chart => chart.Path).ToArray(), outcome.Targets.Select(target => target.Path).ToArray());
+            Assert.AreEqual(deleted.Length, outcome.ConfirmedChartCount);
+            foreach (ChartFile chart in charts) { Assert.AreEqual(!deleted.Contains(chart), File.Exists(chart.Path), chart.Path); }
+            CollectionAssert.AreEquivalent(charts.Except(deleted).Select(chart => chart.Path).ToArray(), library.BmsCharts.Select(chart => chart.Path).ToArray());
+            Assert.AreEqual(charts.Length - deleted.Length, CountRows());
+            CollectionAssert.AreEqual(new[] { charts.Length }, rowsAtApplying);
+            Assert.AreEqual(processedCharts.Length, reports.Select(report => report.Processed).DefaultIfEmpty().Max());
+            Assert.IsTrue(reports.All(report => report.Total == charts.Length));
+            if (deleted.Length > 0) { Assert.AreEqual(1, outcome.SessionReceipt.ApplyCounts.CatalogApplyCount); }
+        });
+    }
+
+    /// <summary>
     /// 子の成功・フォルダ失敗・欠落・譜面だけの削除結果に応じて親の再帰削除を制限し、子Noの成功でも親子の資源を保って独立したYes兄弟を確定する。
     /// </summary>
     /// <remarks>実ライブラリの変更入口を所持カタログへ接続し、入口で対象を解決してから反映する境界を観測するため実構成を使う。</remarks>
@@ -803,6 +879,22 @@ public sealed class OwnedChartCollectionLibraryMutationTests
             {
                 Directory.Delete(child, recursive: true);
             }
+            // 導入先が、子・独立した兄弟・親直下の譜面を持たないサブフォルダにある保留を置き、実際に消えた範囲だけ失効することを観測します。
+            string emptyDirectory = Directory.CreateDirectory(Path.Combine(parent, "Empty")).FullName;
+            string pendingDirectory = Directory.CreateDirectory(Path.Combine(root, "Pending")).FullName;
+            string[] destinations = [child, sibling, emptyDirectory];
+            PackageChartEntry[] pendingEntries = [.. destinations.Select((destination, index) =>
+            {
+                string path = Path.Combine(pendingDirectory, "pending" + index + ".bms");
+                File.WriteAllText(path, "#TITLE Pending" + index);
+                var entry = PackageChartEntry.FromPath(path);
+                BmsLibraryPackageInstallService.InitializePendingResourceHealth(entry);
+                entry.SetInstallDestinationPathOnly(destination);
+                return entry;
+            })];
+            var pendingPackage = ChartPackage.FromChartEntries(pendingEntries);
+            pendingPackage.path = pendingDirectory;
+            library.ChartPackagesPending = new[] { pendingPackage };
 
             LibraryChartRef[] selected = [LibraryChartRef.FromChartFile((parentChart)),
                 LibraryChartRef.FromChartFile((childChart)), LibraryChartRef.FromChartFile((independentChart)),
@@ -846,6 +938,11 @@ public sealed class OwnedChartCollectionLibraryMutationTests
             }
             Assert.IsTrue(filesystem.DirectoryRecycleOptions.All(option => option ==
                 (recycle ? RecycleOption.SendToRecycleBin : RecycleOption.DeletePermanently)));
+            Assert.IsTrue(filesystem.FileRecycleOptions.All(option => option ==
+                (recycle ? RecycleOption.SendToRecycleBin : RecycleOption.DeletePermanently)));
+            CollectionAssert.AreEqual(
+                new[] { childState == 0 ? string.Empty : child, string.Empty, childState == 0 ? string.Empty : emptyDirectory },
+                pendingEntries.Select(entry => entry.Chart.InstallDestination ?? string.Empty).ToArray());
             LibraryChartRemovalTarget childResult = outcome.Targets.Single(target => target.Path == childChartPath);
             Assert.AreEqual(allConfirmed ? LibraryChartRemovalState.Confirmed
                 : childState == 2 ? LibraryChartRemovalState.NotExecuted : LibraryChartRemovalState.Unconfirmed, childResult.State);

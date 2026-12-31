@@ -9,12 +9,14 @@ namespace BeMusicSeeker.Views;
 /// <param name="cancelPlaylistUrlDownload">取得単位を照合するプレイリストの取消先。</param>
 /// <param name="cancelStartupUpdate">単発の起動更新の取消先。</param>
 /// <param name="cancelScoreViewerRegistration">登録操作を照合する中断先。</param>
+/// <param name="cancelChartDeletion">削除操作を照合する取消先。</param>
 internal sealed class MainWindowProgressStatusBarTerminals(
     Action<Guid> cancelInstallPipeline,
     Action<long> cancelMaintenanceRescan,
     Action<long> cancelPlaylistUrlDownload,
     Action cancelStartupUpdate,
-    Action<long> cancelScoreViewerRegistration)
+    Action<long> cancelScoreViewerRegistration,
+    Action<long> cancelChartDeletion)
 {
     /// <summary>表示した実行の識別とともに一つの管理主体へ取消を届けます。</summary>
     internal void Invoke(OperationProgressRow row)
@@ -26,6 +28,7 @@ internal sealed class MainWindowProgressStatusBarTerminals(
             case OperationProgressAction.CancelMaintenance: cancelMaintenanceRescan(row.ExecutionId); break;
             case OperationProgressAction.CancelStartupUpdate: cancelStartupUpdate(); break;
             case OperationProgressAction.CancelScoreViewerRegistration: cancelScoreViewerRegistration(row.ExecutionId); break;
+            case OperationProgressAction.CancelChartDeletion: cancelChartDeletion(row.ExecutionId); break;
         }
     }
 
@@ -35,5 +38,6 @@ internal sealed class MainWindowProgressStatusBarTerminals(
         viewModel.MaintenanceRescanWorkflow.Cancel,
         viewModel.PlaylistWorkspace.CancelPlaylistUrlDownload,
         () => viewModel.StartupUpdateWorkflow.RequestCancel(),
-        viewModel.ScoreViewerRegistration.Cancel);
+        viewModel.ScoreViewerRegistration.Cancel,
+        viewModel.SelectedChartMutations.DeletionProgress.Cancel);
 }

@@ -2485,6 +2485,7 @@ public partial class MainWindowViewModel : ViewModel,
             () => ShellShutdownWorkflow?.IsClosingOrClosed == true);
         ProgressHub.AttachChartInfoBackfillProgressSource(DispatchMainChartListAction);
         ProgressHub.AttachScoreViewerRegistrationProgressSource(ScoreViewerRegistration, uiScheduler);
+        ProgressHub.AttachChartDeletionProgressSource(SelectedChartMutations.DeletionProgress, uiScheduler);
         PlayHistory.SortChanged += PlayHistorySortChanged;
         PlayHistory.SortRefreshRequested += ChartListOwnerSortRefreshRequested;
         PlayHistory.RestoreDisplayTargetIdentity(playHistoryDisplaySettingsStore.SelectedDisplayTargetIdentity);

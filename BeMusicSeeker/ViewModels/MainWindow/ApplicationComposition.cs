@@ -967,7 +967,7 @@ internal sealed class MainWindowChildComposition
             ChartMutationActivity,
             PlaybackPanel,
             dialogService,
-            new PendingDeleteConfirmationDialogPort(dialogService));
+            new ChartDeleteConfirmationDialogPort(dialogService));
         Func<string, bool> externalActionFileExists = selectedChartExternalActionFileExists ?? LongPathFileSystem.FileExists;
         SelectedChartExternalActions = new SelectedChartExternalActionWorkflowOwner(
             externalActionFileExists,

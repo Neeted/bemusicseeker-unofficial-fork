@@ -99,21 +99,19 @@ internal sealed partial class LibraryMutationOwner
 
     private readonly AutoRenameBatchCoordinator autoRenameBatchCoordinator;
 
-    private sealed class LibraryChartRemovalInstallDestinationBinding
+    /// <summary>
+    /// 計画の導入先対象と現在の項目を結ぶ、形式・完全一致パス・ハッシュの照合キーです。
+    /// 承認フォルダと保留項目の積で増える比較を避けるため、索引のキーとして使います。
+    /// </summary>
+    private readonly record struct InstallDestinationTargetKey(ChartFileKind Kind, string Path, string Md5, string Sha256)
     {
-        internal string FolderPath { get; init; }
+        internal static InstallDestinationTargetKey Create(ChartFileKind kind, string path, string md5, string sha256)
+            => new(kind, path, (md5 ?? string.Empty).ToUpperInvariant(), (sha256 ?? string.Empty).ToUpperInvariant());
 
-        internal ChartFileKind Kind { get; init; }
+        internal static InstallDestinationTargetKey Create(ChartFile chart) => Create(chart.Kind, chart.Path, chart.Md5, chart.Sha256);
 
-        internal string Path { get; init; }
-
-        internal string Md5 { get; init; }
-
-        internal string Sha256 { get; init; }
-
-        internal PackageChartEntry Entry { get; init; }
-
-        internal ChartFile Chart { get; init; }
+        internal static InstallDestinationTargetKey Create(LibraryChartRemovalInstallDestinationTarget target)
+            => Create(target.Kind, target.Path, target.Md5, target.Sha256);
     }
 
     private sealed class DetachedFixTarget
@@ -523,7 +521,8 @@ internal sealed partial class LibraryMutationOwner
         out int removedChartCount,
         out int folderDeleteCount,
         out int fileDeleteCount,
-        out IReadOnlyList<string> deletedFolderPaths)
+        out IReadOnlyList<string> deletedFolderPaths,
+        ChartDeletionProgressControl progressControl = null)
     {
         ArgumentNullException.ThrowIfNull(mutationCapability);
         var validCanonicalCharts = new List<LibraryChartRef>();
@@ -531,7 +530,7 @@ internal sealed partial class LibraryMutationOwner
         var unresolved = new List<LibraryDeleteFailure>();
         var targetFacts = new List<LibraryChartRemovalTarget>();
         LibraryChartRemovalPlan plan;
-        List<LibraryChartRemovalInstallDestinationBinding> installDestinationBindings;
+        Dictionary<InstallDestinationTargetKey, (PackageChartEntry Entry, ChartFile Chart)> installDestinationBindings;
         using (EnterLibraryChartRemovalSnapshotScope())
         {
             ILibraryChartCanonicalLookup lookup = CreateOwnedCanonicalChartLookupUnsafe();
@@ -578,12 +577,13 @@ internal sealed partial class LibraryMutationOwner
             sendToRecycleBin,
             fileMutationService,
             targetOnlyFileMutationOptions,
-            recursiveDirectoryTreeFileMutationOptions);
+            recursiveDirectoryTreeFileMutationOptions,
+            progressControl);
         targetFacts.AddRange(execution.Targets);
         targetFacts.AddRange(prepared.RejectedTargets);
         targetFacts.AddRange(unresolved.Select(failure => new LibraryChartRemovalTarget(
             failure.Path, LibraryChartRemovalState.Unresolved, failure.Exception)));
-        filesystemOutcome = new LibraryChartRemovalOutcome(targetFacts);
+        filesystemOutcome = new LibraryChartRemovalOutcome(targetFacts) { IsCanceled = execution.IsCanceled };
         var removalRequests = new List<OwnedChartRemoveRequest>();
         foreach (int targetIndex in execution.RemovedTargetIndexes.Distinct())
         {
@@ -604,9 +604,8 @@ internal sealed partial class LibraryMutationOwner
             {
                 continue;
             }
-            LibraryChartRemovalInstallDestinationBinding binding = installDestinationBindings
-                .FirstOrDefault(candidate => IsSameInstallDestinationTarget(candidate, target));
-            if (binding == null)
+            if (!installDestinationBindings.TryGetValue(
+                InstallDestinationTargetKey.Create(target), out (PackageChartEntry Entry, ChartFile Chart) binding))
             {
                 continue;
             }
@@ -678,7 +677,8 @@ internal sealed partial class LibraryMutationOwner
         LibraryFileMutationCapability mutationCapability,
         ICollection<Action> postLeaseNotifications,
         ICollection<Action> rootPendingPublications,
-        LibraryOperationNotices notices)
+        LibraryOperationNotices notices,
+        ChartDeletionProgressControl progressControl)
     {
         LibraryCatalogMutationFacts catalogFacts = ExecuteLibraryChartRemovalAfterAdmission(
             prepared,
@@ -697,7 +697,9 @@ internal sealed partial class LibraryMutationOwner
             out int removedChartCount,
             out int folderDeleteCount,
             out int fileDeleteCount,
-            out IReadOnlyList<string> deletedFolderPaths);
+            out IReadOnlyList<string> deletedFolderPaths,
+            progressControl);
+        progressControl?.EnterApplying();
         string resultLog = "delete_library_result input=" + inputChartCount
             + " canonical=" + canonicalChartCount
             + " unresolved=" + unresolvedChartCount
@@ -705,7 +707,8 @@ internal sealed partial class LibraryMutationOwner
             + " removed=" + removedChartCount
             + " failures=" + failures.Count
             + " folderDeletes=" + folderDeleteCount
-            + " fileDeletes=" + fileDeleteCount;
+            + " fileDeletes=" + fileDeleteCount
+            + " canceled=" + filesystemOutcome.IsCanceled;
         ArgumentNullException.ThrowIfNull(postLeaseNotifications);
         LibraryMutationSessionReceipt sessionReceipt = null;
         Exception catalogFailure = null;
@@ -719,9 +722,9 @@ internal sealed partial class LibraryMutationOwner
         }
         catch (Exception failure) { catalogFailure = failure; }
         Exception registrationFailure = null;
-        string[] unregistered = prepared.RegisteredUserRoots.Where(root => deletedFolderPaths.Any(scope =>
-            prepared.WholeFolderCandidatePaths.Contains(scope, StringComparer.OrdinalIgnoreCase)
-            && LongPathFileSystem.IsSameOrDescendantDirectoryPath(root, scope))).ToArray();
+        string[] deletedRegisteredScopes = [.. prepared.GetExecutableWholeFolderPaths(deletedFolderPaths).Where(prepared.ContainsRegisteredUserRoot)];
+        string[] unregistered = prepared.RegisteredUserRoots.Where(root => deletedRegisteredScopes.Any(scope =>
+            LongPathFileSystem.IsSameOrDescendantDirectoryPath(root, scope))).ToArray();
         if (unregistered.Length > 0)
         {
             try
@@ -739,7 +742,8 @@ internal sealed partial class LibraryMutationOwner
         // Commitも同じ変更事実がすべて空なら反映を行わないため、保護だけの要求を反映未確認として報告しません。
         return new LibraryChartRemovalOutcome(filesystemOutcome.Targets, sessionReceipt,
             catalogApplyAttempted: catalogFacts.HasChanges || packageReferenceFacts.HasChanges || deletedFolderPaths.Count > 0,
-            registrationFailure: registrationFailure, catalogFailure: catalogFailure, deletedFolderPaths: deletedFolderPaths);
+            registrationFailure: registrationFailure, catalogFailure: catalogFailure, deletedFolderPaths: deletedFolderPaths)
+        { IsCanceled = filesystemOutcome.IsCanceled };
     }
 
 
@@ -951,7 +955,7 @@ internal sealed partial class LibraryMutationOwner
     private PendingFileDeletionResult DeletePendingCharts(
         IEnumerable<ChartFile> charts,
         bool sendToRecycleBin,
-        bool deleteContainingPackageFoldersWhenNoBms, LibraryFileMutationCapability capability = null)
+        bool deleteContainingPackageFoldersWhenNoBms, ChartDeletionProgressControl progressControl)
     {
         return packageInstallService.DeletePendingCharts(
             charts,
@@ -960,7 +964,8 @@ internal sealed partial class LibraryMutationOwner
             deleteContainingPackageFoldersWhenNoBms,
             fileMutationService,
             targetOnlyFileMutationOptions,
-            recursiveDirectoryTreeFileMutationOptions);
+            recursiveDirectoryTreeFileMutationOptions,
+            progressControl);
     }
 
     private List<LibraryFileOperationTargetSnapshot> CaptureFixInstallationTargets(
@@ -1605,84 +1610,63 @@ internal sealed partial class LibraryMutationOwner
         return snapshots;
     }
 
-    private List<LibraryChartRemovalInstallDestinationBinding> CaptureInstallDestinationBindings(
+    /// <summary>計画の導入先対象ごとに、現在の保留項目または所持譜面を固定します。同じキーは計画順の最初の項目を使います。</summary>
+    private Dictionary<InstallDestinationTargetKey, (PackageChartEntry Entry, ChartFile Chart)> CaptureInstallDestinationBindings(
         IReadOnlyList<LibraryChartRemovalInstallDestinationTarget> targets,
         IEnumerable<ChartPackage> pendingPackages,
         InstallDestinationOverlayChartRefSnapshot installDestinationOverlay,
         IReadOnlyList<ChartFile> liveLibraryTargets)
     {
-        var bindings = new List<LibraryChartRemovalInstallDestinationBinding>();
-        foreach (LibraryChartRemovalInstallDestinationTarget target in targets ?? [])
+        var bindings = new Dictionary<InstallDestinationTargetKey, (PackageChartEntry Entry, ChartFile Chart)>();
+        if ((targets?.Count ?? 0) == 0)
         {
-            if (target == null)
-            {
-                continue;
-            }
+            return bindings;
+        }
+        var pendingEntries = new Dictionary<InstallDestinationTargetKey, PackageChartEntry>();
+        foreach (PackageChartEntry entry in (pendingPackages ?? [])
+            .Where(package => package != null)
+            .SelectMany(package => package.ChartEntries ?? [])
+            .Where(entry => entry?.Chart != null))
+        {
+            pendingEntries.TryAdd(InstallDestinationTargetKey.Create(entry.Chart), entry);
+        }
+        var liveCharts = new Dictionary<InstallDestinationTargetKey, ChartFile>();
+        foreach (ChartFile chart in (liveLibraryTargets ?? []).Where(chart => chart != null))
+        {
+            liveCharts.TryAdd(InstallDestinationTargetKey.Create(chart), chart);
+        }
+        // 計画の対象はフォルダ単位に連続するため、直前のフォルダの投影だけを保持します。
+        string overlayFolder = null;
+        Dictionary<InstallDestinationTargetKey, ChartFile> overlayCharts = null;
+        foreach (LibraryChartRemovalInstallDestinationTarget target in targets.Where(target => target != null))
+        {
+            var key = InstallDestinationTargetKey.Create(target);
             if (target.IsPendingPackageEntry)
             {
-                foreach (PackageChartEntry entry in (pendingPackages ?? [])
-                    .Where(package => package != null)
-                    .SelectMany(package => package.ChartEntries ?? [])
-                    .Where(entry => IsSameInstallDestinationTarget(entry?.Chart, target)))
+                if (pendingEntries.TryGetValue(key, out PackageChartEntry entry))
                 {
-                    ChartFile chart = entry.Chart;
-                    bindings.Add(new LibraryChartRemovalInstallDestinationBinding
-                    {
-                        FolderPath = target.FolderPath,
-                        Kind = target.Kind,
-                        Path = target.Path,
-                        Md5 = target.Md5,
-                        Sha256 = target.Sha256,
-                        Entry = entry,
-                        Chart = chart
-                    });
+                    bindings.TryAdd(key, (entry, entry.Chart));
                 }
                 continue;
             }
-
-            foreach (LibraryChartRef chartRef in (installDestinationOverlay ?? InstallDestinationOverlayChartRefSnapshot.Empty)
-                .GetChartRefsUnderInstallDestination(target.FolderPath)
-                .Where(chart => IsSameInstallDestinationTarget(chart?.ToChartFileIdentity(), target)))
+            if (overlayCharts == null || !string.Equals(overlayFolder, target.FolderPath, StringComparison.Ordinal))
             {
-                ChartFile chart = chartRef?.ToChartFileIdentity();
-                ChartFile liveTarget = (liveLibraryTargets ?? [])
-                    .FirstOrDefault(candidate => IsSameInstallDestinationTarget(candidate, target));
-                bindings.Add(new LibraryChartRemovalInstallDestinationBinding
+                overlayFolder = target.FolderPath;
+                overlayCharts = [];
+                foreach (ChartFile chart in (installDestinationOverlay ?? InstallDestinationOverlayChartRefSnapshot.Empty)
+                    .GetChartRefsUnderInstallDestination(target.FolderPath)
+                    .Select(chart => chart?.ToChartFileIdentity())
+                    .Where(chart => chart != null))
                 {
-                    FolderPath = target.FolderPath,
-                    Kind = target.Kind,
-                    Path = target.Path,
-                    Md5 = target.Md5,
-                    Sha256 = target.Sha256,
-                    Chart = liveTarget ?? chart
-                });
+                    overlayCharts.TryAdd(InstallDestinationTargetKey.Create(chart), chart);
+                }
+            }
+            if (overlayCharts.TryGetValue(key, out ChartFile overlayChart))
+            {
+                bindings.TryAdd(key, (null, liveCharts.GetValueOrDefault(key) ?? overlayChart));
             }
         }
         return bindings;
-    }
-
-    private static bool IsSameInstallDestinationTarget(
-        LibraryChartRemovalInstallDestinationBinding binding,
-        LibraryChartRemovalInstallDestinationTarget target)
-    {
-        return binding != null
-            && target != null
-            && binding.Kind == target.Kind
-            && string.Equals(binding.Path, target.Path, StringComparison.Ordinal)
-            && string.Equals(binding.Md5 ?? string.Empty, target.Md5 ?? string.Empty, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(binding.Sha256 ?? string.Empty, target.Sha256 ?? string.Empty, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool IsSameInstallDestinationTarget(
-        ChartFile chart,
-        LibraryChartRemovalInstallDestinationTarget target)
-    {
-        return chart != null
-            && target != null
-            && (chart.Kind) == target.Kind
-            && string.Equals(chart.Path, target.Path, StringComparison.Ordinal)
-            && string.Equals(chart.Md5 ?? string.Empty, target.Md5 ?? string.Empty, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(chart.Sha256 ?? string.Empty, target.Sha256 ?? string.Empty, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>全batchの結び付き照合後、現在hashを持つ固定共通値だけで通常拡張子変更を処理します。</summary>
@@ -1846,9 +1830,11 @@ internal sealed partial class LibraryMutationOwner
     /// <param name="notices">この操作の案内を集める入れ物。拒否・失敗の案内を加え、呼出元が受付の解放後に表示します。</param>
     /// <param name="capability">実親受付の生存権限。direct自己受付の場合だけnullです。</param>
     /// <param name="publication">今回のroot再評価による純保留通知。変更前に捕捉し、実親L/P解放後に必ず呼び出します。scopeやDB更新を保持しません。</param>
+    /// <param name="progressControl">対象間の取消と進捗の窓口。nullなら進捗を出さず最後まで処理します。</param>
     internal LibraryChartRemovalOutcome RemoveLibraryCharts(
         LibraryChartRemovalPreflight prepared, bool sendToRecycleBin, IEnumerable<string> approvedWholeFolderDeletePaths,
-        LibraryOperationNotices notices, LibraryFileMutationCapability capability, out Action publication)
+        LibraryOperationNotices notices, LibraryFileMutationCapability capability, out Action publication,
+        ChartDeletionProgressControl progressControl = null)
     {
         List<Action> rootPendingPublications = [];
         publication = () => InvokePostLeaseNotificationsBestEffort(rootPendingPublications);
@@ -1871,7 +1857,7 @@ internal sealed partial class LibraryMutationOwner
             using (LibraryFileMutationCapability playlistCapability = playlistLease?.CreateMutationCapability())
             using (LibraryFileMutationCapability combinedCapability = mutationCapability.WithPlaylistCapability(playlistCapability))
             {
-                outcome = RemoveLibraryChartsCore(prepared, sendToRecycleBin, approvedPaths, combinedCapability, postLeaseNotifications, rootPendingPublications, notices);
+                outcome = RemoveLibraryChartsCore(prepared, sendToRecycleBin, approvedPaths, combinedCapability, postLeaseNotifications, rootPendingPublications, notices, progressControl);
             }
         }, notices, capability);
         InvokePostLeaseNotificationsBestEffort(postLeaseNotifications);
@@ -1879,10 +1865,12 @@ internal sealed partial class LibraryMutationOwner
     }
 
     /// <summary>保留譜面の物理削除と一括確定を実行します。受理済み権限は借用し、外側が後片付け終端まで保持します。</summary>
+    /// <param name="progressControl">対象間の取消と進捗の窓口。取消後は成功した対象だけを保留一覧へ反映します。</param>
     internal void RemovePendingCharts(
         IEnumerable<ChartFile> charts,
         bool sendToRecycleBin,
-        bool deleteContainingPackageFoldersWhenNoBms, LibraryOperationNotices notices, LibraryFileMutationCapability capability = null)
+        bool deleteContainingPackageFoldersWhenNoBms, LibraryOperationNotices notices, LibraryFileMutationCapability capability = null,
+        ChartDeletionProgressControl progressControl = null)
     {
         if (charts == null)
         {
@@ -1899,7 +1887,9 @@ internal sealed partial class LibraryMutationOwner
             PendingFileDeletionResult result = DeletePendingCharts(
                 requestedCharts,
                 sendToRecycleBin,
-                deleteContainingPackageFoldersWhenNoBms);
+                deleteContainingPackageFoldersWhenNoBms,
+                progressControl);
+            progressControl?.EnterApplying();
             foreach (PendingFileDeletionFailure failure in result.Failures)
             {
                 if (failure?.Exception == null)

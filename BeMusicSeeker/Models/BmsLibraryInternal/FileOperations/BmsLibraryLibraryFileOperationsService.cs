@@ -328,6 +328,9 @@ internal sealed class LibraryChartRemovalExecutionResult
     internal int FolderDeleteCount { get; set; }
 
     internal int FileDeleteCount { get; set; }
+
+    /// <summary>取消により、残りの対象に触れずに止めたかどうかです。残した対象は <see cref="Targets"/> に含めません。</summary>
+    internal bool IsCanceled { get; set; }
 }
 
 /// <summary>
@@ -376,7 +379,6 @@ internal sealed class BmsLibraryLibraryFileOperationsService
             StringComparer.OrdinalIgnoreCase);
         var folderPlans = new List<LibraryChartRemovalPlanFolder>();
         bool[] wholeFolderTargets = new bool[targets.Count];
-        var installDestinationTargets = new List<LibraryChartRemovalInstallDestinationTarget>();
         foreach (LibraryChartRemovalPlanFolder folder in selection.Folders)
         {
             bool canDeleteWholeFolder = libraryChartLookup.AreAllChartRefsUnderRealPathSelected(folder.Path, selection.SelectedRows);
@@ -391,14 +393,16 @@ internal sealed class BmsLibraryLibraryFileOperationsService
                 TargetIndexes = folder.TargetIndexes,
                 RequiredRemovedTargetIndexes = folder.RequiredRemovedTargetIndexes
             });
+        }
 
-            if (!deleteWholeFolder)
-            {
-                continue;
-            }
-
+        var installDestinationTargets = new List<LibraryChartRemovalInstallDestinationTarget>();
+        List<LibraryChartRemovalPlanFolder> wholeFolders = [.. folderPlans.Where(folder => folder.DeleteWholeFolder)];
+        Dictionary<string, List<PackageChartEntry>> pendingEntriesByFolder = GroupPendingEntriesByInstallDestinationFolder(
+            pendingPackages, wholeFolders.Select(folder => folder.Path));
+        foreach (LibraryChartRemovalPlanFolder folder in wholeFolders)
+        {
             foreach (LibraryInstallDestinationChange target in EnumerateInstallDestinationTargetsUnderFolder(
-                pendingPackages,
+                pendingEntriesByFolder,
                 installDestinationOverlayCharts,
                 folder.Path))
             {
@@ -428,12 +432,14 @@ internal sealed class BmsLibraryLibraryFileOperationsService
     }
 
     /// <summary>準備済みindexと物理scopeの計画を実行します。子の実成功だけを親再帰削除の条件とし、失敗した子を親から再試行しません。成功factsは呼出元が一回のsessionへ反映します。</summary>
+    /// <param name="progressControl">対象の処理前に取消を照会し、件数を伝える窓口です。取消後は残りの対象に触れず、結果にも加えません。</param>
     internal LibraryChartRemovalExecutionResult ExecuteLibraryChartRemovalPlan(
         LibraryChartRemovalPlan plan,
         bool sendToRecycleBin,
         IFileMutationService fileMutationService,
         FileMutationOptions targetOnlyFileMutationOptions,
-        FileMutationOptions recursiveDirectoryTreeFileMutationOptions)
+        FileMutationOptions recursiveDirectoryTreeFileMutationOptions,
+        ChartDeletionProgressControl progressControl = null)
     {
         var result = new LibraryChartRemovalExecutionResult();
         if (plan == null)
@@ -464,6 +470,9 @@ internal sealed class BmsLibraryLibraryFileOperationsService
             }
             physicalTargetIndexes.Add(target.Index);
         }
+        var recordedTargetIndexes = new HashSet<int>();
+        int totalTargetCount = targetIndexesByPhysicalPath.Values.Sum(indexes => indexes.Count);
+        string lastPath = null;
 
         foreach (LibraryChartRemovalPlanFolder folder in plan.Folders ?? [])
         {
@@ -471,9 +480,17 @@ internal sealed class BmsLibraryLibraryFileOperationsService
             {
                 continue;
             }
+            if (result.IsCanceled)
+            {
+                break;
+            }
             if (folder.DeleteWholeFolder
                 && folder.RequiredRemovedTargetIndexes.All(removedTargetIndexes.Contains))
             {
+                if (!TryBeginTarget(folder.Path))
+                {
+                    break;
+                }
                 if (!LongPathFileSystem.DirectoryExists(folder.Path))
                 {
                     RecordFolderTargets(folder, LibraryChartRemovalState.NotExecuted);
@@ -519,13 +536,17 @@ internal sealed class BmsLibraryLibraryFileOperationsService
                 string physicalPathKey = LibraryChartRemovalSelection.PhysicalPath(target.Path);
                 if (removedTargetIndexes.Contains(target.Index))
                 {
-                    result.Targets.Add(new(target.Path, LibraryChartRemovalState.Confirmed));
+                    RecordTarget(target, LibraryChartRemovalState.Confirmed);
                     continue;
                 }
                 if (failedPhysicalTargets.TryGetValue(physicalPathKey, out Exception priorFailure))
                 {
-                    result.Targets.Add(new(target.Path, LibraryChartRemovalState.Unconfirmed, priorFailure));
+                    RecordTarget(target, LibraryChartRemovalState.Unconfirmed, priorFailure);
                     continue;
+                }
+                if (!TryBeginTarget(target.Path))
+                {
+                    break;
                 }
 
                 try
@@ -540,17 +561,17 @@ internal sealed class BmsLibraryLibraryFileOperationsService
                             targetOnlyFileMutationOptions);
                         result.FileDeleteCount++;
                         ConfirmPhysicalTargetGroup(target.Index);
-                        result.Targets.Add(new(target.Path, LibraryChartRemovalState.Confirmed));
+                        RecordTarget(target, LibraryChartRemovalState.Confirmed);
                     }
                     else
                     {
-                        result.Targets.Add(new(target.Path, LibraryChartRemovalState.NotExecuted));
+                        RecordTarget(target, LibraryChartRemovalState.NotExecuted);
                     }
                 }
                 catch (Exception exception)
                 {
                     failedPhysicalTargets[physicalPathKey] = exception;
-                    result.Targets.Add(new(target.Path, LibraryChartRemovalState.Unconfirmed, exception));
+                    RecordTarget(target, LibraryChartRemovalState.Unconfirmed, exception);
                     result.Failures.Add(new LibraryDeleteFailure
                     {
                         Path = target.Path,
@@ -560,13 +581,47 @@ internal sealed class BmsLibraryLibraryFileOperationsService
                 }
             }
         }
+        if (result.IsCanceled)
+        {
+            // 同じ物理ファイルを指す選択済みの別名行は、一回の削除で確定しています。後続の反復へ進まなくても成功から漏らしません。
+            foreach (int index in result.RemovedTargetIndexes.Where(index => !recordedTargetIndexes.Contains(index)).ToArray())
+            {
+                RecordTarget(plan.Targets[index], LibraryChartRemovalState.Confirmed);
+            }
+        }
+        if (lastPath != null)
+        {
+            progressControl?.Report(recordedTargetIndexes.Count, totalTargetCount, lastPath);
+        }
         return result;
+
+        bool TryBeginTarget(string path)
+        {
+            if (progressControl == null)
+            {
+                return true;
+            }
+            if (progressControl.IsCancellationRequested)
+            {
+                result.IsCanceled = true;
+                return false;
+            }
+            lastPath = path;
+            progressControl.Report(recordedTargetIndexes.Count, totalTargetCount, path);
+            return true;
+        }
+
+        void RecordTarget(LibraryChartRemovalPlanTarget target, LibraryChartRemovalState state, Exception failure = null)
+        {
+            recordedTargetIndexes.Add(target.Index);
+            result.Targets.Add(new(target.Path, state, failure));
+        }
 
         void RecordFolderTargets(LibraryChartRemovalPlanFolder folder, LibraryChartRemovalState state, Exception failure = null)
         {
             foreach (int index in folder.TargetIndexes ?? [])
             {
-                result.Targets.Add(new(plan.Targets[index].Path, state, failure));
+                RecordTarget(plan.Targets[index], state, failure);
             }
         }
 
@@ -1150,7 +1205,8 @@ internal sealed class BmsLibraryLibraryFileOperationsService
         string destinationFolderPath,
         bool invalidateCandidates = false)
     {
-        foreach (LibraryInstallDestinationChange target in EnumerateInstallDestinationTargetsUnderFolder(pendingPackages, libraryCharts, sourceFolderPath))
+        foreach (LibraryInstallDestinationChange target in EnumerateInstallDestinationTargetsUnderFolder(
+            GroupPendingEntriesByInstallDestinationFolder(pendingPackages, [sourceFolderPath]), libraryCharts, sourceFolderPath))
         {
             string currentInstallDestination = target.GetCurrentInstallDestination();
             yield return new LibraryInstallDestinationChange
@@ -1165,18 +1221,66 @@ internal sealed class BmsLibraryLibraryFileOperationsService
         }
     }
 
-    private static IEnumerable<LibraryInstallDestinationChange> EnumerateInstallDestinationTargetsUnderFolder(
+    /// <summary>
+    /// 確定・候補・配置の導入先が指定範囲に含まれる保留項目を、範囲の照合キーごとに元の順で集めます。
+    /// 保留項目を一度だけ読み、導入先の祖先をたどって範囲を引くため、範囲の数だけ全項目を読み直しません。
+    /// </summary>
+    private static Dictionary<string, List<PackageChartEntry>> GroupPendingEntriesByInstallDestinationFolder(
         IEnumerable<ChartPackage> pendingPackages,
-        InstallDestinationOverlayChartRefSnapshot libraryCharts,
-        string folderPath)
+        IEnumerable<string> folderPaths)
     {
+        var entriesByFolder = new Dictionary<string, List<PackageChartEntry>>(StringComparer.OrdinalIgnoreCase);
+        foreach (string folderKey in folderPaths.Select(LibraryInstallDestinationChange.CreateFolderKey).Where(key => key != null))
+        {
+            entriesByFolder.TryAdd(folderKey, []);
+        }
+        if (entriesByFolder.Count == 0)
+        {
+            return entriesByFolder;
+        }
+        var matchedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (PackageChartEntry entry in (pendingPackages ?? [])
             .Where(package => package != null)
             .SelectMany(package => package.ChartEntries)
-            .Where(entry => IsInstallDestinationUnderFolder(entry?.Chart?.InstallDestination, folderPath)
-                || entry?.Chart?.InstallDestinationSuggestions.Any(path => IsInstallDestinationUnderFolder(path, folderPath)) == true
-                || (entry?.ResourcePlacement?.Basis != ChartResourcePlacementBasis.Current
-                    && IsInstallDestinationUnderFolder(entry?.ResourcePlacement?.Directory, folderPath))))
+            .Where(entry => entry != null))
+        {
+            matchedFolders.Clear();
+            AddMatches(entry.Chart?.InstallDestination);
+            foreach (string suggestion in entry.Chart?.InstallDestinationSuggestions ?? [])
+            {
+                AddMatches(suggestion);
+            }
+            if (entry.ResourcePlacement?.Basis != ChartResourcePlacementBasis.Current)
+            {
+                AddMatches(entry.ResourcePlacement?.Directory);
+            }
+            foreach (string folderKey in matchedFolders)
+            {
+                entriesByFolder[folderKey].Add(entry);
+            }
+        }
+        return entriesByFolder;
+
+        void AddMatches(string installDestination)
+        {
+            foreach (string folderKey in LibraryInstallDestinationChange.EnumerateContainingFolderKeys(installDestination))
+            {
+                if (entriesByFolder.ContainsKey(folderKey))
+                {
+                    matchedFolders.Add(folderKey);
+                }
+            }
+        }
+    }
+
+    private static IEnumerable<LibraryInstallDestinationChange> EnumerateInstallDestinationTargetsUnderFolder(
+        Dictionary<string, List<PackageChartEntry>> pendingEntriesByFolder,
+        InstallDestinationOverlayChartRefSnapshot libraryCharts,
+        string folderPath)
+    {
+        string folderKey = LibraryInstallDestinationChange.CreateFolderKey(folderPath);
+        List<PackageChartEntry> pendingEntries = folderKey == null ? null : pendingEntriesByFolder.GetValueOrDefault(folderKey);
+        foreach (PackageChartEntry entry in pendingEntries ?? [])
         {
             yield return new LibraryInstallDestinationChange
             {
@@ -1205,9 +1309,6 @@ internal sealed class BmsLibraryLibraryFileOperationsService
         return LibraryChartRef.FromImmutableSnapshot(chart);
     }
 
-    /// <summary>候補と確定DSTで同じ物理scopeの比較規則を使います。</summary>
-    private static bool IsInstallDestinationUnderFolder(string installDestination, string folderPath)
-        => LibraryInstallDestinationChange.IsUnderFolder(installDestination, folderPath);
 
     /// <summary>成功した移動の相対位置を、保留と所持のDSTで共通して維持します。</summary>
     private static string RewriteInstallDestinationUnderFolder(string installDestination, string sourceFolderPath, string destinationFolderPath)

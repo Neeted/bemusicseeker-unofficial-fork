@@ -37,12 +37,13 @@ public sealed record OperationProgressRow(
     /// <summary>末尾の取消操作を表示するかを取得します。</summary>
     public bool CanCancel => Action is OperationProgressAction.CancelInstall
         or OperationProgressAction.CancelUrlDownload or OperationProgressAction.CancelMaintenance
-        or OperationProgressAction.CancelStartupUpdate or OperationProgressAction.CancelScoreViewerRegistration;
+        or OperationProgressAction.CancelStartupUpdate or OperationProgressAction.CancelScoreViewerRegistration
+        or OperationProgressAction.CancelChartDeletion;
 
     /// <summary>導入行に表示したバッチの識別です。</summary>
     internal Guid InstallBatchId { get; init; }
 
-    /// <summary>URL取得、保守または登録の表示を生んだ実行の識別です。</summary>
+    /// <summary>URL取得、保守、登録または削除の表示を生んだ実行の識別です。</summary>
     internal long ExecutionId { get; init; }
 
     /// <summary>同じ表示行で同じ操作を継続できるかを判定します。</summary>
@@ -59,5 +60,7 @@ public enum OperationProgressAction
     CancelMaintenance,
     CancelStartupUpdate,
     /// <summary>譜面ビューア登録の後続処理を中断します。</summary>
-    CancelScoreViewerRegistration
+    CancelScoreViewerRegistration,
+    /// <summary>譜面削除の未処理の対象を取り消します。</summary>
+    CancelChartDeletion
 }

@@ -537,6 +537,7 @@ hr {
 <li class="toc-level-4"><a href="#checking-encoding-and-file-state">Checking Encoding and File State</a></li>
 <li class="toc-level-4"><a href="#installation-and-destination-correction">Installation and Destination Correction</a></li>
 <li class="toc-level-4"><a href="#moving-deleting-and-converting-files">Moving, Deleting, and Converting Files</a></li>
+<li class="toc-level-4"><a href="#deleting-chart-files">Deleting Chart Files</a></li>
 <li class="toc-level-4"><a href="#removing-list-items-and-parse-records">Removing List Items and Parse Records</a></li>
 <li class="toc-level-4"><a href="#rename-to-invalid-extension">Rename to Invalid Extension</a></li>
 </ul></details></li>
@@ -1683,17 +1684,48 @@ You can use field specifiers such as <code>title:</code>, <code>artist:</code>, 
 <li>Run <code>Correct install destination</code> → <code>Estimate reinstall destination</code>, check the estimated destination, then use <code>Reinstall to estimated install destination</code> to move the target charts there. For charts that still have candidates to choose from, <code>Set first candidate as INSTL DST</code> sets the first candidate for all selected charts at once. <code>Clear reinstall destination</code> clears the candidates.</li>
 </ul>
 <h4 id="moving-deleting-and-converting-files">Moving, Deleting, and Converting Files</h4>
-<div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Moving, deleting, and renaming affect actual files. <code>Move to</code> moves the entire folder, including unselected sibling charts, audio, and images. Check the target paths and keep copies of files you want to preserve. Deleting the last chart can prompt you to move the entire folder, including bundled resources, to the Recycle Bin.</p></div>
+<div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Moving, deleting, and renaming affect actual files. <code>Move to</code> moves the entire folder, including unselected sibling charts, audio, and images. Check the target paths and keep copies of files you want to preserve. Depending on your choice in the confirmation dialog, <code>Delete file</code> can delete an entire folder, including audio and images. Files deleted with <code>Delete permanently</code> do not go to the Recycle Bin and cannot be restored.</p></div>
 <ul>
 <li><code>Move to</code>: Moves the entire folder containing each selected chart to a registered BMS directory or a folder inside it. Hover over a folder or press <code>→</code> to see its subfolders. Click a folder or press <code>Enter</code> to select it, then confirm the destination. You can select a root or any intermediate folder, or use <code>Choose a folder…</code> at the top of the menu.
   Empty folders are valid destinations. Folders that directly contain a chart in your library and their descendants are excluded. You can still select a registered root itself if it contains charts. The check uses the library’s current chart list. Destination paths through junctions or symbolic links are unavailable.</li>
 <li><code>Remove entry</code>: In playlist detail, removes the selected row from the playlist.</li>
-<li><code>Delete file</code>: Lets you choose <code>Rename to invalid extension (*.bmx/*.pmx)</code> or <code>Move to Recycle bin</code>. When moving library charts to the Recycle Bin, deletion begins after you answer all confirmations. Choose <code>No</code> for whole-folder deletion to delete only the selected charts, or <code>Cancel</code> to cancel the entire operation. If you choose <code>No</code> for a child folder, choosing <code>Yes</code> for its parent still preserves both folders and their bundled files; only the selected charts are deleted.</li>
+<li><code>Delete file</code>: Lets you choose <code>Rename to invalid extension (*.bmx/*.pmx)</code>, <code>Move to Recycle bin</code>, or <code>Delete permanently</code>. For the deletion steps, see <a href="#deleting-chart-files">Deleting Chart Files</a>.</li>
 <li><code>Automatic folder renaming</code>: Renames the selected chart's folder according to the folder-name format in settings.</li>
 <li><code>Convert to audio file</code>: Outputs BMS / bmson chart playback as an audio file according to the recording settings in the settings dialog.</li>
 </ul>
 <p>Edit a chart’s <code>FOLDER</code> cell to rename its folder. Confirming the original name, including after changing it and changing it back, leaves the folder unchanged.</p>
 <p>With LR2 integration enabled, renaming or moving a folder also updates external custom folders beneath it to their new locations. When deleting or disabling charts leaves <code>folderinfo.txt</code> or custom folders in place, the LR2 folder hierarchy they require is retained.</p>
+<h4 id="deleting-chart-files">Deleting Chart Files</h4>
+<div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Files deleted with <code>Delete permanently</code> do not go to the Recycle Bin and cannot be restored. Deleting a whole folder deletes everything in it, including audio and images, not just the charts. Keep copies of any files you need before deleting.</p></div>
+<ol>
+<li>Select the charts to delete, then choose how to delete them under <code>Delete file</code> in the context menu.</li>
+</ol>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Move to Recycle bin</code></td>
+<td>Deleted files are moved to the Recycle Bin.</td>
+</tr>
+<tr>
+<td><code>Delete permanently</code></td>
+<td>Files are deleted without using the Recycle Bin. This can be faster when you delete a large number of charts.</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="2">
+<li>In the confirmation dialog, check the number of charts and the list of folders that can be deleted entirely.</li>
+<li>Use <code>Delete the whole folder when it would have no charts left</code> to choose how folders are handled. When it is on, folders whose library charts are all selected are deleted together with their audio and images. When it is off, only the selected charts are deleted. It starts on for <code>Move to Recycle bin</code> and off for <code>Delete permanently</code>.</li>
+<li>Press <code>OK</code> to start deleting. If a folder to be deleted entirely contains a registered BMS directory, that directory is also unregistered, so each such folder is confirmed separately. Choose <code>No</code> to delete only the selected charts in that folder.</li>
+</ol>
+<p>Folders that contain the last BMS directory or the current install destination cannot be deleted entirely. They appear in a separate list in the confirmation dialog. To delete only the selected charts in them, turn off the option in step 3.</p>
+<p>For pending charts, the confirmation dialog shows only the number of charts and the option.</p>
+<p>While deletion is running, the bottom of the window shows the number of processed charts and the current target. To stop a large deletion partway, press the cancel button on the same row. Deletion stops after the current item, and only the charts deleted so far are removed from the list.</p>
 <h4 id="removing-list-items-and-parse-records">Removing List Items and Parse Records</h4>
 <ul>
 <li><code>Remove from list</code>: Removes the target from the new / pending / installed package display. Distinguish this from operations that delete actual files.</li>
@@ -2409,7 +2441,7 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <p>To set destinations for several charts at once, select them in the list and use <code>Set first candidate</code> in the operation bar or <code>Install</code> -&gt; <code>Set first candidate as INSTL DST</code> in the context menu. In <code>Resource shortage check</code>, choose the same item under <code>Correct install destination</code> in the context menu. Charts whose <code>INSTL DST</code> is already set and charts without candidates are not changed. In Pending, if any chart in a package already has a destination, the whole package is left unchanged. After checking the destinations, run <code>Install to estimated install destination</code> or <code>Reinstall to estimated install destination</code>.</p>
 <p>You can enter an owned chart's full path or its containing directory. Full paths are converted to directories. Unregistered or nonexistent locations cannot be selected.</p>
 <h4 id="removing-or-deleting-pending-packages">Removing or Deleting Pending Packages</h4>
-<div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p><code>Delete file</code> → <code>Move to Recycle bin</code> deletes actual files. When whole-folder deletion is selected and all charts in the package are selected, bundled resources are moved too. Multi-row operations do not confirm each folder separately; check your selection.</p></div>
+<div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p><code>Move to Recycle bin</code> and <code>Delete permanently</code> under <code>Delete file</code> delete actual files. When <code>Delete the whole folder when it would have no charts left</code> is on and all charts in the package are selected, audio and images are deleted too. Files deleted with <code>Delete permanently</code> cannot be restored.</p></div>
 <p><code>Remove from list</code> removes ordinary user folders or manually selected archives from Pending without deleting their source files. For application-managed temporary packages created by URL import, the temporary files are also deleted when the setting in <a href="#temporary-file-cleanup">Temporary File Cleanup</a> is on.</p>
 <h3 id="install-destination-estimation">Install-Destination Estimation</h3>
 <p>Use <code>Install</code> → <code>Estimate install destination</code> for both additional charts and packages containing only already-owned charts. It compares how many files used by the charts will be available after combining bundled resources with each candidate folder. When combined coverage is equal, candidates with more matching files of their own rank higher.</p>
@@ -3146,7 +3178,7 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>Delete only folders whose names start with <code>session-</code>. The <code>BeMusicSeeker</code> folder may contain files other than temporary files.</p></div>
 <p>To remove the leftover temporary files, close BeMusicSeeker, open the <code>BeMusicSeeker</code> folder in the previously specified folder, and delete the folders whose names start with <code>session-</code>.</p>
 <h4 id="does-removing-an-item-from-pending-delete-the-actual-files">Does Removing an Item from Pending Delete the Actual Files?</h4>
-<p>Ordinary user folders and manually selected source archives are not deleted by <code>Remove from list</code> alone. To delete actual files, use <code>Delete file</code> -&gt; <code>Move to Recycle bin</code> from the context menu. However, if the package was created in BeMusicSeeker-managed temporary storage by URL import or a similar flow, removing it from Pending also deletes the temporary files when <code>Clean up the temporary folder automatically</code> is on (the default).</p>
+<p>Ordinary user folders and manually selected source archives are not deleted by <code>Remove from list</code> alone. To delete actual files, use <code>Move to Recycle bin</code> or <code>Delete permanently</code> under <code>Delete file</code> in the context menu. However, if the package was created in BeMusicSeeker-managed temporary storage by URL import or a similar flow, removing it from Pending also deletes the temporary files when <code>Clean up the temporary folder automatically</code> is on (the default).</p>
 <h3 id="playlists--external-sites">Playlists / External Sites</h3>
 <h4 id="cannot-retrieve-data-from-external-services">Cannot Retrieve Data from External Services</h4>
 <p>IR and source searches depend on external services. Check whether the destination is available and try again later for temporary problems. Service shutdowns or data-format changes can also prevent retrieval. Check the destination and cause recorded in the log.</p>

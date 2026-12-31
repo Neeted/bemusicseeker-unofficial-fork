@@ -414,11 +414,17 @@ internal static class PlaybackPanelTestSupport
 
 
 
-    /// <summary>削除時の再生停止を検証する際に、不要な保留削除確認へ到達しないことを保証します。</summary>
-    internal sealed class UnusedPendingDeletionDialog : IPendingDeleteConfirmationDialogPort
+    /// <summary>削除の一括確認を、フォルダごとの削除を選ばずに承認し、受け取った要求を記録します。</summary>
+    internal sealed class AcceptedChartDeletionDialog : IChartDeleteConfirmationDialogPort
     {
-        /// <summary>このfixtureで想定しない保留削除の確認要求を拒否します。</summary>
-        public Task<UiInteractionResult<bool>> ShowAsync() => throw new NotSupportedException();
+        internal List<ChartDeleteConfirmationRequest> Requests { get; } = [];
+
+        /// <summary>画面を表示せずに承認します。</summary>
+        public Task<UiInteractionResult<bool>> ShowAsync(ChartDeleteConfirmationRequest request)
+        {
+            Requests.Add(request);
+            return Task.FromResult(new UiInteractionResult<bool>(UiInteractionStatus.Accepted, false));
+        }
     }
 
     /// <summary>CoreとWindowsの削除フローで、停止後の実ファイル変更と到達回数を共通に観測します。</summary>
@@ -434,7 +440,7 @@ internal static class PlaybackPanelTestSupport
             BMSLibrary library, IReadOnlyList<ChartFile> charts, string newExtension) => throw new NotSupportedException();
         /// <summary>準備対象と許可されたフォルダを実削除し、確定結果を返します。</summary>
         public LibraryChartRemovalOutcome RemoveLibraryCharts(BMSLibrary library, LibraryChartRemovalPreflight prepared,
-            IReadOnlyList<string> approvedWholeFolderDeletePaths, LibraryOperationNotices notices, out Action? publication)
+            bool sendToRecycleBin, IReadOnlyList<string> approvedWholeFolderDeletePaths, LibraryOperationNotices notices, ChartDeletionProgressControl progressControl, out Action? publication)
         {
             publication = null;
             IReadOnlyList<LibraryChartRef> charts = prepared.Targets.Select(chart => LibraryChartRef.FromChartFile(chart)).ToArray();
@@ -444,7 +450,7 @@ internal static class PlaybackPanelTestSupport
             return new LibraryChartRemovalOutcome(charts.Select(chart => new LibraryChartRemovalTarget(chart.Path, LibraryChartRemovalState.Confirmed)), true, true);
         }
         /// <summary>このfixtureで対象外の保留譜面削除を拒否します。</summary>
-        public void RemovePendingCharts(BMSLibrary library, IReadOnlyList<ChartFile> charts, bool sendToRecycleBin, bool deleteContainingPackageFoldersWhenNoBms, LibraryOperationNotices notices) => throw new NotSupportedException();
+        public void RemovePendingCharts(BMSLibrary library, IReadOnlyList<ChartFile> charts, bool sendToRecycleBin, bool deleteContainingPackageFoldersWhenNoBms, LibraryOperationNotices notices, ChartDeletionProgressControl progressControl) => throw new NotSupportedException();
         /// <summary>このfixtureで対象外のライブラリ譜面改名を拒否します。</summary>
         public LibraryMutationSessionReceipt RenameLibraryChartsWithReceipt(BMSLibrary library, IReadOnlyList<LibraryFileExtensionRenameBatch> batches, LibraryOperationNotices notices) => throw new NotSupportedException();
         /// <summary>このfixtureで対象外の保留譜面改名を拒否します。</summary>

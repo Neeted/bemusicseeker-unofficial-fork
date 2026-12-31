@@ -248,7 +248,8 @@
             <TextBlock Text="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Remove_chart_file, Mode=OneWay}" />
           </MenuItem.Header>
           <MenuItem Name="tableContextMenuItemRenameInvalidExt" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Rename_invalid_ext, Mode=OneWay}" Click="tableContextMenuItemRenameBMSFileClick" />
-          <MenuItem Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Move_to_recycle, Mode=OneWay}" Click="tableContextMenuItemRemoveBMSFileClick" />
+          <MenuItem Name="tableContextMenuItemMoveToRecycleBin" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Move_to_recycle, Mode=OneWay}" Click="tableContextMenuItemRemoveBMSFileClick" />
+          <MenuItem Name="tableContextMenuItemDeletePermanently" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Delete_permanently, Mode=OneWay}" Click="tableContextMenuItemRemoveBMSFileClick" />
         </MenuItem>
         <MenuItem Name="tableContextMenuItemAutoRenameFolder" Header="{Binding Source={x:Static vm:ResourceService.Current}, Path=Resources.Rename_folder_auto, Mode=OneWay}" Click="tableContextMenuItemAutoRenameFolderClick" />
         <Separator Name="tableContextMenuSeparatorForConvert" />

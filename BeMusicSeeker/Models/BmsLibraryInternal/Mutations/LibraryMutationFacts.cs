@@ -254,6 +254,10 @@ internal sealed class LibraryChartRemovalSelection
 /// <summary>確認前に固定した削除対象と、同じ捕捉境界で得た確認候補・未解決結果です。</summary>
 internal sealed class LibraryChartRemovalPreflight
 {
+    // 一括承認では候補が数千件になり得るため、候補ごとに全候補・全登録ルートを照合せず、一度だけ作る集合を引きます。
+    private readonly Lazy<HashSet<string>> wholeFolderCandidates;
+    private readonly Lazy<(HashSet<string> Registered, HashSet<string> Protected)> rootScopes;
+
     /// <summary>操作単位の捕捉値をコピーし、確認後の実行まで変更不能に保持します。</summary>
     internal LibraryChartRemovalPreflight(
         IEnumerable<ChartFile> targets,
@@ -275,6 +279,8 @@ internal sealed class LibraryChartRemovalPreflight
         RegisteredUserRoots = Array.AsReadOnly((registeredUserRoots ?? []).ToArray());
         InstallDirectory = installDirectory;
         RejectedTargets = Array.AsReadOnly((rejectedTargets ?? []).ToArray());
+        wholeFolderCandidates = new(() => new HashSet<string>(WholeFolderCandidatePaths, StringComparer.OrdinalIgnoreCase));
+        rootScopes = new(CaptureRootScopes);
     }
 
     /// <summary>候補、承認後の計画、実削除で共用する操作内対応です。</summary>
@@ -306,19 +312,55 @@ internal sealed class LibraryChartRemovalPreflight
     }
 
     /// <summary>最後の利用者登録または現在導入先を含む全体削除scopeを識別します。</summary>
-    internal bool IsProtectedWholeFolder(string scope)
-        => RegisteredUserRoots.Count > 0 && RegisteredUserRoots.All(root => IsWithin(root, scope))
-            || !string.IsNullOrWhiteSpace(InstallDirectory) && IsWithin(InstallDirectory, scope);
+    internal bool IsProtectedWholeFolder(string scope) => rootScopes.Value.Protected.Contains(ScopeKey(scope));
+
+    /// <summary>全体削除すると利用者登録のBMSルートの登録解除を伴うscopeを識別します。</summary>
+    internal bool ContainsRegisteredUserRoot(string scope) => rootScopes.Value.Registered.Contains(ScopeKey(scope));
+
+    /// <summary>登録ルートと導入先のそれぞれについて、自身と祖先を一度だけ集めます。</summary>
+    private (HashSet<string> Registered, HashSet<string> Protected) CaptureRootScopes()
+    {
+        var registered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> containingAllRoots = null;
+        foreach (string root in RegisteredUserRoots)
+        {
+            HashSet<string> scopes = SelfAndAncestors(root);
+            registered.UnionWith(scopes);
+            if (containingAllRoots == null) { containingAllRoots = new HashSet<string>(scopes, StringComparer.OrdinalIgnoreCase); }
+            else { containingAllRoots.IntersectWith(scopes); }
+        }
+        HashSet<string> protectedScopes = containingAllRoots ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(InstallDirectory)) { protectedScopes.UnionWith(SelfAndAncestors(InstallDirectory)); }
+        return (registered, protectedScopes);
+    }
+
+    private static HashSet<string> SelfAndAncestors(string path)
+    {
+        var scopes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(path)) { return scopes; }
+        string key = ScopeKey(path);
+        scopes.Add(key);
+        for (int separator = key.LastIndexOf(System.IO.Path.DirectorySeparatorChar); separator > 0;
+            separator = key.LastIndexOf(System.IO.Path.DirectorySeparatorChar, separator - 1))
+        {
+            scopes.Add(key[..separator]);
+        }
+        return scopes;
+    }
+
+    private static string ScopeKey(string path)
+        => LongPathFileSystem.NormalizePathForStorage(path)
+            .TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar);
 
     /// <summary>承認した候補のうち、保護scopeを除いた実物理集合を返します。</summary>
     internal IReadOnlyList<string> GetExecutableWholeFolderPaths(IEnumerable<string> approved)
-        => Array.AsReadOnly((approved ?? []).Where(scope => WholeFolderCandidatePaths.Contains(scope, StringComparer.OrdinalIgnoreCase)
+        => Array.AsReadOnly((approved ?? []).Where(scope => wholeFolderCandidates.Value.Contains(scope)
             && !IsProtectedWholeFolder(scope)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
 
     /// <summary>Yesで拒否した直下groupだけを除き、明示選択の安全子は自身の判断を保ってP判定・停止・物理へ渡します。Noの対象は変更しません。</summary>
     internal LibraryChartRemovalPreflight ExcludeProtectedWholeFolderApprovals(IEnumerable<string> approved)
     {
-        string[] blocked = (approved ?? []).Where(scope => WholeFolderCandidatePaths.Contains(scope, StringComparer.OrdinalIgnoreCase)
+        string[] blocked = (approved ?? []).Where(scope => wholeFolderCandidates.Value.Contains(scope)
             && IsProtectedWholeFolder(scope)).ToArray();
         if (blocked.Length == 0) { return this; }
         var blockedPhysical = new HashSet<string>(blocked.Select(LibraryChartRemovalSelection.PhysicalPath), StringComparer.OrdinalIgnoreCase);
@@ -514,6 +556,25 @@ internal sealed class LibraryInstallDestinationChange
         return string.Equals(pathKey, folderKey, StringComparison.OrdinalIgnoreCase)
             || pathKey.StartsWith(folderKey + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// <see cref="IsUnderFolder"/> で path を包含する範囲の照合キー（自身と全祖先）を返します。
+    /// 多数の範囲との照合で、範囲ごとに全項目を調べずに集合を引くために使います。
+    /// </summary>
+    internal static IEnumerable<string> EnumerateContainingFolderKeys(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) { yield break; }
+        string key = NormalizeDirectory(path);
+        yield return key;
+        for (int separator = key.LastIndexOf(Path.DirectorySeparatorChar); separator > 0;
+            separator = key.LastIndexOf(Path.DirectorySeparatorChar, separator - 1))
+        {
+            yield return key[..separator];
+        }
+    }
+
+    /// <summary><see cref="EnumerateContainingFolderKeys"/> の値と照合する、範囲側のキーを返します。</summary>
+    internal static string CreateFolderKey(string folder) => string.IsNullOrWhiteSpace(folder) ? null : NormalizeDirectory(folder);
 
     /// <summary>成功範囲にあるpathだけを同じ相対位置で移します。候補の順位や存在は再評価しません。</summary>
     internal static string RelocatePath(string path, string source, string destination)

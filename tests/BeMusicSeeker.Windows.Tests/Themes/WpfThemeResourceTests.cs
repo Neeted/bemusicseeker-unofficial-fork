@@ -82,9 +82,9 @@ public sealed class WpfThemeResourceTests
             }
             finally { importDialog.Close(); }
 
-            var pendingDeleteDialog = new PendingDeleteConfirmDialog();
-            AssertBrush(pendingDeleteDialog.Background, "App.DialogBackgroundBrush");
-            AssertBrush(pendingDeleteDialog.Foreground, "App.TextBrush");
+            var chartDeleteDialog = new ChartDeleteConfirmDialog(new ChartDeleteConfirmationRequest(true, true, 1));
+            AssertBrush(chartDeleteDialog.Background, "App.DialogBackgroundBrush");
+            AssertBrush(chartDeleteDialog.Foreground, "App.TextBrush");
 
             var progressDialog = new ProgressDialog(new ProgressDialogSettings());
             AssertBrush(progressDialog.Background, "App.DialogBackgroundBrush");

@@ -36,7 +36,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
     public void PlaylistCollectionRows_ScrollSixteenActivitiesWithoutHidingParentOrOtherWork()
     {
         int cancelRequests = 0;
-        var terminals = new MainWindowProgressStatusBarTerminals(_ => { }, _ => { }, _ => cancelRequests++, () => { }, _ => { });
+        var terminals = new MainWindowProgressStatusBarTerminals(_ => { }, _ => { }, _ => cancelRequests++, () => { }, _ => { }, _ => { });
         RunConstructorOnlyWithStatusBarTerminals(terminals, (viewModel, window, host) =>
         {
             OperationProgressHubViewModel hub = viewModel.ProgressHub;
@@ -79,7 +79,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
     [TestMethod]
     public void ProgressCancelButton_FollowsCanonicalThemeAndKeepsLegacyOneRowHeight()
     {
-        var terminals = new MainWindowProgressStatusBarTerminals(_ => { }, _ => { }, _ => { }, () => { }, _ => { });
+        var terminals = new MainWindowProgressStatusBarTerminals(_ => { }, _ => { }, _ => { }, () => { }, _ => { }, _ => { });
         RunConstructorOnlyWithStatusBarTerminals(terminals, (viewModel, window, host) =>
         {
             string previousTheme = Settings.Default.AppearanceTheme;
@@ -147,7 +147,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
     public void ProgressCancelButton_KeepsSameExecutionAndRetiresUnavailableOrReplacedRows()
     {
         var cancellations = new List<long>();
-        var terminals = new MainWindowProgressStatusBarTerminals(_ => { }, _ => { }, cancellations.Add, () => { }, _ => { });
+        var terminals = new MainWindowProgressStatusBarTerminals(_ => { }, _ => { }, cancellations.Add, () => { }, _ => { }, _ => { });
         RunConstructorOnlyWithStatusBarTerminals(terminals, (viewModel, window, _) =>
         {
             OperationProgressHubViewModel hub = viewModel.ProgressHub;
@@ -225,7 +225,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
             using var fixture = new StartupCompletionTestFixture.CompletionFixture(lifetime: lifetime);
             fixture.Owner.StartupUpdateWorkflow.NotifyClosing();
             using var ownership = new MainWindowTestLifetime(fixture.Owner, lifetime.ShutdownRequested.Task);
-            var terminals = new MainWindowProgressStatusBarTerminals(_ => { }, _ => { }, _ => { }, () => { }, _ => { });
+            var terminals = new MainWindowProgressStatusBarTerminals(_ => { }, _ => { }, _ => { }, () => { }, _ => { }, _ => { });
             MainWindow window = ownership.CreateWindow(() => new MainWindow(fixture.Owner, settingsWindowCreated: null, libraryReloadMenuTerminal: null,
                 regularLibraryTreeTerminal: null, maintenanceTreeTerminal: null, installTreeTerminal: null,
                 zeroNoteRecheckTerminal: null,
@@ -341,7 +341,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
     {
         CultureInfo? previous = Resources.Culture;
         var cancelled = new List<Guid>();
-        var terminals = new MainWindowProgressStatusBarTerminals(cancelled.Add, _ => { }, _ => { }, () => { }, _ => { });
+        var terminals = new MainWindowProgressStatusBarTerminals(cancelled.Add, _ => { }, _ => { }, () => { }, _ => { }, _ => { });
         try
         {
             RunConstructorOnlyWithStatusBarTerminals(terminals, (viewModel, window, host) =>
@@ -457,7 +457,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
     [TestMethod]
     public void ProgressStatusBar_RendersConcurrentRowsWithFlexibleLabelWidthAndMeasuredHeight()
     {
-        var terminals = new MainWindowProgressStatusBarTerminals(_ => { }, _ => { }, _ => { }, () => { }, _ => { });
+        var terminals = new MainWindowProgressStatusBarTerminals(_ => { }, _ => { }, _ => { }, () => { }, _ => { }, _ => { });
         RunConstructorOnlyWithStatusBarTerminals(terminals, (viewModel, window, host) =>
         {
             OperationProgressHubViewModel hub = viewModel.ProgressHub;
@@ -514,7 +514,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
         CultureInfo? previous = Resources.Culture;
         try
         {
-            var terminals = new MainWindowProgressStatusBarTerminals(_ => { }, _ => { }, _ => { }, () => { }, _ => { });
+            var terminals = new MainWindowProgressStatusBarTerminals(_ => { }, _ => { }, _ => { }, () => { }, _ => { }, _ => { });
             RunConstructorOnlyWithStatusBarTerminals(terminals, (viewModel, window, host) =>
             {
                 ResourceService.Current.ChangeCulture("ja-JP");
@@ -620,7 +620,8 @@ public sealed class MainWindowProgressStatusBarWpfTests
         var calls = new List<string>();
         var terminals = new MainWindowProgressStatusBarTerminals(
             id => calls.Add($"install:{id}"), id => calls.Add($"maintenance:{id}"),
-            id => calls.Add($"url:{id}"), () => calls.Add("update"), id => calls.Add($"score_viewer:{id}"));
+            id => calls.Add($"url:{id}"), () => calls.Add("update"), id => calls.Add($"score_viewer:{id}"),
+            id => calls.Add($"chart_deletion:{id}"));
         var batchId = Guid.NewGuid();
         RunConstructorOnlyWithStatusBarTerminals(terminals, (viewModel, window, host) =>
         {
@@ -632,7 +633,8 @@ public sealed class MainWindowProgressStatusBarWpfTests
                 new("url", "url", "", Action: OperationProgressAction.CancelUrlDownload) { ExecutionId = 11 },
                 new("maintenance", "maintenance", "", Action: OperationProgressAction.CancelMaintenance) { ExecutionId = 23 },
                 new("update", "update", "", Action: OperationProgressAction.CancelStartupUpdate),
-                new("score_viewer", "score_viewer", "", Action: OperationProgressAction.CancelScoreViewerRegistration) { ExecutionId = 37 }
+                new("score_viewer", "score_viewer", "", Action: OperationProgressAction.CancelScoreViewerRegistration) { ExecutionId = 37 },
+                new("chart_deletion", "chart_deletion", "", Action: OperationProgressAction.CancelChartDeletion) { ExecutionId = 41 }
             ];
             rows.ApplyTemplate();
             host.UpdateLayout();
@@ -641,7 +643,7 @@ public sealed class MainWindowProgressStatusBarWpfTests
                 button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, button));
             }
         });
-        CollectionAssert.AreEqual(new[] { $"install:{batchId}", "url:11", "maintenance:23", "update", "score_viewer:37" }, calls);
+        CollectionAssert.AreEqual(new[] { $"install:{batchId}", "url:11", "maintenance:23", "update", "score_viewer:37", "chart_deletion:41" }, calls);
     }
 
     /// <summary>
@@ -791,6 +793,132 @@ public sealed class MainWindowProgressStatusBarWpfTests
                 }
             });
         });
+    }
+
+    /// <summary>
+    /// 標準構成の右クリックから「完全に削除」を承認すると、実ステータスバーの一行に件数と取消を示します。
+    /// 行の取消で、処理中の一件だけを終えて止まり、残りの譜面を残し、別の警告を出さずに行が消えます。確認中に行を出す誤りも検出します。
+    /// </summary>
+    [TestMethod]
+    public void ChartDeletionFromContextMenu_RendersCountAndCancelsRemaining()
+    {
+        TestUiDispatcherHost.RunWindowTest(scope =>
+        {
+            using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+            string root = workspace.RootDirectory;
+            ChartFile[] charts = [ScoreViewerRegistrationShellTestFixture.CreateChart(root, "first"), ScoreViewerRegistrationShellTestFixture.CreateChart(root, "second")];
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var deletedPaths = new List<string>();
+            var filesystem = new OwnedChartCollectionTestSupport.TestFileMutationService
+            {
+                BeforeFileDelete = path =>
+                {
+                    deletedPaths.Add(path);
+                    entered.TrySetResult();
+                    release.Task.GetAwaiter().GetResult();
+                }
+            };
+            MainWindowViewModel? shell = null;
+            var dialogs = new AcceptedChartDeletionWindowDialogs(() =>
+                Assert.IsFalse(shell!.ProgressHub.Rows.Any(row => row.Key == "chart_deletion"), "確認中は進捗行を出しません。"));
+            new ScoreViewerRegistrationShellTestFixture().Run(scope, (viewModel, window, _) =>
+            {
+                ProgressRowsItemsControl progressRows = GetNamedElement<ProgressRowsItemsControl>(window, "progressRows");
+                CustomTableView table = GetNamedElement<CustomTableView>(window, "customTableView");
+                LibraryChartRow[] rows = [.. charts.Select(chart => LibraryChartRow.FromChartFile(chart))];
+                table.ItemsSource = rows;
+                table.SelectRowsByPredicate(_ => true);
+                viewModel.MainChartList.SetOperationContext(MainViewUpdateMode.FolderFilterSelected);
+                var menu = (ContextMenu)window.FindResource("tableContextMenu");
+                menu.PlacementTarget = new FrameworkElement { DataContext = rows[0] };
+                MenuItem delete = menu.Items.OfType<MenuItem>().Single(item => item.Name == "tableContextMenuItemDeleteFile")
+                    .Items.OfType<MenuItem>().Single(item => item.Name == "tableContextMenuItemDeletePermanently");
+                Task? work = null;
+                try
+                {
+                    work = MainWindowEventCompletion.CaptureAsyncEventCompletion(() => delete.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, delete)));
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(
+                        TestUiDispatcherHost.AwaitNotificationAsync(entered.Task, work, "譜面削除の1件目"), "譜面削除の1件目");
+                    Button cancel = AssertRow(canCancel: true);
+                    cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, cancel));
+                    AssertRow(canCancel: false);
+                    Assert.IsFalse(work.IsCompleted);
+
+                    release.TrySetResult();
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(work, "譜面削除の終端");
+                    TestUiDispatcherHost.ProcessQueuedBackground();
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.IsFalse(progressRows.Rows.Any(row => row.Key == "chart_deletion"));
+                    Assert.HasCount(1, deletedPaths);
+                    CollectionAssert.AreEqual(charts.Where(chart => chart.Path != deletedPaths[0]).Select(chart => chart.Path).ToArray(),
+                        charts.Where(chart => File.Exists(chart.Path)).Select(chart => chart.Path).ToArray());
+                    CollectionAssert.AreEqual(new[] { Microsoft.VisualBasic.FileIO.RecycleOption.DeletePermanently }, filesystem.FileRecycleOptions);
+                    Assert.AreEqual(1, dialogs.Confirmations);
+                }
+                finally
+                {
+                    release.TrySetResult();
+                    if (work != null) { TestUiDispatcherHost.AwaitTaskOnDispatcher(work, "譜面削除の後片付け"); }
+                }
+
+                Button AssertRow(bool canCancel)
+                {
+                    TestUiDispatcherHost.ProcessQueuedBackground();
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    OperationProgressRow row = progressRows.Rows.Single(row => row.Key == "chart_deletion");
+                    TextBlock label = FindVisualChildren<TextBlock>(progressRows)
+                        .Single(text => Equals(text.DataContext, row) && text.Inlines.Count > 0);
+                    StringAssert.StartsWith(string.Concat(label.Inlines.OfType<Run>().Select(run => run.Text)),
+                        string.Format(Resources.Statusbar_progress_chart_deletion_format, 0, 2));
+                    Button button = FindVisualChildren<Button>((Grid)VisualTreeHelper.GetParent(label)).Single();
+                    Assert.AreEqual(canCancel, button.IsVisible);
+                    return button;
+                }
+            },
+            beforeShow: (viewModel, settings) =>
+            {
+                shell = viewModel;
+                ApplicationComposition composition = MainWindowViewModelTestFactory.GetComposition(viewModel);
+                string songDb = PlaylistTestFixture.CreateTempSongDbPath(composition.DatabaseScope, root);
+                var library = new TestBmsLibrary(composition.DatabaseScope, songDb, null, null, filesystem, new UnexpectedBmsLibraryDialogService(),
+                    new TestUiScheduler(() => TestUiDispatcherHost.Dispatcher), () => BmsLibraryOptionsSnapshot.CreateCurrent(settings),
+                    operationAdmission: composition.OperationAdmission, playlistOperationAdmission: composition.PlaylistOperationAdmission, settings: settings)
+                { BmsCharts = charts, BmsonCharts = [] };
+                new BmsLibraryDbGateway(composition.DatabaseScope, new BmsDatabaseLoadOptions(true, true, true), songDb).UpsertSongs(charts);
+                TestBmsPlaylist playlist = MainWindowViewModelTestFactory.CreatePlaylist(composition.DatabaseScope, songDb, settings, library: library);
+                IStartupLibraryApplicationPort application = viewModel;
+                application.AttachStartupLibrary(library);
+                application.AttachStartupServices(new StartupLibraryServices(
+                    StartupLibraryConstructionTestSupport.CreateProfile(root, songDb), library, playlist));
+                viewModel.MaintenanceTree.AttachLibrary(library);
+            },
+            dialogService: dialogs);
+        });
+    }
+
+    /// <summary>削除の一括確認だけを画面を表示せずに承認し、ほかの通知・確認は予期しない要求として扱います。</summary>
+    private sealed class AcceptedChartDeletionWindowDialogs(Action observeConfirmation) : IUiDialogService
+    {
+        private readonly IUiDialogService undeclared = UndeclaredDialogs.Create();
+
+        internal int Confirmations { get; private set; }
+
+        public Task<UiWindowDialogResult<TResult>> ShowWindowAsync<TWindow, TResult>(UiWindowDialogRequest<TWindow, TResult> request, CancellationToken cancellationToken = default)
+            where TWindow : Window
+        {
+            if (typeof(TWindow) != typeof(ChartDeleteConfirmDialog)) { return undeclared.ShowWindowAsync(request, cancellationToken); }
+            Confirmations++;
+            observeConfirmation();
+            return Task.FromResult(new UiWindowDialogResult<TResult>(UiDialogStatus.Accepted, (TResult)(object)false, true));
+        }
+
+        public Task<UiDialogResult> ShowMessageAsync(UiMessageRequest request, CancellationToken cancellationToken = default) => undeclared.ShowMessageAsync(request, cancellationToken);
+        public Task<UiDialogResult> ConfirmAsync(UiConfirmationRequest request, CancellationToken cancellationToken = default) => undeclared.ConfirmAsync(request, cancellationToken);
+        public Task<UiFilePickerResult> PickFileAsync(UiFilePickerRequest request, CancellationToken cancellationToken = default) => undeclared.PickFileAsync(request, cancellationToken);
+        public Task<UiFolderPickerResult> PickFolderAsync(UiFolderPickerRequest request, CancellationToken cancellationToken = default) => undeclared.PickFolderAsync(request, cancellationToken);
+        public Task<UiSaveFilePickerResult> PickSaveFileAsync(UiSaveFilePickerRequest request, CancellationToken cancellationToken = default) => undeclared.PickSaveFileAsync(request, cancellationToken);
+        public Task<UiProgressResult> RunWithProgressAsync(UiProgressRequest request, Func<UiProgressContext, Task> operation, CancellationToken cancellationToken = default) => undeclared.RunWithProgressAsync(request, operation, cancellationToken);
     }
 
     /// <summary>標準構成で実行中の導入の取消を一回だけ受け付け、併存するURL取得には影響しないことを確認します。URL取得を交代させ、古い行の取消を拒否し、現在の行の取消だけで実通信を切断します。</summary>

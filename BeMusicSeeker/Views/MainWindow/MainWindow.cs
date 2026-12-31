@@ -7979,6 +7979,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         }
     }
 
+    /// <summary>「ごみ箱へ移動」と「完全に削除」の共通の入口です。選んだ項目だけで削除方法を決めます。</summary>
     private async void tableContextMenuItemRemoveBMSFileClick(object sender, RoutedEventArgs e)
     {
         try
@@ -7997,7 +7998,8 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
             TryGetContextMenuChartTarget(sender, e.Source, out ChartOperationTarget contextTarget);
             e.Handled = true;
             SelectedChartMutationResult result = await selectedChartContextMenuTerminals.SelectedChartMutation.DeleteAsync(
-                new SelectedChartDeleteRequest(selectedTargets, contextTarget, section));
+                new SelectedChartDeleteRequest(selectedTargets, contextTarget, section,
+                    sendToRecycleBin: (sender as FrameworkElement)?.Name != "tableContextMenuItemDeletePermanently"));
             if (!result.Succeeded && result.Failure != null
                 && result.MutationReceipt == null && result.RemovalOutcome == null)
             {

@@ -4583,6 +4583,7 @@ internal sealed partial class BmsLibraryPackageInstallService
     /// 選択した保留譜面を削除します。フォルダ削除指定時は対象を再走査し、全譜面の読取り成功と全選択を確認できたフォルダだけを資源ごと削除します。
     /// 同じ確認済み集合を削除結果へ返し、フォルダ削除失敗時は個別削除へ進みません。単体入力や確認できないフォルダでは選択ファイルだけを削除します。
     /// </summary>
+    /// <param name="progressControl">対象の処理前に取消を照会し、件数を伝える窓口です。取消後の対象には触れず、失敗にも数えません。</param>
     public PendingFileDeletionResult DeletePendingCharts(
         IEnumerable<ChartFile> charts,
         IEnumerable<ChartPackage> pendingPackages,
@@ -4590,7 +4591,8 @@ internal sealed partial class BmsLibraryPackageInstallService
         bool deleteContainingPackageFoldersWhenNoBms,
         IFileMutationService fileMutationService,
         FileMutationOptions targetOnlyFileMutationOptions,
-        FileMutationOptions recursiveDirectoryTreeFileMutationOptions)
+        FileMutationOptions recursiveDirectoryTreeFileMutationOptions,
+        ChartDeletionProgressControl progressControl = null)
     {
         return DeletePendingChartTargets(
             (charts ?? []).Where(chart => chart != null).Select(PendingChartDeletionTarget.FromChartFile),
@@ -4599,7 +4601,8 @@ internal sealed partial class BmsLibraryPackageInstallService
             deleteContainingPackageFoldersWhenNoBms,
             fileMutationService,
             targetOnlyFileMutationOptions,
-            recursiveDirectoryTreeFileMutationOptions);
+            recursiveDirectoryTreeFileMutationOptions,
+            progressControl);
     }
 
     private PendingFileDeletionResult DeletePendingChartTargets(
@@ -4609,7 +4612,8 @@ internal sealed partial class BmsLibraryPackageInstallService
         bool deleteContainingPackageFoldersWhenNoBms,
         IFileMutationService fileMutationService,
         FileMutationOptions targetOnlyFileMutationOptions,
-        FileMutationOptions recursiveDirectoryTreeFileMutationOptions)
+        FileMutationOptions recursiveDirectoryTreeFileMutationOptions,
+        ChartDeletionProgressControl progressControl)
     {
         var result = new PendingFileDeletionResult();
         List<PendingChartDeletionTarget> selectedTargets = DeduplicatePendingChartDeletionTargets(targets);
@@ -4625,6 +4629,7 @@ internal sealed partial class BmsLibraryPackageInstallService
         RecycleOption recycleOption = sendToRecycleBin ? RecycleOption.SendToRecycleBin : RecycleOption.DeletePermanently;
 
         var handledByPackageDeletionPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string lastPath = null;
 
         if (deleteContainingPackageFoldersWhenNoBms)
         {
@@ -4652,6 +4657,10 @@ internal sealed partial class BmsLibraryPackageInstallService
                     || !LongPathFileSystem.DirectoryExists(package.path))
                 {
                     continue;
+                }
+                if (!TryBeginTarget(package.path))
+                {
+                    break;
                 }
                 PackageChartDiscoverySnapshot discovery = PackageInstallEstimationSnapshotBuilder.BuildPackageChartDiscoverySnapshot(package.path);
                 if (!discovery.IsComplete)
@@ -4706,6 +4715,10 @@ internal sealed partial class BmsLibraryPackageInstallService
             {
                 continue;
             }
+            if (result.IsCanceled || !TryBeginTarget(pendingChartPath))
+            {
+                break;
+            }
             result.Processed++;
             if (!TryValidatePendingFilePath(pendingChartPath, out Exception validationFailure))
             {
@@ -4737,7 +4750,27 @@ internal sealed partial class BmsLibraryPackageInstallService
             }
         }
 
+        if (lastPath != null)
+        {
+            progressControl?.Report(result.Processed, result.Requested, lastPath);
+        }
         return result;
+
+        bool TryBeginTarget(string path)
+        {
+            if (progressControl == null)
+            {
+                return true;
+            }
+            if (progressControl.IsCancellationRequested)
+            {
+                result.IsCanceled = true;
+                return false;
+            }
+            lastPath = path;
+            progressControl.Report(result.Processed, result.Requested, path);
+            return true;
+        }
     }
 
     private static bool TryValidatePendingFilePath(string path, out Exception failure)

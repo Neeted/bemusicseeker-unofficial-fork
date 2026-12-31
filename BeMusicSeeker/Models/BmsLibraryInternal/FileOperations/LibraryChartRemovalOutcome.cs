@@ -55,6 +55,8 @@ internal sealed class LibraryChartRemovalOutcome
                 : null);
     }
 
+    /// <summary>取消により残りの対象に触れずに止めたかどうかです。残した対象は結果にも失敗にも含めません。</summary>
+    internal bool IsCanceled { get; init; }
     /// <summary>All target facts, including successful deletions preceding a failure.</summary>
     internal IReadOnlyList<LibraryChartRemovalTarget> Targets { get; }
     /// <summary>Operation-scoped terminal facts when deletion used the mutation-session path.</summary>

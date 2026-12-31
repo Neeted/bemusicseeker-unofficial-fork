@@ -173,7 +173,7 @@
 
 利用者の判断が必要な場合は、画面側が物理処理の前に確認し、結果を明示的な引数としてモデルへ渡します。操作の収集先へ集められるのは、処理結果を知らせるOKボタンだけの通知です。Yes/NoやOK/Cancelの判断を収集先へ持ち込まず、必要な判断が欠けた要求は、確認を表示せず物理処理の前に失敗させます。導入先の修復で、重複した導入先がある対象に承認の一覧（削除しない判断は空の一覧）が渡されない要求は、`InvalidOperationException` で失敗し、ファイル・DB・カタログを変えません。重複がなければ、承認の一覧がなくても進めます。
 
-通常削除と重複ハッシュ整理では、確認前の一回の準備で、対象の位置、種別と未加工の完全一致パスによる選択集合、物理フォルダの親子対応を固定します。同じ対応を、候補の列挙、全体の確認、承認後の計画、実際の削除へ渡します。全体の確認に回答した後でだけ停止と物理処理へ進みます。Noは譜面のみの削除、Cancelと閉じる操作は要求全体の取消です。確認待ちの間はモデルの短期ロックを保持しません。
+通常削除と重複ハッシュ整理では、確認前の一回の準備で、対象の位置、種別と未加工の完全一致パスによる選択集合、物理フォルダの親子対応を固定します。同じ対応を、候補の列挙、全体の確認、承認後の計画、実際の削除へ渡します。確認の内容は[ファイル削除の確認](#ファイル削除の確認)と[重複ハッシュ整理のフォルダ確認](#重複ハッシュ整理のフォルダ確認)に分けます。どちらも、すべての確認に回答した後でだけ停止と物理処理へ進みます。確認待ちの間はモデルの短期ロックを保持しません。
 
 各入口の受付開始・実際の終端・継続は[競合ポリシー](../core/operation-concurrency-policy.md#受付の開始終端と権限)へ集約します。内部の変更セッションと通知範囲は、論理的な受付より短い同期範囲です。
 
@@ -187,11 +187,39 @@
 
 世代の切替や終了で表示を捨てる場合も受付を解放します。古い処理の終了通知で、新しい処理の排他権を解放しません。通常の変更の明示的な要求の競合は、[明示要求の競合の案内](../core/operation-concurrency-policy.md#明示要求の競合の案内)に従って `Warn_LibraryOperationBusy`、導入の未接続・停止・取消待ちを含む受付不能は `Warn_PackageInstallUnavailable` で案内します。
 
+#### ファイル削除の確認
+
+右クリックの「ファイル削除」では、削除方法を「ごみ箱へ移動」「完全に削除」から操作のたびに選びます。前回の選択や設定は持ちません。選んだ方法は、譜面の個別削除とフォルダごとの削除の全対象へ適用し、一方が失敗しても他方へ切り替えません。
+
+所持譜面・保留譜面とも、対象の数にかかわらず一括確認を一回表示します。
+
+| 項目 | 所持譜面 | 保留譜面 |
+| --- | --- | --- |
+| 譜面数 | 重複を除き、現在の所持譜面と照合できた対象の数。保護フォルダの対象も含む | 重複を除いた選択譜面数 |
+| 「フォルダごと削除する」のチェック | 選択により譜面がなくなるフォルダがあるときだけ表示する | 常に表示する |
+| フォルダの一覧 | フォルダごと削除できるフォルダと、保護するフォルダを、件数と全パスで分けて示す | 表示しない。フォルダの可否は[削除直前の走査](#保留パッケージのフォルダ全体削除)で決める |
+| 既定のボタン | キャンセル | ごみ箱へ移動はOK、完全に削除はキャンセル |
+
+チェックの初期値は、ごみ箱へ移動ではオン、完全に削除ではオフです。完全に削除では、元に戻せない旨の警告を示します。
+
+- チェックがオンなら、譜面がなくなる全フォルダをフォルダごと削除します。オフなら、全フォルダで選択した譜面だけを削除します。
+- チェックがオンで、利用者が登録したBMSルートを範囲に含むフォルダは、登録の解除を伴うため、一括確認の後に一件ずつYes/No/Cancelで確認します。既定は、ごみ箱へ移動ではYes、完全に削除ではCancelです。Noはそのフォルダの譜面だけを削除し、Cancel・閉じるボタン・Escは要求全体を取り消します。
+- [保護するフォルダ](#登録ルートを含む全体削除)は個別に確認しません。チェックがオンなら直下の譜面も削除せず未実行として報告し、オフなら選択した譜面だけを削除します。
+- 一括確認のキャンセル・閉じるボタン・Escでは、何も変更せずに終えます。表示の失敗・null応答・例外では、元の原因を保持して失敗とし、何も変更せず受付を解放します。
+
+#### 削除の進捗と取消
+
+物理処理の間は、[独立した進捗行](../runtime/statusbar-progress.md#独立した操作行)に、処理済みの譜面数、対象の譜面数、処理中の譜面またはフォルダのパスを示します。対象の譜面数は物理処理へ渡す数で、チェックがオンのときの保護対象と、照合できない対象を含みません。フォルダごとの削除では、終わった時点でその中の選択譜面数を加えます。成功・失敗・欠落のどれも処理済みに数えます。確認中と受付の競合では行を出さず、成功・失敗・取消・例外のどの終端でも行を閉じます。
+
+取消は、処理中の一件（一つの譜面またはフォルダ）を終えてから止めます。以後の対象には触れず、成功した対象だけを、取消しない場合と同じ一つの変更セッションでDB・索引・一覧へ反映します。同じ物理ファイルを指す選択済みの別名の行は、一回の削除で確定した成功として扱い、取消しても反映から漏らしません。取消で残った対象は、失敗にも未実行にも数えません。取消だけなら異常の報告を出さず、取消の前に起きた失敗・未解決・保護は通常どおり報告します。
+
+反映を始めると取消の受付を閉じ、行を「ライブラリへ反映中」に変えます。取消の受付と反映の開始は同じ排他の下で決めるため、受け付けた取消を反映の開始が無視することはありません。行の取消の照合は[取消の対象](../runtime/progress.md#取消の対象)に従います。
+
 #### 登録ルートを含む全体削除
 
-登録BMSルートのフォルダ全体を削除する場合は、範囲内の利用者登録の子ルートを含めて、登録の解除を確認します。
+登録BMSルートのフォルダ全体を削除する場合は、範囲内の利用者登録の子ルートを含めて、登録の解除を確認します。次の契約は、ファイル削除と重複ハッシュ整理に共通です。
 
-- 最後の利用者ルートまたは現在の導入先と、それらを含む祖先の範囲は、別のルート・導入先が確定するまで理由付きで拒否します。Yesを譜面のみの削除へ読み替えません。
+- 最後の利用者ルートまたは現在の導入先と、それらを含む祖先の範囲は保護し、別のルート・導入先が確定するまで、フォルダごとの削除を理由付きで拒否します。フォルダごとの削除の承認を譜面のみの削除へ読み替えません。
 - 保護と独立した対象は同じ変更セッションで続け、明示的なNoは譜面のみを削除します。
 - 保護する祖先へのYesを拒否する場合は、その直下の対象グループだけを除きます。明示的に選ばれた安全な子グループは、自身のYes/Noに従います。
 - 空の保護登録を含む別の子範囲は拒否し、祖先本体・保護登録・導入先を保持します。元の祖先範囲に含まれることだけを理由に、安全な子まで除外しません。
@@ -239,6 +267,8 @@
 | Cancel、閉じるボタン、Esc | 先行するYesの有無にかかわらず、物理処理の開始前に要求全体を取り消す |
 
 閉じるボタンの結果が既定のYesを保持していても、STATUSでは明示の選択と区別します。全回答が揃うまで停止・Pの取得・活動表示・物理処理を始めません。表示の失敗・null応答・例外では、元の原因を保持して失敗とし、受付を解放します。初回の件数確認のOK/Cancel（既定はCancel）と表示設定は維持します。
+
+件数の確認とこのフォルダごとの確認は重複ハッシュ整理だけの動作で、削除方法はごみ箱への移動に固定します。
 
 モデルは準備済みの入力と判断済みの明示集合だけを受け取り、同期の確認や元の選択からの再確定を行いません。
 
@@ -453,7 +483,7 @@ sequenceDiagram
 | 子の結果 | 親の扱い |
 | --- | --- |
 | 全ての子の全体削除が承認され、削除APIが成功した | 親を再帰削除する |
-| 子の全体削除がNo | 子の譜面の個別削除が成功しても、親のYesより子の資源の保持を優先し、親も選択した譜面だけを削除する。Noは失敗・取消として扱わない |
+| 子の全体削除を承認しない | 子の譜面の個別削除が成功しても、親のYesより子の資源の保持を優先し、親も選択した譜面だけを削除する。Noは失敗・取消として扱わない |
 | 子が失敗・未処理 | 親の選択した譜面を個別に処理する。親の再帰削除で、失敗した子を再試行しない |
 
 独立した兄弟の処理は続けられます。選択されていない子孫は巻き込みません。
@@ -635,8 +665,10 @@ sequenceDiagram
 | 譜面削除の部分成功と異常報告 | [`LibraryChartRemovalReport`](../../../BeMusicSeeker/ViewModels/ChartOperations/LibraryChartRemovalReport.cs) | [`LibraryChartRemovalReportTests`](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/LibraryChartRemovalReportTests.cs) |
 | メイン画面の同期・`await`失敗、処理済み結果記録と実表示故障の区別 | [`MainWindow`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.cs)、[`MainWindowPendingPackageMutationViewTerminal`](../../../BeMusicSeeker/Views/MainWindow/MainWindowFeatureTerminals.cs) | [`MainWindowPackageMaintenanceWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowPackageMaintenanceWpfTests.cs) の `CompiledPackageMenusHandleSynchronousAndAwaitedFaultsOnce`、[`MainWindowSelectedChartContextMenuWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowSelectedChartContextMenuWpfTests.cs) の `CompiledSelectedMutationFailuresReachOneOwningNotice` / `CompiledSelectedRenameKeepsOneHandledReceiptNotice` が実コンパイル済みメニューと通知終端を確認する。[`MainWindowPendingPackageMutationViewTerminalTests`](../../../tests/BeMusicSeeker.Core.Tests/MainWindow/MainWindowPendingPackageMutationViewTerminalTests.cs) が表示目的の再送出なし、必須反映・画面遷移失敗の保持を担う。実DB・回収の確定事実は下位管理主体の既存試験に分担する。 |
 | 削除・拡張子変更の固定対象の事前照合と退役識別 | `LibraryChartRemovalPreflight`、`LibraryFileExtensionRenameBatch` | [`OwnedChartCollectionLibraryMutationTests`](../../../tests/BeMusicSeeker.Windows.Tests/Catalog/OwnedChartCollectionLibraryMutationTests.cs) の `RemoveLibraryCharts_PreflightChecksCapturedKindAndExactPathButAllowsOldHash` が削除の事前照合を確認する。`PreparedRequests_RejectRetiredTargetBeforeAnyPhysicalOrCatalogMutation` は不成立な後方対象でも削除の先行対象と改名の先行バッチを全変更前に止め、原因・ファイル/DB/現在値/索引・通知の無変更と受付解放を確認する。`PreparedRename_UsesCurrentDigestAndFixedSourceWithoutHashHistoryComparison` は旧ハッシュを持つ準備済み入力でも固定元パスで処理し、現在のハッシュをDB・現在値・索引へ維持する実接続を確認する。共通の識別解決は [`OwnedChartTokenTests`](../../../tests/BeMusicSeeker.Core.Tests/Catalog/OwnedChartTokenTests.cs) の `CanonicalRoots_RejectRetiredTokenButKeepTokenlessExactPath` と内部移転・参照退役の試験が分担する。保留の属性・直前消失は [`BmsLibraryPendingLegacyMutationTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Install/BmsLibraryPendingLegacyMutationTests.cs) の既存境界が分担する。 |
+| [ファイル削除の確認](#ファイル削除の確認)（方法、一括確認、登録ルートの個別確認、保護フォルダ） | [`SelectedChartMutationWorkflowOwner`](../../../BeMusicSeeker/ViewModels/ChartOperations/SelectedChartMutationWorkflowOwner.cs)、[`ChartDeleteConfirmationRequest`](../../../BeMusicSeeker/ViewModels/ChartOperations/ChartDeleteConfirmation.cs)、[`ChartDeleteConfirmDialog`](../../../BeMusicSeeker/Views/Dialogs/ChartDeleteConfirmDialog.xaml.cs) | [`SelectedChartMutationWorkflowOwnerTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/SelectedChartMutationWorkflowOwnerTests.cs) の `DeleteAsync_ConfirmsOnlyRegisteredRootsAfterBulkApproval` が登録ルートだけの個別確認・既定の回答・取消と失敗、`DeleteAsync_BulkConfirmationTerminalDoesNotMutate` が一括確認の取消と失敗、`DeleteAsync_PassesMethodAndWholeFolderChoiceAfterStoppingPlayback` が方法とチェックの受渡しと再生停止後の実行を確認する。Windows `DeleteAsync_RegisteredWholeRootUsesConfirmedScopeAndPersistsAfterSuccess` は、完全削除・No・保護・チェックなしの結果を実ファイル・DB・登録で確認する。[`DialogPresentationTests`](../../../tests/BeMusicSeeker.Windows.Tests/Dialogs/DialogPresentationTests.cs) の `ChartDeleteConfirmDialog_ShowsScopeAndReturnsVisibleChoice` は画面の初期値・既定ボタン・一覧・警告・戻り値を、[`MainWindowSelectedChartContextMenuWpfTests.CompiledDeleteItems_PassOnlyTheChosenMethod`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowSelectedChartContextMenuWpfTests.cs) はメニューから渡る方法を確認する。 |
+| [削除の進捗と取消](#削除の進捗と取消) | [`ChartDeletionProgressOwner`](../../../BeMusicSeeker/ViewModels/ChartOperations/ChartDeletionProgressOwner.cs)、[`ChartDeletionProgressControl`](../../../BeMusicSeeker/Models/BmsLibraryInternal/FileOperations/ChartDeletionProgressControl.cs)、`BmsLibraryLibraryFileOperationsService.ExecuteLibraryChartRemovalPlan`、`BmsLibraryPackageInstallService.DeletePendingChartTargets` | `SelectedChartMutationWorkflowOwnerTests`（Core）の `DeleteAsync_CancellationMatchesExecutionAndStopsBeingAcceptedWhenApplying` が実行の照合と反映開始後の棄却、`DeleteAsync_ClosesProgressAtEveryTerminalBeforeReporting` が各終端での消去と取消だけの場合の報告なしを確認する。[`OwnedChartCollectionLibraryMutationTests.RemoveLibraryCharts_CancellationKeepsProcessedResultsAndSkipsRemaining`](../../../tests/BeMusicSeeker.Windows.Tests/Catalog/OwnedChartCollectionLibraryMutationTests.cs) と [`BmsLibraryPendingLegacyMutationTests.RemovePendingCharts_CancellationFinishesCurrentPackageAndKeepsRemaining`](../../../tests/BeMusicSeeker.Windows.Tests/Install/BmsLibraryPendingLegacyMutationTests.cs) は、処理中の一件の完了、残りの保持、成功分の一回の反映を実ファイルとDBで確認する。取消時の別名の行の補完と、取消受付・反映開始の排他は静的レビューで確認する。 |
 | 通常削除の準備待機中のUI応答と準備例外 | `SelectedChartMutationWorkflowOwner.DeleteAsync` | `SelectedChartMutationWorkflowOwnerTests.DeleteAsync_PrepareKeepsDispatcherResponsiveAndRetainsCopiedInput` は実Dispatcherから開始し、準備待機中のUI応答・共通受付の保持・コピー済み入力と、準備例外時の元原因・未実行・解放を確認する。この試験はワークフローの順序を担い、ファイル/DBと対象結び付きは次の実保存窓口の試験が分担する。 |
-| 最初の確認から同じ準備済み値を渡す本番接続、重複整理の全体フォルダ確認 | `SelectedChartMutationWorkflowOwner`、`DuplicateMaintenanceWorkflowOwner` | [`SelectedChartMutationWorkflowOwnerTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/SelectedChartMutationWorkflowOwnerTests.cs) / [`SelectedChartMutationWorkflowOwnerTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/ChartOperations/SelectedChartMutationWorkflowOwnerTests.cs) の `PreparedTargets_RealStorePreservesFirstConfirmationBoundary` が実保存窓口・小規模な実DBで、削除の古いハッシュ許容と確認取消、通常拡張子変更の準備前移転追従を確認する。[`DuplicateMaintenanceWorkflowOwnerTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/DuplicateMaintenanceWorkflowOwnerTests.cs) / [`DuplicateMaintenanceWorkflowOwnerTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Maintenance/DuplicateMaintenanceWorkflowOwnerTests.cs) の `RunHashCleanupAsync_RealPreparedTargetsKeepGateAndModelAdmission` は、同一管理主体の共通権限、確認中の未受理要求の副作用前Busyと非予約、実削除と後片付け終端までの受付保持、固定された準備済み入力による実削除1件・残す譜面の保持・終端後の次の明示受付を確認する。`RunHashCleanupAsync_WholeFolderDecisionUsesPreparedRealStore` は合成祖先グループの準備済み応答を実保存窓口・小規模な実DBで確認し、Yes／No／既定Yes付きの閉鎖による全体取消、候補部分集合だけの承認、モデルの再確認なし、権限転送、確認中のモデル要求Busyを確認する。`RunHashCleanupAsync_WholeFolderFailureDoesNotStartMutation` は先行Yes後でも、後続の表示失敗・管理主体不成立・null応答・例外で実行しないことを確認する。両管理主体の `CollectsAllWholeFolderDecisionsBeforeStartingMutation` / `CollectsWholeFolderDecisionsBeforeStartingMutation` は、先行Yes後の回答待機とCancel／閉鎖で停止・P取得・活動表示・実行が0であり、明示Noだけが回答後の一回実行へ進むことを確認する。通常側は表示不能・null・元例外も区別する。`DeleteAsync_WholeFolderCancellationPreservesRealFilesDatabaseAndRegistrations` はファイル内容、DBのパス・ハッシュ、カタログ所属、登録設定の無変更を、`UiDialogCoordinatorWpfTests.WholeFolderConfirmation_RealMessageProducesDistinctNoCancelAndClose` は実ダイアログのNo／Cancel／閉鎖／Escの結果を、`RunFolderMergeAsync_AwaitsConfirmationWithoutBlockingCaller` は確認待機中の共通受付取得失敗・別要求の拒否・保存窓口未実行と解放後の再取得を確認する。同期フォルダ確認だけの入口は退役し、モデルは判断済み集合を必須入力にする。 |
+| 最初の確認から同じ準備済み値を渡す本番接続、重複整理の全体フォルダ確認 | `SelectedChartMutationWorkflowOwner`、`DuplicateMaintenanceWorkflowOwner` | [`SelectedChartMutationWorkflowOwnerTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/ChartOperations/SelectedChartMutationWorkflowOwnerTests.cs) / [`SelectedChartMutationWorkflowOwnerTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/ChartOperations/SelectedChartMutationWorkflowOwnerTests.cs) の `PreparedTargets_RealStorePreservesFirstConfirmationBoundary` が実保存窓口・小規模な実DBで、削除の古いハッシュ許容と確認取消、通常拡張子変更の準備前移転追従を確認する。[`DuplicateMaintenanceWorkflowOwnerTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Maintenance/DuplicateMaintenanceWorkflowOwnerTests.cs) / [`DuplicateMaintenanceWorkflowOwnerTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/Maintenance/DuplicateMaintenanceWorkflowOwnerTests.cs) の `RunHashCleanupAsync_RealPreparedTargetsKeepGateAndModelAdmission` は、同一管理主体の共通権限、確認中の未受理要求の副作用前Busyと非予約、実削除と後片付け終端までの受付保持、固定された準備済み入力による実削除1件・残す譜面の保持・終端後の次の明示受付を確認する。`RunHashCleanupAsync_WholeFolderDecisionUsesPreparedRealStore` は合成祖先グループの準備済み応答を実保存窓口・小規模な実DBで確認し、Yes／No／既定Yes付きの閉鎖による全体取消、候補部分集合だけの承認、モデルの再確認なし、権限転送、確認中のモデル要求Busyを確認する。`RunHashCleanupAsync_WholeFolderFailureDoesNotStartMutation` は先行Yes後でも、後続の表示失敗・管理主体不成立・null応答・例外で実行しないことを確認する。`RunHashCleanupAsync_CollectsWholeFolderDecisionsBeforeStartingMutation` は、先行Yes後の回答待機とCancel／閉鎖で停止・P取得・活動表示・実行が0であり、明示Noだけが回答後の一回実行へ進むことを確認する。通常側の確認は[ファイル削除の確認](#ファイル削除の確認)の行が分担する。`DeleteAsync_WholeFolderCancellationPreservesRealFilesDatabaseAndRegistrations` はファイル内容、DBのパス・ハッシュ、カタログ所属、登録設定の無変更を、`UiDialogCoordinatorWpfTests.WholeFolderConfirmation_RealMessageProducesDistinctNoCancelAndClose` は実ダイアログのNo／Cancel／閉鎖／Escの結果を、`RunFolderMergeAsync_AwaitsConfirmationWithoutBlockingCaller` は確認待機中の共通受付取得失敗・別要求の拒否・保存窓口未実行と解放後の再取得を確認する。同期フォルダ確認だけの入口は退役し、モデルは判断済み集合を必須入力にする。 |
 | 保護祖先と明示選択された子の包含 | `LibraryMutationOwner` | `OwnedChartCollectionLibraryMutationTests.RemoveLibraryCharts_ProtectedAncestorPreservesExplicitChildDecision` が、Yes／Noの別に祖先直下の拒否と自身の物理範囲、所持/SQLite、保存登録、管理外資源の保全を確認する。`RemoveLibraryCharts_EmptyProtectedChildPreservesContainingGroupsAndContinuesFree` は空の現在導入先を含む祖先と危険な子を保持し、安全な子だけを削除する。単一セッション・LとP・取消・各媒体の失敗は既存の担当ケースが分担する。 |
 | フォルダ名の変更不要判定と大小文字だけの改名 | `RegularChartListOwner`、`FolderAutoRenameWorkflowOwner` | `RegularChartFolderRenameTests.FolderEdit_UnchangedInputHasNoEffectsBeforeAdmission` が空き／Busy時の無作用を、`BmsLibraryFolderRenameRefreshTests.RenameChartFolder_CaseOnlyPreservesAllSuccessReferences` と `FolderAutoRenameWorkflowOwnerTests.SelectedRequest_CaseOnlyRenamesMixedSubtreeWithProductionFileSystem` が本番の物理境界から成功反映までを確認する。索引単独の表記移転は `LibraryResourceIndexOwnerTests.MoveFolderReferences_CaseOnlyPublishesExactSpellingOnce` と `DirectoryResourceLookupCacheTests.ReplaceDirsWithResult_RewritesOnlyBucketsForMovedEntryHashes` が、旧スナップショットの保持と対象バケットの限定とともに確認する。 |
 | 目録の解除の確認を同期的に待たず、確認中も受付を保持する | `PackageCatalogWorkflowOwner` の `ClearAllAsync`・`RemovePackageAsync`・`RemoveSelectionAsync` | [`PackageCatalogWorkflowOwnerTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/Install/PackageCatalogWorkflowOwnerTests.cs) の `ExplicitRemoval_PendingConfirmationReturnsToCallerAndHoldsAdmissionUntilDecision` は、全消去（保留・導入済み）、保留の個別解除、選択解除のそれぞれで、未完了の確認の間に入口が呼出元へ戻り、目録を変えずにLを保持すること、承認・取消・表示失敗・確認の故障の後の結果とLの解放を確認する。`Entry_ArgumentValidationThrowsSynchronouslyBeforeAdmission` は、引数の例外が確認・Lの取得の前に同期的に出ることを確認する。 |

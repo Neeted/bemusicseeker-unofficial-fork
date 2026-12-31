@@ -89,7 +89,7 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
                     Assert.AreEqual(0, viewModel.MainChartList.SelectedIndex);
                     var menu = (ContextMenu)window.FindResource("tableContextMenu");
                     menu.PlacementTarget = table;
-                    MenuItem delete = FindMenuItem(menu, "tableContextMenuItemDeleteFile").Items.OfType<MenuItem>().ElementAt(1);
+                    MenuItem delete = FindMenuItem(menu, "tableContextMenuItemMoveToRecycleBin");
                     Assert.IsTrue(RaiseMenuClick(delete).Handled);
                     Assert.IsNotNull(deleted);
                     CollectionAssert.AreEqual(new[] { charts[0].Token, charts[2].Token }, deleted.SelectedTargets.Select(target => target.Chart.Token).ToArray());
@@ -389,11 +389,13 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
                     renameCompletion.SetResult(SelectedChartMutationResult.Completed);
                     TestUiDispatcherHost.AwaitTaskOnDispatcher(renameCompletion.Task, "selected-chart-terminal-delegate");
 
-                    MenuItem deleteGroup = FindMenuItem(menu, "tableContextMenuItemDeleteFile");
-                    RoutedEventArgs deleteArgs = RaiseMenuClick((MenuItem)deleteGroup.Items[1]);
+                    MenuItem recycle = FindMenuItem(menu, "tableContextMenuItemMoveToRecycleBin");
+                    Assert.AreEqual(Resources.Move_to_recycle, recycle.Header);
+                    RoutedEventArgs deleteArgs = RaiseMenuClick(recycle);
                     Assert.IsTrue(deleteArgs.Handled);
                     Assert.IsFalse(deleteCompletion.Task.IsCompleted);
                     Assert.AreEqual(MainViewOperationSection.Library, deleteRequest!.Section);
+                    Assert.IsTrue(deleteRequest!.SendToRecycleBin);
                     Assert.AreEqual(1, deleteRequest!.SelectedTargets.Count);
                     Assert.AreSame(row.Chart, deleteRequest!.SelectedTargets[0].Chart);
                     Assert.AreSame(row.Chart, deleteRequest!.ContextTarget.Chart);
@@ -2207,6 +2209,48 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
             playlistWorkspaceDialogService: dialogs);
     }
 
+    /// <summary>「ファイル削除」の二項目が、所持・保留のどちらの一覧でも、選んだ項目の削除方法だけを要求へ渡すことを確認します。表示文言と方法の取り違え、方法の保持を検出します。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void CompiledDeleteItems_PassOnlyTheChosenMethod(bool pending)
+    {
+        var requests = new List<SelectedChartDeleteRequest>();
+        var mutation = new MainWindowSelectedChartMutationTerminal(
+            request => { requests.Add(request); return Task.FromResult(SelectedChartMutationResult.Completed); },
+            _ => Task.FromResult(SelectedChartMutationResult.Completed),
+            _ => Task.FromResult(SelectedChartMutationResult.Completed));
+        LibraryChartRow row = CreateChartRow(ChartFileKind.Bms, new string('e', 32), @"C:\selected-delete\chart.bms");
+        MainWindowPackageMaintenanceTestHarness.RunConstructorOnly(
+            TestSettingsFactory.CreateIsolatedSettings(),
+            (viewModel, window) =>
+            {
+                var table = (CustomTableView)window.FindName("customTableView");
+                table.ItemsSource = new List<object> { row };
+                table.SelectRowsByPredicate(_ => true);
+                viewModel.MainChartList.SetOperationContext(pending
+                    ? MainViewUpdateMode.PendingInstallFolderSelected : MainViewUpdateMode.FolderFilterSelected);
+                var menu = (ContextMenu)window.FindResource("tableContextMenu");
+                menu.PlacementTarget = new FrameworkElement { DataContext = row };
+                foreach ((string name, string header) in new[]
+                {
+                    ("tableContextMenuItemMoveToRecycleBin", Resources.Move_to_recycle),
+                    ("tableContextMenuItemDeletePermanently", Resources.Delete_permanently),
+                    ("tableContextMenuItemMoveToRecycleBin", Resources.Move_to_recycle)
+                })
+                {
+                    MenuItem item = FindMenuItem(menu, name);
+                    Assert.AreEqual(header, item.Header);
+                    Task terminal = MainWindowEventCompletion.CaptureAsyncEventCompletion(() => RaiseMenuClick(item));
+                    TestUiDispatcherHost.AwaitTaskOnDispatcher(terminal, "selected delete item terminal");
+                }
+                CollectionAssert.AreEqual(new[] { true, false, true }, requests.Select(request => request.SendToRecycleBin).ToArray());
+                Assert.IsTrue(requests.All(request => request.Section == (pending ? MainViewOperationSection.InstallPending : MainViewOperationSection.Library)));
+                Assert.IsTrue(requests.All(request => ReferenceEquals(row.Chart, request.SelectedTargets.Single().Chart)));
+            },
+            selectedChartContextMenuTerminals: CreateTerminals(mutation: mutation));
+    }
+
     /// <summary>
     /// compiledメニューの削除・改名を実の選択譜面変更ownerへ接続し、テストがLを保持した状態で操作したとき、
     /// ownerと画面の通知先に共有した記録用ダイアログへ受付使用中の警告（本文・題名・Exclamation・OK・画面所有）だけが一度届き、汎用エラーを重ねないことを確認します。
@@ -2220,7 +2264,7 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
         var dialogs = new FileDbReportRecordingDialogs();
         var admission = new ChartFileOperationSynchronizer();
         var owner = new SelectedChartMutationWorkflowOwner(() => UninitializedBmsLibrary.Create(), admission, new ChartMutationActivityOwner(),
-            new NoOpChartMutationPlaybackPort(), dialogs, new PlaybackPanelTestSupport.UnusedPendingDeletionDialog());
+            new NoOpChartMutationPlaybackPort(), dialogs, new PlaybackPanelTestSupport.AcceptedChartDeletionDialog());
         var results = new List<Task<SelectedChartMutationResult>>();
         Task<SelectedChartMutationResult> Record(Task<SelectedChartMutationResult> operation) { results.Add(operation); return operation; }
         var mutation = new MainWindowSelectedChartMutationTerminal(
@@ -2240,7 +2284,7 @@ public sealed class MainWindowSelectedChartContextMenuWpfTests
                 menu.PlacementTarget = new FrameworkElement { DataContext = row };
                 MenuItem item = entry switch
                 {
-                    "delete" => (MenuItem)FindMenuItem(menu, "tableContextMenuItemDeleteFile").Items[1],
+                    "delete" => FindMenuItem(menu, "tableContextMenuItemMoveToRecycleBin"),
                     _ => FindMenuItem(menu, "tableContextMenuItemRenameInvalidExt")
                 };
                 Assert.IsTrue(admission.TryEnter(out IDisposable held));
