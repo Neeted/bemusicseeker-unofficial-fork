@@ -58,7 +58,8 @@ internal sealed class ChartResourcePlacement(
             : this;
 
     /// <summary>現在配置は物理確認し、原本変更の判定では確認不能をnullのまま扱います。導入後配置は種別別の候補と同梱の和集合で確認します。</summary>
-    internal bool? Exists(string key, ChartResourceKind kind)
+    /// <param name="listings">現在配置の物理確認で、同じ処理の間だけ共有するフォルダの一覧です。省略時は一件ずつ確認します。</param>
+    internal bool? Exists(string key, ChartResourceKind kind, ChartResourceFolderListings listings = null)
     {
         if (string.IsNullOrEmpty(key)) { return null; }
         if (Basis == ChartResourcePlacementBasis.Current)
@@ -71,7 +72,7 @@ internal sealed class ChartResourcePlacement(
                 _ => []
             };
             if (extensions.Length == 0) { return null; }
-            return ChartResourceExistence.QueryWithCompatibleExtensions(Directory, key, extensions, confirmMissing: preserveUnverifiedPhysicalResources);
+            return ChartResourceExistence.QueryWithCompatibleExtensions(Directory, key, extensions, confirmMissing: preserveUnverifiedPhysicalResources, listings);
         }
         uint hash = ChartResourceKeyHash.GetLookupHash(string.IsNullOrEmpty(RelativeDirectory) ? key : Path.Combine(RelativeDirectory, key));
         bool Contains(DirectoryResourceLookupCache.Entry entry) => kind switch
@@ -86,18 +87,20 @@ internal sealed class ChartResourcePlacement(
     }
 
     /// <summary>要求対象外は未確認、名前付き非照合は個別の未充足として返し、照合可能な参照だけを探索します。</summary>
-    internal bool? Exists(ChartResourceReference reference)
+    /// <param name="listings">現在配置の物理確認で、同じ処理の間だけ共有するフォルダの一覧です。省略時は一件ずつ確認します。</param>
+    internal bool? Exists(ChartResourceReference reference, ChartResourceFolderListings listings = null)
         => reference.Classification == ChartResourceClassification.Excluded ? null
             : reference.Classification == ChartResourceClassification.Unmatchable ? false
-            : Exists(reference.LookupKey, reference.Usage == ChartResourceUsage.Normal ? reference.Kind : ChartResourceKind.Image);
+            : Exists(reference.LookupKey, reference.Usage == ChartResourceUsage.Normal ? reference.Kind : ChartResourceKind.Image, listings);
 
     /// <summary>使用集合の重複を除いた件数を評価し、未取得を正常な0件へ置き換えません。</summary>
-    internal int? CountExisting(System.Collections.Generic.IReadOnlyList<ChartResourceSnapshot.ResourceReference> references, ChartResourceKind kind)
+    /// <param name="listings">現在配置の物理確認で、同じ処理の間だけ共有するフォルダの一覧です。省略時は一件ずつ確認します。</param>
+    internal int? CountExisting(System.Collections.Generic.IReadOnlyList<ChartResourceSnapshot.ResourceReference> references, ChartResourceKind kind, ChartResourceFolderListings listings = null)
     {
         int count = 0;
         foreach (ChartResourceSnapshot.ResourceReference reference in references)
         {
-            bool? exists = Exists(reference.LookupKey, kind);
+            bool? exists = Exists(reference.LookupKey, kind, listings);
             if (!exists.HasValue) { return null; }
             if (exists.Value) { count++; }
         }
@@ -105,10 +108,11 @@ internal sealed class ChartResourcePlacement(
     }
 
     /// <summary>存在確認を一回だけ行い、許可と警告で同じ結果を共有します。</summary>
-    internal InstallAudioEvaluation EvaluateAudioResources(ChartResourceSnapshot resources)
+    /// <param name="listings">現在配置の物理確認で、同じ処理の間だけ共有するフォルダの一覧です。省略時は一件ずつ確認します。</param>
+    internal InstallAudioEvaluation EvaluateAudioResources(ChartResourceSnapshot resources, ChartResourceFolderListings listings = null)
     {
         if (resources == null) { return new(InstallAudioCompleteness.Unverifiable, 0, 0); }
-        int? existing = CountExisting(resources.AudioReferences, ChartResourceKind.Audio);
+        int? existing = CountExisting(resources.AudioReferences, ChartResourceKind.Audio, listings);
         return new(!existing.HasValue ? InstallAudioCompleteness.Unverifiable
             : existing.Value == resources.AudioReferenceCount ? InstallAudioCompleteness.Complete : InstallAudioCompleteness.Missing,
             existing ?? 0, resources.AudioReferenceCount);

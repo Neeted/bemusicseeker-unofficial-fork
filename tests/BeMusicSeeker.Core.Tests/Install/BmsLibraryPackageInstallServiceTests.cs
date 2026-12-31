@@ -4512,11 +4512,58 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             foreach (PackageChartEntry entry in complete.AutoInstallCandidates.SelectMany(package => package.ChartEntries))
             {
                 File.Delete(Path.Combine(packageDirectoryPath, "missing.wav"));
+                // 分類で使った一覧を項目へ残さず、再評価は現在のディスクを見ます。
+                BmsLibraryPackageInstallService.ApplyPendingResourceHealthProjection(entry);
+                Assert.AreEqual(Path.GetFileName(entry.Chart.Path) == "missing.bms" ? 0 : 100, entry.Chart.WAVHealth);
                 BmsLibraryPackageInstallService.ClearPendingInstallDestination(entry);
                 Assert.AreEqual(100, entry.Chart.WAVHealth);
             }
             Assert.IsTrue(complete.AutoInstallCandidates.Count > 0);
         });
+    }
+
+    /// <summary>
+    /// 保証：一つのパッケージの譜面は、それぞれ自分のフォルダを基準に資源の有無を数える。
+    /// 親子が同じ名前を参照し片方だけに実在する入力で、一覧をパッケージの基点やファイル名だけで共有する誤りと、同名フォルダを動画とみなす誤りを検出する。
+    /// </summary>
+    [TestMethod]
+    public void PrepareAutoInstallWorkflow_CountsResourcesFromEachChartsOwnFolder()
+    {
+        WithTemporaryDirectory(root =>
+        {
+            string package = Path.Combine(root, "Pack");
+            string sub = Path.Combine(package, "sub");
+            Directory.CreateDirectory(sub);
+            Directory.CreateDirectory(Path.Combine(package, "se"));
+            Directory.CreateDirectory(Path.Combine(package, "clip.mp4"));
+            foreach (string file in new[] { "tone.wav", "se/KICK.OGG", "cover.png", "sub/snare.wav" }) { File.WriteAllBytes(Path.Combine(package, file), [1]); }
+            string parentPath = Path.Combine(package, "parent.bms");
+            string childPath = Path.Combine(sub, "child.bms");
+            File.WriteAllText(parentPath, "#TITLE Parent\n#STAGEFILE cover.png\n#WAV01 tone.wav\n#WAV02 se/kick.wav\n#WAV03 missing.wav\n#BMP01 clip.mp4\n#00111:010203\n#00104:01\n");
+            File.WriteAllText(childPath, "#TITLE Child\n#STAGEFILE cover.png\n#WAV01 tone.wav\n#WAV02 snare.wav\n#00111:0102\n");
+
+            AutoInstallWorkflowResult result = new BmsLibraryPackageInstallService().PrepareAutoInstallWorkflow([package], [], [], _ => false);
+
+            ChartPackage pending = result.PendingPackagesToAdd.Single();
+            Assert.AreEqual(package, pending.path);
+            Assert.HasCount(2, pending.ChartEntries);
+            ChartFile parent = pending.ChartEntries.Single(entry => entry.Chart.Path == parentPath).Chart;
+            ChartFile child = pending.ChartEntries.Single(entry => entry.Chart.Path == childPath).Chart;
+            AssertHealth(parent, wav: (2, 3), movie: (0, 1), stagefile: true);
+            AssertHealth(child, wav: (1, 2), movie: (0, 0), stagefile: false);
+        });
+
+        static void AssertHealth(ChartFile chart, (int Existing, int Defined) wav, (int Existing, int Defined) movie, bool stagefile)
+        {
+            ResourceHealthMaintenanceSnapshot health = chart.ResourceHealthMaintenanceSnapshot;
+            Assert.AreEqual(wav, (health.WavFilesExisting ?? -1, health.WavFilesDefined ?? -1));
+            Assert.AreEqual(movie, (health.MovieFilesExisting ?? -1, health.MovieFilesDefined ?? -1));
+            Assert.AreEqual(stagefile, health.StagefileExisting);
+            ChartWarningKind[] kinds = [.. chart.Warnings.Select(warning => warning.Kind)];
+            CollectionAssert.Contains(kinds, ChartWarningKind.ResourceWavMissing);
+            Assert.AreEqual(movie.Existing < movie.Defined, kinds.Contains(ChartWarningKind.ResourceMovieMissing));
+            Assert.AreEqual(!stagefile, kinds.Contains(ChartWarningKind.ResourceStagefileMissing));
+        }
     }
 
     /// <summary>

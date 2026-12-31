@@ -10,11 +10,13 @@ namespace BeMusicSeeker.Models.BmsLibraryInternal;
 internal static class ChartResourceExistence
 {
     /// <summary>健康度と明示的な診断で、拡張子を除いた同じキーと種別別代替拡張子を使って存在を確認します。既存の判定不能はfalseとして扱います。</summary>
-    internal static bool ExistsWithCompatibleExtensions(string chartDirectory, string file, IEnumerable<string> extensions)
-        => QueryWithCompatibleExtensions(chartDirectory, file, extensions, confirmMissing: false) == true;
+    /// <param name="listings">同じ処理の間だけ共有するフォルダの一覧です。省略時は一件ずつ確認します。</param>
+    internal static bool ExistsWithCompatibleExtensions(string chartDirectory, string file, IEnumerable<string> extensions, ChartResourceFolderListings listings = null)
+        => QueryWithCompatibleExtensions(chartDirectory, file, extensions, confirmMissing: false, listings) == true;
 
     /// <summary>種別別の互換拡張子を通常のファイル存在確認で照合します。原本整理では全候補で見つからなかった場合だけ欠損を追加確認し、確定できなければnullを返します。</summary>
-    internal static bool? QueryWithCompatibleExtensions(string chartDirectory, string file, IEnumerable<string> extensions, bool confirmMissing)
+    /// <param name="listings">同じ処理の間だけ共有するフォルダの一覧です。原本整理は現在のディスクで確定するため使いません。</param>
+    internal static bool? QueryWithCompatibleExtensions(string chartDirectory, string file, IEnumerable<string> extensions, bool confirmMissing, ChartResourceFolderListings listings = null)
     {
         if (string.IsNullOrWhiteSpace(chartDirectory) || string.IsNullOrEmpty(file))
         {
@@ -25,6 +27,10 @@ internal static class ChartResourceExistence
             string fullPath = LongPathFileSystem.NormalizePathForStorage(Path.Combine(chartDirectory, file));
             string directory = Path.GetDirectoryName(fullPath) + Path.DirectorySeparatorChar;
             string basename = Path.GetFileName(fullPath);
+            if (!confirmMissing && listings != null)
+            {
+                return (extensions ?? []).Any(ext => !string.IsNullOrWhiteSpace(ext) && listings.FileExists(directory, basename + ext));
+            }
             IEnumerable<string> candidates = (extensions ?? []).Where(ext => !string.IsNullOrWhiteSpace(ext)).Select(ext => directory + basename + ext);
             if (candidates.Any(LongPathFileSystem.FileExists)) { return true; }
             if (confirmMissing && !candidates.All(LongPathFileSystem.IsResourceFileDefinitelyMissing)) { return null; }

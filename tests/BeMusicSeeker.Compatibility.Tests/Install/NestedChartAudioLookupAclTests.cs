@@ -65,6 +65,10 @@ public sealed class NestedChartAudioLookupAclTests
                 BmsLibraryPackageInstallService.ApplyPendingResourceHealthProjection(health);
                 Assert.AreEqual(2, health.Chart.ResourceHealthMaintenanceSnapshot.WavFilesDefined);
                 Assert.AreEqual(ordinaryExisting, health.Chart.ResourceHealthMaintenanceSnapshot.WavFilesExisting);
+                // 一覧を共有する評価も同じ件数です。列挙を拒否されたフォルダは、名前を指定した確認へ戻ります。
+                Assert.AreEqual(ordinaryExisting, BmsLibraryMaintenanceService.BuildResourceHealthSnapshot(health.Chart,
+                    placement: new ChartResourcePlacement(ChartResourcePlacementBasis.Current, Path.GetDirectoryName(health.Chart.Path)),
+                    listings: new ChartResourceFolderListings())?.WavFilesExisting);
 
                 List<NestedChartAdjustment> adjustments = BmsLibraryPackageInstallService.PlanNestedChartAdjustments(
                     package, disableZeroNotes: true, moveToRoot: true, CancellationToken.None);

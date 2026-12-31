@@ -693,6 +693,7 @@ internal sealed partial class BmsLibraryPackageInstallService
             catch (Exception failure) { result.IsComplete = false; result.Failures.Add(failure); }
         }
         var directCharts = new List<PackageChartEntry>();
+        var listings = new ChartResourceFolderListings();
         var knownByPath = knownDirectCharts?.ToDictionary(entry => entry.Chart.Path, StringComparer.OrdinalIgnoreCase);
         bool hasResources = knownDirectCharts != null || HasAdjacentPreviewAudio(files);
         bool containsCharts = false;
@@ -718,7 +719,7 @@ internal sealed partial class BmsLibraryPackageInstallService
             if (entry == null) { result.IsComplete = false; continue; }
             directCharts.Add(entry);
             observedEntries.Add(entry);
-            hasResources = hasResources || HasExistingPackageChartResources(entry) || HasExistingPreviewResource(entry, preview);
+            hasResources = hasResources || HasExistingPackageChartResources(entry, listings) || HasExistingPreviewResource(entry, preview, listings);
         }
         result.ContainsCharts = containsCharts;
         // 親資源で一式が決まる枝だけ収集先を共有し、各祖先への子孫entryの平坦コピーと子package生成を避けます。
@@ -788,19 +789,31 @@ internal sealed partial class BmsLibraryPackageInstallService
         });
 
     /// <summary>発見専用PREVIEWの通常相対参照だけを、既存の音声拡張子互換で解決します。</summary>
-    private static bool HasExistingPreviewResource(PackageChartEntry entry, ChartResourceReference? preview)
+    private static bool HasExistingPreviewResource(PackageChartEntry entry, ChartResourceReference? preview, ChartResourceFolderListings listings)
         => preview is { Classification: ChartResourceClassification.Matchable } reference
-            && ChartResourceExistence.ExistsWithCompatibleExtensions(Path.GetDirectoryName(entry.Chart.Path), reference.LookupKey, ChartResourceExtensions.AudioExtensions);
+            && ChartResourceExistence.ExistsWithCompatibleExtensions(Path.GetDirectoryName(entry.Chart.Path), reference.LookupKey, ChartResourceExtensions.AudioExtensions, listings);
 
-    private static bool HasExistingPackageChartResources(PackageChartEntry entry)
+    /// <summary>未使用を含む照合可能な参照が一件でも実在するかを、最初の一致で判定します。任意画像は健康度と同じく採用した一件だけを見ます。</summary>
+    private static bool HasExistingPackageChartResources(PackageChartEntry entry, ChartResourceFolderListings listings)
     {
         if (entry?.Chart == null) { return false; }
-        ResourceHealthMaintenanceSnapshot health = BmsLibraryMaintenanceService.BuildResourceHealthSnapshot(entry.Chart, includeUnused: true);
-        return health?.WavFilesExisting > 0 || health?.BgaFilesExisting > 0 || health?.MovieFilesExisting > 0
-            || health?.StagefileExisting == true || health?.BackbmpExisting == true || health?.BannerExisting == true;
+        var resources = ChartResourceSnapshot.Create(entry.Chart.Resources, includeUnused: true);
+        var placement = new ChartResourcePlacement(ChartResourcePlacementBasis.Current, Path.GetDirectoryName(entry.Chart.Path));
+        return AnyExists(resources.AudioReferences, ChartResourceKind.Audio)
+            || AnyExists(resources.VisualReferences, ChartResourceKind.Image)
+            || AnyExists(resources.MovieReferences, ChartResourceKind.Movie)
+            || OptionalImageExists(ChartResourceUsage.Stagefile)
+            || OptionalImageExists(ChartResourceUsage.Backbmp)
+            || OptionalImageExists(ChartResourceUsage.Banner);
+
+        bool AnyExists(IReadOnlyList<ChartResourceSnapshot.ResourceReference> references, ChartResourceKind kind)
+            => references.Any(reference => placement.Exists(reference.LookupKey, kind, listings) == true);
+
+        bool OptionalImageExists(ChartResourceUsage usage)
+            => resources.GetOptionalImage(usage) is { } reference && placement.Exists(reference, listings) == true;
     }
 
-    private static ResourceHealthMaintenanceSnapshot BuildPendingResourceHealthMaintenanceInfo(PackageChartEntry entry, ChartResourcePlacement placement)
+    private static ResourceHealthMaintenanceSnapshot BuildPendingResourceHealthMaintenanceInfo(PackageChartEntry entry, ChartResourcePlacement placement, ChartResourceFolderListings listings)
     {
         if (entry?.Chart == null)
         {
@@ -809,7 +822,7 @@ internal sealed partial class BmsLibraryPackageInstallService
 
         ChartFile chart = entry.Chart;
         placement ??= new ChartResourcePlacement(ChartResourcePlacementBasis.Current, Path.GetDirectoryName(chart.Path));
-        ResourceHealthMaintenanceSnapshot result = BmsLibraryMaintenanceService.BuildResourceHealthSnapshot(chart, placement: placement);
+        ResourceHealthMaintenanceSnapshot result = BmsLibraryMaintenanceService.BuildResourceHealthSnapshot(chart, placement: placement, listings: listings);
         ResourceHealthMaintenanceSnapshot captured = BmsLibraryMaintenanceService.GetResourceHealthSnapshot(chart);
         if (result != null && captured != null)
         {
@@ -826,10 +839,10 @@ internal sealed partial class BmsLibraryPackageInstallService
     internal static IReadOnlyList<ChartWarning> ApplyPendingResourceHealthProjection(PackageChartEntry entry)
         => ApplyPendingResourceHealthProjection(entry, out _, entry?.ResourcePlacement);
 
-    private static IReadOnlyList<ChartWarning> ApplyPendingResourceHealthProjection(PackageChartEntry entry, out ResourceHealthMaintenanceSnapshot maintenanceInfo, ChartResourcePlacement placement = null)
+    private static IReadOnlyList<ChartWarning> ApplyPendingResourceHealthProjection(PackageChartEntry entry, out ResourceHealthMaintenanceSnapshot maintenanceInfo, ChartResourcePlacement placement = null, ChartResourceFolderListings listings = null)
     {
         entry?.AcquireResources();
-        maintenanceInfo = BuildPendingResourceHealthMaintenanceInfo(entry, placement);
+        maintenanceInfo = BuildPendingResourceHealthMaintenanceInfo(entry, placement, listings);
         if (maintenanceInfo == null)
         {
             entry?.ClearWarningsByCategory(ChartWarningCategory.ResourceHealth);
@@ -957,14 +970,15 @@ internal sealed partial class BmsLibraryPackageInstallService
     }
 
     /// <summary>発見・復元した元packageの全定義を一回消費し、資源を持つ親子の禁止条件を確定します。通常資源・健康度は変更しません。</summary>
-    internal static void CaptureResourceBearingNestedCharts(ChartPackage package)
+    /// <param name="listings">取込みの分類で、健康度の評価と共有するフォルダの一覧です。省略時は一件ずつ確認します。</param>
+    internal static void CaptureResourceBearingNestedCharts(ChartPackage package, ChartResourceFolderListings listings = null)
     {
         List<PackageChartEntry> entries = package.ChartEntries;
         try
         {
             if (package.HasCompleteChartDiscovery)
             {
-                package.HasResourceBearingNestedCharts = HasResourceBearingNestedCharts(entries, CancellationToken.None);
+                package.HasResourceBearingNestedCharts = HasResourceBearingNestedCharts(entries, CancellationToken.None, listings: listings);
             }
         }
         finally
@@ -973,8 +987,11 @@ internal sealed partial class BmsLibraryPackageInstallService
         }
     }
 
+    /// <summary>自己資源を持つ譜面フォルダの親子があるかを返します。</summary>
+    /// <param name="includeUnverifiedResources">原本整理の計画で、存在を確定できない資源も自己資源に数えます。</param>
+    /// <param name="listings">同じ処理の間だけ共有するフォルダの一覧です。省略時と原本整理の計画では一件ずつ確認します。</param>
     private static bool HasResourceBearingNestedCharts(IReadOnlyList<PackageChartEntry> entries, CancellationToken token,
-        bool includeUnverifiedResources = false)
+        bool includeUnverifiedResources = false, ChartResourceFolderListings listings = null)
     {
         var chartDirectories = new HashSet<string>(entries.Select(entry => Path.GetDirectoryName(entry.Chart.Path)), StringComparer.OrdinalIgnoreCase);
         if (chartDirectories.Count < 2) { return false; }
@@ -995,7 +1012,7 @@ internal sealed partial class BmsLibraryPackageInstallService
                 string owner = Path.GetDirectoryName(Path.Combine(directory, reference.NormalizedPath));
                 while (!string.IsNullOrEmpty(owner) && !chartDirectories.Contains(owner)) { owner = Path.GetDirectoryName(owner); }
                 // 原本整理では未確認の領域も候補に数え、それらが親子をなす場合だけ整理を見送ります。
-                if (string.Equals(owner, directory, StringComparison.OrdinalIgnoreCase) && current.Exists(reference) != false)
+                if (string.Equals(owner, directory, StringComparison.OrdinalIgnoreCase) && current.Exists(reference, listings) != false)
                 {
                     resourceOwners.Add(directory);
                     break;
@@ -2689,6 +2706,7 @@ internal sealed partial class BmsLibraryPackageInstallService
             var direct = new ChartPackageDiscoveryResult();
             List<PackageChartEntry> directCharts = direct.ObservedEntries;
             bool promote = false;
+            var listings = new ChartResourceFolderListings();
             string[] parentEntries = null;
             foreach (string path in chartPaths)
             {
@@ -2696,7 +2714,7 @@ internal sealed partial class BmsLibraryPackageInstallService
                 if (failure != null) { direct.Failures.Add(failure); }
                 if (entry == null) { direct.IsComplete = false; continue; }
                 directCharts.Add(entry);
-                promote = promote || HasExistingPackageChartResources(entry) || HasExistingPreviewResource(entry, preview);
+                promote = promote || HasExistingPackageChartResources(entry, listings) || HasExistingPreviewResource(entry, preview, listings);
             }
             if (direct.IsComplete && chartPaths.Count > 0)
             {
@@ -2948,11 +2966,20 @@ internal sealed partial class BmsLibraryPackageInstallService
 
         var warningClassificationStopwatch = Stopwatch.StartNew();
         DirectoryResourceLookupCache retainedDestinationCache = null;
+        ChartResourceFolderListings listings = null;
+        string listedSingleFileDirectory = null;
         int processed = 0;
         foreach (ChartPackage pkg in discoveredPackages)
         {
             bool isSingleFilePackage = !PendingPackageScopeObservation.IsDirectoryPackage(pkg);
-            if (!reuseInspectedSource) { CaptureResourceBearingNestedCharts(pkg); }
+            // 入れ子の判定と健康度の評価は同じ一覧を使います。平坦なフォルダから分かれた単体は同じ親が続くため、その間だけ一覧を共有します。それ以外は持ち越さず、保持量を抑えます。
+            string singleFileDirectory = isSingleFilePackage ? Path.GetDirectoryName(pkg.path) : null;
+            if (listings == null || singleFileDirectory == null || !string.Equals(singleFileDirectory, listedSingleFileDirectory, StringComparison.Ordinal))
+            {
+                listings = new ChartResourceFolderListings();
+            }
+            listedSingleFileDirectory = singleFileDirectory;
+            if (!reuseInspectedSource) { CaptureResourceBearingNestedCharts(pkg, listings); }
             foreach (PackageChartEntry entry in pkg.ChartEntries)
             {
                 if (isSingleFilePackage && !HasAlreadyInstalledWarning(entry))
@@ -2969,7 +2996,7 @@ internal sealed partial class BmsLibraryPackageInstallService
                 if (reuseInspectedSource) { health = entry.GetOriginalResourceHealth(); }
                 else
                 {
-                    ApplyPendingResourceHealthProjection(entry, out health);
+                    ApplyPendingResourceHealthProjection(entry, out health, listings: listings);
                     entry.InitializeOriginalResourceHealth(entry.Chart.ResourceHealthMaintenanceSnapshot);
                 }
                 if (entry.ResourceSnapshot.HasUnsupportedParentTraversalReference || !MeetsAutoNewInstallAudioThreshold(health, autoNewInstallMinAudioHealth) || (requireCompleteUsedResourcesForAutoInstall && !HasCompleteNonAudioUsedResources(health)))

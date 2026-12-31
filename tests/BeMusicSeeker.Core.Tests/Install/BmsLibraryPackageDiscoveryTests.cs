@@ -29,6 +29,12 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
     [DataRow("preview-invalid", false)]
     [DataRow("preview-fullwidth-direct", false)]
     [DataRow("preview-fullwidth-name", true)]
+    [DataRow("image-used", true)]
+    [DataRow("image-unused", true)]
+    [DataRow("movie-used", true)]
+    [DataRow("movie-unused", true)]
+    [DataRow("image-unused-parent", false)]
+    [DataRow("audio-other-kind", false)]
     public void PrepareAutoInstallWorkflow_SupplementEvidencePromotesOnlyActualAdjacentScope(string kind, bool promoted)
     {
         WithTemporaryDirectory(root =>
@@ -70,7 +76,16 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
                 if (kind is "preview-cp932" or "preview-utf8") { resource = "試聴.flac"; }
                 if (kind == "preview-missing") { resource = "unrelated.ogg"; }
             }
-            string physical = kind is "preview-parent" or "preview-rooted" ? Path.Combine(root, "trailer.wav") : Path.Combine(directory, resource);
+            else if (kind.StartsWith("image", StringComparison.Ordinal) || kind.StartsWith("movie", StringComparison.Ordinal))
+            {
+                bool movie = kind.StartsWith("movie", StringComparison.Ordinal);
+                resource = movie ? "clip.mpg" : "artwork.png";
+                directive = "#BMP01 " + (kind.EndsWith("parent", StringComparison.Ordinal) ? "../artwork.png" : movie ? "clip.mp4" : "artwork.png") + "\n"
+                    + (kind.EndsWith("-used", StringComparison.Ordinal) ? "#00104:01\n" : string.Empty);
+            }
+            else if (kind == "audio-other-kind") { resource = "missing-a.png"; }
+            string physical = kind is "preview-parent" or "preview-rooted" ? Path.Combine(root, "trailer.wav")
+                : kind == "image-unused-parent" ? Path.Combine(root, "artwork.png") : Path.Combine(directory, resource);
             Directory.CreateDirectory(Path.GetDirectoryName(physical) ?? throw new AssertFailedException());
             File.WriteAllBytes(physical, [9, 7]);
             string first = Path.Combine(directory, "a.pms");
@@ -89,6 +104,10 @@ public sealed partial class BmsLibraryPackageInstallServiceTests
             Assert.AreEqual(0, chart.WAVHealth);
             Assert.AreEqual(string.Empty, chart.PreviewMusic);
             Assert.IsFalse(resources.HasUnsupportedParentTraversalReference, "発見専用PREVIEWの親参照を通常資源へ混入させません。");
+
+            // 部分選択の昇格後は譜面を根拠ありとして渡すため、フォルダ指定の探索自身の判定も別に確認します。
+            ChartPackageDiscoveryResult folder = service.SearchChartPackagesRecursivelyWithMetadata(directory);
+            CollectionAssert.AreEquivalent(promoted ? new[] { directory } : new[] { first, second }, folder.Packages.Select(item => item.path).ToArray());
         });
     }
 

@@ -62,7 +62,7 @@ dotnet run --project tools/BeMusicSeeker.Verify -- compatibility --suite table-g
 
 旧 `PackageInstallPendingNormalizationWorkflowTests.cs` は [Installの同名ファイル](Install/PackageInstallPendingNormalizationWorkflowTests.cs)、旧 `ExternalAudioEncoderSmokeTests.cs` は [Playbackの同名ファイル](Playback/ExternalAudioEncoderSmokeTests.cs) に所属します。FQNと入力・期待を維持し、音声は方法別の二suiteで選択します。
 
-`install-acl` は専有ディレクトリのListDirectoryと、その直下の対象のReadAttributesを非継承Denyにし、実属性拒否を確認します。保留の重複整理では対象をディレクトリとし、サブフォルダ譜面の整理では対象を音源ファイルとして、現位置・作品直下での確認不能と代替拡張子の実在を検証します。音源ファイルのReadAttributesだけを拒否したケースでは、親の列挙を許可した状態で実在が判明し、通常の健康度と整理の両方で充足となることを確認します。実操作の終端後に変更したDACLの復旧・属性取得・列挙・元bytesを確認してからworkspaceを回収します。専有root外のACLは変更せず、権限不足や拒否未再現をskip・成功にしません。
+`install-acl` は専有ディレクトリのListDirectoryと、その直下の対象のReadAttributesを非継承Denyにし、実属性拒否を確認します。保留の重複整理では対象をディレクトリとし、サブフォルダ譜面の整理では対象を音源ファイルとして、現位置・作品直下での確認不能と代替拡張子の実在を検証します。音源ファイルのReadAttributesだけを拒否したケースでは、親の列挙を許可した状態で実在が判明し、通常の健康度と整理の両方で充足となることを確認します。フォルダの一覧を共有する評価も、列挙を拒否された場合を含めて一件ずつの確認と同じ件数になることを確認します。実操作の終端後に変更したDACLの復旧・属性取得・列挙・元bytesを確認してからworkspaceを回収します。専有root外のACLは変更せず、権限不足や拒否未再現をskip・成功にしません。
 
 ```powershell
 dotnet run --project tools/BeMusicSeeker.Verify -- compatibility --suite install-acl

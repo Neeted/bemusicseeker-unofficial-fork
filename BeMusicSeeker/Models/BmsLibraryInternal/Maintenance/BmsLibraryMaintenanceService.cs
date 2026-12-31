@@ -61,9 +61,10 @@ internal sealed class BmsLibraryMaintenanceService
             && string.Equals(value.Hash, chart.Md5, StringComparison.OrdinalIgnoreCase) ? value : null;
     }
 
-    /// <summary>取得済み使用資源を評価し、不変の保守値を返します。発見だけはincludeUnusedで全定義を一時評価します。配置指定時はその不変照合入力を使い、保存行と譜面の現在値を変更しません。</summary>
+    /// <summary>取得済み使用資源を評価し、不変の保守値を返します。配置指定時はその不変照合入力を使い、保存行と譜面の現在値を変更しません。</summary>
+    /// <param name="listings">配置指定時の物理確認で、同じ処理の間だけ共有するフォルダの一覧です。</param>
     internal static ResourceHealthMaintenanceSnapshot BuildResourceHealthSnapshot(
-        ChartFile chart, ResourceHealthLookupContext lookupContext = null, bool includeUnused = false, ChartResourcePlacement placement = null)
+        ChartFile chart, ResourceHealthLookupContext lookupContext = null, ChartResourcePlacement placement = null, ChartResourceFolderListings listings = null)
     {
         if (chart == null || string.IsNullOrWhiteSpace(chart.Path)
             || (chart.Resources == null && !LongPathFileSystem.FileExists(chart.Path)))
@@ -75,7 +76,7 @@ internal sealed class BmsLibraryMaintenanceService
         {
             return null;
         }
-        var resources = ChartResourceSnapshot.Create(chart.Resources ?? throw new InvalidOperationException("Resource references have not been acquired."), includeUnused);
+        var resources = ChartResourceSnapshot.Create(chart.Resources ?? throw new InvalidOperationException("Resource references have not been acquired."));
         ResourceHealthLookupContext.ResourceHealthCounts counts = default;
         int? audioExisting;
         int? visualExisting;
@@ -94,10 +95,10 @@ internal sealed class BmsLibraryMaintenanceService
         }
         else
         {
-            InstallAudioEvaluation audio = placement.EvaluateAudioResources(resources);
+            InstallAudioEvaluation audio = placement.EvaluateAudioResources(resources, listings);
             audioExisting = audio.Completeness == InstallAudioCompleteness.Unverifiable ? null : audio.Existing;
-            visualExisting = placement.CountExisting(resources.VisualReferences, ChartResourceKind.Image);
-            movieExisting = placement.CountExisting(resources.MovieReferences, ChartResourceKind.Movie);
+            visualExisting = placement.CountExisting(resources.VisualReferences, ChartResourceKind.Image, listings);
+            movieExisting = placement.CountExisting(resources.MovieReferences, ChartResourceKind.Movie, listings);
         }
         Lr2CompatibilityWarningFlags pathFlags = chart.Kind == ChartFileKind.Bms
             ? Lr2CompatibilityEvaluator.EvaluateChartPathWarnings(chart.Path) : default;
@@ -116,11 +117,11 @@ internal sealed class BmsLibraryMaintenanceService
             MovieFilesDefined = movieExisting.HasValue ? resources.MovieReferenceCount : null,
             MovieFilesExisting = movieExisting,
             StagefileDefined = IsOptionalImageDefined(resources.GetOptionalImage(ChartResourceUsage.Stagefile)),
-            StagefileExisting = GetOptionalImageExisting(resources.GetOptionalImage(ChartResourceUsage.Stagefile), placement, counts.StagefileExisting),
+            StagefileExisting = GetOptionalImageExisting(resources.GetOptionalImage(ChartResourceUsage.Stagefile), placement, counts.StagefileExisting, listings),
             BackbmpDefined = IsOptionalImageDefined(resources.GetOptionalImage(ChartResourceUsage.Backbmp)),
-            BackbmpExisting = GetOptionalImageExisting(resources.GetOptionalImage(ChartResourceUsage.Backbmp), placement, counts.BackbmpExisting),
+            BackbmpExisting = GetOptionalImageExisting(resources.GetOptionalImage(ChartResourceUsage.Backbmp), placement, counts.BackbmpExisting, listings),
             BannerDefined = IsOptionalImageDefined(resources.GetOptionalImage(ChartResourceUsage.Banner)),
-            BannerExisting = GetOptionalImageExisting(resources.GetOptionalImage(ChartResourceUsage.Banner), placement, counts.BannerExisting),
+            BannerExisting = GetOptionalImageExisting(resources.GetOptionalImage(ChartResourceUsage.Banner), placement, counts.BannerExisting, listings),
             FilesWarningIgnored = chart.ResourceHealthWarningsIgnored,
             Lr2WarningFlags = chart.Kind == ChartFileKind.Bms ? (int)(pathFlags | resource.WarningFlags) : null,
             Lr2ResourceMaxRelativeCp932Bytes = chart.Kind == ChartFileKind.Bms ? resource.MaxRelativeCp932Bytes : null,
@@ -240,10 +241,10 @@ internal sealed class BmsLibraryMaintenanceService
     private static bool IsMatchableOptionalImage(ChartResourceReference? reference)
         => reference.HasValue && reference.Value.Classification == ChartResourceClassification.Matchable;
 
-    private static bool? GetOptionalImageExisting(ChartResourceReference? reference, ChartResourcePlacement placement, bool cached)
+    private static bool? GetOptionalImageExisting(ChartResourceReference? reference, ChartResourcePlacement placement, bool cached, ChartResourceFolderListings listings)
         => !IsOptionalImageDefined(reference) ? null
             : !IsMatchableOptionalImage(reference) ? false
-            : placement == null ? cached : placement.Exists(reference.Value);
+            : placement == null ? cached : placement.Exists(reference.Value, listings);
 
     internal static IReadOnlyList<ChartWarning> BuildResourceHealthWarnings(
         ResourceHealthMaintenanceSnapshot snapshot)

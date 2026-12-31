@@ -102,7 +102,7 @@ public sealed class BmsLibraryMaintenanceServiceTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
-    /// <summary>対応拡張子だけを照合し、stemの短縮や相対配置を重ねません。物理・取得済み索引・候補配置で同じ正負を確認します。</summary>
+    /// <summary>対応拡張子だけを照合し、stemの短縮や相対配置を重ねません。物理・フォルダの一覧・取得済み索引・候補配置で同じ正負を確認します。</summary>
     [TestMethod]
     [DataRow("stem", "stem", 0)]
     [DataRow("stem.", "stem..wav", 0)]
@@ -145,7 +145,9 @@ public sealed class BmsLibraryMaintenanceServiceTests
             {
                 BmsLibraryMaintenanceService.BuildResourceHealthSnapshot(chart),
                 BmsLibraryMaintenanceService.BuildResourceHealthSnapshot(chart, indexContext),
-                BmsLibraryMaintenanceService.BuildResourceHealthSnapshot(chart, placement: placement)
+                BmsLibraryMaintenanceService.BuildResourceHealthSnapshot(chart, placement: placement),
+                BmsLibraryMaintenanceService.BuildResourceHealthSnapshot(chart,
+                    placement: new ChartResourcePlacement(ChartResourcePlacementBasis.Current, root), listings: new ChartResourceFolderListings())
             })
             {
                 Assert.AreEqual(1, result.WavFilesDefined);
