@@ -1,45 +1,51 @@
 using System;
 using System.Collections.Generic;
-using System.Runtime.ExceptionServices;
 
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
 
 internal static partial class ChartInfoParser
 {
-    private readonly record struct BmsDataElement(int Index, int Value);
-
-    /// <summary>候補の最終BASEで一度だけ変換し、必要な非ゼロ要素と診断位置を保持します。</summary>
-    private sealed class BmsChannelLine(int section, int channel, BmsTextRange data)
+    /// <summary>チャンネル行のデータから、候補の最終BASEで値がゼロでない要素だけを順に読み出します。</summary>
+    /// <remarks>値が負の要素は不正な文字の位置です。要素を保存せず、必要な走査ごとに読み直します。</remarks>
+    private ref struct BmsDataReader(BmsInputLine line, int numberBase, ParseTimeoutGuard timeoutGuard)
     {
-        private int cursor;
+        private readonly ReadOnlySpan<char> text = line.Data.Span;
 
-        public int Section { get; } = section;
+        private int next;
 
-        public int Channel { get; } = channel;
+        public int PairCount { get; } = CountPairs(line.Data.Span);
 
-        public BmsTextRange Data { get; } = data;
+        public int Index { get; private set; }
 
-        public int PairCount { get; } = data.Span.IsWhiteSpace() || data.Span.Length < 2 ? 0 : data.Span.Length / 2;
+        public int Value { get; private set; }
 
-        public List<BmsDataElement> Elements { get; } = [];
+        /// <summary>現在の要素を、BASEによらず36進で読んだ値です。</summary>
+        public readonly int Base36Value => ParseBase36(text[Index * 2], text[Index * 2 + 1]);
 
-        public void Expand(int numberBase, bool stopAtFirstValue, ParseTimeoutGuard timeoutGuard)
+        public bool Read()
         {
-            ReadOnlySpan<char> text = Data.Span;
-            while (cursor < PairCount)
+            while (next < PairCount)
             {
-                timeoutGuard.ThrowIfTimedOutEvery(cursor + 1, "bms_expand_pairs");
-                int index = cursor++;
-                int value = ParseBase(text[index * 2], text[index * 2 + 1], numberBase);
-                if (value != 0)
+                timeoutGuard.ThrowIfTimedOutEvery(next + 1, "bms_expand_pairs");
+                Index = next++;
+                char high = text[Index * 2];
+                char low = text[Index * 2 + 1];
+                if (high == '0' && low == '0')
                 {
-                    Elements.Add(new BmsDataElement(index, value));
+                    continue;
                 }
-                if (stopAtFirstValue && value > 0)
+                Value = ParseBase(high, low, numberBase);
+                if (Value != 0)
                 {
-                    break;
+                    return true;
                 }
             }
+            return false;
+        }
+
+        private static int CountPairs(ReadOnlySpan<char> data)
+        {
+            return data.IsWhiteSpace() ? 0 : data.Length / 2;
         }
     }
 
@@ -87,8 +93,9 @@ internal static partial class ChartInfoParser
                 ExLevel = ExLevel,
                 HasRandom = HasRandom
             };
-            List<BmsOperation> operations = PrepareOperations(mode);
-            var timelines = new BmsPositionIndex(operations, mode.KeyCount, InitialBpm, timeoutGuard);
+            using var operations = new PooledBuffer<BmsOperation>(4096);
+            PrepareOperations(operations, mode);
+            using var timelines = new BmsPositionIndex(operations, mode.KeyCount, InitialBpm, timeoutGuard);
             BmsLaneIndex[] lanes = PrepareLanes(operations, mode.KeyCount);
             var pending = new ChartNote[mode.KeyCount];
             for (int index = 0; index < operations.Count; index++)
@@ -165,14 +172,14 @@ internal static partial class ChartInfoParser
             bool seven = false;
             bool secondPlayer = false;
             int lineIndex = 0;
-            foreach (BmsChannelLine line in channelLines)
+            foreach (BmsInputLine line in channelLines)
             {
                 timeoutGuard.ThrowIfTimedOutEvery(++lineIndex, "bms_detect_mode");
-                line.Expand(Base, true, timeoutGuard);
                 bool nonzero = false;
-                foreach (BmsDataElement element in line.Elements)
+                var elements = new BmsDataReader(line, Base, timeoutGuard);
+                while (elements.Read())
                 {
-                    if (element.Value < 0)
+                    if (elements.Value < 0)
                     {
                         InvalidPair();
                     }
@@ -202,13 +209,13 @@ internal static partial class ChartInfoParser
             return secondPlayer ? (seven ? ChartMode.Beat14 : ChartMode.Beat10) : (seven ? ChartMode.Beat7 : ChartMode.Beat5);
         }
 
-        private List<BmsOperation> PrepareOperations(ChartMode mode)
+        private void PrepareOperations(PooledBuffer<BmsOperation> operations, ChartMode mode)
         {
             double[] rates = new double[Math.Max(1, maxSection + 1)];
             Array.Fill(rates, 1.0);
-            var buckets = new List<BmsChannelLine>[rates.Length];
+            var buckets = new List<BmsInputLine>[rates.Length];
             int lineIndex = 0;
-            foreach (BmsChannelLine line in channelLines)
+            foreach (BmsInputLine line in channelLines)
             {
                 timeoutGuard.ThrowIfTimedOutEvery(++lineIndex, "bms_prepare_sections");
                 (buckets[line.Section] ??= []).Add(line);
@@ -223,56 +230,38 @@ internal static partial class ChartInfoParser
                 timeoutGuard.ThrowIfTimedOutEvery(section, "bms_section_start_accumulate");
                 starts[section] = starts[section - 1] + rates[section - 1];
             }
-            int capacity = rates.Length;
-            foreach (BmsChannelLine line in channelLines)
-            {
-                timeoutGuard.ThrowIfTimedOutEvery(++lineIndex, "bms_operation_capacity");
-                bool consumed = line.Channel is BpmChange or BpmChangeExtend or Stop or Scroll or LaneAutoplay or BgaPlay or LayerPlay;
-                if (!consumed)
-                {
-                    consumed = ResolveLane(line.Channel, mode, out _) >= 0;
-                }
-                if (consumed)
-                {
-                    line.Expand(Base, false, timeoutGuard);
-                    capacity = checked(capacity + line.Elements.Count);
-                }
-            }
-            var operations = new List<BmsOperation>(capacity);
+            List<BmsTimelineEvent> events = [];
             for (int section = 0; section < rates.Length; section++)
             {
                 timeoutGuard.ThrowIfTimedOutEvery(section + 1, "bms_prepare_operations");
                 double start = starts[section];
                 double rate = rates[section];
                 operations.Add(new BmsOperation(BmsOperationKind.Section, start));
-                List<BmsChannelLine> lines = buckets[section];
+                List<BmsInputLine> lines = buckets[section];
                 if (lines == null)
                 {
                     continue;
                 }
-                List<BmsTimelineEvent> events = [];
+                events.Clear();
                 int sequence = 0;
-                foreach (BmsChannelLine line in lines)
+                foreach (BmsInputLine line in lines)
                 {
                     if (line.Channel != BpmChange && line.Channel != BpmChangeExtend && line.Channel != Stop && line.Channel != Scroll)
                     {
                         continue;
                     }
-                    line.Expand(Base, false, timeoutGuard);
-                    int controlIndex = 0;
-                    foreach (BmsDataElement element in line.Elements)
+                    var element = new BmsDataReader(line, Base, timeoutGuard);
+                    while (element.Read())
                     {
-                        timeoutGuard.ThrowIfTimedOutEvery(++controlIndex, "bms_prepare_control_operations");
                         if (element.Value < 0)
                         {
                             operations.Add(new BmsOperation(BmsOperationKind.Diagnostic, 0.0));
                             continue;
                         }
-                        double position = (double)element.Index / line.PairCount;
+                        double position = (double)element.Index / element.PairCount;
                         if (line.Channel == BpmChange)
                         {
-                            ReadOnlySpan<char> text = line.Data.Span;
-                            int value = Base == 62 ? ParseBase36(text[element.Index * 2], text[element.Index * 2 + 1]) : element.Value;
+                            int value = Base == 62 ? element.Base36Value : element.Value;
                             if (value >= 0)
                             {
                                 events.Add(BmsTimelineEvent.CreateBpm(position, (value / 36) * 16 + value % 36, sequence++));
@@ -299,8 +288,9 @@ internal static partial class ChartInfoParser
                         : item.Kind == BmsTimelineEventKind.Stop ? BmsOperationKind.Stop : BmsOperationKind.Scroll;
                     operations.Add(new BmsOperation(kind, start + rate * item.Position, eventValue: item.Value));
                 }
-                foreach (BmsChannelLine line in lines)
+                foreach (BmsInputLine line in lines)
                 {
+                    timeoutGuard.ThrowIfTimedOutEvery(++lineIndex, "bms_prepare_operation_lines");
                     int lane = ResolveLane(line.Channel, mode, out BmsLaneChannelKind kind);
                     BmsOperationKind operationKind;
                     if (kind == BmsLaneChannelKind.None)
@@ -328,20 +318,17 @@ internal static partial class ChartInfoParser
                             : kind == BmsLaneChannelKind.Long ? BmsOperationKind.Long
                             : kind == BmsLaneChannelKind.Mine ? BmsOperationKind.Mine : BmsOperationKind.Hidden;
                     }
-                    line.Expand(Base, false, timeoutGuard);
-                    int elementIndex = 0;
-                    foreach (BmsDataElement element in line.Elements)
+                    var element = new BmsDataReader(line, Base, timeoutGuard);
+                    while (element.Read())
                     {
-                        timeoutGuard.ThrowIfTimedOutEvery(++elementIndex, "bms_prepare_note_operations");
                         operations.Add(element.Value < 0 ? new BmsOperation(BmsOperationKind.Diagnostic, 0.0)
-                            : new BmsOperation(operationKind, start + rate * ((double)element.Index / line.PairCount), lane, element.Value));
+                            : new BmsOperation(operationKind, start + rate * ((double)element.Index / element.PairCount), lane, element.Value));
                     }
                 }
             }
-            return operations;
         }
 
-        private BmsLaneIndex[] PrepareLanes(List<BmsOperation> operations, int count)
+        private BmsLaneIndex[] PrepareLanes(PooledBuffer<BmsOperation> operations, int count)
         {
             bool[] needed = new bool[count];
             bool[] queried = new bool[count];
@@ -546,72 +533,88 @@ internal static partial class ChartInfoParser
     }
 
     /// <summary>座標圧縮と実生成の寿命を分け、要求時だけ生成済みの前駆を参照します。</summary>
-    private sealed class BmsPositionIndex
+    private sealed class BmsPositionIndex : IDisposable
     {
-        private readonly Dictionary<double, int> positions;
+        // 昇順で重複のない座標です。添字を圧縮座標として使います。
+        private readonly PooledBuffer<double> coordinates;
         private readonly BmsFenwick generated;
         private readonly int laneCount;
         private readonly ParseTimeoutGuard timeoutGuard;
+        private int generatedCount;
 
         public ChartTimeline[] Values { get; }
 
         public ChartTimeline First => Values[generated.Select(1)];
 
-        public BmsPositionIndex(List<BmsOperation> operations, int laneCount, double initialBpm, ParseTimeoutGuard timeoutGuard)
+        public BmsPositionIndex(PooledBuffer<BmsOperation> operations, int laneCount, double initialBpm, ParseTimeoutGuard timeoutGuard)
         {
             this.laneCount = laneCount;
             this.timeoutGuard = timeoutGuard;
-            HashSet<double> uniqueCoordinates = [0.0];
+            coordinates = new PooledBuffer<double>(operations.Count + 1);
+            try
+            {
+                CollectCoordinates(operations);
+                Values = new ChartTimeline[coordinates.Count];
+                generated = new BmsFenwick(coordinates.Count);
+                AddGenerated(Position(0.0), new ChartTimeline(0.0, 0.0, laneCount) { Bpm = initialBpm });
+                for (int index = 0; index < operations.Count; index++)
+                {
+                    timeoutGuard.ThrowIfTimedOutEvery(index + 1, "bms_operation_positions");
+                    ref BmsOperation operation = ref operations[index];
+                    if (operation.Kind != BmsOperationKind.Diagnostic)
+                    {
+                        operation.Position = Position(operation.Section);
+                    }
+                }
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        public void Dispose()
+        {
+            coordinates.Dispose();
+        }
+
+        public int Position(double section)
+        {
+            return coordinates.WrittenSpan.BinarySearch(section);
+        }
+
+        private void CollectCoordinates(PooledBuffer<BmsOperation> operations)
+        {
+            coordinates.Add(0.0);
             for (int index = 0; index < operations.Count; index++)
             {
                 timeoutGuard.ThrowIfTimedOutEvery(index + 1, "bms_coordinate_collect");
                 if (operations[index].Kind != BmsOperationKind.Diagnostic)
                 {
-                    uniqueCoordinates.Add(operations[index].Section);
+                    coordinates.Add(operations[index].Section);
                 }
             }
-            List<double> coordinates = [.. uniqueCoordinates];
-            try
+            timeoutGuard.ThrowIfTimedOut("bms_coordinate_sort");
+            Span<double> sorted = coordinates.WrittenSpan;
+            sorted.Sort();
+            int count = 1;
+            for (int index = 1; index < sorted.Length; index++)
             {
-                coordinates.Sort(new CoordinateComparer(timeoutGuard));
-            }
-            catch (InvalidOperationException ex) when (ex.InnerException is ChartInfoParseTimeoutException)
-            {
-                // Sortが比較器の例外を包むため、協調timeoutの失敗分類を保ちます。
-                ExceptionDispatchInfo.Throw(ex.InnerException);
-            }
-            positions = new Dictionary<double, int>(coordinates.Count);
-            double previous = 0.0;
-            for (int index = 0; index < coordinates.Count; index++)
-            {
-                timeoutGuard.ThrowIfTimedOutEvery(index + 1, "bms_coordinate_compress");
-                double value = coordinates[index];
-                if (index == 0 || value.CompareTo(previous) != 0)
+                timeoutGuard.ThrowIfTimedOutEvery(index, "bms_coordinate_compress");
+                if (sorted[index].CompareTo(sorted[count - 1]) != 0)
                 {
-                    positions.Add(value, positions.Count);
-                }
-                previous = value;
-            }
-            Values = new ChartTimeline[positions.Count];
-            generated = new BmsFenwick(positions.Count);
-            int origin = positions[0.0];
-            Values[origin] = new ChartTimeline(0.0, 0.0, laneCount) { Bpm = initialBpm };
-            generated.Add(origin, 1);
-            for (int index = 0; index < operations.Count; index++)
-            {
-                timeoutGuard.ThrowIfTimedOutEvery(index + 1, "bms_operation_positions");
-                BmsOperation operation = operations[index];
-                if (operation.Kind != BmsOperationKind.Diagnostic)
-                {
-                    operation.Position = positions[operation.Section];
-                    operations[index] = operation;
+                    sorted[count++] = sorted[index];
                 }
             }
+            coordinates.Count = count;
         }
 
-        public int Position(double section)
+        private void AddGenerated(int position, ChartTimeline timeline)
         {
-            return positions[section];
+            Values[position] = timeline;
+            generated.Add(position, 1);
+            generatedCount++;
         }
 
         public ChartTimeline Get(int position, double section)
@@ -629,14 +632,13 @@ internal static partial class ChartInfoParser
             }
             double preciseTime = previous.PreciseTimeMicroseconds + previous.StopMicroseconds + 240000.0 * 1000.0 * (section - previous.Section) / previous.Bpm;
             var timeline = new ChartTimeline(section, preciseTime, laneCount) { Bpm = previous.Bpm, Scroll = previous.Scroll };
-            Values[position] = timeline;
-            generated.Add(position, 1);
+            AddGenerated(position, timeline);
             return timeline;
         }
 
         public List<ChartTimeline> FinalValues()
         {
-            var result = new List<ChartTimeline>();
+            var result = new List<ChartTimeline>(generatedCount);
             for (int index = 0; index < Values.Length; index++)
             {
                 timeoutGuard.ThrowIfTimedOutEvery(index + 1, "bms_final_timelines");
@@ -646,17 +648,6 @@ internal static partial class ChartInfoParser
                 }
             }
             return result;
-        }
-
-        private sealed class CoordinateComparer(ParseTimeoutGuard guard) : IComparer<double>
-        {
-            private int count;
-
-            public int Compare(double left, double right)
-            {
-                guard.ThrowIfTimedOutEvery(++count, "bms_coordinate_sort");
-                return left.CompareTo(right);
-            }
         }
     }
 

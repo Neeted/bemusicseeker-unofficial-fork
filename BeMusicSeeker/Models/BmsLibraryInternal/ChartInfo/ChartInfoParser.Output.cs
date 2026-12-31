@@ -124,14 +124,13 @@ internal static partial class ChartInfoParser
 
     private sealed partial class ChartModel
     {
-        /// <summary>譜面文字列に相当するUTF-8を、一つの伸長可能な連続バッファへ書き込みます。</summary>
+        /// <summary>譜面文字列に相当するUTF-8を、呼出し側が所有する一つの伸長可能な連続バッファへ書き込みます。</summary>
         /// <remarks>
         /// 行ごとの中間文字列を作らず、各行を書いた後で出力の要否を判定し、出力しない行は行頭まで書込み位置を戻します。
         /// 完成した領域は呼出し側が一回のSHA-256へ渡します。
         /// </remarks>
-        public ChartUtf8Buffer WriteChartUtf8(ParseTimeoutGuard timeoutGuard)
+        public void WriteChartUtf8(ChartUtf8Buffer output, ParseTimeoutGuard timeoutGuard)
         {
-            var output = new ChartUtf8Buffer();
             output.Append("JUDGERANK:");
             output.AppendInteger(JudgeRank);
             output.Append('\n');
@@ -216,30 +215,32 @@ internal static partial class ChartInfoParser
                     output.Count = lineStart;
                 }
             }
-            return output;
         }
     }
 
     // 整数は固定ASCII書式、doubleはJava書式の結果を使います。
     // 完成した連続領域を一括hashに渡し、検証要求時だけ同じ領域を文字列にします。
-    private sealed class ChartUtf8Buffer
+    private sealed class ChartUtf8Buffer : IDisposable
     {
-        private byte[] buffer = new byte[4096];
+        private readonly PooledBuffer<byte> buffer = new(4096);
 
-        public int Count { get; set; }
+        public int Count { get => buffer.Count; set => buffer.Count = value; }
 
-        public ReadOnlySpan<byte> WrittenSpan => buffer.AsSpan(0, Count);
+        public ReadOnlySpan<byte> WrittenSpan => buffer.WrittenSpan;
+
+        public void Dispose()
+        {
+            buffer.Dispose();
+        }
 
         public void Append(ReadOnlySpan<char> text)
         {
-            EnsureCapacity(Encoding.UTF8.GetMaxByteCount(text.Length));
-            Count += Encoding.UTF8.GetBytes(text, buffer.AsSpan(Count));
+            buffer.Count += Encoding.UTF8.GetBytes(text, buffer.GetSpan(Encoding.UTF8.GetMaxByteCount(text.Length)));
         }
 
         public void Append(char ascii)
         {
-            EnsureCapacity(1);
-            buffer[Count++] = (byte)ascii;
+            buffer.Add((byte)ascii);
         }
 
         /// <summary>譜面文字列とhashが地域設定で変わらないよう、整数をInvariant書式で書き込みます。</summary>
@@ -253,15 +254,6 @@ internal static partial class ChartInfoParser
             else
             {
                 Append(value.ToString(CultureInfo.InvariantCulture));
-            }
-        }
-
-        private void EnsureCapacity(int addition)
-        {
-            int required = checked(Count + addition);
-            if (required > buffer.Length)
-            {
-                Array.Resize(ref buffer, Math.Max(required, checked(buffer.Length * 2)));
             }
         }
     }

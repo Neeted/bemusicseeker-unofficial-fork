@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -112,15 +113,25 @@ internal static partial class ChartInfoParser
         string resolvedSha256 = string.IsNullOrWhiteSpace(sha256) ? ComputeHash(bytes, SHA256.Create()) : sha256;
         if (!string.Equals(extension, ".bmson", StringComparison.OrdinalIgnoreCase))
         {
-            return ParseBmsBytesDetailed(
-                DecodeBms(bytes, encodingName),
-                chartName,
-                string.Equals(extension, ".pms", StringComparison.OrdinalIgnoreCase),
-                diagnostics,
-                resolvedMd5,
-                resolvedSha256,
-                timeoutGuard,
-                retainChartString);
+            Encoding encoding = ResolveBmsEncoding(encodingName);
+            char[] text = ArrayPool<char>.Shared.Rent(encoding.GetMaxCharCount(bytes.Length));
+            try
+            {
+                var input = new BmsInput(text, encoding.GetChars(bytes, text), timeoutGuard);
+                return ParseBmsInput(
+                    input,
+                    chartName,
+                    string.Equals(extension, ".pms", StringComparison.OrdinalIgnoreCase),
+                    diagnostics,
+                    resolvedMd5,
+                    resolvedSha256,
+                    timeoutGuard,
+                    retainChartString);
+            }
+            finally
+            {
+                ArrayPool<char>.Shared.Return(text);
+            }
         }
         try
         {
@@ -136,10 +147,8 @@ internal static partial class ChartInfoParser
         }
     }
 
-    private static ChartInfoParseResult ParseBmsBytesDetailed(string text, string chartName, bool isPms, IList<ChartInfoParseDiagnostic> diagnostics, string md5, string sha256, ParseTimeoutGuard timeoutGuard, bool retainChartString)
+    private static ChartInfoParseResult ParseBmsInput(BmsInput input, string chartName, bool isPms, IList<ChartInfoParseDiagnostic> diagnostics, string md5, string sha256, ParseTimeoutGuard timeoutGuard, bool retainChartString)
     {
-        text ??= string.Empty;
-        var input = new BmsInput(text, timeoutGuard);
         List<int> randomMaxes = input.RandomMaxes;
         if (randomMaxes.Count == 0)
         {
@@ -211,7 +220,8 @@ internal static partial class ChartInfoParser
 
     private static ChartInfoParseResult BuildParseResult(ChartModel model, IReadOnlyList<ChartInfoParseDiagnostic> diagnostics, ParseTimeoutGuard timeoutGuard, bool retainChartString)
     {
-        ChartUtf8Buffer chart = model.WriteChartUtf8(timeoutGuard);
+        using var chart = new ChartUtf8Buffer();
+        model.WriteChartUtf8(chart, timeoutGuard);
         string chartHash = Convert.ToHexStringLower(SHA256.HashData(chart.WrittenSpan));
         return new ChartInfoParseResult(BuildRow(model, chartHash, timeoutGuard), diagnostics,
             retainChartString ? Encoding.UTF8.GetString(chart.WrittenSpan) : null);
@@ -541,7 +551,6 @@ internal static partial class ChartInfoParser
         }
 
         BmsonSoundNote[] notes = [.. channel.Notes.Select(item => item ?? throw new InvalidDataException("bmson sound channel notes must not contain null.")).OrderBy(item => item.Y)];
-        long startMicroseconds = 0L;
         int nextDistinctNoteIndex = 0;
         for (int noteIndex = 0; noteIndex < notes.Length; noteIndex++)
         {
@@ -551,15 +560,10 @@ internal static partial class ChartInfoParser
                 notes,
                 noteIndex,
                 ref nextDistinctNoteIndex);
-            if (!note.Continue)
-            {
-                startMicroseconds = 0L;
-            }
             ChartTimeline timeline = GetBmsonTimeline(timelinesByY, note.Y, resolution, mode);
             long durationMicroseconds = next != null && next.Continue
                 ? GetBmsonTimeline(timelinesByY, next.Y, resolution, mode).TimeMicroseconds - timeline.TimeMicroseconds
                 : 0L;
-            long audioStartMicroseconds = startMicroseconds;
             int lane = note.X > 0 && note.X <= keyAssign.Length ? keyAssign[note.X - 1] : -1;
             if (lane < 0)
             {
@@ -572,11 +576,11 @@ internal static partial class ChartInfoParser
                     ChartNote endNote = FindLongNoteEnd(longNotesByLane[lane], note.Y / resolution);
                     if (endNote != null)
                     {
-                        endNote.SetAudio(soundId, audioStartMicroseconds, durationMicroseconds);
+                        endNote.SetAudio(soundId, durationMicroseconds);
                     }
                     else
                     {
-                        pendingLongNoteEnds[MakeBmsonLongNoteEndKey(note.X, note.Y)] = ChartNote.CreateLong(soundId, LongNoteTypeUndefined, audioStartMicroseconds, durationMicroseconds);
+                        pendingLongNoteEnds[MakeBmsonLongNoteEndKey(note.X, note.Y)] = ChartNote.CreateLong(soundId, LongNoteTypeUndefined, durationMicroseconds);
                     }
                 }
             }
@@ -587,7 +591,7 @@ internal static partial class ChartInfoParser
                     ChartTimeline endTimeline = GetBmsonTimeline(timelinesByY, note.Y + note.Length, resolution, mode);
                     if (!HasAnyNoteInRange(timelinesByY, lane, note.Y, note.Y + note.Length, timeoutGuard) && timeline.Notes[lane] == null)
                     {
-                        var start = ChartNote.CreateLong(soundId, note.Type > 0 && note.Type <= 3 ? note.Type : modelLnMode, audioStartMicroseconds, durationMicroseconds);
+                        var start = ChartNote.CreateLong(soundId, note.Type > 0 && note.Type <= 3 ? note.Type : modelLnMode, durationMicroseconds);
                         string pendingEndKey = MakeBmsonLongNoteEndKey(note.X, note.Y + note.Length);
                         ChartNote end = pendingLongNoteEnds.TryGetValue(pendingEndKey, out ChartNote pendingEnd)
                             ? pendingEnd
@@ -605,14 +609,13 @@ internal static partial class ChartInfoParser
                 }
                 else if (timeline.Notes[lane] == null)
                 {
-                    timeline.SetNote(lane, ChartNote.CreateNormal(soundId, audioStartMicroseconds, durationMicroseconds));
+                    timeline.SetNote(lane, ChartNote.CreateNormal(soundId, durationMicroseconds));
                 }
                 else
                 {
                     timeline.HasBackground = true;
                 }
             }
-            startMicroseconds += durationMicroseconds;
         }
     }
 
@@ -776,11 +779,6 @@ internal static partial class ChartInfoParser
         {
             return Encoding.GetEncoding("shift_jis");
         }
-    }
-
-    private static string DecodeBms(byte[] bytes, string encodingName)
-    {
-        return ResolveBmsEncoding(encodingName).GetString(bytes ?? []);
     }
 
     private static string DecodeBmson(byte[] bytes)
@@ -1372,7 +1370,16 @@ internal static partial class ChartInfoParser
 
         public void SetTimelines(List<ChartTimeline> value, ParseTimeoutGuard timeoutGuard)
         {
-            timelines = [.. value.OrderBy(timeline => timeline.TimeMicroseconds)];
+            timelines = value;
+            for (int index = 1; index < value.Count; index++)
+            {
+                // 座標順は通常そのまま時刻順です。負の小節長などで崩れた場合だけ、同時刻の順を保って並べ替えます。
+                if (value[index].TimeMicroseconds < value[index - 1].TimeMicroseconds)
+                {
+                    timelines = [.. value.OrderBy(timeline => timeline.TimeMicroseconds)];
+                    break;
+                }
+            }
             Summary = ChartSummary.Create(this, timeoutGuard);
         }
 
@@ -1432,7 +1439,6 @@ internal static partial class ChartInfoParser
             {
                 note.Owner = this;
                 note.Section = Section;
-                note.TimeMicroseconds = TimeMicroseconds;
             }
         }
 
@@ -1442,7 +1448,7 @@ internal static partial class ChartInfoParser
         }
     }
 
-    private enum ChartNoteKind
+    private enum ChartNoteKind : byte
     {
         Normal,
         Long,
@@ -1451,13 +1457,12 @@ internal static partial class ChartInfoParser
 
     private sealed class ChartNote
     {
-        private ChartNote(ChartNoteKind kind, int wav, int longType, double damage, long audioStartMicroseconds, long audioDurationMicroseconds)
+        private ChartNote(ChartNoteKind kind, int wav, int longType, double damage, long audioDurationMicroseconds)
         {
             Kind = kind;
             Wav = wav;
             LongType = longType;
             Damage = damage;
-            AudioStartMicroseconds = audioStartMicroseconds;
             AudioDurationMicroseconds = audioDurationMicroseconds;
         }
 
@@ -1477,43 +1482,38 @@ internal static partial class ChartInfoParser
 
         public double Section { get; set; }
 
-        public long TimeMicroseconds { get; set; }
-
-        public long AudioStartMicroseconds { get; private set; }
-
         public long AudioDurationMicroseconds { get; private set; }
 
         public long AudioDurationMilliseconds => AudioDurationMicroseconds / 1000L;
 
         public static ChartNote CreateNormal(int wav)
         {
-            return CreateNormal(wav, 0L, 0L);
+            return CreateNormal(wav, 0L);
         }
 
-        public static ChartNote CreateNormal(int wav, long audioStartMicroseconds, long audioDurationMicroseconds)
+        public static ChartNote CreateNormal(int wav, long audioDurationMicroseconds)
         {
-            return new ChartNote(ChartNoteKind.Normal, wav, LongNoteTypeUndefined, 0.0, audioStartMicroseconds, audioDurationMicroseconds);
+            return new ChartNote(ChartNoteKind.Normal, wav, LongNoteTypeUndefined, 0.0, audioDurationMicroseconds);
         }
 
         public static ChartNote CreateLong(int wav, int longType)
         {
-            return CreateLong(wav, longType, 0L, 0L);
+            return CreateLong(wav, longType, 0L);
         }
 
-        public static ChartNote CreateLong(int wav, int longType, long audioStartMicroseconds, long audioDurationMicroseconds)
+        public static ChartNote CreateLong(int wav, int longType, long audioDurationMicroseconds)
         {
-            return new ChartNote(ChartNoteKind.Long, wav, longType, 0.0, audioStartMicroseconds, audioDurationMicroseconds);
+            return new ChartNote(ChartNoteKind.Long, wav, longType, 0.0, audioDurationMicroseconds);
         }
 
         public static ChartNote CreateMine(double damage)
         {
-            return new ChartNote(ChartNoteKind.Mine, -1, LongNoteTypeUndefined, damage, 0L, 0L);
+            return new ChartNote(ChartNoteKind.Mine, -1, LongNoteTypeUndefined, damage, 0L);
         }
 
-        public void SetAudio(int wav, long audioStartMicroseconds, long audioDurationMicroseconds)
+        public void SetAudio(int wav, long audioDurationMicroseconds)
         {
             Wav = wav;
-            AudioStartMicroseconds = audioStartMicroseconds;
             AudioDurationMicroseconds = audioDurationMicroseconds;
         }
 

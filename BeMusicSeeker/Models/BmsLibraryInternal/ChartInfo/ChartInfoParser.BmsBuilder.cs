@@ -47,7 +47,7 @@ internal static partial class ChartInfoParser
 
         private readonly ParseTimeoutGuard timeoutGuard = timeoutGuard ?? ParseTimeoutGuard.None;
 
-        private readonly List<BmsChannelLine> channelLines = [];
+        private readonly List<BmsInputLine> channelLines = [];
 
         private readonly Dictionary<int, double> bpmTable = [];
 
@@ -89,7 +89,7 @@ internal static partial class ChartInfoParser
 
         public void AddChannelLine(BmsInputLine line)
         {
-            channelLines.Add(new BmsChannelLine(line.Section, line.Channel, line.Data));
+            channelLines.Add(line);
             maxSection = Math.Max(maxSection, line.Section);
         }
 

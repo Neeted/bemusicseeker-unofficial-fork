@@ -194,7 +194,7 @@ RANDOMは、すべて分岐1を最初に試します。使用フラグは行の�
 
 `ParseBytesDetailed` は既定で同じUTF-8出力から検証用の文字列を保持します。`retainChartString: false` では `ChartString` がnullになります。`Parse`・`ParseBytes`・`ChartInfoBuildService.EvaluateSnapshot` は保持を要求せず、行・診断・ハッシュは同じです。[出力方式の判断](../../decisions/chart-info-position-index.md#数値互換と出力)を参照します。
 
-LNの記号と音声長は、文字列の単純な連結ではなく、記号の整数値と長さの加算に対応します。BMSONの音声の切出しの開始・長さも反映します。差異の調査では `tools/chartstring-dump` と `ChartInfoParseResult.ChartString` を行単位で比較し、生成に使ったJava版を明示します。
+LNの記号と音声長は、文字列の単純な連結ではなく、記号の整数値と長さの加算に対応します。ロングノートにはBMSONの音声の切出しの長さも反映し、切出しの開始は含めません。差異の調査では `tools/chartstring-dump` と `ChartInfoParseResult.ChartString` を行単位で比較し、生成に使ったJava版を明示します。
 
 ### BMSONのJSONとイベント
 

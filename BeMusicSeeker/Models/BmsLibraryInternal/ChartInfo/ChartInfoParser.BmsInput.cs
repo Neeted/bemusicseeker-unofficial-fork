@@ -12,7 +12,7 @@ internal static partial class ChartInfoParser
         RANK, DEFEXRANK, EXLEVEL, TOTAL, LNOBJ, LNMODE, BASE
     }
 
-    private readonly struct BmsTextRange(string text, int start, int length)
+    private readonly struct BmsTextRange(char[] text, int start, int length)
     {
         public ReadOnlySpan<char> Span => text.AsSpan(start, length);
 
@@ -37,28 +37,28 @@ internal static partial class ChartInfoParser
         }
     }
 
-    /// <summary>decode文字列を共有し、行の範囲と予約語だけを候補解析前に確定します。</summary>
+    /// <summary>decodeした文字の領域を共有し、行の範囲と予約語だけを候補解析前に確定します。</summary>
     private sealed class BmsInput
     {
         public List<BmsInputLine> Lines { get; } = [];
 
         public List<int> RandomMaxes { get; } = [];
 
-        public BmsInput(string text, ParseTimeoutGuard timeoutGuard)
+        public BmsInput(char[] text, int length, ParseTimeoutGuard timeoutGuard)
         {
             int offset = 0;
             int lineIndex = 0;
-            while (offset < text.Length)
+            while (offset < length)
             {
                 timeoutGuard.ThrowIfTimedOutEvery(++lineIndex, "bms_lex_lines");
                 int start = offset;
-                while (offset < text.Length && text[offset] != '\r' && text[offset] != '\n')
+                while (offset < length && text[offset] != '\r' && text[offset] != '\n')
                 {
                     timeoutGuard.ThrowIfTimedOutEvery(offset - start + 1, "bms_lex_line");
                     offset++;
                 }
                 int end = offset;
-                if (offset < text.Length && text[offset++] == '\r' && offset < text.Length && text[offset] == '\n')
+                if (offset < length && text[offset++] == '\r' && offset < length && text[offset] == '\n')
                 {
                     offset++;
                 }
@@ -93,7 +93,7 @@ internal static partial class ChartInfoParser
 
         public BmsTextRange Raw { get; }
 
-        public BmsTextRange Trimmed { get; }
+        public BmsTextRange Trimmed => Raw.Trim();
 
         public BmsCommand Command { get; }
 
@@ -101,12 +101,13 @@ internal static partial class ChartInfoParser
 
         public int Channel { get; } = -1;
 
-        public BmsTextRange Data { get; }
+        public BmsTextRange Data => Raw.Slice(dataStart);
+
+        private readonly int dataStart;
 
         public BmsInputLine(BmsTextRange raw)
         {
             Raw = raw;
-            Trimmed = raw.Trim();
             ReadOnlySpan<char> line = raw.Span;
             if (Matches(line, "RANDOM", true))
             {
@@ -129,18 +130,19 @@ internal static partial class ChartInfoParser
                 Command = BmsCommand.Channel;
                 Section = (line[1] - '0') * 100 + (line[2] - '0') * 10 + line[3] - '0';
                 Channel = ParseBase36(line[4], line[5]);
-                int dataStart = 6;
-                while (dataStart < line.Length && char.IsWhiteSpace(line[dataStart]))
+                int separator = 6;
+                while (separator < line.Length && char.IsWhiteSpace(line[separator]))
                 {
-                    dataStart++;
+                    separator++;
                 }
-                Data = dataStart < line.Length && line[dataStart] == ':' ? raw.Slice(dataStart + 1) : raw;
+                dataStart = separator < line.Length && line[separator] == ':' ? separator + 1 : 0;
             }
             else
             {
+                ReadOnlySpan<char> trimmed = Trimmed.Span;
                 foreach ((BmsCommand command, string word) in HeaderCommands)
                 {
-                    if (Matches(Trimmed.Span, word, true))
+                    if (Matches(trimmed, word, true))
                     {
                         Command = command;
                         break;
