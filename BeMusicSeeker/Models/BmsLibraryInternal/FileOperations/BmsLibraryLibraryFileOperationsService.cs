@@ -875,6 +875,7 @@ internal sealed class BmsLibraryLibraryFileOperationsService
 
     /// <summary>確定した利用者登録を含む移動元を集約前に除外し、通常の独立選択だけを自動改名へ渡します。</summary>
     /// <param name="registeredBmsRoots">管理出力を除いた確定登録。登録0件も明示的な空一覧を渡します。</param>
+    /// <param name="reportChecked">確認対象の総数・確認済み件数・直前のフォルダの受け手。省略できます。</param>
     public List<FolderAutoRenamePlan> BuildAutoRenamePlans(
         IEnumerable<ChartFile> selectedCharts,
         IEnumerable<string> rootFolders,
@@ -882,7 +883,8 @@ internal sealed class BmsLibraryLibraryFileOperationsService
         bool renameRootFolder,
         Func<IReadOnlyCollection<string>, IReadOnlyList<ChartFile>> createDirectChildSnapshot,
         Func<IEnumerable<ChartFile>, string, string> createFolderPath,
-        Func<string, string> normalizeFolderName = null)
+        Func<string, string> normalizeFolderName = null,
+        Action<int, int, string> reportChecked = null)
     {
         List<string> sourceFolders = [.. (from d in (selectedCharts ?? []).Where(chart => chart != null).Select(chart => DirectoryExt.GetDirectoryNameSimple(chart.Path)).Distinct(StringComparer.OrdinalIgnoreCase)
                                       orderby d.Length
@@ -894,11 +896,16 @@ internal sealed class BmsLibraryLibraryFileOperationsService
             renameRootFolder,
             createDirectChildSnapshot,
             createFolderPath,
-            normalizeFolderName);
+            normalizeFolderName,
+            reportChecked);
     }
 
     /// <summary>空の登録子を含む祖先も保護し、保護対象を除いた後に通常フォルダの包含を縮約します。導入先の従来の同値保護を維持します。</summary>
     /// <param name="registeredBmsRoots">管理出力を除いた確定登録。欠落snapshotを未登録として扱いません。</param>
+    /// <param name="reportChecked">
+    /// 確認対象の総数・確認済み件数・直前のフォルダの受け手。省略できます。総数は変更不要のフォルダを含み、登録の保護で除いたものと祖先へ集約したものを含みません。
+    /// 画面への配送が入力と描画を妨げないよう途中の件数を間引き、開始と全件の終了は必ず知らせます。
+    /// </param>
     public List<FolderAutoRenamePlan> BuildAutoRenamePlansForSourceFolders(
         IEnumerable<string> sourceFolders,
         IEnumerable<string> rootFolders,
@@ -906,7 +913,8 @@ internal sealed class BmsLibraryLibraryFileOperationsService
         bool renameRootFolder,
         Func<IReadOnlyCollection<string>, IReadOnlyList<ChartFile>> createDirectChildSnapshot,
         Func<IEnumerable<ChartFile>, string, string> createFolderPath,
-        Func<string, string> normalizeFolderName = null)
+        Func<string, string> normalizeFolderName = null,
+        Action<int, int, string> reportChecked = null)
     {
         ArgumentNullException.ThrowIfNull(registeredBmsRoots);
         List<string> normalizedSourceFolders = [.. (from d in (sourceFolders ?? [])
@@ -939,7 +947,21 @@ internal sealed class BmsLibraryLibraryFileOperationsService
         Dictionary<string, List<ChartFile>> directChildrenByDirectory = CreateDirectChildrenByDirectory(directChildSnapshot);
         var reservedDestinationFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         List<FolderAutoRenamePlan> plans = [.. rejectedPlans];
-        foreach (string folder in targetFolders)
+        if (targetFolders.Count > 0) { reportChecked?.Invoke(targetFolders.Count, 0, string.Empty); }
+        var sinceLastReport = Stopwatch.StartNew();
+        for (int index = 0; index < targetFolders.Count; index++)
+        {
+            string folder = targetFolders[index];
+            plans.Add(CreatePlan(folder));
+            if (index == targetFolders.Count - 1 || sinceLastReport.ElapsedMilliseconds >= CheckedFolderReportIntervalMs)
+            {
+                reportChecked?.Invoke(targetFolders.Count, index + 1, folder);
+                sinceLastReport.Restart();
+            }
+        }
+        return plans;
+
+        FolderAutoRenamePlan CreatePlan(string folder)
         {
             var plan = new FolderAutoRenamePlan
             {
@@ -949,8 +971,7 @@ internal sealed class BmsLibraryLibraryFileOperationsService
             {
                 if (!LongPathFileSystem.DirectoryExists(folder) || Path.GetPathRoot(folder).Equals(folder, StringComparison.OrdinalIgnoreCase))
                 {
-                    plans.Add(plan);
-                    continue;
+                    return plan;
                 }
                 List<ChartFile> directChildren = directChildrenByDirectory.TryGetValue(folder, out List<ChartFile> children)
                     ? children
@@ -973,10 +994,12 @@ internal sealed class BmsLibraryLibraryFileOperationsService
             {
                 plan = new FolderAutoRenamePlan { SourceDirectory = folder, FailureException = ex };
             }
-            plans.Add(plan);
+            return plan;
         }
-        return plans;
     }
+
+    /// <summary>確認済み件数を知らせる最短の間隔です。</summary>
+    private const long CheckedFolderReportIntervalMs = 100;
 
     private static Dictionary<string, List<ChartFile>> CreateDirectChildrenByDirectory(IEnumerable<ChartFile> charts)
     {

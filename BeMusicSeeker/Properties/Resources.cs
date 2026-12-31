@@ -3201,6 +3201,15 @@ public class Resources
     /// <summary>フォルダ名の自動変更を表す進捗行名を取得します。</summary>
     public static string Statusbar_progress_task_folder_rename => ResourceManager.GetString("Statusbar_progress_task_folder_rename", resourceCulture);
 
+    /// <summary>フォルダ名の自動変更で、総数が決まる前の確認中を表す進捗行の文言を取得します。</summary>
+    public static string Statusbar_progress_folder_rename_checking => ResourceManager.GetString("Statusbar_progress_folder_rename_checking", resourceCulture);
+
+    /// <summary>フォルダ名の自動変更で、変更対象の確認件数を表す進捗行の書式を取得します。</summary>
+    public static string Statusbar_progress_folder_rename_checking_format => ResourceManager.GetString("Statusbar_progress_folder_rename_checking_format", resourceCulture);
+
+    /// <summary>フォルダ名の自動変更をライブラリへ反映している進捗行の文言を取得します。</summary>
+    public static string Statusbar_progress_folder_rename_applying => ResourceManager.GetString("Statusbar_progress_folder_rename_applying", resourceCulture);
+
     /// <summary>重複ファイルチェックのフォルダ統合・重複削除の実行中を表す進捗行名を取得します。</summary>
     public static string Statusbar_progress_task_duplicate_maintenance => ResourceManager.GetString("Statusbar_progress_task_duplicate_maintenance", resourceCulture);
 

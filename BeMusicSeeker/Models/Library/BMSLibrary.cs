@@ -9211,25 +9211,6 @@ public partial class BMSLibrary : ObservableObject
         return libraryMutationOwner.FixInstallationDirectoryCharts(charts, approvedDuplicateRemovalChartPaths, notices, capability);
     }
 
-    internal bool HasAutoRenameAllChartFolderTargets(string parentDir = null)
-    {
-        bool hasTargets = false;
-        libraryMutationOwner.RunWithFolderMoveReadLocks(
-            () => hasTargets = HasActionableAutoRenamePlan(CreateAutoRenameAllChartFolderPlansUnsafe(parentDir)));
-        return hasTargets;
-    }
-
-    private List<FolderAutoRenamePlan> CreateAutoRenameAllChartFolderPlansUnsafe(string parentDir)
-    {
-        return libraryMutationOwner.BuildAutoRenamePlansForSourceFolders(parentDir);
-    }
-
-    private static bool HasActionableAutoRenamePlan(IEnumerable<FolderAutoRenamePlan> plans)
-    {
-        return (plans ?? []).Any(plan => !string.IsNullOrWhiteSpace(plan?.SourceDirectory)
-            && !string.IsNullOrWhiteSpace(plan.DestinationDirectory));
-    }
-
     private void FlushAutoRenamePostCommitEffects(
         AutoRenameBatchResult result,
         ExceptionDispatchInfo primaryFailure,

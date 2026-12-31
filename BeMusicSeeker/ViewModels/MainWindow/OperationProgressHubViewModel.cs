@@ -564,10 +564,7 @@ public sealed partial class OperationProgressHubViewModel : ViewModel
             }
             if (renameProgress is { IsCompleted: false } rename)
             {
-                int total = Math.Max(0, rename.TotalCount);
-                int processed = Math.Clamp(rename.ProcessedCount, 0, Math.Max(1, total));
-                rows.Add(new("rename", BeMusicSeeker.Properties.Resources.Statusbar_progress_task_folder_rename + " " + processed + "/" + total,
-                    rename.CurrentPath ?? string.Empty, processed, Math.Max(1, total), total <= 0));
+                rows.Add(CreateFolderRenameRow(rename));
             }
             if (duplicateMaintenanceProgress is { IsActive: true } duplicateMaintenance)
             {
@@ -652,6 +649,22 @@ public sealed partial class OperationProgressHubViewModel : ViewModel
             progress.Processed, Math.Max(1, progress.Total),
             Action: progress.CanCancel ? OperationProgressAction.CancelScoreViewerRegistration : OperationProgressAction.None)
         { ExecutionId = progress.ExecutionId };
+    }
+
+    /// <summary>フォルダ自動改名の行を現在の資源で作ります。確認・改名・反映の段階を文言で区別し、総数のない段階は不定で示します。</summary>
+    private static OperationProgressRow CreateFolderRenameRow(FolderAutoRenameProgressSnapshot progress)
+    {
+        int total = Math.Max(0, progress.TotalCount);
+        int processed = Math.Clamp(progress.ProcessedCount, 0, Math.Max(1, total));
+        string label = progress.Phase switch
+        {
+            FolderAutoRenameProgressPhase.Checking => total > 0
+                ? string.Format(Properties.Resources.Statusbar_progress_folder_rename_checking_format, processed, total)
+                : Properties.Resources.Statusbar_progress_folder_rename_checking,
+            FolderAutoRenameProgressPhase.Applying => Properties.Resources.Statusbar_progress_folder_rename_applying,
+            _ => Properties.Resources.Statusbar_progress_task_folder_rename + " " + processed + "/" + total
+        };
+        return new("rename", label, progress.CurrentPath ?? string.Empty, processed, Math.Max(1, total), total <= 0);
     }
 
     /// <summary>譜面削除の行を現在の資源で作ります。物理処理中だけ対象と取消を示し、反映中は取消できないことを段階名で示します。</summary>

@@ -559,6 +559,41 @@ public sealed class BmsLibraryLibraryFileOperationsServiceTests
         Assert.AreEqual("C:\\Lib\\Dst\\A\\a.bms", pathChange.NewPath);
     }
 
+    /// <summary>確認の件数は変更不要のフォルダを含み、祖先へ集約した子と登録の保護で除いたフォルダを含まない。名前計算の前に開始を、最後に全件の終了を知らせる。</summary>
+    [TestMethod]
+    public void BuildAutoRenamePlans_ReportsCheckedTargetsIncludingUnchangedOnly()
+    {
+        WithTemporaryDirectory(delegate (string tempDirectoryPath)
+        {
+            string changed = Path.Combine(tempDirectoryPath, "Old");
+            string unchanged = Path.Combine(tempDirectoryPath, "Unchanged");
+            string registered = Path.Combine(tempDirectoryPath, "Registered");
+            string[] folders = [changed, unchanged, Path.Combine(changed, "Child"), registered];
+            foreach (string folder in folders) { Directory.CreateDirectory(folder); }
+            ChartFile[] charts = [.. folders.Select(folder => CreateFile(Path.Combine(folder, "chart.bms")))];
+            var events = new List<string>();
+            var counts = new List<(int Total, int Processed)>();
+
+            List<FolderAutoRenamePlan> plans = new BmsLibraryLibraryFileOperationsService().BuildAutoRenamePlans(
+                charts, [], [registered], renameRootFolder: true, _ => charts,
+                (children, parent) =>
+                {
+                    events.Add("name");
+                    return children.Single().Path == charts[0].Path ? Path.Combine(parent, "New") : unchanged;
+                },
+                reportChecked: (total, processed, _) => { events.Add("count"); counts.Add((total, processed)); });
+
+            Assert.AreEqual("count", events[0]);
+            Assert.AreEqual((2, 0), counts[0]);
+            Assert.AreEqual((2, 2), counts[^1]);
+            Assert.IsTrue(counts.All(item => item.Total == 2));
+            CollectionAssert.AreEqual(counts.Select(item => item.Processed).Order().ToArray(), counts.Select(item => item.Processed).ToArray());
+            Assert.AreEqual(3, plans.Count);
+            Assert.AreEqual(registered, plans.Single(plan => plan.FailureException != null).SourceDirectory);
+            Assert.AreEqual(changed, plans.Single(plan => plan.DestinationDirectory != null).SourceDirectory);
+        });
+    }
+
     /// <summary>親子を同時選択した自動renameは親だけを計画し、既存宛先にsuffixを付けて二重移動や衝突上書きを検出する。</summary>
     /// <remarks>実ディレクトリの存在・衝突を観測し、譜面metadataは既存の直接子取得callbackで条件を渡す。</remarks>
     [TestMethod]

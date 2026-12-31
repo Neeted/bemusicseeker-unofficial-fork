@@ -19,7 +19,7 @@ public sealed class FolderAutoRenameWorkflowOwnerTests
 {
     private readonly ApplicationDatabaseScope databaseScope = new();
 
-    /// <summary>実自動改名の大小文字変更を混在・子階層へ適用し、同tokenの保存・保守・索引・Package・保留候補・一覧を一回反映します。同じ一覧行からの次要求も最終配置へ到達します。</summary>
+    /// <summary>実自動改名の大小文字変更を混在・子階層へ適用し、同tokenの保存・保守・索引・Package・保留候補・一覧を一回反映します。進捗は確認・改名・反映の順に進み、活動は確認から途切れません。同じ一覧行からの次要求も最終配置へ到達します。</summary>
     [TestMethod]
     public async Task SelectedRequest_CaseOnlyRenamesMixedSubtreeWithProductionFileSystem()
     {
@@ -82,10 +82,17 @@ public sealed class FolderAutoRenameWorkflowOwnerTests
             handledVersion = batch.LatestVersion;
             publications++;
         };
-        var playback = new NoOpChartMutationPlaybackPort();
-        var owner = new FolderAutoRenameWorkflowOwner(library.OperationAdmission, new ChartMutationActivityOwner(),
+        var activity = new ChartMutationActivityOwner();
+        var activityStates = new List<bool>();
+        activity.ActivityChanged += (_, _) => activityStates.Add(activity.IsActive);
+        var progress = new List<FolderAutoRenameProgressSnapshot>();
+        FolderAutoRenameProgressSnapshot? progressAtStop = null;
+        bool activeAtStop = false;
+        var playback = new ObservingPlaybackPort(() => { progressAtStop = progress[^1]; activeAtStop = activity.IsActive; });
+        var owner = new FolderAutoRenameWorkflowOwner(library.OperationAdmission, activity,
             new BmsLibraryFolderAutoRenameMutationPort(), playback, action => action(), action => action(), new AcceptedFolderDialogService());
         owner.AttachLibrary(library);
+        owner.ProgressChanged += progress.Add;
         FolderAutoRenameCompletionReceipt? completion = null;
         FolderAutoRenameFailure? failure = null;
         int terminals = 0;
@@ -99,6 +106,12 @@ public sealed class FolderAutoRenameWorkflowOwnerTests
             await owner.WaitForIdleAsync();
             Assert.IsNull(failure); Assert.IsNotNull(completion);
             Assert.AreEqual(1, terminals); Assert.AreEqual(1, playback.StopCount); Assert.AreEqual(1, publications);
+            CollectionAssert.AreEqual(new[] { "Checking:0", "Checking:1", "Checking:0", "Renaming:1", "Applying:0", "completed" }, DescribePhases(progress));
+            Assert.AreEqual(1, progress.Last(item => item.Phase == FolderAutoRenameProgressPhase.Checking && item.TotalCount > 0).ProcessedCount);
+            Assert.IsNotNull(progressAtStop);
+            Assert.AreEqual("Checking:0", DescribePhases([progressAtStop]).Single(), "再生停止の間は総数なしの確認中を維持します。");
+            Assert.IsTrue(activeAtStop);
+            CollectionAssert.AreEqual(new[] { true, false }, activityStates);
             Assert.IsFalse(library.OperationAdmission.IsActive);
             Assert.AreEqual(1, completion.SessionReceipt.ConfirmedChangeCount);
             Assert.AreEqual(2, completion.SessionReceipt.CatalogChartPathChangeCount);
@@ -152,7 +165,7 @@ public sealed class FolderAutoRenameWorkflowOwnerTests
     }
 
     /// <summary>
-    /// 実移動だけで管理出力との交差を判定し、診断だけなら再生を止めない。実交差のBusyではFS・DB・再生停止・進捗・完了/失敗/終端の通知を作らず、
+    /// 実移動だけで管理出力との交差を判定し、診断だけなら再生を止めない。実交差のBusyではFS・DB・再生停止・完了/失敗/終端の通知を作らず、確認中の進捗を消し、
     /// LとPを解放して受付使用中の警告（本文・題名・Exclamation・OK）を一度だけ表示する。解放後の新規要求は警告なしで確定することで、予約・交差誤判定・一般失敗への置換を検出する。
     /// </summary>
     /// <remarks>実計画・本番port・共通受付からFS移動とSQLite保存、通知終端まで接続する。局所portでは実交差判定と保存の接続を代用できない。</remarks>
@@ -208,7 +221,7 @@ public sealed class FolderAutoRenameWorkflowOwnerTests
                 if (args.PropertyName == nameof(BMSLibrary.NormalLibraryRefreshNotificationVersion)) { refreshCount++; }
             };
             var dialogs = new AcceptedFolderDialogService();
-            int progressEvents = 0;
+            var progress = new List<FolderAutoRenameProgressSnapshot>();
             owner = new FolderAutoRenameWorkflowOwner(library.OperationAdmission, new ChartMutationActivityOwner(),
                 new BmsLibraryFolderAutoRenameMutationPort(preparedBatch: batch), playback, action => action(), action => action(),
                 dialogs);
@@ -216,7 +229,7 @@ public sealed class FolderAutoRenameWorkflowOwnerTests
             owner.FailurePublished += value => failure = value;
             owner.CompletionPublished += value => completion = value;
             owner.TerminalPublished += () => terminalCount++;
-            owner.ProgressChanged += _ => progressEvents++;
+            owner.ProgressChanged += progress.Add;
             Assert.IsTrue(library.Lr2Synchronization.PlaylistOperationAdmission.TryEnter(out held));
             Assert.AreEqual(FolderAutoRenameRequestStatus.Started, await owner.RequestStartSelectedAsync(selected.Select(CreatePhysicalTarget).ToArray()));
             await owner.WaitForIdleAsync();
@@ -226,7 +239,8 @@ public sealed class FolderAutoRenameWorkflowOwnerTests
                 Assert.IsNull(failure, "対象別受付の使用中は一般の失敗として通知しません。");
                 Assert.IsNull(completion);
                 Assert.AreEqual(0, terminalCount);
-                Assert.AreEqual(0, progressEvents);
+                CollectionAssert.AreEqual(new[] { "Checking:0", "completed" }, DescribePhases(progress));
+                progress.Clear();
                 UiMessageRequest warning = dialogs.Messages.Single();
                 Assert.AreEqual(BeMusicSeeker.Properties.Resources.Warn_LibraryOperationBusy, warning.MessageBoxText);
                 Assert.AreEqual(BeMusicSeeker.Properties.Resources.Warning, warning.Caption);
@@ -247,6 +261,10 @@ public sealed class FolderAutoRenameWorkflowOwnerTests
             Assert.AreEqual(1, terminalCount);
             Assert.IsNotNull(completion);
             int expected = scenario == "diagnostics" ? 0 : 2;
+            CollectionAssert.AreEqual(expected == 0
+                ? new[] { "Checking:0", "Renaming:1", "completed" }
+                : new[] { "Checking:0", "Renaming:3", "Applying:0", "completed" }, DescribePhases(progress));
+            Assert.IsFalse(progress.Any(item => item.CurrentPath == noChange));
             Assert.AreEqual(expected == 0 ? 0 : 1, playback.StopCount);
             Assert.AreEqual(expected, completion.SessionReceipt.ConfirmedChangeCount);
             Assert.AreEqual(expected == 0 ? 0 : 1, refreshCount);
@@ -299,11 +317,117 @@ public sealed class FolderAutoRenameWorkflowOwnerTests
         }
     }
 
+    /// <summary>
+    /// 対象の確認中は進捗と活動を示し、改名へ進まない各終端で行を消して活動とLを解放する。対象別受付の拒否では行を消してから警告を一度だけ出し、
+    /// 世代の失効後は、消去より前から配送を待っていた件数も、後から書かれた件数も届けない。確認後からの表示、消し残し、活動の漏れ、失効後の行の復活を検出する。
+    /// </summary>
+    [TestMethod]
+    [DataRow("playlist-busy")]
+    [DataRow("prepare-throws")]
+    [DataRow("library-replaced")]
+    [DataRow("shutdown")]
+    public async Task Preparation_ShowsCheckingAndHoldsActivityUntilEveryNonMutatingTerminal(string scenario)
+    {
+        using var workspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
+        string root = CreateRoot(workspace);
+        BMSLibrary library = CreateLibrary(root, "song.db");
+        BMSLibrary replacement = CreateLibrary(Directory.CreateDirectory(Path.Combine(root, "Replacement")).FullName, "song.db");
+        var gate = new ChartFileOperationSynchronizer();
+        var activity = new ChartMutationActivityOwner();
+        var activityStates = new List<bool>();
+        activity.ActivityChanged += (_, _) => activityStates.Add(activity.IsActive);
+        var playback = new NoOpChartMutationPlaybackPort();
+        var progress = new List<FolderAutoRenameProgressSnapshot>();
+        var preparationFailure = new IOException("preparation failed");
+        string[]? phasesAtEntry = null;
+        bool activeAtEntry = false;
+        bool gateHeldAtEntry = false;
+        bool clearedAtWarning = false;
+        var waitingNotifications = new Queue<Action>();
+        bool holdNotifications = false;
+        FolderAutoRenameWorkflowOwner? owner = null;
+        var port = new PreparingFolderAutoRenameMutationPort(writer =>
+        {
+            phasesAtEntry = DescribePhases(progress);
+            activeAtEntry = activity.IsActive;
+            gateHeldAtEntry = !gate.CanEnter;
+            writer.TryWrite(new FolderAutoRenameProgressUpdate(2, 1, "first", FolderAutoRenameProgressPhase.Checking));
+            switch (scenario)
+            {
+                case "playlist-busy": return false;
+                case "prepare-throws": throw preparationFailure;
+            }
+            // UIスレッドからの失効は行の消去を即時に届けるため、UIの順番を待つ件数より先になる。
+            holdNotifications = true;
+            writer.TryWrite(new FolderAutoRenameProgressUpdate(2, 2, "waiting", FolderAutoRenameProgressPhase.Checking));
+            holdNotifications = false;
+            if (scenario == "library-replaced") { owner!.AttachLibrary(replacement); } else { owner!.RequestShutdown(); }
+            Assert.AreEqual(1, waitingNotifications.Count);
+            DrainNotifications(waitingNotifications);
+            writer.TryWrite(new FolderAutoRenameProgressUpdate(2, 2, "second", FolderAutoRenameProgressPhase.Checking));
+            return true;
+        });
+        var dialogs = new AcceptedFolderDialogService { MessageRequested = () => clearedAtWarning = progress[^1].IsCompleted };
+        owner = new FolderAutoRenameWorkflowOwner(gate, activity, port, playback, action => action(),
+            action => { if (holdNotifications) { waitingNotifications.Enqueue(action); } else { action(); } }, dialogs);
+        owner.AttachLibrary(library);
+        owner.ProgressChanged += progress.Add;
+        var failures = new List<FolderAutoRenameFailure>();
+        int completions = 0;
+        int terminals = 0;
+        owner.FailurePublished += failures.Add;
+        owner.CompletionPublished += _ => completions++;
+        owner.TerminalPublished += () => terminals++;
+        try
+        {
+            Assert.AreEqual(FolderAutoRenameRequestStatus.Started, await owner.RequestStartSelectedAsync(CreateSelectedTargets()));
+            await owner.WaitForIdleAsync();
+
+            CollectionAssert.AreEqual(new[] { "Checking:0" }, phasesAtEntry);
+            Assert.IsTrue(activeAtEntry);
+            Assert.IsTrue(gateHeldAtEntry);
+            CollectionAssert.AreEqual(new[] { "Checking:0", "Checking:2", "completed" }, DescribePhases(progress));
+            Assert.IsFalse(progress.Any(item => item.CurrentPath is "waiting" or "second"), "失効後の確認件数は届けません。");
+            CollectionAssert.AreEqual(new[] { true, false }, activityStates);
+            Assert.IsTrue(gate.CanEnter);
+            Assert.AreEqual(0, port.RenameCount);
+            Assert.AreEqual(0, playback.StopCount);
+            Assert.AreEqual(0, completions);
+            bool failed = scenario == "prepare-throws";
+            Assert.AreEqual(failed ? 1 : 0, failures.Count);
+            Assert.AreEqual(failed ? 1 : 0, terminals);
+            if (failed) { Assert.AreSame(preparationFailure, failures[0].Exception); }
+            bool busy = scenario == "playlist-busy";
+            Assert.AreEqual(busy ? 1 : 0, dialogs.Messages.Count);
+            Assert.AreEqual(busy ? 1 : 0, dialogs.BusyWarnings);
+            Assert.AreEqual(busy, clearedAtWarning, "警告より前に進捗行を消します。");
+        }
+        finally
+        {
+            await owner.WaitForIdleAsync();
+            library.RequestShutdown("folder-auto-rename-preparation-test");
+            replacement.RequestShutdown("folder-auto-rename-preparation-test");
+            DeleteRoot(root);
+        }
+    }
+
+    /// <summary>進捗を段階と総数で表し、連続する同じ値を一つにまとめます。間引きと件数の増加は区別しません。</summary>
+    private static string[] DescribePhases(IEnumerable<FolderAutoRenameProgressSnapshot> progress)
+    {
+        var phases = new List<string>();
+        foreach (FolderAutoRenameProgressSnapshot item in progress)
+        {
+            string phase = item.IsCompleted ? "completed" : item.Phase + ":" + item.TotalCount;
+            if (phases.Count == 0 || phases[^1] != phase) { phases.Add(phase); }
+        }
+        return [.. phases];
+    }
+
     private static ChartOperationTarget CreatePhysicalTarget(ChartFile chart) => new(chart, null, ChartOperationSourceScope.Library,
         isOwned: true, isPending: false, isPlaylistMissing: false, ChartOperationCapabilities.MoveInLibrary);
 
     /// <summary>
-    /// 選択要求の同じ譜面を処理へ渡し、初期・途中・終端進捗から完了receipt・終端通知の順に公開して、対象差替えや終端順序の逆転を検出する。
+    /// 選択要求の同じ譜面を処理へ渡し、確認中・途中・終端進捗から完了receipt・終端通知の順に公開して、対象差替えや終端順序の逆転を検出する。
     /// </summary>
     [TestMethod]
     public async Task SelectedRequest_PublishesTerminalProgressBeforeCompletion()
@@ -344,7 +468,8 @@ public sealed class FolderAutoRenameWorkflowOwnerTests
                 {
                     events.Add(progress.IsCompleted
                         ? "terminal"
-                        : progress.ProcessedCount == 0 ? "initial" : "progress");
+                        : progress.Phase == FolderAutoRenameProgressPhase.Checking && progress.TotalCount == 0 ? "checking"
+                        : progress.Phase == FolderAutoRenameProgressPhase.Renaming && progress.TotalCount == 2 ? "progress" : "unexpected");
                 }
             };
             owner.CompletionPublished += publishedReceipt =>
@@ -368,7 +493,7 @@ public sealed class FolderAutoRenameWorkflowOwnerTests
             await TestUiDispatcherHost.AwaitNotificationAsync(completion.Task, owner.WaitForIdleAsync(), "FolderAutoRenameWorkflowOwnerTests.completion");
             await owner.WaitForIdleAsync();
             CollectionAssert.AreEqual(
-                new[] { "initial", "progress", "terminal", "completion", "terminal-published" },
+                new[] { "checking", "progress", "terminal", "completion", "terminal-published" },
                 events.ToArray());
             Assert.IsNotNull(receipt);
             ChartFolderAutoRenameRequest completedRequest = observedRequest!;
@@ -739,10 +864,10 @@ public sealed class FolderAutoRenameWorkflowOwnerTests
     }
 
     /// <summary>
-    /// 全フォルダ要求の対象判定は呼出し元と別threadで行い、実対象がなければ進捗・変更を始めず、UI上の重い判定や空実行を検出する。
+    /// 全フォルダ要求の対象判定は呼出し元と別threadで行い、実対象がなければ確認中の進捗を消して案内も変更も行わず、UI上の重い判定や空実行、消し残しを検出する。
     /// </summary>
     [TestMethod]
-    public async Task AllRequestWithoutActionableTargets_DoesNotStartProgressOrMutation()
+    public async Task AllRequestWithoutActionableTargets_ClearsCheckingWithoutMutation()
     {
 
         using var caseWorkspace = TestWorkspace.Create(TestRunDirectory.RootDirectory);
@@ -754,13 +879,17 @@ public sealed class FolderAutoRenameWorkflowOwnerTests
         {
             BMSLibrary library = CreateLibrary(root, "song.db");
             int executorCalls = 0;
-            int progressCalls = 0;
+            var progress = new List<FolderAutoRenameProgressSnapshot>();
+            var gate = new ChartFileOperationSynchronizer();
+            var activity = new ChartMutationActivityOwner();
+            var playback = new NoOpChartMutationPlaybackPort();
+            bool activeAtCheck = false;
             int callerThreadId = Thread.CurrentThread.ManagedThreadId;
             int checkerThreadId = 0;
             var dialogs = new AcceptedFolderDialogService();
-            owner = CreateOwner(
-                (current, request, progress) => throw new InvalidOperationException("selected route was not expected"),
-                (current, parentDirectory, progress) =>
+            owner = new FolderAutoRenameWorkflowOwner(gate, activity, new DelegateFolderAutoRenameMutationPort(
+                (current, request, writer) => throw new InvalidOperationException("selected route was not expected"),
+                (current, parentDirectory, writer) =>
                 {
                     Interlocked.Increment(ref executorCalls);
                     return CreateCommittedRenameResult();
@@ -768,8 +897,10 @@ public sealed class FolderAutoRenameWorkflowOwnerTests
                 (current, parentDirectory) =>
                 {
                     checkerThreadId = Thread.CurrentThread.ManagedThreadId;
+                    activeAtCheck = activity.IsActive;
                     return false;
-                },
+                }),
+                playback,
                 action => Task.Factory.StartNew(
                     action,
                     CancellationToken.None,
@@ -778,12 +909,17 @@ public sealed class FolderAutoRenameWorkflowOwnerTests
                 action => action(),
                 dialogs: dialogs);
             owner.AttachLibrary(library);
-            owner.ProgressChanged += _ => Interlocked.Increment(ref progressCalls);
+            owner.ProgressChanged += progress.Add;
 
             await owner.RequestStartAllAsync(root);
             await owner.WaitForIdleAsync();
             Assert.AreEqual(0, executorCalls);
-            Assert.AreEqual(0, progressCalls);
+            CollectionAssert.AreEqual(new[] { "Checking:0", "completed" }, DescribePhases(progress));
+            Assert.IsTrue(activeAtCheck);
+            Assert.IsFalse(activity.IsActive);
+            Assert.IsTrue(gate.CanEnter);
+            Assert.AreEqual(0, playback.StopCount);
+            Assert.AreEqual(0, dialogs.Messages.Count);
             Assert.AreNotEqual(callerThreadId, checkerThreadId);
             Assert.AreEqual(1, dialogs.ConfirmationCalls);
         }
@@ -2174,6 +2310,48 @@ public sealed class FolderAutoRenameWorkflowOwnerTests
         }
     }
 
+    /// <summary>再生停止の時点の状態を観測します。</summary>
+    private sealed class ObservingPlaybackPort(Action onStop) : IChartMutationPlaybackPort
+    {
+        internal int StopCount { get; private set; }
+
+        public Task StopPlaybackForMutationAsync()
+        {
+            StopCount++;
+            onStop();
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>対象の確認だけを差し替え、改名へ進んだ回数を数えます。</summary>
+    private sealed class PreparingFolderAutoRenameMutationPort(Func<IFolderAutoRenameProgressWriter, bool> prepare) : IFolderAutoRenameMutationPort
+    {
+        internal int RenameCount { get; private set; }
+
+        public bool TryPreparePhysicalMutation(BMSLibrary library, ChartFolderAutoRenameRequest request,
+            string parentDirectory, bool allFolders, LibraryFileMutationCapability capability,
+            IFolderAutoRenameProgressWriter progressWriter,
+            out IFolderAutoRenameMutationPort prepared, out LibraryFileMutationLease playlistLease)
+        {
+            prepared = this;
+            playlistLease = null!;
+            return prepare(progressWriter);
+        }
+
+        public bool HasTargets(BMSLibrary library, string parentDirectory) => true;
+
+        public FolderAutoRenameExecutionResult RenameSelectedWithProgress(BMSLibrary library, ChartFolderAutoRenameRequest request,
+            IFolderAutoRenameProgressWriter progressWriter, LibraryOperationNotices notices)
+        {
+            RenameCount++;
+            return new FolderAutoRenameExecutionResult();
+        }
+
+        public AutoRenameBatchResult RenameAllWithReceiptWithProgress(BMSLibrary library, string parentDirectory,
+            IFolderAutoRenameProgressWriter progressWriter, LibraryOperationNotices notices) =>
+            throw new AssertFailedException("all route was not expected");
+    }
+
     private sealed class DelegateFolderAutoRenameMutationPort : IFolderAutoRenameMutationPort
     {
         private readonly Func<BMSLibrary, ChartFolderAutoRenameRequest, IFolderAutoRenameProgressWriter, FolderAutoRenameExecutionResult> executeSelected;
@@ -2264,12 +2442,16 @@ public sealed class FolderAutoRenameWorkflowOwnerTests
             pendingConfirmation.TrySetResult(ConfirmationResult);
         }
 
+        /// <summary>通知の表示を要求された時点で呼びます。</summary>
+        internal Action? MessageRequested { get; init; }
+
         /// <summary>表示を要求された通知です。</summary>
         internal List<UiMessageRequest> Messages { get; } = [];
 
         public Task<UiDialogResult> ShowMessageAsync(UiMessageRequest request, CancellationToken cancellationToken = default)
         {
             lock (Messages) { Messages.Add(request); }
+            MessageRequested?.Invoke();
             return Task.FromResult(UiDialogResult.FromMessageBoxResult(MessageBoxResult.OK));
         }
 

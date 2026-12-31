@@ -2,6 +2,7 @@ using System.IO;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.TestSupport.Components;
+using BeMusicSeeker.ViewModels;
 using static BeMusicSeeker.TestSupport.Components.OwnedChartCollectionTestSupport;
 
 namespace BeMusicSeeker.Tests;
@@ -33,10 +34,13 @@ public sealed class OwnedChartCollectionInstalledOverlayTests
             SetLibraryFilesWithoutNotification(library, [bmsFile]);
             SetLibraryBmsonSongsWithoutNotification(library, []);
 
-            Assert.IsFalse(library.HasAutoRenameAllChartFolderTargets(rootPath));
+            Assert.AreEqual(1, library.BmsCharts.Count());
+            FolderMoveBatch batch = library.PrepareAutoRenameBatch([], rootPath, allFolders: true, new RecordingFolderAutoRenameProgressWriter());
+            Assert.IsFalse(new BmsLibraryFolderAutoRenameMutationPort(preparedBatch: batch).HasTargets(library, rootPath));
             Assert.IsFalse(library.AutoRenameAllChartFoldersWithProgress(
                 rootPath,
                 new RecordingFolderAutoRenameProgressWriter(), new LibraryOperationNotices()).HasActionablePlan);
+            Assert.IsTrue(File.Exists(chartPath));
         });
     }
 

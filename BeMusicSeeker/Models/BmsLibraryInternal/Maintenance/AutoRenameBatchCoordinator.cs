@@ -28,14 +28,14 @@ internal sealed class AutoRenameBatchCoordinator
     /// <param name="mutationCapability">外側のfolder mutation leaseが保持するlive capability。</param>
     /// <param name="postLeaseNotifications">Publications released only after the outer lease exits.</param>
     /// <param name="notices">この操作の案内を集める入れ物。実scopeのPが取得できないBusyの案内を加えます。</param>
-    /// <param name="progressReporter">Optional item-level progress reporter.</param>
+    /// <param name="progressReporter">計画ごとの件数と、一件以上移動した場合の確定前の反映段階の進捗の受け手。省略できます。</param>
     /// <returns>LR2 同期を含む操作単位の session 結果と、解放後に公開する診断。</returns>
     internal AutoRenameBatchResult ApplyWithSessionReceipt(
         FolderMoveBatch batch,
         LibraryFileMutationCapability mutationCapability,
         ICollection<Action> postLeaseNotifications,
         LibraryOperationNotices notices,
-        Action<int, int, string> progressReporter = null)
+        Action<FolderAutoRenameProgressUpdate> progressReporter = null)
     {
         ArgumentNullException.ThrowIfNull(mutationCapability);
         ArgumentNullException.ThrowIfNull(batch);
@@ -56,7 +56,7 @@ internal sealed class AutoRenameBatchCoordinator
             message: "auto_rename_folders_batch start op=" + operationId
             + " planCount=" + planList.Count
             + " progressTotal=" + progressTotal));
-        ReportAutoRenameProgress(
+        ReportAutoRenameItemProgress(
             progressReporter,
             progressTotal,
             progressProcessed,
@@ -194,7 +194,7 @@ internal sealed class AutoRenameBatchCoordinator
                 if (reportProgress)
                 {
                     progressProcessed = Math.Min(progressProcessed + 1, progressTotal);
-                    ReportAutoRenameProgress(
+                    ReportAutoRenameItemProgress(
                         progressReporter,
                         progressTotal,
                         progressProcessed,
@@ -207,6 +207,10 @@ internal sealed class AutoRenameBatchCoordinator
         moveLoopStopwatch.Stop();
         metrics.MoveLoopMs = moveLoopStopwatch.ElapsedMilliseconds;
 
+        if (appliedPlanCount > 0)
+        {
+            ReportAutoRenameProgress(progressReporter, FolderAutoRenameProgressUpdate.Applying, diagnostics);
+        }
         var sessionCommitStopwatch = Stopwatch.StartNew();
         LibraryMutationSessionReceipt sessionReceipt = session.Commit();
         sessionCommitStopwatch.Stop();
@@ -288,28 +292,39 @@ internal sealed class AutoRenameBatchCoordinator
                 && !string.IsNullOrWhiteSpace(plan.DestinationDirectory));
     }
 
-    private static void ReportAutoRenameProgress(
-        Action<int, int, string> progressReporter,
+    private static void ReportAutoRenameItemProgress(
+        Action<FolderAutoRenameProgressUpdate> progressReporter,
         int total,
         int processed,
         string currentPath,
         ICollection<AutoRenameBatchDiagnostic> diagnostics)
     {
-        if (progressReporter == null || total <= 0)
+        if (total > 0)
+        {
+            ReportAutoRenameProgress(progressReporter, new FolderAutoRenameProgressUpdate(total, processed, currentPath), diagnostics);
+        }
+    }
+
+    private static void ReportAutoRenameProgress(
+        Action<FolderAutoRenameProgressUpdate> progressReporter,
+        FolderAutoRenameProgressUpdate update,
+        ICollection<AutoRenameBatchDiagnostic> diagnostics)
+    {
+        if (progressReporter == null)
         {
             return;
         }
         try
         {
-            progressReporter(total, Math.Max(0, Math.Min(processed, total)), currentPath ?? string.Empty);
+            progressReporter(update.Normalize());
         }
         catch (Exception ex)
         {
             diagnostics?.Add(new AutoRenameBatchDiagnostic(
                 AutoRenameBatchDiagnosticKind.ProgressReportFailed,
                 failure: ex,
-                total: total,
-                processed: processed));
+                total: update.TotalCount,
+                processed: update.ProcessedCount));
         }
     }
 

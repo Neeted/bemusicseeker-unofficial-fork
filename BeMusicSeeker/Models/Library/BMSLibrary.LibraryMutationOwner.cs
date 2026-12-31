@@ -357,12 +357,6 @@ internal sealed partial class LibraryMutationOwner
         action();
     }
 
-    internal void RunWithFolderMoveReadLocks(Action action)
-    {
-        using IDisposable mutationScope = EnterFolderMoveReadScope();
-        action();
-    }
-
     /// <summary>通常譜面の拡張子変更を受理済み権限で実行します。モデルの短期snapshot排他は物理処理へ持ち越しません。</summary>
     internal void RunWithNormalInvalidExtensionRenameWriteLocks(
         Action<LibraryFileMutationCapability> action, LibraryOperationNotices notices, LibraryFileMutationCapability existingCapability = null)
@@ -779,11 +773,14 @@ internal sealed partial class LibraryMutationOwner
         => notices.Add(OperationNoticeGrouping.CreatePathNotice(Resources.Error_FolderMoveFailed,
             Resources.MessageBoxTitle_Error, MessageBoxImage.Hand, [sourceDirectory, destinationDirectory, DisplayedExceptionMessage.Format(exception)], causeArgument: 2));
 
-    /// <summary>確定登録を一回捕捉し、選択自動改名の集約前保護へ渡します。</summary>
+    /// <summary>
+    /// 確定登録を一回捕捉し、選択自動改名の集約前保護へ渡します。モデルの排他は譜面の値の捕捉だけに使い、名前の計算とファイルシステムの確認へ持ち越しません。
+    /// </summary>
     internal List<FolderAutoRenamePlan> BuildAutoRenamePlans(
         IEnumerable<ChartFile> selectedCharts,
         IEnumerable<string> rootFolders,
-        bool renameRootFolder)
+        bool renameRootFolder,
+        Action<int, int, string> reportChecked)
     {
         BmsLibraryOptionsSnapshot options = lr2SynchronizationOwner.CurrentOptionsSnapshot;
         return libraryFileOperationsService.BuildAutoRenamePlans(
@@ -791,24 +788,36 @@ internal sealed partial class LibraryMutationOwner
             rootFolders,
             BmsRootRegistrationStore.CaptureUserRoots(options),
             renameRootFolder,
-            CreateDirectLibraryChartSnapshotsInFolders,
+            folders => CaptureWithFolderMoveSnapshotLocks(() => CreateDirectLibraryChartSnapshotsInFolders(folders)),
             createChartFolderPathFromCharts,
-            NormalizeAutoRenameFolderName);
+            NormalizeAutoRenameFolderName,
+            reportChecked);
     }
 
-    /// <summary>全件自動改名にも選択改名と同じ確定登録の保護を適用します。</summary>
+    /// <summary>
+    /// 全件自動改名にも選択改名と同じ確定登録の保護と短い排他を適用します。
+    /// 対象フォルダと譜面の値は別々に捕捉しますが、呼出元が共通受付を保持するため、その間に所持目録は変わりません。
+    /// </summary>
     internal List<FolderAutoRenamePlan> BuildAutoRenamePlansForSourceFolders(
-        string parentDirectory)
+        string parentDirectory,
+        Action<int, int, string> reportChecked)
     {
         BmsLibraryOptionsSnapshot options = lr2SynchronizationOwner.CurrentOptionsSnapshot;
         return libraryFileOperationsService.BuildAutoRenamePlansForSourceFolders(
-            CreateOwnedRealPathChartDirectoriesUnsafe(parentDirectory),
+            CaptureWithFolderMoveSnapshotLocks(() => CreateOwnedRealPathChartDirectoriesUnsafe(parentDirectory)),
             GetLibraryDirectories(),
             BmsRootRegistrationStore.CaptureUserRoots(options),
             renameRootFolder: false,
-            CreateDirectLibraryChartSnapshotsInFolders,
+            folders => CaptureWithFolderMoveSnapshotLocks(() => CreateDirectLibraryChartSnapshotsInFolders(folders)),
             createChartFolderPathFromCharts,
-            NormalizeAutoRenameFolderName);
+            NormalizeAutoRenameFolderName,
+            reportChecked);
+    }
+
+    private T CaptureWithFolderMoveSnapshotLocks<T>(Func<T> capture)
+    {
+        using IDisposable snapshotScope = synchronization.EnterFolderMoveSnapshotScope();
+        return capture();
     }
 
     /// <summary>
@@ -817,14 +826,14 @@ internal sealed partial class LibraryMutationOwner
     /// </summary>
     /// <param name="batch">診断計画と停止前に確定した実移動。</param>
     /// <param name="mutationCapability">外側のfolder mutation leaseが保持するlive capability。</param>
-    /// <param name="progressReporter">item 単位の optional progress reporter。</param>
+    /// <param name="progressReporter">計画ごとの件数と反映段階の進捗の受け手。省略できます。</param>
     /// <param name="postLeaseNotifications">lease 解放後に一回公開する command-owned notifications。</param>
     /// <param name="notices">この操作の案内を集める入れ物。</param>
     /// <returns>session receipt、LR2 finalization inputs、診断を保持する immutable result。</returns>
     internal AutoRenameBatchResult ApplyAutoRenamePlansWithSessionReceipt(
         FolderMoveBatch batch,
         LibraryFileMutationCapability mutationCapability,
-        Action<int, int, string> progressReporter,
+        Action<FolderAutoRenameProgressUpdate> progressReporter,
         ICollection<Action> postLeaseNotifications,
         LibraryOperationNotices notices)
     {

@@ -3610,6 +3610,15 @@ BMS ディレクトリ一覧を見直し、親子関係になっている登録�
   <data name="Statusbar_progress_task_folder_rename" xml:space="preserve">
     <value>フォルダ名の自動変更</value>
   </data>
+  <data name="Statusbar_progress_folder_rename_checking" xml:space="preserve">
+    <value>フォルダ名の自動変更: 変更対象を確認中</value>
+  </data>
+  <data name="Statusbar_progress_folder_rename_checking_format" xml:space="preserve">
+    <value>フォルダ名の自動変更: 変更対象を確認中 {0}/{1}</value>
+  </data>
+  <data name="Statusbar_progress_folder_rename_applying" xml:space="preserve">
+    <value>フォルダ名の自動変更: ライブラリへ反映中</value>
+  </data>
   <data name="Statusbar_progress_task_duplicate_maintenance" xml:space="preserve">
     <value>重複ファイルの整理</value>
   </data>

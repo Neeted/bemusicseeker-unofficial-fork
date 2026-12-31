@@ -193,7 +193,7 @@ public sealed class BmsLibraryFolderRenameRefreshTests
                 foreach (string path in new[] { free, similar, sameName }) { Assert.AreEqual(1, library.PrepareChartFolderRename(path, "Renamed").Moves.Count, path); }
                 foreach (ChartFile[] selection in new[] { charts, charts.Reverse().ToArray() })
                 {
-                    FolderMoveBatch batch = library.PrepareAutoRenameBatch(selection, root, false);
+                    FolderMoveBatch batch = library.PrepareAutoRenameBatch(selection, root, false, new RecordingFolderAutoRenameProgressWriter());
                     CollectionAssert.AreEquivalent(new[] { free, similar, sameName }, batch.Moves.Select(plan => plan.SourceDirectory).ToArray());
                 }
             }
@@ -300,11 +300,20 @@ public sealed class BmsLibraryFolderRenameRefreshTests
                 }
                 else
                 {
-                    FolderMoveBatch batch = library.PrepareAutoRenameBatch(charts, libraryRoot, mode == 2);
+                    List<(FolderAutoRenameProgressUpdate Update, bool LocksFree)> progress = [];
+                    var writer = new RecordingFolderAutoRenameProgressWriter(update => progress.Add((update, BmsLibraryLockProbe.AreModelLocksFree(library))));
+                    FolderMoveBatch batch = library.PrepareAutoRenameBatch(charts, libraryRoot, mode == 2, writer);
+                    Assert.IsTrue(progress.All(item => item.Update.Phase == FolderAutoRenameProgressPhase.Checking));
+                    FolderAutoRenameProgressUpdate[] counted = [.. progress.Select(item => item.Update).Where(update => update.TotalCount > 0)];
+                    Assert.IsTrue(counted.Length > 0);
+                    Assert.IsTrue(counted.All(update => update.TotalCount == 2), "保護した登録ルートは確認の件数に含めません。");
+                    Assert.AreEqual(2, counted[^1].ProcessedCount);
+                    Assert.AreEqual(FolderAutoRenameProgressUpdate.CheckingWithoutTotal, progress[^1].Update);
                     CollectionAssert.AreEquivalent(new[] { child, sibling }, batch.Moves.Select(plan => plan.SourceDirectory).ToArray());
                     AutoRenameBatchResult result = mode == 2
-                        ? library.AutoRenameAllChartFoldersWithProgress(libraryRoot, new RecordingFolderAutoRenameProgressWriter(), new LibraryOperationNotices(), preparedBatch: batch)
-                        : library.AutoRenameChartFoldersWithProgress(charts, false, new RecordingFolderAutoRenameProgressWriter(), new LibraryOperationNotices(), preparedBatch: batch);
+                        ? library.AutoRenameAllChartFoldersWithProgress(libraryRoot, writer, new LibraryOperationNotices(), preparedBatch: batch)
+                        : library.AutoRenameChartFoldersWithProgress(charts, false, writer, new LibraryOperationNotices(), preparedBatch: batch);
+                    Assert.IsTrue(progress.All(item => item.LocksFree), "進捗の通知中はモデルの排他を保持しません。");
                     Assert.AreEqual(1, result.SessionReceipt.ApplyCounts.CatalogApplyCount);
                     Assert.AreEqual(1, result.SessionReceipt.ApplyCounts.ReverseLookupApplyCount);
                     Assert.AreEqual(1, result.SessionReceipt.ApplyCounts.RequiredPublicationCount);
@@ -1505,7 +1514,8 @@ public sealed class BmsLibraryFolderRenameRefreshTests
                 ChartFile priorState = priorEntry.Chart;
                 Assert.AreEqual(string.Empty, priorState.InstallDestination);
                 CollectionAssert.AreEquivalent(new[] { firstDirectoryPath, secondDirectoryPath }, priorState.InstallDestinationSuggestions.ToArray());
-                List<(int Total, int Processed, string Path)> progress = [];
+                List<FolderAutoRenameProgressUpdate> progress = [];
+                (bool FirstExists, bool SecondExists, int RefreshCount, string FirstPath, string SecondPath)? applying = null;
                 int refreshCount = 0;
                 library.PropertyChanged += delegate (object? _, System.ComponentModel.PropertyChangedEventArgs args)
                 {
@@ -1519,7 +1529,15 @@ public sealed class BmsLibraryFolderRenameRefreshTests
                 AutoRenameBatchResult result = library.AutoRenameChartFoldersWithProgress([
                     (firstFile),
                     (secondFile)
-                ], false, new RecordingFolderAutoRenameProgressWriter(update => progress.Add((update.TotalCount, update.ProcessedCount, update.CurrentPath))), new LibraryOperationNotices());
+                ], false, new RecordingFolderAutoRenameProgressWriter(update =>
+                {
+                    progress.Add(update);
+                    if (update.Phase == FolderAutoRenameProgressPhase.Applying)
+                    {
+                        applying = (Directory.Exists(firstDirectoryPath), Directory.Exists(secondDirectoryPath), Volatile.Read(ref refreshCount),
+                            CurrentOwnedChart(library, firstFile).Path, CurrentOwnedChart(library, secondFile).Path);
+                    }
+                }), new LibraryOperationNotices());
                 NormalLibraryRefreshNotificationBatch batch = library.GetNormalLibraryRefreshNotificationsAfter(handledNotificationVersion);
 
                 Assert.AreEqual(1, Volatile.Read(ref refreshCount));
@@ -1535,9 +1553,13 @@ public sealed class BmsLibraryFolderRenameRefreshTests
                 Assert.AreEqual(0, batch.DeletedTokens.Count);
                 Assert.IsTrue(batch.HasEffect(LibraryChartRefreshEffects.SourceChanged));
                 Assert.IsFalse(batch.ResetsPriorNotifications);
-                Assert.AreEqual(2, progress.Last().Processed);
-                Assert.IsTrue(progress.All(item => item.Total == 2));
-                Assert.AreEqual(secondDirectoryPath, progress.Last().Path);
+                FolderAutoRenameProgressUpdate[] renaming = [.. progress.Where(item => item.Phase == FolderAutoRenameProgressPhase.Renaming)];
+                Assert.AreEqual(2, renaming.Last().ProcessedCount);
+                Assert.IsTrue(renaming.All(item => item.TotalCount == 2));
+                Assert.AreEqual(secondDirectoryPath, renaming.Last().CurrentPath);
+                Assert.AreEqual(1, progress.Count(item => item.Phase == FolderAutoRenameProgressPhase.Applying));
+                Assert.AreEqual(FolderAutoRenameProgressUpdate.Applying, progress.Last());
+                Assert.AreEqual((false, false, 0, firstChartPath, secondChartPath), applying, "全移動の後、確定の前に反映段階へ移ります。");
                 Assert.AreEqual(Path.Combine(libraryRootPath, "[First Artist] First Title", "first.bms"), CurrentOwnedChart(library, firstFile).Path);
                 Assert.AreEqual(Path.Combine(libraryRootPath, "[Second Artist] Second Title", "second.bms"), CurrentOwnedChart(library, secondFile).Path);
                 LibraryResourceIndexSnapshot resourceSnapshot = resourceIndexOwner.CaptureSnapshot();
@@ -1869,6 +1891,37 @@ public sealed class BmsLibraryFolderRenameRefreshTests
         });
     }
 
+    /// <summary>唯一の移動が失敗したときは反映段階を出さず、予定件数で反映の有無を判断する誤りを検出します。</summary>
+    [TestMethod]
+    public void AutoRenameChartFolders_FirstMoveFailureDoesNotEnterApplying()
+    {
+        WithTemporarySongDb(databaseScope, songDbPath =>
+        {
+            string root = Path.Combine(Path.GetDirectoryName(songDbPath) ?? throw new InvalidOperationException(), "Library");
+            string source = Path.Combine(root, "Before");
+            ChartFile chart = LibraryResourceIndexTestSupport.CreateChart(source, "chart.bms", "#ARTIST Artist\n") with { Title = "Title", RawTitle = "Title" };
+            var library = new TestBmsLibrary(databaseScope, songDbPath, null, null,
+                new TestFileMutationService { MoveDirectoryFailureSourcePath = source }, new FileDbReportRecordingDialogs(), new TestUiScheduler(() => null),
+                settings: TestBmsFactory.CreateRootSettings([root]))
+            { BmsCharts = [chart] };
+            try
+            {
+                List<FolderAutoRenameProgressUpdate> progress = [];
+                var writer = new RecordingFolderAutoRenameProgressWriter(progress.Add);
+                FolderMoveBatch batch = library.PrepareAutoRenameBatch([chart], root, false, writer);
+                Assert.AreEqual(1, batch.Moves.Count);
+                AutoRenameBatchResult result = library.AutoRenameChartFoldersWithProgress([chart], false, writer, new LibraryOperationNotices(),
+                    reportAtTerminal: true, preparedBatch: batch);
+                Assert.AreEqual(new FolderAutoRenameProgressUpdate(1, 1, source), progress.Last());
+                Assert.IsFalse(progress.Any(item => item.Phase == FolderAutoRenameProgressPhase.Applying));
+                Assert.AreEqual(0, result.AppliedPlanCount);
+                Assert.IsFalse(result.HasDurableCommit);
+                Assert.IsTrue(Directory.Exists(source));
+            }
+            finally { library.RequestShutdown("auto-rename-first-failure"); }
+        });
+    }
+
     /// <summary>
     /// 二件目の物理失敗時には一件目だけを保存・一回公開し、失敗対象と未処理の後続を区別して無断続行や成功分の巻戻しを検出します。
     /// </summary>
@@ -1965,12 +2018,24 @@ public sealed class BmsLibraryFolderRenameRefreshTests
                 library.ChartPackagesPending = CreatePackageCollection([ChartPackage.FromChartEntries([pending, prefixSibling])]);
 
                 var notices = new LibraryOperationNotices();
+                List<FolderAutoRenameProgressUpdate> progress = [];
+                (bool FirstMoved, int RefreshCount)? applying = null;
                 AutoRenameBatchResult result = library.AutoRenameChartFoldersWithProgress([
                     (firstFile),
                     (secondFile),
                     (thirdFile)
-                ], false, new RecordingFolderAutoRenameProgressWriter(), notices, reportAtTerminal: reportAtTerminal);
+                ], false, new RecordingFolderAutoRenameProgressWriter(update =>
+                {
+                    progress.Add(update);
+                    if (update.Phase == FolderAutoRenameProgressPhase.Applying)
+                    {
+                        applying = (Directory.Exists(firstDestinationPath) && !Directory.Exists(firstDirectoryPath), Volatile.Read(ref refreshCount));
+                    }
+                }), notices, reportAtTerminal: reportAtTerminal);
 
+                Assert.AreEqual(1, progress.Count(item => item.Phase == FolderAutoRenameProgressPhase.Applying));
+                Assert.AreEqual(FolderAutoRenameProgressUpdate.Applying, progress.Last());
+                Assert.AreEqual((true, 0), applying, "成功分がある途中停止でも、確定の前に反映段階へ移ります。");
                 Assert.AreEqual(0, dialogs.ModelMessages, "モデルの窓口へ同期にも投函でも届けない。");
                 Assert.AreEqual(reportAtTerminal ? 0 : 1, notices.Snapshot().Count);
                 Assert.IsTrue(result.HasDurableCommit);

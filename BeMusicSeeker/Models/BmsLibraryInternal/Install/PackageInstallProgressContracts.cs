@@ -64,21 +64,44 @@ internal interface IPackageInstallProgressWriter
     void TryWrite(PackageInstallProgressUpdate update);
 }
 
-/// <summary>
-/// Immutable folder auto-rename progress fact.
-/// </summary>
+/// <summary>フォルダ自動改名の進捗が示す段階です。</summary>
+internal enum FolderAutoRenameProgressPhase
+{
+    /// <summary>名前と移動先を調べ、変更対象を確定しています。変更不要のフォルダも件数に含みます。</summary>
+    Checking,
+
+    /// <summary>確定した計画を順に処理しています。変更不要のフォルダは件数に含みません。</summary>
+    Renaming,
+
+    /// <summary>改名したフォルダをライブラリへ反映しています。件数を持ちません。</summary>
+    Applying,
+}
+
+/// <summary>フォルダ自動改名の一時点の進捗です。</summary>
+/// <param name="TotalCount">段階内の総数。0は総数が未確定か、件数を持たない段階を表します。</param>
+/// <param name="ProcessedCount">段階内で処理を終えた件数。</param>
+/// <param name="CurrentPath">直前に処理したフォルダ。</param>
+/// <param name="Phase">件数が属する段階。</param>
 internal readonly record struct FolderAutoRenameProgressUpdate(
     int TotalCount,
     int ProcessedCount,
-    string CurrentPath)
+    string CurrentPath,
+    FolderAutoRenameProgressPhase Phase = FolderAutoRenameProgressPhase.Renaming)
 {
+    /// <summary>総数が未確定の確認中を表す値を返します。</summary>
+    internal static FolderAutoRenameProgressUpdate CheckingWithoutTotal => new(0, 0, string.Empty, FolderAutoRenameProgressPhase.Checking);
+
+    /// <summary>ライブラリへの反映中を表す値を返します。</summary>
+    internal static FolderAutoRenameProgressUpdate Applying => new(0, 0, string.Empty, FolderAutoRenameProgressPhase.Applying);
+
     internal FolderAutoRenameProgressUpdate Normalize()
     {
         int normalizedTotal = Math.Max(0, TotalCount);
         return new FolderAutoRenameProgressUpdate(
             normalizedTotal,
             Math.Max(0, Math.Min(ProcessedCount, normalizedTotal)),
-            CurrentPath ?? string.Empty);
+            CurrentPath ?? string.Empty,
+            Phase);
     }
 }
 

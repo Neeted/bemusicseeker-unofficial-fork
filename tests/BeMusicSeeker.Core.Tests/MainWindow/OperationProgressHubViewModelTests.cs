@@ -596,7 +596,7 @@ public sealed class OperationProgressHubViewModelTests
 
     }
 
-    /// <summary>接続済みフォルダ変更の件数・対象を表示し、実workflowのidleと表示終端通知後にその行を除去します。</summary>
+    /// <summary>接続済みフォルダ変更の確認・改名・反映を段階別の文言とゲージで示し、取消を出さず、実workflowのidleと表示終端通知後にその行を除去します。</summary>
     [TestMethod]
     public void FolderAutoRenamePresentation_NormalizesProgressAndClearsOnCompletion()
     {
@@ -613,6 +613,16 @@ public sealed class OperationProgressHubViewModelTests
         StringAssert.Contains((GetRow(hub, "rename")?.Label ?? string.Empty), "1/1");
         Assert.AreEqual("source", (GetRow(hub, "rename")?.Detail ?? string.Empty));
 
+        AssertPhase(FolderAutoRenameProgressUpdate.CheckingWithoutTotal,
+            BeMusicSeeker.Properties.Resources.Statusbar_progress_folder_rename_checking, isIndeterminate: true);
+        AssertPhase(new FolderAutoRenameProgressUpdate(7, 3, "checked", FolderAutoRenameProgressPhase.Checking),
+            string.Format(BeMusicSeeker.Properties.Resources.Statusbar_progress_folder_rename_checking_format, 3, 7), isIndeterminate: false);
+        Assert.AreEqual(3.0, GetRow(hub, "rename")?.Value);
+        Assert.AreEqual(7.0, GetRow(hub, "rename")?.Maximum);
+        Assert.AreEqual("checked", GetRow(hub, "rename")?.Detail);
+        AssertPhase(FolderAutoRenameProgressUpdate.Applying,
+            BeMusicSeeker.Properties.Resources.Statusbar_progress_folder_rename_applying, isIndeterminate: true);
+
         using var progressCleared = new ManualResetEventSlim(false);
         hub.PropertyChanged += (_, args) =>
         {
@@ -627,6 +637,14 @@ public sealed class OperationProgressHubViewModelTests
         progressCleared.Wait();
         Assert.IsFalse((GetRow(hub, "rename") != null));
 
+        void AssertPhase(FolderAutoRenameProgressUpdate update, string label, bool isIndeterminate)
+        {
+            fixture.FolderProgressWriter.TryWrite(update);
+            OperationProgressRow row = hub.Rows.Single(item => item.Key == "rename");
+            Assert.AreEqual(label, row.Label);
+            Assert.AreEqual(isIndeterminate, row.IsIndeterminate);
+            Assert.AreEqual(OperationProgressAction.None, row.Action);
+        }
     }
 
     /// <summary>接続済み再走査の進捗をHubへ配送し、実workflowのidleと表示終端通知後には進捗行と取消操作を残しません。</summary>
@@ -2042,6 +2060,9 @@ public sealed class OperationProgressHubViewModelTests
 
         internal ManualResetEventSlim FolderProgressStarted { get; }
 
+        /// <summary>実行中のフォルダ自動改名へ渡された進捗の書込み先です。<see cref="FolderProgressStarted"/> の後に使えます。</summary>
+        internal IFolderAutoRenameProgressWriter FolderProgressWriter { get; private set; } = null!;
+
         internal static ProgressWorkflowFixture Create(OperationProgressHubViewModel hub, int packageTotalCount = 5,
             int? pendingCount = null, TimeProvider? progressClock = null, Action<IPackageInstallProgressWriter>? observeWriter = null)
         {
@@ -2119,6 +2140,7 @@ public sealed class OperationProgressHubViewModelTests
                         (current, parentDirectory, progress) =>
                         {
                             progress.TryWrite(new FolderAutoRenameProgressUpdate(1, 1, "source"));
+                            fixture.FolderProgressWriter = progress;
                             folderProgressStarted.Set();
                             fixture.folderRelease.Wait();
                             return new AutoRenameBatchResult(false, 0, LibraryMutationSessionReceipt.Empty);

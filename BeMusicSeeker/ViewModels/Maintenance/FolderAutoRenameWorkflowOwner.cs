@@ -23,13 +23,15 @@ internal interface IFolderAutoRenameMutationPort
 
     /// <summary>
     /// 実移動計画を固定した窓口を作り、交差する対象別受付Pを取得します。Pが使用中ならfalseを返し、停止も変更も行いません。
-    /// 純portの検証では独立した対象判断を維持し、常に受理します。
+    /// 対象の確認中の進捗を渡された通知先へ伝えます。純portの検証では独立した対象判断を維持し、常に受理します。
     /// </summary>
     bool TryPreparePhysicalMutation(BMSLibrary library, ChartFolderAutoRenameRequest request,
         string parentDirectory, bool allFolders, LibraryFileMutationCapability capability,
+        IFolderAutoRenameProgressWriter progressWriter,
         out IFolderAutoRenameMutationPort prepared, out LibraryFileMutationLease playlistLease)
     { prepared = this; playlistLease = null; return true; }
 
+    /// <summary>準備済みの計画に、改名または失敗として処理するフォルダがあるかを返します。</summary>
     bool HasTargets(BMSLibrary library, string parentDirectory);
 
     /// <summary>準備済みの実移動が再生停止を必要とするかを返します。独立代替portは従来の停止を維持します。</summary>
@@ -64,9 +66,10 @@ internal sealed class BmsLibraryFolderAutoRenameMutationPort : IFolderAutoRename
     /// <summary>同じLで計画を捕捉し、交差する物理作用の前にPを取得します。取得失敗ではfalseを返し、停止も変更も行いません。</summary>
     public bool TryPreparePhysicalMutation(BMSLibrary library, ChartFolderAutoRenameRequest request,
         string parentDirectory, bool allFolders, LibraryFileMutationCapability capability,
+        IFolderAutoRenameProgressWriter progressWriter,
         out IFolderAutoRenameMutationPort prepared, out LibraryFileMutationLease playlistLease)
     {
-        FolderMoveBatch batch = preparedBatch ?? library.PrepareAutoRenameBatch(request?.Charts ?? [], parentDirectory, allFolders);
+        FolderMoveBatch batch = preparedBatch ?? library.PrepareAutoRenameBatch(request?.Charts ?? [], parentDirectory, allFolders, progressWriter);
         if (!library.TryEnterManagedOutputMutation(batch.Moves
             .SelectMany(plan => new[] { plan.SourceDirectory, plan.DestinationDirectory }), out playlistLease, capability))
         {
@@ -77,11 +80,11 @@ internal sealed class BmsLibraryFolderAutoRenameMutationPort : IFolderAutoRename
         return true;
     }
 
+    /// <summary>準備済みの計画だけで判断し、計画を作り直しません。</summary>
     public bool HasTargets(BMSLibrary library, string parentDirectory)
     {
-        return preparedBatch != null
-            ? preparedBatch.Plans.Any(plan => plan.FailureException != null || (!string.IsNullOrWhiteSpace(plan.SourceDirectory) && !string.IsNullOrWhiteSpace(plan.DestinationDirectory)))
-            : library?.HasAutoRenameAllChartFolderTargets(parentDirectory) == true;
+        return preparedBatch?.Plans.Any(plan => plan.FailureException != null
+            || (!string.IsNullOrWhiteSpace(plan.SourceDirectory) && !string.IsNullOrWhiteSpace(plan.DestinationDirectory))) == true;
     }
 
     /// <summary>同じ確定済み実移動が一件以上ある場合だけ再生を停止します。</summary>
@@ -130,6 +133,9 @@ internal sealed class FolderAutoRenameRefreshSuppressionChangedEventArgs : Event
 
 internal sealed class FolderAutoRenameProgressSnapshot
 {
+    /// <summary>件数が属する段階を取得します。総数0は不定の進捗を表します。</summary>
+    internal FolderAutoRenameProgressPhase Phase { get; init; }
+
     internal int TotalCount { get; init; }
 
     internal int ProcessedCount { get; init; }
@@ -629,12 +635,15 @@ internal sealed class FolderAutoRenameWorkflowOwner
                 CompleteStale(run);
                 return;
             }
+            // 対象の確認も利用者には同じ操作の一部なので、計画を作る前から活動と進捗を示す。
+            run.ActivityLease = chartMutationActivity.Enter();
+            run.ProgressWriter.TryWrite(FolderAutoRenameProgressUpdate.CheckingWithoutTotal);
             bool physicalAdmitted;
             IFolderAutoRenameMutationPort preparedPort;
             using (LibraryFileMutationCapability preparationCapability = chartFileOperations.CreateMutationCapability(run.OperationGate))
             {
                 physicalAdmitted = mutationPort.TryPreparePhysicalMutation(run.Library, run.SelectedRequest,
-                    run.ParentDirectory, run.AllFolders, preparationCapability, out preparedPort, out run.PlaylistLease);
+                    run.ParentDirectory, run.AllFolders, preparationCapability, run.ProgressWriter, out preparedPort, out run.PlaylistLease);
             }
             if (!physicalAdmitted)
             {
@@ -642,35 +651,11 @@ internal sealed class FolderAutoRenameWorkflowOwner
                 return;
             }
             run.PreparedPort = preparedPort;
-            if (run.AllFolders)
+            if (run.AllFolders && !preparedPort.HasTargets(run.Library, run.ParentDirectory))
             {
-                bool hasTargets;
-                try
-                {
-                    hasTargets = false;
-                    if (!await ExecuteMutation(
-                        run,
-                        stopPlayback: false,
-                        mutation: operationPort => hasTargets = operationPort.HasTargets(run.Library, run.ParentDirectory),
-                        refreshSuppression: false))
-                    {
-                        CompleteStale(run);
-                        return;
-                    }
-                }
-                catch (Exception exception)
-                {
-                    LogInfoSafely("folder_auto_rename preflight_failed message=" + FormatExceptionMessage(exception));
-                    CompleteFailure(run, exception);
-                    return;
-                }
-                if (!hasTargets)
-                {
-                    CompleteSuccess(run, new FolderAutoRenameExecutionResult());
-                    return;
-                }
+                CompleteSuccess(run, new FolderAutoRenameExecutionResult());
+                return;
             }
-            run.ProgressWriter.TryWrite(new FolderAutoRenameProgressUpdate(1, 0, string.Empty));
             LogInfoSafely("folder_auto_rename start scope=" + (run.AllFolders ? "all" : "selected"));
             if (run.AllFolders)
             {
@@ -685,8 +670,7 @@ internal sealed class FolderAutoRenameWorkflowOwner
                                 run.ParentDirectory,
                                 run.ProgressWriter,
                                 run.Notices));
-                    },
-                    refreshSuppression: true))
+                    }))
                 {
                     CompleteStale(run);
                     return;
@@ -704,8 +688,7 @@ internal sealed class FolderAutoRenameWorkflowOwner
                             run.SelectedRequest,
                             run.ProgressWriter,
                             run.Notices);
-                    },
-                    refreshSuppression: true))
+                    }))
                 {
                     CompleteStale(run);
                     return;
@@ -737,11 +720,9 @@ internal sealed class FolderAutoRenameWorkflowOwner
     private async Task<bool> ExecuteMutation(
         RunContext run,
         bool stopPlayback,
-        Action<IFolderAutoRenameMutationPort> mutation,
-        bool refreshSuppression)
+        Action<IFolderAutoRenameMutationPort> mutation)
     {
         BMSLibrary library = run.Library;
-        IDisposable activityLease = null;
         // 受付は要求の受理時に取得済みで、実行の終端まで run が所有します。
         IDisposable operationGate = run.OperationGate
             ?? throw new InvalidOperationException("Folder auto-rename run has no accepted operation gate.");
@@ -751,7 +732,6 @@ internal sealed class FolderAutoRenameWorkflowOwner
         var failures = new List<ExceptionDispatchInfo>();
         try
         {
-            activityLease = chartMutationActivity.Enter();
             if (!IsCurrentGeneration(run))
             {
                 mutationAllowed = false;
@@ -759,11 +739,8 @@ internal sealed class FolderAutoRenameWorkflowOwner
             else
             {
                 if (stopPlayback) { await playback.StopPlaybackForMutationAsync().ConfigureAwait(false); }
-                suppressionStarted = refreshSuppression;
-                if (suppressionStarted)
-                {
-                    PublishRefreshSuppressionChanged(isSuppressed: true);
-                }
+                suppressionStarted = true;
+                PublishRefreshSuppressionChanged(isSuppressed: true);
                 capability = chartFileOperations.CreateMutationCapability(operationGate);
                 using LibraryFileMutationCapability playlistCapability = run.PlaylistLease?.CreateMutationCapability();
                 using LibraryFileMutationCapability combinedCapability = playlistCapability == null ? null : capability.WithPlaylistCapability(playlistCapability);
@@ -777,17 +754,15 @@ internal sealed class FolderAutoRenameWorkflowOwner
         finally
         {
             // 抑制解除で流れる失効ツリーの反映からの重複選択を準備へ合流させるため、解除の通知より前に登録する。
-            Task acceptedPreparation = capability != null && refreshSuppression
+            Task acceptedPreparation = capability != null
                 ? library.CompleteAcceptedDuplicateDataAsync(capability)
                 : Task.CompletedTask;
             if (suppressionStarted)
             {
                 CaptureCleanupFailure(() => PublishRefreshSuppressionChanged(isSuppressed: false), failures);
             }
-            if (activityLease != null)
-            {
-                CaptureCleanupFailure(activityLease.Dispose, failures);
-            }
+            // 準備の待機中は一覧の操作を妨げないよう、待つ前に活動を終える。
+            CaptureCleanupFailure(() => ReleaseActivity(run), failures);
             try { await acceptedPreparation.ConfigureAwait(false); }
             catch (Exception failure) { failures.Add(ExceptionDispatchInfo.Capture(failure)); }
             CaptureCleanupFailure(() => capability?.Dispose(), failures);
@@ -829,7 +804,8 @@ internal sealed class FolderAutoRenameWorkflowOwner
         {
             TotalCount = progress.TotalCount,
             ProcessedCount = progress.ProcessedCount,
-            CurrentPath = progress.CurrentPath ?? string.Empty
+            CurrentPath = progress.CurrentPath ?? string.Empty,
+            Phase = progress.Phase
         };
         bool schedule;
         ActiveProgressPublication publication;
@@ -881,9 +857,11 @@ internal sealed class FolderAutoRenameWorkflowOwner
         FolderAutoRenameProgressSnapshot snapshot;
         lock (syncRoot)
         {
+            // 世代の失効後は行の消去が先に届くことがあるため、待っていた進捗で行を復活させない。
             if (!ReferenceEquals(activeProgressPublication, publication)
                 || publication.Sealed
-                || !publication.HasSnapshot)
+                || !publication.HasSnapshot
+                || !IsCurrentGenerationUnsafe(publication.Run))
             {
                 if (ReferenceEquals(activeProgressPublication, publication))
                 {
@@ -1094,13 +1072,21 @@ internal sealed class FolderAutoRenameWorkflowOwner
     }
 
     /// <summary>
-    /// 確認後に対象別受付Pを取得できなかった実行を、進捗・完了・失敗・終端の通知なしで終えます。
-    /// LとPを解放してから、現在の世代で終了要求前なら受付使用中の警告を一度だけ表示し、その後にidleを公開します。
+    /// 確認後に対象別受付Pを取得できなかった実行を、完了・失敗・終端の通知なしで終えます。
+    /// 確認中の進捗行を消す通知を配送し、LとPを解放してから、現在の世代で終了要求前なら受付使用中の警告を一度だけ表示し、その後にidleを公開します。
     /// 警告の表示失敗は通知失敗として報告し、一般の失敗へ置き換えません。
     /// </summary>
     private async Task CompletePhysicalAdmissionBusyAsync(RunContext run)
     {
         BeginProgressTerminalization(run);
+        FolderAutoRenameProgressSnapshot terminalProgress = CreateTerminalProgress(run);
+        DispatchNotification(() =>
+        {
+            if (IsCurrentGeneration(run))
+            {
+                InvokeObserverSafely(() => ProgressChanged?.Invoke(CloneProgress(terminalProgress)));
+            }
+        });
         ReleaseOperationGate(run);
         try
         {
@@ -1125,6 +1111,7 @@ internal sealed class FolderAutoRenameWorkflowOwner
         CompleteIdle(run);
     }
 
+    /// <summary>実行の進捗と活動を閉じます。すべての終端が、結果の公開より前に通ります。</summary>
     private void BeginProgressTerminalization(RunContext run)
     {
         if (run == null)
@@ -1140,6 +1127,7 @@ internal sealed class FolderAutoRenameWorkflowOwner
                 activeProgressPublication.HasSnapshot = false;
             }
         }
+        ReleaseActivity(run);
     }
 
     /// <summary>受付解放後にのみidleを公開し、次要求と終端Taskの観測を同じ境界へ揃えます。</summary>
@@ -1156,6 +1144,8 @@ internal sealed class FolderAutoRenameWorkflowOwner
             run.IdleCompletion.TrySetResult(true);
         }
     }
+
+    private static void ReleaseActivity(RunContext run) => Interlocked.Exchange(ref run.ActivityLease, null)?.Dispose();
 
     private static void ReleaseOperationGate(RunContext run)
     {
@@ -1260,6 +1250,7 @@ internal sealed class FolderAutoRenameWorkflowOwner
             TotalCount = source?.TotalCount ?? 0,
             ProcessedCount = source?.ProcessedCount ?? 0,
             CurrentPath = source?.CurrentPath ?? string.Empty,
+            Phase = source?.Phase ?? default,
             IsCompleted = source?.IsCompleted == true
         };
     }
@@ -1380,6 +1371,9 @@ internal sealed class FolderAutoRenameWorkflowOwner
         internal FolderAutoRenameProgressWriter ProgressWriter { get; set; }
 
         internal IDisposable OperationGate;
+
+        /// <summary>対象の確認前に開始し、表示抑制の解除後または改名へ進まない終端で一回だけ解放する活動期間です。</summary>
+        internal IDisposable ActivityLease;
         internal LibraryFileMutationLease PlaylistLease;
         internal IFolderAutoRenameMutationPort PreparedPort;
 

@@ -20,14 +20,26 @@ namespace BeMusicSeeker.Models;
 
 public partial class BMSLibrary
 {
-    /// <summary>受理済みL内で自動改名の実src/dstを一回固定します。モデル保護は戻る前に解放し、呼出元が必要なPを取得して停止します。</summary>
+    /// <summary>
+    /// 受理済みL内で自動改名の実src/dstを一回固定します。モデルの排他は所持目録の捕捉だけに使い、名前の計算・ファイルシステムの確認・進捗通知では保持しません。
+    /// 呼出元が必要なPを取得して停止します。
+    /// </summary>
+    /// <param name="charts">選択した譜面。全件では使いません。</param>
+    /// <param name="parentDirectory">全件の対象を絞る親ディレクトリ。</param>
+    /// <param name="allFolders">範囲内の全フォルダを対象にする場合は true。</param>
+    /// <param name="progressWriter">確認段階の進捗の通知先。計画の件数の後、実移動の事前条件を調べる前に総数なしの確認中へ戻します。</param>
+    /// <param name="renameRootFolder">選択でライブラリのルートフォルダも対象に含める場合は true。</param>
     internal FolderMoveBatch PrepareAutoRenameBatch(
-        IEnumerable<ChartFile> charts, string parentDirectory, bool allFolders)
+        IEnumerable<ChartFile> charts, string parentDirectory, bool allFolders,
+        IFolderAutoRenameProgressWriter progressWriter, bool renameRootFolder = false)
     {
-        List<FolderAutoRenamePlan> plans = null;
-        libraryMutationOwner.RunWithFolderMoveSnapshotLocks(() => plans = allFolders
-            ? libraryMutationOwner.BuildAutoRenamePlansForSourceFolders(parentDirectory)
-            : libraryMutationOwner.BuildAutoRenamePlans(charts.Where(chart => chart != null), getBMSDirectories(), false));
+        ArgumentNullException.ThrowIfNull(progressWriter);
+        void ReportChecked(int total, int processed, string currentPath) => progressWriter.TryWrite(
+            new FolderAutoRenameProgressUpdate(total, processed, currentPath, FolderAutoRenameProgressPhase.Checking));
+        List<FolderAutoRenamePlan> plans = allFolders
+            ? libraryMutationOwner.BuildAutoRenamePlansForSourceFolders(parentDirectory, ReportChecked)
+            : libraryMutationOwner.BuildAutoRenamePlans(charts.Where(chart => chart != null), getBMSDirectories(), renameRootFolder, ReportChecked);
+        progressWriter.TryWrite(FolderAutoRenameProgressUpdate.CheckingWithoutTotal);
         return new FolderMoveBatch(plans);
     }
 
@@ -69,18 +81,12 @@ public partial class BMSLibrary
             libraryMutationOwner.RunWithFolderMoveWriteLocks(
                 mutationCapability =>
                 {
-                    FolderMoveBatch batch = preparedBatch;
-                    if (batch == null)
-                    {
-                        libraryMutationOwner.RunWithFolderMoveSnapshotLocks(
-                            () => batch = new FolderMoveBatch(libraryMutationOwner.BuildAutoRenamePlans(
-                                chartFiles.Where(chart => chart != null), getBMSDirectories(), renameRootFolder)));
-                    }
+                    FolderMoveBatch batch = preparedBatch
+                        ?? PrepareAutoRenameBatch(chartFiles, null, allFolders: false, progressWriter, renameRootFolder);
                     result = libraryMutationOwner.ApplyAutoRenamePlansWithSessionReceipt(
                         batch,
                         mutationCapability,
-                        (total, processed, currentPath) => progressWriter.TryWrite(
-                            new FolderAutoRenameProgressUpdate(total, processed, currentPath)),
+                        progressWriter.TryWrite,
                         postLeaseNotifications,
                         notices);
                 }, notices, capability);
@@ -129,19 +135,14 @@ public partial class BMSLibrary
             libraryMutationOwner.RunWithFolderMoveWriteLocks(
                 mutationCapability =>
                 {
-                    FolderMoveBatch batch = preparedBatch;
-                    if (batch == null)
-                    {
-                        libraryMutationOwner.RunWithFolderMoveSnapshotLocks(
-                            () => batch = new FolderMoveBatch(libraryMutationOwner.BuildAutoRenamePlansForSourceFolders(parentDir)));
-                    }
+                    FolderMoveBatch batch = preparedBatch
+                        ?? PrepareAutoRenameBatch([], parentDir, allFolders: true, progressWriter);
                     if (batch.Plans.Count > 0)
                     {
                         result = libraryMutationOwner.ApplyAutoRenamePlansWithSessionReceipt(
                             batch,
                             mutationCapability,
-                            (total, processed, currentPath) => progressWriter.TryWrite(
-                                new FolderAutoRenameProgressUpdate(total, processed, currentPath)),
+                            progressWriter.TryWrite,
                             postLeaseNotifications,
                             notices);
                     }

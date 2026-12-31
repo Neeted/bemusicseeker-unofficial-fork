@@ -147,6 +147,8 @@ public sealed class AcceptedChangeDuplicatePreparationTests
         private readonly ChartFile second;
         private readonly TestBmsLibrary library;
         private readonly RegularChartListOwner regular;
+        private readonly ManualResetEventSlim activityEnded = new();
+        private int releaseCountAtActivityEnd;
         private int gateEnabled;
         private int gateHits;
         private int releaseCount;
@@ -183,6 +185,7 @@ public sealed class AcceptedChangeDuplicatePreparationTests
             regular.ConfigureDuplicateNavigationDialogs(busyDialogs);
             regular.DuplicateDataReady += OnDuplicateDataReady;
             library.OperationAdmission.AvailabilityChanged += OnAvailabilityChanged;
+            activity.ActivityChanged += OnActivityChanged;
         }
 
         private static ChartFile CreateChart(string path)
@@ -231,6 +234,8 @@ public sealed class AcceptedChangeDuplicatePreparationTests
                 Assert.IsFalse(op.IsCompleted, "準備の完了前に操作が終わりました。");
                 Assert.IsFalse(library.OperationAdmission.TryEnter(out IDisposable rejected), "準備の完了前にLを解放しました。");
                 rejected?.Dispose();
+                ConcurrencyProbe.AssertSignalsWhileHeld(activityEnded, op, operation + " の活動の終了");
+                Assert.AreEqual(1, releaseCountAtActivityEnd, "活動は抑制解除の後に終了します。");
 
                 gateRelease.Set();
                 Exception? opFailure = Capture(op);
@@ -408,6 +413,13 @@ public sealed class AcceptedChangeDuplicatePreparationTests
             if (preparationFailure != null) { throw preparationFailure; }
         }
 
+        private void OnActivityChanged(object? sender, EventArgs e)
+        {
+            if (Volatile.Read(ref gateEnabled) == 0 || activity.IsActive || activityEnded.IsSet) { return; }
+            releaseCountAtActivityEnd = Volatile.Read(ref releaseCount);
+            activityEnded.Set();
+        }
+
         private void OnAvailabilityChanged(object? sender, EventArgs e)
         {
             if (Volatile.Read(ref gateEnabled) == 0 || library.OperationAdmission.IsActive || preparationTerminalAtAdmissionRelease.HasValue)
@@ -439,6 +451,7 @@ public sealed class AcceptedChangeDuplicatePreparationTests
                 regular.Dispose();
                 library.RequestShutdown("accepted-duplicate-preparation");
                 gateRelease.Dispose();
+                activityEnded.Dispose();
             }
         }
     }
