@@ -653,27 +653,38 @@ internal sealed partial class BmsLibraryPackageInstallService
     internal static bool IsCollectionChartInputFailure(string path, Exception failure)
         => ChartFileKindResolver.IsBmsonFilePath(path) && failure is JsonException jsonFailure && BmsonJsonParser.IsInputFailure(jsonFailure);
 
-    /// <summary>
-    /// 一度の探索でscope・完全性・既知entryを共有し、子ディレクトリは常に再帰して発見します。直下に譜面があるディレクトリは、次の順に最初に当たった規則で分けます。
-    /// 1. 直下の譜面が参照する実在資源、PREVIEW、直下のpreview・_preview音声のいずれかがあれば、子譜面を含むディレクトリ全体を一つにします。
-    /// 2. 譜面を持つ子ディレクトリがあれば、直下の譜面を各単体にし、子は別に発見します。
-    /// 3. 直下の譜面が1件ならディレクトリ全体を一つにします。
-    /// 4. 直下の全譜面の正規化した (TITLE, ARTIST) キーが一つに揃えばディレクトリ全体を一つにします。空TITLEを含めば揃わないとします。
-    /// 5. それ以外は直下の譜面を各単体にします。単体の親削除指定は規則2と同じです。
-    /// </summary>
-    /// <remarks>
-    /// 親一式の収集先を借用する子は既読entryだけを追加し、完全性の確認後に親だけがpackageを生成します。
-    /// 子の走査が不完全で譜面を持つ子の有無が確定しない場合は、一式・単体のどちらも確定しません。
-    /// </remarks>
-    private ChartPackageDiscoveryResult DiscoverDirectory(string directory, bool recursive, IReadOnlyList<PackageChartEntry> knownDirectCharts = null, string[] knownEntries = null, CancellationToken token = default, List<PackageChartEntry> enclosingWholeCharts = null, List<PackageChartEntry> observedEntries = null, IReadOnlyDictionary<string, PendingPackageScopeObservation> sourceScopes = null, Func<ChartFileSnapshot, ChartFile> fixedEncodingSource = null, Action<string> onInvalidChart = null)
+    /// <summary>発見の判定を始める前に確定した、一つのディレクトリの直下と子の一覧です。</summary>
+    /// <remarks>全ディレクトリの分を発見の終わりまで保持するため、大半を占める音声・画像のパスは残さず、判定に使う内容だけを持ちます。</remarks>
+    private sealed class DiscoveryDirectory(string path)
     {
-        observedEntries ??= [];
-        var result = new ChartPackageDiscoveryResult { ObservedEntries = observedEntries, SourceDirectory = directory };
-        if (token.IsCancellationRequested) { result.IsComplete = false; result.IncompleteScopes.Add(directory); return result; }
+        internal string Path { get; } = path;
+
+        /// <summary>直下を列挙できなかった、または種類を確認できない項目があった場合の失敗です。</summary>
+        internal List<Exception> Failures { get; } = [];
+
+        /// <summary>直下を列挙できなかった場合はtrueです。種類を確認できない項目があるだけなら、残りの項目の発見を続けます。</summary>
+        internal bool ListingFailed { get; set; }
+
+        /// <summary>直下の譜面のパスです。列挙順に並びます。</summary>
+        internal List<string> DirectChartPaths { get; } = [];
+
+        /// <summary>直下にpreview・_preview始まりの音声があるかを示します。</summary>
+        internal bool HasAdjacentPreviewAudio { get; set; }
+
+        internal List<DiscoveryDirectory> Children { get; } = [];
+
+        /// <summary>直下と全ての子の譜面のパスです。判定で読む順に並びます。</summary>
+        internal IEnumerable<string> ChartPaths => DirectChartPaths.Concat(Children.SelectMany(child => child.ChartPaths));
+    }
+
+    /// <summary>指定ディレクトリと全ての子を列挙します。譜面は読みません。取消後は残りの列挙を省き、判定側が同じ取消を先に確認します。</summary>
+    private static DiscoveryDirectory CaptureDiscoveryDirectory(string directory, string[] knownEntries, IReadOnlyDictionary<string, PendingPackageScopeObservation> sourceScopes, CancellationToken token)
+    {
+        var result = new DiscoveryDirectory(directory);
+        if (token.IsCancellationRequested) { return result; }
         string[] entries;
         try { entries = knownEntries ?? [.. LongPathFileSystem.EnumerateFileSystemEntries(directory, "*", System.IO.SearchOption.TopDirectoryOnly)]; }
-        catch (Exception exception) { result.IsComplete = false; result.IncompleteScopes.Add(directory); result.Failures.Add(exception); return result; }
-        var files = new List<string>();
+        catch (Exception exception) { result.ListingFailed = true; result.Failures.Add(exception); return result; }
         var directories = new List<string>();
         foreach (string path in entries)
         {
@@ -688,23 +699,58 @@ internal sealed partial class BmsLibraryPackageInstallService
                 }
                 else { directoryEntry = (LongPathFileSystem.GetAttributes(path) & FileAttributes.Directory) != 0; }
                 if (directoryEntry) { directories.Add(path); }
-                else { files.Add(path); }
+                else if (ChartFileKindResolver.IsSupportedChartFilePath(path)) { result.DirectChartPaths.Add(path); }
+                else if (IsAdjacentPreviewAudio(path)) { result.HasAdjacentPreviewAudio = true; }
             }
-            catch (Exception failure) { result.IsComplete = false; result.Failures.Add(failure); }
+            catch (Exception failure) { result.Failures.Add(failure); }
         }
+        result.Children.AddRange(directories.Select(child => CaptureDiscoveryDirectory(child, null, sourceScopes, token)));
+        return result;
+    }
+
+    /// <summary>一つのディレクトリを列挙し、譜面を先読みしながら発見します。</summary>
+    private ChartPackageDiscoveryResult DiscoverDirectory(string directory, bool recursive, IReadOnlyList<PackageChartEntry> knownDirectCharts = null, string[] knownEntries = null, CancellationToken token = default, IReadOnlyDictionary<string, PendingPackageScopeObservation> sourceScopes = null, Func<ChartFileSnapshot, ChartFile> fixedEncodingSource = null, Action<string> onInvalidChart = null)
+    {
+        DiscoveryDirectory captured = CaptureDiscoveryDirectory(directory, knownEntries, sourceScopes, token);
+        var knownPaths = new HashSet<string>((knownDirectCharts ?? []).Select(entry => entry.Chart.Path), StringComparer.OrdinalIgnoreCase);
+        using var readAhead = new PackageChartReadAhead(captured.ChartPaths.Where(path => !knownPaths.Contains(path)), fixedEncodingSource, token);
+        return DiscoverCapturedDirectory(captured, recursive, readAhead, knownDirectCharts, token, onInvalidChart: onInvalidChart);
+    }
+
+    /// <summary>
+    /// 一度の探索でscope・完全性・既知entryを共有し、子ディレクトリは常に再帰して発見します。直下に譜面があるディレクトリは、次の順に最初に当たった規則で分けます。
+    /// 1. 直下の譜面が参照する実在資源、PREVIEW、直下のpreview・_preview音声のいずれかがあれば、子譜面を含むディレクトリ全体を一つにします。
+    /// 2. 譜面を持つ子ディレクトリがあれば、直下の譜面を各単体にし、子は別に発見します。
+    /// 3. 直下の譜面が1件ならディレクトリ全体を一つにします。
+    /// 4. 直下の全譜面の正規化した (TITLE, ARTIST) キーが一つに揃えばディレクトリ全体を一つにします。空TITLEを含めば揃わないとします。
+    /// 5. それ以外は直下の譜面を各単体にします。単体の親削除指定は規則2と同じです。
+    /// </summary>
+    /// <remarks>
+    /// 親一式の収集先を借用する子は既読entryだけを追加し、完全性の確認後に親だけがpackageを生成します。
+    /// 子の走査が不完全で譜面を持つ子の有無が確定しない場合は、一式・単体のどちらも確定しません。
+    /// </remarks>
+    private ChartPackageDiscoveryResult DiscoverCapturedDirectory(DiscoveryDirectory captured, bool recursive, PackageChartReadAhead readAhead, IReadOnlyList<PackageChartEntry> knownDirectCharts = null, CancellationToken token = default, List<PackageChartEntry> enclosingWholeCharts = null, List<PackageChartEntry> observedEntries = null, Action<string> onInvalidChart = null)
+    {
+        string directory = captured.Path;
+        observedEntries ??= [];
+        var result = new ChartPackageDiscoveryResult { ObservedEntries = observedEntries, SourceDirectory = directory };
+        if (token.IsCancellationRequested) { result.IsComplete = false; result.IncompleteScopes.Add(directory); return result; }
+        result.Failures.AddRange(captured.Failures);
+        if (captured.Failures.Count > 0) { result.IsComplete = false; }
+        if (captured.ListingFailed) { result.IncompleteScopes.Add(directory); return result; }
         var directCharts = new List<PackageChartEntry>();
         var listings = new ChartResourceFolderListings();
         var knownByPath = knownDirectCharts?.ToDictionary(entry => entry.Chart.Path, StringComparer.OrdinalIgnoreCase);
-        bool hasResources = knownDirectCharts != null || HasAdjacentPreviewAudio(files);
+        bool hasResources = knownDirectCharts != null || captured.HasAdjacentPreviewAudio;
         bool containsCharts = false;
-        foreach (string path in files.Where(ChartFileKindResolver.IsSupportedChartFilePath))
+        foreach (string path in captured.DirectChartPaths)
         {
             if (token.IsCancellationRequested) { result.IsComplete = false; result.IncompleteScopes.Add(directory); return result; }
             ChartResourceReference? preview = null;
             PackageChartEntry entry;
             if (knownByPath == null || !knownByPath.TryGetValue(path, out entry))
             {
-                entry = PackageChartEntry.FromPath(path, out preview, out Exception failure, fixedEncodingSource);
+                (entry, preview, Exception failure) = readAhead.Read(path);
                 if (failure != null)
                 {
                     if (onInvalidChart != null && IsCollectionChartInputFailure(path, failure))
@@ -728,9 +774,9 @@ internal sealed partial class BmsLibraryPackageInstallService
         else if (directCharts.Count > 0 && hasResources) { wholeCharts = [.. directCharts]; }
         bool directComplete = result.IsComplete;
         var children = new List<ChartPackageDiscoveryResult>();
-        foreach (string child in directories)
+        foreach (DiscoveryDirectory child in captured.Children)
         {
-            ChartPackageDiscoveryResult discovered = DiscoverDirectory(child, recursive: true, token: token, enclosingWholeCharts: wholeCharts, observedEntries: observedEntries, sourceScopes: sourceScopes, fixedEncodingSource: fixedEncodingSource, onInvalidChart: onInvalidChart);
+            ChartPackageDiscoveryResult discovered = DiscoverCapturedDirectory(child, recursive: true, readAhead, token: token, enclosingWholeCharts: wholeCharts, observedEntries: observedEntries, onInvalidChart: onInvalidChart);
             children.Add(discovered);
             result.IsComplete &= discovered.IsComplete;
             result.ContainsCharts |= discovered.ContainsCharts;
@@ -779,14 +825,13 @@ internal sealed partial class BmsLibraryPackageInstallService
         return true;
     }
 
-    /// <summary>既取得の直下ファイルだけから未参照のpreview・_preview始まりの音声慣例を確認します。</summary>
-    private static bool HasAdjacentPreviewAudio(IEnumerable<string> files)
-        => files.Any(path =>
-        {
-            string name = Path.GetFileName(path);
-            return (name.StartsWith("preview", StringComparison.OrdinalIgnoreCase) || name.StartsWith("_preview", StringComparison.OrdinalIgnoreCase))
-                && ChartResourceExtensions.IsAudioExtension(Path.GetExtension(path));
-        });
+    /// <summary>ファイル名だけから、譜面が参照しなくても同梱資源とみなす、preview・_preview始まりの音声かを判定します。</summary>
+    private static bool IsAdjacentPreviewAudio(string path)
+    {
+        string name = Path.GetFileName(path);
+        return (name.StartsWith("preview", StringComparison.OrdinalIgnoreCase) || name.StartsWith("_preview", StringComparison.OrdinalIgnoreCase))
+            && ChartResourceExtensions.IsAudioExtension(Path.GetExtension(path));
+    }
 
     /// <summary>発見専用PREVIEWの通常相対参照だけを、既存の音声拡張子互換で解決します。</summary>
     private static bool HasExistingPreviewResource(PackageChartEntry entry, ChartResourceReference? preview, ChartResourceFolderListings listings)
@@ -2688,15 +2733,22 @@ internal sealed partial class BmsLibraryPackageInstallService
             progressWriter?.TryWrite(new(PackageInstallProgressKind.Discover,
                 discovery.SourceDirectory ?? discovery.Packages.LastOrDefault()?.path ?? string.Empty, detected, 0));
         }
+        // 多数のフォルダを直接選んだ入力でも並列に読めるよう、先読みはフォルダをまたいで一つにします。発見と進捗の通知は入力順です。
+        void DiscoverEach(IEnumerable<string> directories)
+        {
+            List<DiscoveryDirectory> captured = [.. directories.Select(directory => CaptureDiscoveryDirectory(directory, null, sourceScopes, token))];
+            using var readAhead = new PackageChartReadAhead(captured.SelectMany(directory => directory.ChartPaths), fixedEncodingSource, token);
+            foreach (DiscoveryDirectory directory in captured)
+            {
+                AddDiscovery(DiscoverCapturedDirectory(directory, recursive: false, readAhead, token: token));
+            }
+        }
         foreach (IGrouping<string, string> group in remainingInputPaths.GroupBy(Path.GetDirectoryName, StringComparer.OrdinalIgnoreCase))
         {
             if (string.IsNullOrWhiteSpace(group.Key))
             {
                 // drive/share rootの明示directoryは、全項目選択の親がなくてもそれ自身を探索します。
-                foreach (string directory in group.Where(LongPathFileSystem.DirectoryExists))
-                {
-                    AddDiscovery(DiscoverDirectory(directory, recursive: false, token: token, sourceScopes: sourceScopes, fixedEncodingSource: fixedEncodingSource));
-                }
+                DiscoverEach(group.Where(LongPathFileSystem.DirectoryExists));
                 continue;
             }
             if (fullySelectedDirectories.Contains(group.Key))
@@ -2710,9 +2762,10 @@ internal sealed partial class BmsLibraryPackageInstallService
             bool promote = false;
             var listings = new ChartResourceFolderListings();
             string[] parentEntries = null;
+            using var directReadAhead = new PackageChartReadAhead(chartPaths, fixedEncodingSource, token);
             foreach (string path in chartPaths)
             {
-                var entry = PackageChartEntry.FromPath(path, out ChartResourceReference? preview, out Exception failure, fixedEncodingSource);
+                (PackageChartEntry entry, ChartResourceReference? preview, Exception failure) = directReadAhead.Read(path);
                 if (failure != null) { direct.Failures.Add(failure); }
                 if (entry == null) { direct.IsComplete = false; continue; }
                 directCharts.Add(entry);
@@ -2723,7 +2776,7 @@ internal sealed partial class BmsLibraryPackageInstallService
                 try
                 {
                     parentEntries = [.. LongPathFileSystem.EnumerateFileSystemEntries(group.Key, "*", System.IO.SearchOption.TopDirectoryOnly)];
-                    promote |= HasAdjacentPreviewAudio(parentEntries.Where(LongPathFileSystem.FileExists));
+                    promote |= parentEntries.Any(path => IsAdjacentPreviewAudio(path) && LongPathFileSystem.FileExists(path));
                 }
                 catch (Exception exception) { direct.IsComplete = false; direct.Failures.Add(exception); }
             }
@@ -2741,10 +2794,7 @@ internal sealed partial class BmsLibraryPackageInstallService
                 AddDiscovery(direct);
                 if (direct.IsComplete)
                 {
-                    foreach (string directory in group.Where(LongPathFileSystem.DirectoryExists))
-                    {
-                        AddDiscovery(DiscoverDirectory(directory, recursive: false, token: token, sourceScopes: sourceScopes, fixedEncodingSource: fixedEncodingSource));
-                    }
+                    DiscoverEach(group.Where(LongPathFileSystem.DirectoryExists));
                 }
             }
         }

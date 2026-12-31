@@ -805,13 +805,15 @@ internal sealed class PackageChartEntry : INotifyPropertyChanged
     internal static PackageChartEntry FromPath(string filePath, out ChartResourceReference? preview) => FromPath(filePath, out preview, out _);
 
     /// <summary>発見時だけ元の読取り失敗も返し、不完全なscopeを空の成功へ置換しないために使います。</summary>
-    internal static PackageChartEntry FromPath(string filePath, out ChartResourceReference? preview, out Exception failure, Func<ChartFileSnapshot, ChartFile> fixedEncodingSource = null)
+    /// <param name="readBuffer">同時に読む数を制限する呼出元の読取り処理です。省略時は直接読みます。</param>
+    internal static PackageChartEntry FromPath(string filePath, out ChartResourceReference? preview, out Exception failure, Func<ChartFileSnapshot, ChartFile> fixedEncodingSource = null,
+        Func<string, ChartFileReadBuffer> readBuffer = null)
     {
         preview = null;
         failure = null;
         try
         {
-            ChartFileSnapshot snapshot = ChartFileContentReader.ReadSnapshot(filePath);
+            ChartFileSnapshot snapshot = ChartFileContentReader.CreateSnapshot((readBuffer ?? ChartFileContentReader.ReadBuffer)(filePath));
             bool isBmson = ChartFileKindResolver.IsBmsonFilePath(filePath);
             ChartResourceParseDetails details = isBmson ? new ChartResourceParseDetails() : null;
             ChartFile previous = isBmson ? null : fixedEncodingSource?.Invoke(snapshot);
