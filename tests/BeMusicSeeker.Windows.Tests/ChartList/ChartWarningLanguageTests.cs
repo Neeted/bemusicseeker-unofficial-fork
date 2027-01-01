@@ -320,7 +320,7 @@ public sealed class ChartWarningLanguageTests
 
                     var projectionOwner = new MainChartRowProjectionOwner();
                     var pending = PackageChartEntry.FromChart(current);
-                    PlaylistDetailSourceRow playlist = new PlaylistDetailSourceRow(new BMSTableEntry(current), current).WithResourceHealthProjection(projection);
+                    var playlist = new PlaylistDetailSourceRow(new BMSTableEntry(current), current, resourceHealthProjection: projection);
                     void AssertCurrentLanguage(string phase)
                     {
                         string digest = "[1] " + Resources.WarningDigest_ResourceMissing;

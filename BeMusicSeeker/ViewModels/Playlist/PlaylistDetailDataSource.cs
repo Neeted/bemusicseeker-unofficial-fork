@@ -152,9 +152,10 @@ internal sealed class PlaylistDetailDataSource : IPlaylistDetailDataSource
             resolvedChartRef,
             entryValue,
             entryOrder,
-            referenceInput);
+            referenceInput,
+            resolvedChart == null ? ResourceHealthWarningProjection.Empty
+                : library.TryGetCurrentResourceHealthWarningProjection(resolvedChart) ?? ResourceHealthWarningProjection.Empty);
         row.BaseCandidateProvider = baseCandidateProvider;
-        return row.WithResourceHealthProjection(resolvedChart == null ? ResourceHealthWarningProjection.Empty
-            : library.TryGetCurrentResourceHealthWarningProjection(resolvedChart));
+        return row;
     }
 }

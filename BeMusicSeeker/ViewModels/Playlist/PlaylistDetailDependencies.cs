@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
+using BeMusicSeeker.Models.Utils;
 
 namespace BeMusicSeeker.ViewModels;
 
@@ -39,16 +40,40 @@ internal sealed class PlaylistDetailDependencies
     {
         if (indexed) { return; }
         positions.EnsureCapacity(Rows.Count);
+        tokens.EnsureCapacity(Rows.Count);
         lookups.EnsureCapacity(Rows.Count);
         md5s.EnsureCapacity(Rows.Count);
         sha256s.EnsureCapacity(Rows.Count);
-        for (int index = 0; index < Rows.Count; index++)
+        if (Rows.Count >= IndexedWork.ParallelThreshold)
         {
-            observeWork?.Invoke("playlist_dependency_index_entry");
-            Index(Rows[index], index);
+            // 索引は互いに独立しているため、索引ごとに全行を登録する。一つの辞書へ書くスレッドは常に一つに限る。
+            IndexedWork.Run(
+                () => ForEachRow((row, index) =>
+                {
+                    observeWork?.Invoke("playlist_dependency_index_entry");
+                    observeWork?.Invoke("playlist_dependency_index_write");
+                    IndexEntry(row, index);
+                }),
+                () => ForEachRow((row, _) => IndexToken(row)),
+                () => ForEachRow((row, _) => IndexLookup(row)),
+                () => ForEachRow((row, _) => AddHashes(md5s, row.hash, row.EntryValue.Md5, row.Entry)),
+                () => ForEachRow((row, _) => AddHashes(sha256s, row.sha256, row.EntryValue.Sha256, row.Entry)));
+        }
+        else
+        {
+            for (int index = 0; index < Rows.Count; index++)
+            {
+                observeWork?.Invoke("playlist_dependency_index_entry");
+                Index(Rows[index], index);
+            }
         }
         // 途中で失敗した索引を完成扱いにしません。再実行は同じ登録を上書きするだけです。
         indexed = true;
+    }
+
+    private void ForEachRow(Action<PlaylistDetailSourceRow, int> register)
+    {
+        for (int index = 0; index < Rows.Count; index++) { register(Rows[index], index); }
     }
 
     internal List<PlaylistDetailSourceRow> Rows { get; }
@@ -183,12 +208,27 @@ internal sealed class PlaylistDetailDependencies
     private void Index(PlaylistDetailSourceRow row, int index)
     {
         observeWork?.Invoke("playlist_dependency_index_write");
-        positions[row.Entry] = index;
-        if (row.HasEntryChartInfoDependency) { entryChartInfoDependencies.Add(row.Entry); }
-        if (row.OwnedCurrent?.Token != null) { Add(tokens, row.OwnedCurrent.Token, row.Entry); }
-        if (row.LookupKey.HasValue) { Add(lookups, row.LookupKey, row.Entry); }
+        IndexEntry(row, index);
+        IndexToken(row);
+        IndexLookup(row);
         AddHashes(md5s, row.hash, row.EntryValue.Md5, row.Entry);
         AddHashes(sha256s, row.sha256, row.EntryValue.Sha256, row.Entry);
+    }
+
+    private void IndexEntry(PlaylistDetailSourceRow row, int index)
+    {
+        positions[row.Entry] = index;
+        if (row.HasEntryChartInfoDependency) { entryChartInfoDependencies.Add(row.Entry); }
+    }
+
+    private void IndexToken(PlaylistDetailSourceRow row)
+    {
+        if (row.OwnedCurrent?.Token != null) { Add(tokens, row.OwnedCurrent.Token, row.Entry); }
+    }
+
+    private void IndexLookup(PlaylistDetailSourceRow row)
+    {
+        if (row.LookupKey.HasValue) { Add(lookups, row.LookupKey, row.Entry); }
     }
 
     private void RemoveDependencies(PlaylistDetailSourceRow row)

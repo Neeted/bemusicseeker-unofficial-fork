@@ -4,6 +4,7 @@ using System.Reflection;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
+using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Properties;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
@@ -432,6 +433,104 @@ public sealed class PlaylistCatalogViewChangeTests
             Assert.IsTrue(fixture.Workspace.CanBeginDetailEdit(next));
         }
         finally { hold = false; release.TrySetResult(); await edit; }
+    }
+
+    /// <summary>
+    /// 計算を分ける件数の表でも、各行は自分の項目と、そのハッシュに対応する所持譜面・成績・参照だけから作られ、項目の順に並ぶ。
+    /// 所持・未所持、重複したハッシュ、SHA-256だけの項目、譜面と異なる項目側の SHA-256 を混ぜ、位置のずれ、値の混入、照会の漏れを検出する。
+    /// </summary>
+    [TestMethod]
+    public async Task LargeTable_BuildsEachRowFromItsOwnEntryInCapturedOrder()
+    {
+        const int count = IndexedWork.ParallelThreshold + 8;
+        string sharedMd5 = new('d', 32), sharedSha256 = new('e', 64);
+        static string OtherSha256(int index) => "f" + index.ToString("x63");
+        (string Md5, string Sha256)[] charts = [];
+        await using var fixture = new Fixture(3, oracleScores: true, modelUiScheduler: new TestUiScheduler(() => null),
+            prepareTable: (prepared, entries) =>
+            {
+                charts = [.. entries.Select(entry => (entry.md5, entry.sha256))];
+                prepared.symbol = "D";
+                entries.Clear();
+                for (int index = 0; index < count; index++)
+                {
+                    (string? md5, string? sha256) = (index % 8) switch
+                    {
+                        0 => (charts[0].Md5, charts[0].Sha256),
+                        1 => (charts[1].Md5, null),
+                        2 => (null, charts[0].Sha256),
+                        3 => (index.ToString("x32"), null),
+                        4 => (sharedMd5, null),
+                        5 => (null, index.ToString("x64")),
+                        6 => (null, sharedSha256),
+                        _ => ((string?, string?))(charts[2].Md5, OtherSha256(index))
+                    };
+                    bool candidate = index % 8 == 3;
+                    // 取込みは同じフォルダ内の同じハッシュを除くため、8件ごとにフォルダを分ける。
+                    entries.Add(new BMSTableEntry
+                    {
+                        md5 = md5,
+                        sha256 = sha256,
+                        title = candidate ? "A target" : "entry " + index,
+                        artist = candidate ? "fixture artist" : "entry artist",
+                        memo = "memo " + index,
+                        comment = "comment " + index,
+                        level = index,
+                        folder = "g" + index / 8
+                    });
+                }
+            });
+        var reference = new BMSTable
+        {
+            playlist_id = 4189,
+            name = "Reference",
+            symbol = "R",
+            is_external_sync = false,
+            Folder_order = ["reference"],
+            entries =
+            [
+                new BMSTableEntry { md5 = charts[1].Md5, title = "r0", folder = "reference" },
+                new BMSTableEntry { md5 = sharedMd5, title = "r1", folder = "reference" },
+                new BMSTableEntry { sha256 = sharedSha256, title = "r2", folder = "reference" },
+                new BMSTableEntry { sha256 = OtherSha256(15), title = "r3", folder = "reference" }
+            ]
+        };
+        fixture.Playlist.BMSTables.Add(reference);
+        fixture.Playlist.CommitBMSTableWithEntriesToDB(reference);
+        ChartFile analyzed = fixture.Library.BmsCharts.Single(chart => chart.Md5 == charts[1].Md5);
+        fixture.Library.BuildAndPersistInlineChartInfoForInstalledCharts("large_table", [analyzed]);
+        fixture.Workspace.SchedulePlaylistLibraryIndexPrewarm("large_table");
+        await fixture.Workspace.GetPlaylistLibraryIndexPrewarmTask();
+        BMSTable table = fixture.Playlist.BMSTables[0];
+        Assert.AreEqual(count, table.entries.Count, "前提: 重複除去で項目が減っていない。");
+        Assert.AreEqual(0, fixture.Workspace.DetailViewState.Source.Rows?.Count ?? 0, "前提: 元集合は未作成。");
+
+        await fixture.Refresh();
+
+        PlaylistDetailSourceRow[] rows = [.. fixture.Workspace.DetailViewState.Source.Rows ?? []];
+        CollectionAssert.AreEqual(table.entries.ToArray(), rows.Select(row => row.Entry).ToArray());
+        string titleA = "A target", titleB = "B background 001", titleC = "B background 002";
+        string[] expected = Enumerable.Range(0, count).Select(index =>
+        {
+            (bool owned, string md5, string sha256, string title, int? score, string symbols, PlaylistBaseCandidateState candidate) = (index % 8) switch
+            {
+                0 or 2 => (true, charts[0].Md5, charts[0].Sha256, titleA, (int?)10, "D", PlaylistBaseCandidateState.Owned),
+                1 => (true, charts[1].Md5, charts[1].Sha256, titleB, 30, "D R", PlaylistBaseCandidateState.Owned),
+                3 => (false, index.ToString("x32"), "", titleA, null, "D", PlaylistBaseCandidateState.Available),
+                4 => (false, sharedMd5, "", "entry " + index, null, "D R", PlaylistBaseCandidateState.None),
+                5 => (false, "", index.ToString("x64"), "entry " + index, null, "D", PlaylistBaseCandidateState.None),
+                6 => (false, "", sharedSha256, "entry " + index, null, "D R", PlaylistBaseCandidateState.None),
+                _ => (true, charts[2].Md5, charts[2].Sha256, titleC, 20, "D", PlaylistBaseCandidateState.Owned)
+            };
+            string number = index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return ("memo " + number, "comment " + number, number, owned, md5, sha256, title, score, symbols, candidate).ToString();
+        }).ToArray();
+        CollectionAssert.AreEqual(expected, rows.Select(row => (row.memo, row.comment, row.Level, row.IsOwned, row.hash, row.sha256,
+            row.Title, row.score, row.RefTablesSymbols, row.BaseCandidateState).ToString()).ToArray());
+        Assert.IsTrue(rows.Where((_, index) => index % 8 == 1).All(row => row.ChartNotes == 1));
+        Assert.IsTrue(rows.Where(row => !row.IsOwned).All(row => row.ChartNotes == null));
+        Assert.AreEqual("R", fixture.Workspace.DetailViewState.Source.Dependencies.ReferenceInput.Resolve(null, OtherSha256(15)).Symbols,
+            "所持譜面と異なる項目側の SHA-256 も捕捉する。");
     }
 
     /// <summary>別表Bへの実workspace追加・property保存・削除と参照選択を同drainでAへ反映します。背景E/Hだけを増やし、必須出力以外の参照・投影・順序仕事が増えないことを確認します。</summary>

@@ -165,7 +165,7 @@ internal sealed class MainChartRowProjectionOwner
             (kind, count) => NormalInputWorkObserver?.Invoke(kind, count), scoreInput, referenceInput);
     }
 
-    /// <summary>捕捉済みのentry値・順序・所持譜面・個人成績・順位を詳細行へ渡します。参照入力があればその不変値を共有します。</summary>
+    /// <summary>捕捉済みのentry値・順序・所持譜面・個人成績・順位・警告を詳細行へ渡します。参照入力があればその不変値を共有します。複数のスレッドから同時に呼べます。</summary>
     internal PlaylistDetailSourceRow CreatePlaylistDetailSourceRow(
         BMSLibrary library,
         BMSTableEntry entry,
@@ -175,25 +175,25 @@ internal sealed class MainChartRowProjectionOwner
         LibraryChartRef resolvedChartRef,
         PlaylistEntryValue entryValue = null,
         long entryOrder = 0,
-        ChartListReferenceInput referenceInput = null)
-    {
-        PlaylistReferenceDisplay referenceDisplay = referenceInput == null ? CaptureReferenceDisplay(library, resolvedChart) : null;
-        var row = new PlaylistDetailSourceRow(
+        ChartListReferenceInput referenceInput = null,
+        ResourceHealthWarningProjection resourceHealthProjection = null)
+        // 共有入力の参照表示は、行が確定した hash / sha256 で一度だけ引きます。
+        => new(
             entry,
             resolvedChart,
             scoreSnapshot,
             entryChartInfo,
-            referenceInput == null ? _ => referenceDisplay : null,
+            referenceInput == null ? _ => CaptureReferenceDisplay(library, resolvedChart) : null,
             GetTransientState,
             chart => ResolveChartInfo(library, chart),
             resolvedChartRef,
             entryValue,
-            entryOrder);
-        // 共有入力の参照表示は、行が確定した hash / sha256 で一度だけ引きます。
-        if (referenceInput != null) { row = row.WithReferenceDisplay(referenceInput); }
-        row.PlaybackStatusProvider = playbackStatusProvider;
-        return row;
-    }
+            entryOrder,
+            referenceInput,
+            resourceHealthProjection)
+        {
+            PlaybackStatusProvider = playbackStatusProvider
+        };
 
     internal ChartFileTransientState GetTransientState(ChartFile chart, bool includeWarningSnapshot)
     {

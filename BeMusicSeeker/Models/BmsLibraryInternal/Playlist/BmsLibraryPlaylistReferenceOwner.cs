@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using BeMusicSeeker.Models.Utils;
 
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
 
@@ -67,13 +68,25 @@ internal sealed class BmsLibraryPlaylistReferenceOwner
     /// <summary>必要なMD5/SHA両キーを同じ版で捕捉します。存在する空bucketも結果に含め、全索引は複写しません。</summary>
     internal PlaylistReferenceReadSnapshot Capture(IEnumerable<PlaylistEntryLookupKey> keys, CancellationToken cancellationToken = default)
     {
+        var requested = new List<PlaylistEntryLookupKey>();
+        foreach (PlaylistEntryLookupKey key in keys)
+        {
+            // キーの列挙自体が項目ごとの照会を伴うことがあるため、列挙中も取消を確認する。
+            cancellationToken.ThrowIfCancellationRequested();
+            requested.Add(key);
+        }
+        var found = new PlaylistReferenceDisplay[requested.Count];
         lock (syncRoot)
         {
-            var values = new Dictionary<PlaylistEntryLookupKey, PlaylistReferenceDisplay>(CatalogReadSnapshot.LookupKeyComparer);
-            foreach (PlaylistEntryLookupKey key in keys.Distinct(CatalogReadSnapshot.LookupKeyComparer))
+            IndexedWork.For(requested.Count, position =>
             {
-                cancellationToken.ThrowIfCancellationRequested(); WorkObserver?.Invoke("reference_lookup");
-                if (key.HasValue && index.TryGet(key, out PlaylistReferenceDisplay value)) { values.Add(key, value); }
+                WorkObserver?.Invoke("reference_lookup");
+                if (requested[position].HasValue && index.TryGet(requested[position], out PlaylistReferenceDisplay value)) { found[position] = value; }
+            }, cancellationToken);
+            var values = new Dictionary<PlaylistEntryLookupKey, PlaylistReferenceDisplay>(requested.Count, CatalogReadSnapshot.LookupKeyComparer);
+            for (int position = 0; position < requested.Count; position++)
+            {
+                if (found[position] != null) { values.TryAdd(requested[position], found[position]); }
             }
             return new(indexRevision, values);
         }

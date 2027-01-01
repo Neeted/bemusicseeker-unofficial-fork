@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Threading;
+using BeMusicSeeker.Models.Utils;
 
 namespace BeMusicSeeker.Models.BmsLibraryInternal;
 
@@ -71,19 +72,21 @@ internal sealed partial class CatalogOwnedCollectionOwner
             lock (gate)
             {
                 PlaylistLibraryResolveIndexSnapshot index = GetPlaylistLibraryResolveIndexSnapshot(cancellationToken, out _, out _);
-                var resolved = new Dictionary<PlaylistEntryLookupKey, LibraryChartRef>(CatalogReadSnapshot.LookupKeyComparer);
-                var charts = new Dictionary<OwnedChartToken, ChartFile>();
-                foreach (PlaylistEntryLookupKey key in keys ?? [])
+                PlaylistEntryLookupKey[] requested = [.. keys ?? []];
+                var found = new (LibraryChartRef Reference, ChartFile Current)[requested.Length];
+                IndexedWork.For(requested.Length, position =>
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    LibraryChartRef reference = index.ResolveChartForPlaylistLookupKey(key);
-                    resolved[key] = reference;
-                    ChartFile current = collection.ResolveCurrentChart(reference);
+                    LibraryChartRef reference = index.ResolveChartForPlaylistLookupKey(requested[position]);
+                    found[position] = (reference, collection.ResolveCurrentChart(reference));
                     StoreWorkObserver?.Invoke("catalog_current_reference_lookup");
-                    if (current?.Token != null)
-                    {
-                        charts[current.Token] = current;
-                    }
+                }, cancellationToken);
+                var resolved = new Dictionary<PlaylistEntryLookupKey, LibraryChartRef>(requested.Length, CatalogReadSnapshot.LookupKeyComparer);
+                var charts = new Dictionary<OwnedChartToken, ChartFile>(requested.Length);
+                for (int position = 0; position < requested.Length; position++)
+                {
+                    (LibraryChartRef reference, ChartFile current) = found[position];
+                    resolved[requested[position]] = reference;
+                    if (current?.Token != null) { charts[current.Token] = current; }
                 }
                 return new(CatalogRevision, charts, resolved);
             }

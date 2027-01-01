@@ -112,7 +112,7 @@ public sealed class PlaylistDetailBaseCandidateTests
     }
 
     /// <summary>
-    /// 同じ元行から作る複製（編集値・スコア/詳細・専門警告の差替え）は、判定と比較キーを引き継いで正規化を繰り返さない。
+    /// 同じ元行から作る複製（編集値・スコア/詳細・参照表示の差替え）は、判定と比較キーを引き継いで正規化を繰り返さない。
     /// 所持行の譜面を削除すると、他のフォルダに一致譜面が残るなら Available、残らないなら None で、その行は比較キーを一度だけ作る。
     /// 未所持行にその md5 の譜面が加わると、その行は Owned になり比較キーを作らない。複製による判定の消失・正規化の再実行・所持の誤判定を検出する。
     /// </summary>
@@ -136,7 +136,6 @@ public sealed class PlaylistDetailBaseCandidateTests
         {
             source.WithEditedValues(source.EntryValue with { Memo = "changed" }),
             source.WithEntryChartInfoAndScore(source.EntryChartInfo, null),
-            source.WithResourceHealthProjection(ResourceHealthWarningProjection.Empty),
             source.WithReferenceDisplay(fixture.Workspace.DetailViewState.Source.Dependencies.ReferenceInput)
         })
         {

@@ -174,6 +174,12 @@ internal static class ChartFileProjection
         };
     }
 
+    /// <summary>譜面情報と成績を一回の複製で差し替えます。どちらも同じ参照なら複製せずに元の値を返します。</summary>
+    internal static ChartFile WithChartInfoAndScore(ChartFile source, BeMusicSeeker.Models.ChartDetails chartInfo, ChartScoreSnapshot score)
+        => ReferenceEquals(source.ChartInfo, chartInfo) && ReferenceEquals(source.Score, score)
+            ? source
+            : source with { ChartInfo = chartInfo, Score = score };
+
     /// <summary>状態を差し替え、同じ不変リソース結果を共有します。</summary>
     internal static ChartFile WithStatus(ChartFile source, ChartFileStatus status)
     {

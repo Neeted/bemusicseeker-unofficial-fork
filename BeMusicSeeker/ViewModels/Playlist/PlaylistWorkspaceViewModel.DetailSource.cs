@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
+using BeMusicSeeker.Models.Utils;
 
 namespace BeMusicSeeker.ViewModels;
 
@@ -35,11 +36,17 @@ public sealed partial class PlaylistWorkspaceViewModel
         timings.EntriesMs = TakeStageMs();
         cancellationStage = "entry_resolve";
         CatalogReadSnapshot catalog = dataSource.CapturePlaylistReadSnapshot(selected.Select(entry => LookupKey(entry.After)), cancellationToken);
+        var targets = new (LibraryChartRef Reference, ChartFile Current)[selected.Count];
+        IndexedWork.For(targets.Length, index =>
+        {
+            LibraryChartRef reference = catalog.ResolvedCandidates.GetValueOrDefault(LookupKey(selected[index].After));
+            targets[index] = (reference, catalog.Resolve(reference));
+        }, cancellationToken);
         timings.CandidateMs = TakeStageMs();
         var references = new ChartListReferenceInput((dataSource as PlaylistDetailDataSource)?.Library);
-        references.CaptureInitial(selected.SelectMany(entry =>
+        references.CaptureInitial(selected.SelectMany((entry, index) =>
         {
-            ChartFile current = catalog.Resolve(LookupKey(entry.After));
+            ChartFile current = targets[index].Current;
             ChartDetails detail = current == null ? dataSource.ResolveChartInfo(entry.After.Sha256, entry.After.Md5) : null;
             return ReferenceKeys(entry.After, current, detail?.sha256);
         }), cancellationToken);
@@ -47,18 +54,17 @@ public sealed partial class PlaylistWorkspaceViewModel
         BMSLibrary.ScoreSnapshot scores = dataSource.GetScoreSnapshot();
         int scoreBaseline = scores?.Version ?? dataSource.ScoreSnapshotVersion;
         timings.ScoreMs = TakeStageMs();
-        var rows = new List<PlaylistDetailSourceRow>(selected.Count);
+        // 投影は捕捉済みの値と、単独で同時に読める現在値だけを使う。各行は自分の位置だけへ書き、並びは項目の順のままにする。
+        var projected = new PlaylistDetailSourceRow[selected.Count];
         TimeSpan gcPauseBefore = GC.GetTotalPauseDuration();
         int gcCountBefore = GC.CollectionCount(0);
-        foreach (PlaylistEntryChange entry in selected)
+        IndexedWork.For(projected.Length, index =>
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            PlaylistEntryLookupKey key = LookupKey(entry.After);
-            ChartFile chart = catalog.Resolve(key);
-            catalog.ResolvedCandidates.TryGetValue(key, out LibraryChartRef reference);
-            rows.Add(CreateDetailProjection(dataSource, entry.Entry, entry.After, chart, entry.AfterOrder ?? 0, scores, reference, references,
-                baseCandidateIndex));
-        }
+            PlaylistEntryChange entry = selected[index];
+            projected[index] = CreateDetailProjection(dataSource, entry.Entry, entry.After, targets[index].Current, entry.AfterOrder ?? 0, scores,
+                targets[index].Reference, references, baseCandidateIndex);
+        }, cancellationToken);
+        List<PlaylistDetailSourceRow> rows = [.. projected];
         timings.ProjectionMs = TakeStageMs();
         timings.ProjectionGcPauseMs = (long)(GC.GetTotalPauseDuration() - gcPauseBefore).TotalMilliseconds;
         timings.ProjectionGcCount = GC.CollectionCount(0) - gcCountBefore;
@@ -106,12 +112,14 @@ public sealed partial class PlaylistWorkspaceViewModel
 
     private static IEnumerable<PlaylistEntryLookupKey> ReferenceKeys(PlaylistEntryValue value, ChartFile current, string detailSha = null)
     {
-        foreach (string hash in new[] { current?.Md5, value?.Md5 })
-        { if (!string.IsNullOrWhiteSpace(hash)) { yield return new(PlaylistEntryLookupKeyKind.Md5, hash); } }
+        if (!string.IsNullOrWhiteSpace(current?.Md5)) { yield return new(PlaylistEntryLookupKeyKind.Md5, current.Md5); }
+        if (!string.IsNullOrWhiteSpace(value?.Md5) && !string.Equals(value.Md5, current?.Md5, StringComparison.OrdinalIgnoreCase))
+        { yield return new(PlaylistEntryLookupKeyKind.Md5, value.Md5); }
         string effectiveSha = !string.IsNullOrWhiteSpace(current?.Sha256) ? current.Sha256
             : !string.IsNullOrWhiteSpace(value?.Sha256) ? value.Sha256 : detailSha;
-        foreach (string hash in new[] { effectiveSha, value?.Sha256 })
-        { if (!string.IsNullOrWhiteSpace(hash)) { yield return new(PlaylistEntryLookupKeyKind.Sha256, hash); } }
+        if (!string.IsNullOrWhiteSpace(effectiveSha)) { yield return new(PlaylistEntryLookupKeyKind.Sha256, effectiveSha); }
+        if (!string.IsNullOrWhiteSpace(value?.Sha256) && !string.Equals(value.Sha256, effectiveSha, StringComparison.OrdinalIgnoreCase))
+        { yield return new(PlaylistEntryLookupKeyKind.Sha256, value.Sha256); }
     }
 
     private static PlaylistEntryLookupKey LookupKey(PlaylistEntryValue value)

@@ -33,8 +33,8 @@ internal sealed class PlaylistDetailSourceRow
     internal BMSTableEntry Entry { get; }
 
     private readonly ChartFile resolvedChartSnapshot;
-    private ResourceHealthWarningProjection resourceHealthProjection;
-    private bool hasResourceHealthProjection;
+    private readonly ResourceHealthWarningProjection resourceHealthProjection;
+    private readonly bool hasResourceHealthProjection;
 
     /// <summary>reader または確定結果から受け取った entry 値です。Entry は識別にだけ使います。</summary>
     internal PlaylistEntryValue EntryValue { get; private set; }
@@ -46,11 +46,6 @@ internal sealed class PlaylistDetailSourceRow
     internal PlaylistEntryLookupKey LookupKey => !string.IsNullOrWhiteSpace(EntryValue.Md5)
         ? new(PlaylistEntryLookupKeyKind.Md5, EntryValue.Md5)
         : new(PlaylistEntryLookupKeyKind.Sha256, EntryValue.Sha256);
-
-
-    private readonly Func<ChartFile, bool, ChartFileTransientState> chartTransientStateProvider;
-
-    private readonly Func<ChartFile, BeMusicSeeker.Models.ChartDetails> chartInfoProjectionProvider;
 
     /// <summary>この所属行の表示と検索に共通する現在成績です。</summary>
     internal ChartScoreSnapshot ScoreSnapshot => Chart?.Score ?? ChartScoreSnapshot.MissingChart;
@@ -64,19 +59,19 @@ internal sealed class PlaylistDetailSourceRow
 
     internal string Artist { get; }
 
-    internal string genre { get; }
+    internal string genre => FirstNonEmpty(Chart?.Genre);
 
-    internal int? mode { get; }
+    internal int? mode => Chart?.Mode;
 
-    internal string tag { get; }
+    internal string tag => Chart?.Tag ?? string.Empty;
 
-    internal Uri Url { get; private set; }
+    internal Uri Url => EntryValue.EffectiveUrl;
 
-    internal Uri Url_diff { get; private set; }
+    internal Uri Url_diff => EntryValue.EffectiveUrlDiff;
 
-    internal string name_diff { get; }
+    internal string name_diff => EntryValue.NameDiff ?? string.Empty;
 
-    internal bool HasZeroNoteMismatchWarning { get; }
+    internal bool HasZeroNoteMismatchWarning => Chart?.Warnings?.Any(warning => warning.Kind == ChartWarningKind.ZeroNoteMismatch) ?? false;
 
     internal bool HasHighlightedWarning => ChartWarningProjectionFormatter.HasHighlightedWarning(Chart, resourceHealthProjection, hasResourceHealthProjection);
 
@@ -86,9 +81,9 @@ internal sealed class PlaylistDetailSourceRow
 
     internal string WarningTooltipText => ChartWarningProjectionFormatter.BuildTooltipText(Chart, resourceHealthProjection, hasResourceHealthProjection);
 
-    internal string comment { get; private set; }
+    internal string comment => EntryValue.Comment ?? string.Empty;
 
-    internal string memo { get; private set; }
+    internal string memo => EntryValue.Memo ?? string.Empty;
 
     /// <summary>所属項目の追加日時（<c>adddate</c>）です。保存値をそのまま返し、並べ替えは秒未満も含めて比べます。</summary>
     internal DateTime AddDate => EntryValue.AddDate;
@@ -101,19 +96,19 @@ internal sealed class PlaylistDetailSourceRow
 
     internal string path { get; }
 
-    internal string instl_dst { get; }
+    internal string instl_dst => Chart?.InstallDestination ?? string.Empty;
 
-    internal string InstallDestinationTitle { get; }
+    internal string InstallDestinationTitle => Chart?.InstallDestinationTitle ?? string.Empty;
 
-    internal string InstallDestinationArtist { get; }
+    internal string InstallDestinationArtist => Chart?.InstallDestinationArtist ?? string.Empty;
 
-    internal int? WAVHealth { get; }
+    internal int? WAVHealth => Chart?.WAVHealth;
 
-    internal int? BGAHealth { get; }
+    internal int? BGAHealth => Chart?.BGAHealth;
 
-    internal int? MovieHealth { get; }
+    internal int? MovieHealth => Chart?.MovieHealth;
 
-    internal string encoding { get; }
+    internal string encoding => Chart?.EncodingName ?? string.Empty;
 
     internal string RefTablesSymbols { get; private set; }
 
@@ -146,9 +141,9 @@ internal sealed class PlaylistDetailSourceRow
 
     internal DateTime? rankingLastupdate => ScoreSnapshot.RankingLastUpdate;
 
-    internal string lr2_bmsid { get; }
+    internal string lr2_bmsid => EntryValue.Lr2BmsId ?? string.Empty;
 
-    internal double? EntryLevelSortKey { get; private set; }
+    internal double? EntryLevelSortKey => EntryValue.Level;
 
     internal string Level { get; private set; }
 
@@ -235,7 +230,12 @@ internal sealed class PlaylistDetailSourceRow
 
     internal int? ChartSoflanCount => ChartInfoDisplay.ChartSoflanCount;
 
-    /// <summary>捕捉したentry、所持譜面、成績と参照から詳細の元行を作ります。</summary>
+    /// <summary>
+    /// 捕捉したentry、所持譜面、成績と参照から詳細の元行を作ります。提供関数は作成中に一度だけ読み、行は保持しません。
+    /// 約10万行を一度に作るため、作成後の複製で値を足さず、ここで全て確定します。譜面と項目の値から求まる列は写しを持ちません。
+    /// </summary>
+    /// <param name="referenceInput">参照表示を引く共有の捕捉値。指定すると <paramref name="playlistReferenceDisplayProvider"/> より優先します。</param>
+    /// <param name="resourceHealthProjection">専門の管理主体から捕捉した警告。null なら譜面が持つ警告だけを使います。</param>
     internal PlaylistDetailSourceRow(
         BMSTableEntry entry,
         ChartFile resolvedChart,
@@ -246,48 +246,32 @@ internal sealed class PlaylistDetailSourceRow
         Func<ChartFile, BeMusicSeeker.Models.ChartDetails> chartInfoProjectionProvider = null,
         LibraryChartRef resolvedChartRef = null,
         PlaylistEntryValue entryValue = null,
-        long entryOrder = 0)
+        long entryOrder = 0,
+        ChartListReferenceInput referenceInput = null,
+        ResourceHealthWarningProjection resourceHealthProjection = null)
     {
         Entry = entry ?? throw new ArgumentNullException(nameof(entry));
         resolvedChartSnapshot = resolvedChart;
         EntryValue = entryValue ?? entry.CaptureValue();
         EntryOrder = entryOrder;
         EntryChartInfo = entryChartInfo;
-        this.chartTransientStateProvider = chartTransientStateProvider;
-        this.chartInfoProjectionProvider = chartInfoProjectionProvider;
-        ChartFile chart = CreateChartFile();
-        Chart = scoreSnapshot == null || ReferenceEquals(scoreSnapshot, chart?.Score)
-            ? chart
-            : ChartFileProjection.WithScore(chart, scoreSnapshot);
+        this.resourceHealthProjection = resourceHealthProjection;
+        hasResourceHealthProjection = resourceHealthProjection != null;
+        ChartFile chart = resolvedChart == null
+            ? CreateEntryChartFile(scoreSnapshot)
+            : CreateOwnedChartFile(resolvedChart, chartInfoProjectionProvider?.Invoke(resolvedChart), scoreSnapshot, chartTransientStateProvider);
+        Chart = chart;
         Title = FirstNonEmpty(chart?.Title, EntryValue.Title);
         Artist = FirstNonEmpty(chart?.Artist, EntryValue.Artist);
-        genre = FirstNonEmpty(chart?.Genre);
-        mode = chart?.Mode;
-        tag = chart?.Tag ?? string.Empty;
-        Url = EntryValue.EffectiveUrl;
-        Url_diff = EntryValue.EffectiveUrlDiff;
-        name_diff = EntryValue.NameDiff ?? string.Empty;
-        comment = EntryValue.Comment ?? string.Empty;
-        memo = EntryValue.Memo ?? string.Empty;
         hash = FirstNonEmpty(chart?.Md5, EntryValue.Md5);
         sha256 = FirstNonEmpty(chart?.Sha256, EntryValue.Sha256, entryChartInfo?.sha256);
         Folder = FirstNonEmpty(EntryValue.Folder, chart?.Folder);
         path = FirstNonEmpty(chart?.Path);
-        PlaylistReferenceDisplay playlistReferenceDisplay = playlistReferenceDisplayProvider != null
-            ? playlistReferenceDisplayProvider.Invoke(Chart) ?? PlaylistReferenceDisplay.Empty
-            : PlaylistReferenceDisplay.Empty;
-        HasZeroNoteMismatchWarning = Chart?.Warnings?.Any(warning => warning.Kind == ChartWarningKind.ZeroNoteMismatch) ?? false;
-        instl_dst = Chart?.InstallDestination ?? string.Empty;
-        InstallDestinationTitle = Chart?.InstallDestinationTitle ?? string.Empty;
-        InstallDestinationArtist = Chart?.InstallDestinationArtist ?? string.Empty;
-        WAVHealth = Chart?.WAVHealth;
-        BGAHealth = Chart?.BGAHealth;
-        MovieHealth = Chart?.MovieHealth;
-        encoding = Chart?.EncodingName ?? string.Empty;
+        PlaylistReferenceDisplay playlistReferenceDisplay = referenceInput != null
+            ? referenceInput.Resolve(hash, sha256)
+            : playlistReferenceDisplayProvider?.Invoke(Chart) ?? PlaylistReferenceDisplay.Empty;
         RefTablesSymbols = playlistReferenceDisplay.Symbols;
         RefTablesNames = playlistReferenceDisplay.Names;
-        lr2_bmsid = EntryValue.Lr2BmsId ?? string.Empty;
-        EntryLevelSortKey = EntryValue.Level;
         Level = EntryValue.Level?.ToString("R", CultureInfo.InvariantCulture) ?? Chart?.LevelText ?? string.Empty;
         BaseCandidateState = IsOwned ? PlaylistBaseCandidateState.Owned : PlaylistBaseCandidateState.None;
     }
@@ -370,13 +354,8 @@ internal sealed class PlaylistDetailSourceRow
             Comment = value.Comment,
             Memo = value.Memo
         };
-        if (resolvedChartSnapshot == null) { copy.Chart = ChartFileProjection.WithScore(copy.CreateChartFile(), ScoreSnapshot); }
-        copy.EntryLevelSortKey = value.Level;
+        if (resolvedChartSnapshot == null) { copy.Chart = copy.CreateEntryChartFile(ScoreSnapshot); }
         copy.Level = value.Level?.ToString("R", CultureInfo.InvariantCulture) ?? copy.Chart?.LevelText ?? string.Empty;
-        copy.Url = value.EffectiveUrl;
-        copy.Url_diff = value.EffectiveUrlDiff;
-        copy.comment = value.Comment ?? string.Empty;
-        copy.memo = value.Memo ?? string.Empty;
         return copy;
     }
 
@@ -433,62 +412,30 @@ internal sealed class PlaylistDetailSourceRow
         return row;
     }
 
-    /// <summary>専門 owner の捕捉済み警告を共通 formatter へ接続します。</summary>
-    internal PlaylistDetailSourceRow WithResourceHealthProjection(ResourceHealthWarningProjection projection)
+    /// <summary>所持譜面へ、現在の譜面情報と成績を一回の複製で重ね、一時状態があるときだけさらに重ねます。</summary>
+    private static ChartFile CreateOwnedChartFile(ChartFile source, BeMusicSeeker.Models.ChartDetails chartInfo, ChartScoreSnapshot score,
+        Func<ChartFile, bool, ChartFileTransientState> transientStateProvider)
     {
-        var next = (PlaylistDetailSourceRow)MemberwiseClone();
-        next.resourceHealthProjection = projection ?? ResourceHealthWarningProjection.Empty;
-        next.hasResourceHealthProjection = true;
-        return next;
+        ChartFile chart = ChartFileProjection.WithChartInfoAndScore(source, chartInfo ?? source.ChartInfo, score ?? source.Score);
+        return ChartFileProjection.WithTransientState(chart, transientStateProvider?.Invoke(chart, true));
     }
 
-    private ChartFile CreateChartFile()
+    /// <summary>未所持の項目の値から、表示用の譜面を作ります。</summary>
+    private ChartFile CreateEntryChartFile(ChartScoreSnapshot score)
     {
-
-        if (resolvedChartSnapshot != null)
-        {
-            ChartFile projectedChart = ApplyChartInfoProjection(resolvedChartSnapshot, resolvedChartSnapshot);
-            return ChartFileProjection.WithTransientState(
-                projectedChart,
-                GetChartTransientState(projectedChart, includeWarningSnapshot: true));
-        }
-        return ChartFileProjection.FromBmsMetadata(
+        ChartFile chart = ChartFileProjection.FromBmsMetadata(
             path,
             FirstNonEmpty(hash, EntryValue?.Md5),
             FirstNonEmpty(sha256, EntryValue?.Sha256, EntryChartInfo?.sha256),
             FirstNonEmpty(Title, EntryValue?.Title),
             FirstNonEmpty(Artist, EntryValue?.Artist),
-            genre,
+            string.Empty,
             FirstNonEmpty(Folder, EntryValue?.Folder),
-            tag,
+            string.Empty,
             EntryValue?.Level,
-            mode,
+            null,
             EntryChartInfo);
-    }
-
-    private ChartFile ApplyChartInfoProjection(ChartFile chart, ChartFile identitySource)
-    {
-        BeMusicSeeker.Models.ChartDetails resolved = ResolveChartInfoFromProvider(identitySource ?? chart);
-        if (chart == null || resolved == null || ReferenceEquals(resolved, chart.ChartInfo))
-        {
-            return chart;
-        }
-        return ChartFileProjection.WithChartInfo(chart, resolved);
-    }
-
-    private BeMusicSeeker.Models.ChartDetails ResolveChartInfoFromProvider(ChartFile chart)
-    {
-        return chart == null ? null : chartInfoProjectionProvider?.Invoke(chart);
-    }
-
-    private ChartFileTransientState GetChartTransientState(ChartFile chart, bool includeWarningSnapshot)
-    {
-        if (chart == null)
-        {
-            return ChartFileTransientState.Empty;
-        }
-        return chartTransientStateProvider?.Invoke(chart, includeWarningSnapshot)
-            ?? ChartFileTransientState.Empty;
+        return ChartFileProjection.WithChartInfoAndScore(chart, EntryChartInfo, score ?? chart.Score);
     }
 
     /// <summary>詳細と表一括取得で共通の所持判定を行います。</summary>
@@ -498,12 +445,8 @@ internal sealed class PlaylistDetailSourceRow
             && !string.IsNullOrWhiteSpace(chart?.Md5);
     }
 
-    private static string FirstNonEmpty(params string[] candidates)
+    private static string FirstNonEmpty(params ReadOnlySpan<string> candidates)
     {
-        if (candidates == null)
-        {
-            return string.Empty;
-        }
         foreach (string candidate in candidates)
         {
             if (!string.IsNullOrWhiteSpace(candidate))
