@@ -237,6 +237,129 @@ public sealed class PlaylistCatalogViewChangeTests
         Assert.AreEqual("saved independently", current.memo);
     }
 
+    /// <summary>変更が届かない並べ替え・検索・解除は、要求用の依存索引を作らず、元集合を保ったまま新しい条件の一覧を採用します。元集合の索引は最初の採用より前に揃います。</summary>
+    [TestMethod]
+    public async Task SortAndFilterRequests_WithoutArrivingChangesDoNotBuildDependencyIndex()
+    {
+        await using var fixture = new Fixture(16, modelUiScheduler: new TestUiScheduler(() => null));
+        var work = new List<string>();
+        fixture.Workspace.DetailWorkObserver = work.Add;
+        int indexedBeforeAdoption = -1;
+        EventHandler record = (_, _) => indexedBeforeAdoption = IndexEntries();
+        fixture.MainTable.RowsReplacing += record;
+        try { await fixture.Refresh(); }
+        finally { fixture.MainTable.RowsReplacing -= record; }
+        Assert.AreEqual(16, indexedBeforeAdoption);
+        Assert.AreEqual(16, IndexEntries());
+        Assert.AreEqual(16, IndexWrites());
+        string[] ascending = [.. Enumerable.Range(0, 16).Select(index => "entry " + index)];
+        string[] descending = [.. ascending.Reverse()];
+        CollectionAssert.AreEqual(ascending, Titles());
+        List<PlaylistDetailSourceRow> source = fixture.Workspace.DetailViewState.Source.Rows;
+
+        fixture.Workspace.RequestPlaylistDetailSort(nameof(PlaylistDetailRow.Title), ListSortDirection.Descending);
+        await RefreshWithoutIndexing(descending);
+        fixture.Workspace.RequestPlaylistDetailFilter(MainViewUpdateMode.KeywordFilterUpdated, new("title:target", ChartModeFilter.All));
+        await RefreshWithoutIndexing(["entry 0"]);
+        fixture.Workspace.RequestPlaylistDetailFilter(MainViewUpdateMode.KeywordFilterUpdated, ChartListFilterSnapshot.Default);
+        await RefreshWithoutIndexing(descending);
+
+        int IndexEntries() => work.Count(kind => kind == "playlist_dependency_index_entry");
+        int IndexWrites() => work.Count(kind => kind == "playlist_dependency_index_write");
+        string[] Titles() => [.. fixture.Workspace.DetailViewState.View.Rows.Cast<PlaylistDetailRow>().Select(row => row.Entry.title)];
+        async Task RefreshWithoutIndexing(string[] expected)
+        {
+            IList previous = fixture.Workspace.DetailViewState.View.Rows;
+            work.Clear();
+            await fixture.Refresh();
+            Assert.AreEqual(0, IndexEntries());
+            Assert.AreEqual(0, IndexWrites());
+            Assert.AreNotSame(previous, fixture.Workspace.DetailViewState.View.Rows);
+            Assert.AreSame(source, fixture.Workspace.DetailViewState.Source.Rows);
+            CollectionAssert.AreEqual(expected, Titles());
+        }
+    }
+
+    /// <summary>並べ替えの採用直前に届いた変更は、要求用の索引を最初に必要とした時点で一度だけ作って反映します。索引の入口が異なる種類ごとに、値・順序・続く削除を確認します。</summary>
+    [TestMethod]
+    [DataRow("catalog")]
+    [DataRow("score")]
+    [DataRow("reference")]
+    [DataRow("entry")]
+    public async Task BuildingSort_ChangesArrivingBeforeAdoptionBuildDependencyIndexOnce(string kind)
+    {
+        await using var fixture = new Fixture(16, oracleScores: kind == "score", modelUiScheduler: new TestUiScheduler(() => null));
+        await fixture.Refresh();
+        BMSTable table = fixture.Playlist.BMSTables[0];
+        BMSTableEntry[] entries = [.. table.entries];
+        IList previous = fixture.Workspace.DetailViewState.View.Rows;
+        var before = (PlaylistDetailRow)(previous[0] ?? throw new AssertFailedException("表示行がありません。"));
+        Assert.AreSame(entries[0], before.Entry);
+        Assert.AreEqual("A target", before.Title);
+        Assert.AreNotEqual(ScoreSnapshotTestSupport.RankingDate(40), before.rankingLastupdate);
+        Assert.AreNotEqual("DURING", before.RefTablesSymbols);
+        Assert.AreEqual("entry memo", before.memo);
+        var work = new List<string>();
+        fixture.Workspace.DetailWorkObserver = work.Add;
+        var indexed = new List<int>();
+        EventHandler change = (_, _) =>
+        {
+            if (indexed.Count == 2) { return; }
+            indexed.Add(IndexEntries());
+            if (indexed.Count == 1) { CommitFirstChange(); }
+            else { Assert.IsTrue(fixture.Playlist.RemoveEntriesBMSTable([entries[5]], table)); }
+        };
+        fixture.MainTable.RowsReplacing += change;
+        fixture.Workspace.RequestPlaylistDetailSort(nameof(PlaylistDetailRow.Title), ListSortDirection.Descending);
+        Task refresh = fixture.Refresh();
+        try { await refresh; }
+        finally { fixture.MainTable.RowsReplacing -= change; }
+
+        CollectionAssert.AreEqual(new[] { 0, 16 }, indexed, "最初の変更までは作らず、反映時に要求の全行を登録します。");
+        Assert.AreEqual(16, IndexEntries(), "続く変更では作り直しません。");
+        IList adopted = fixture.Workspace.DetailViewState.View.Rows;
+        Assert.AreNotSame(previous, adopted);
+        IEnumerable<int> order = Enumerable.Range(1, 15).Reverse().Where(index => index != 5);
+        order = kind == "catalog" ? order.Prepend(0) : order.Append(0);
+        PlaylistDetailRow[] rows = [.. adopted.Cast<PlaylistDetailRow>()];
+        CollectionAssert.AreEqual(order.Select(index => entries[index]).ToArray(), rows.Select(row => row.Entry).ToArray());
+        Assert.AreEqual(15, fixture.Workspace.DetailViewState.Source.Rows.Count);
+        PlaylistDetailRow target = rows.Single(row => ReferenceEquals(row.Entry, entries[0]));
+        switch (kind)
+        {
+            case "catalog": Assert.AreEqual("Z changed", target.Title); break;
+            case "score": Assert.AreEqual(ScoreSnapshotTestSupport.RankingDate(40), target.rankingLastupdate); break;
+            case "reference": Assert.AreEqual("DURING", target.RefTablesSymbols); break;
+            default: Assert.AreEqual("saved during sort", target.memo); break;
+        }
+
+        int IndexEntries() => work.Count(value => value == "playlist_dependency_index_entry");
+        void CommitFirstChange()
+        {
+            switch (kind)
+            {
+                case "catalog":
+                    fixture.WriteFirst("Z changed");
+                    fixture.Library.AssignEncoding([fixture.Library.BmsCharts[0]], "utf-8");
+                    break;
+                case "score":
+                    fixture.ChangeRankings((0, 40));
+                    break;
+                case "reference":
+                    using (LibraryFileMutationLease lease = fixture.Playlist.AcquirePlaylistMutationLease("reference_during_sort"))
+                    using (LibraryFileMutationCapability capability = lease.CreateMutationCapability())
+                    {
+                        fixture.Playlist.CommitPlaylistHeaderEdits(new Dictionary<BMSTable, PlaylistHeaderEdit>
+                        { [table] = new() { Fields = PlaylistHeaderFields.Symbol, Symbol = "DURING" } }, capability);
+                    }
+                    break;
+                default:
+                    fixture.Playlist.CommitBMSTableEntry(entries[0], new(nameof(PlaylistDetailRow.memo), "saved during sort"), null);
+                    break;
+            }
+        }
+    }
+
     /// <summary>旧編集の保存後配送中に別表を表示し、旧cleanup後も新表示を保ちます。summary経由ではsourceの編集flagを解除して通常score整列を進め、保存gateだけは旧Task終端まで維持します。</summary>
     [TestMethod]
     [DataRow(false)]

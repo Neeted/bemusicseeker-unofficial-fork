@@ -28,7 +28,8 @@ public sealed partial class PlaylistWorkspaceViewModel
                 sourceRows = [.. DetailViewState.Source.Rows ?? []];
                 PlaylistDetailDependencies current = EnsureDetailDependencies();
                 // 元集合を複写する行と同じ排他の中で、行の判定が照らした索引も写す。
-                var dependencies = new PlaylistDetailDependencies(sourceRows, ReportDetailWork)
+                // この複製は元集合として採用されないため、依存の索引は処理中の変更を反映するときまで作らない。
+                var dependencies = new PlaylistDetailDependencies(sourceRows, ReportDetailWork, deferIndex: true)
                 {
                     ReferenceInput = current.ReferenceInput,
                     ReconciledBaseCandidateIndex = current.ReconciledBaseCandidateIndex

@@ -10,24 +10,40 @@ namespace BeMusicSeeker.ViewModels;
 internal sealed class PlaylistDetailDependencies
 {
     private readonly Action<string> observeWork;
-    private readonly Dictionary<BMSTableEntry, int> positions;
+    private bool indexed;
+    private readonly Dictionary<BMSTableEntry, int> positions = [];
     private readonly HashSet<BMSTableEntry> entryChartInfoDependencies = [];
     private readonly Dictionary<OwnedChartToken, HashSet<BMSTableEntry>> tokens = [];
     private readonly Dictionary<PlaylistEntryLookupKey, HashSet<BMSTableEntry>> lookups = new(CatalogReadSnapshot.LookupKeyComparer);
     private readonly Dictionary<string, HashSet<BMSTableEntry>> md5s = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<BMSTableEntry>> sha256s = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>初回構築した所属列と依存を一度接続します。非表示行も含めます。</summary>
-    internal PlaylistDetailDependencies(List<PlaylistDetailSourceRow> rows, Action<string> observeWork = null)
+    /// <summary>所属列へ依存の索引を接続します。非表示行も含めます。</summary>
+    /// <param name="rows">索引の対象であり、局所更新で書き換える行の一覧。</param>
+    /// <param name="observeWork">索引への登録を観測する任意の通知先。</param>
+    /// <param name="deferIndex">
+    /// true なら、索引を最初に照会・更新するときまで作りません。処理中に変更が届かなければ索引を使わない、並べ替え・絞込み用の複製だけに指定します。
+    /// 表示中になる元集合は、UIスレッドでの最初の配送が全行の登録を負わないよう、false のまま先に作ります。
+    /// </param>
+    internal PlaylistDetailDependencies(List<PlaylistDetailSourceRow> rows, Action<string> observeWork = null, bool deferIndex = false)
     {
         this.observeWork = observeWork;
         Rows = rows;
-        positions = new(rows.Count);
-        for (int index = 0; index < rows.Count; index++)
+        if (!deferIndex) { EnsureIndexed(); }
+    }
+
+    /// <summary>未作成なら、現在の行から索引を一度だけ作ります。索引の照会と行の変更の前に、詳細の構築状態の排他の下で呼びます。</summary>
+    private void EnsureIndexed()
+    {
+        if (indexed) { return; }
+        positions.EnsureCapacity(Rows.Count);
+        for (int index = 0; index < Rows.Count; index++)
         {
             observeWork?.Invoke("playlist_dependency_index_entry");
-            Index(rows[index], index);
+            Index(Rows[index], index);
         }
+        // 途中で失敗した索引を完成扱いにしません。再実行は同じ登録を上書きするだけです。
+        indexed = true;
     }
 
     internal List<PlaylistDetailSourceRow> Rows { get; }
@@ -53,7 +69,11 @@ internal sealed class PlaylistDetailDependencies
 
     /// <summary>捕捉済み参照入力に属するhash依存だけを調べます。</summary>
     internal bool IncludesReferenceKey(PlaylistEntryLookupKey key)
-        => key.HasValue && (key.Kind == PlaylistEntryLookupKeyKind.Md5 ? md5s.ContainsKey(key.Hash) : sha256s.ContainsKey(key.Hash));
+    {
+        if (!key.HasValue) { return false; }
+        EnsureIndexed();
+        return key.Kind == PlaylistEntryLookupKeyKind.Md5 ? md5s.ContainsKey(key.Hash) : sha256s.ContainsKey(key.Hash);
+    }
 
     /// <summary>変更した参照keyに依存する非表示行も含めて集めます。</summary>
     internal void AddReferenceDependents(PlaylistEntryLookupKey key, HashSet<BMSTableEntry> target)
@@ -61,6 +81,7 @@ internal sealed class PlaylistDetailDependencies
             key.Kind == PlaylistEntryLookupKeyKind.Sha256 ? [key.Hash] : [], target);
     internal bool TryGet(BMSTableEntry entry, out PlaylistDetailSourceRow row)
     {
+        EnsureIndexed();
         row = positions.TryGetValue(entry, out int index) ? Rows[index] : null;
         return row != null;
     }
@@ -68,6 +89,7 @@ internal sealed class PlaylistDetailDependencies
     /// <summary>未所持詳細に依存する行だけを捕捉し、全 source の検査を避けます。</summary>
     internal IEnumerable<PlaylistDetailSourceRow> EntryChartInfoRows()
     {
+        EnsureIndexed();
         foreach (BMSTableEntry entry in new List<BMSTableEntry>(entryChartInfoDependencies))
         {
             if (TryGet(entry, out PlaylistDetailSourceRow row)) { yield return row; }
@@ -76,23 +98,39 @@ internal sealed class PlaylistDetailDependencies
 
     internal void AddTokenDependents(OwnedChartToken token, HashSet<BMSTableEntry> target)
     {
-        if (token != null && tokens.TryGetValue(token, out HashSet<BMSTableEntry> entries)) { target.UnionWith(entries); }
+        if (token == null) { return; }
+        EnsureIndexed();
+        if (tokens.TryGetValue(token, out HashSet<BMSTableEntry> entries)) { target.UnionWith(entries); }
     }
 
     internal void AddLookupDependents(PlaylistEntryLookupKey key, HashSet<BMSTableEntry> target)
     {
-        if (key.HasValue && lookups.TryGetValue(key, out HashSet<BMSTableEntry> entries)) { target.UnionWith(entries); }
+        if (!key.HasValue) { return; }
+        EnsureIndexed();
+        if (lookups.TryGetValue(key, out HashSet<BMSTableEntry> entries)) { target.UnionWith(entries); }
     }
 
+    /// <summary>変更した詳細・成績・参照のハッシュに依存する行を集めます。採用の準備は変更がなくても空の集合で呼ぶため、空の照会では索引を作りません。</summary>
     internal void AddDetailDependents(IEnumerable<string> md5Keys, IEnumerable<string> sha256Keys, HashSet<BMSTableEntry> target)
     {
-        foreach (string key in md5Keys ?? []) { if (key != null && md5s.TryGetValue(key, out HashSet<BMSTableEntry> entries)) { target.UnionWith(entries); } }
-        foreach (string key in sha256Keys ?? []) { if (key != null && sha256s.TryGetValue(key, out HashSet<BMSTableEntry> entries)) { target.UnionWith(entries); } }
+        AddHashDependents(md5s, md5Keys, target);
+        AddHashDependents(sha256s, sha256Keys, target);
+    }
+
+    private void AddHashDependents(Dictionary<string, HashSet<BMSTableEntry>> index, IEnumerable<string> keys, HashSet<BMSTableEntry> target)
+    {
+        foreach (string key in keys ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(key)) { continue; }
+            EnsureIndexed();
+            if (index.TryGetValue(key, out HashSet<BMSTableEntry> entries)) { target.UnionWith(entries); }
+        }
     }
 
     /// <summary>変更対象の投影と逆引きだけを置換します。参照入力の解放は共通投影の全変更後に行います。</summary>
     internal void Replace(PlaylistDetailSourceRow row)
     {
+        EnsureIndexed();
         if (!positions.TryGetValue(row.Entry, out int index)) { Add(row); return; }
         PlaylistDetailSourceRow previous = Rows[index];
         RemoveDependencies(previous);
@@ -100,10 +138,17 @@ internal sealed class PlaylistDetailDependencies
         Index(row, index);
     }
 
-    internal void Add(PlaylistDetailSourceRow row) { Rows.Add(row); Index(row, Rows.Count - 1); }
+    internal void Add(PlaylistDetailSourceRow row)
+    {
+        EnsureIndexed();
+        Rows.Add(row);
+        Index(row, Rows.Count - 1);
+    }
+
     /// <summary>対象を除去し、格納末尾の一件だけを移して位置辞書を更新します。表示順はEntryOrderが担当し、参照入力の解放は共通投影の全変更後に行います。</summary>
     internal void Remove(BMSTableEntry entry)
     {
+        EnsureIndexed();
         if (!positions.Remove(entry, out int index)) { return; }
         PlaylistDetailSourceRow previous = Rows[index];
         RemoveDependencies(previous);
