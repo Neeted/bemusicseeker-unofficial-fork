@@ -426,7 +426,6 @@ internal static class LibraryScenes
                 Mode = 7,
                 Difficulty = item.Difficulty,
                 ChartInfo = details,
-                ChartInfoDisplay = ChartInfoDisplaySnapshot.FromChartInfo(details),
                 Score = index switch
                 {
                     0 => ChartTestValues.Score(ClearType.HARD, RankType.AA, 898, 140, 1067, 501, 29),

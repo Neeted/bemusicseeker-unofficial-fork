@@ -170,8 +170,7 @@ internal static class ChartFileProjection
 
         return source with
         {
-            ChartInfo = chartInfo,
-            ChartInfoDisplay = ChartInfoDisplaySnapshot.FromChartInfo(chartInfo)
+            ChartInfo = chartInfo
         };
     }
 

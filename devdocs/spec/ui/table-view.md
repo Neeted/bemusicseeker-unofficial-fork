@@ -73,7 +73,7 @@ GPUでは前回の複写と次の書込みを重ねず、全面の描画完了�
 
 一覧の数値は、文化圏によらず小数点を `.`、桁区切りなしで表示します。各列の丸め・割合の精度・未取得の表示は列ごとの規則に従います。日付はGregorianの `yyyy-MM-dd`、秒単位の日時は `yyyy-MM-dd HH:mm:ss` です。描画・コピー・表示値を使う検索は同じ値を参照し、表示の更新だけで元の値を再解釈・保存しません。
 
-LEVELの整列は型付きの数値キーを優先し、文字列から読む必要がある場合だけ固定の文化圏で読みます。自然順の数値部分も `.` の固定の文法で比較し、名称やパスの比較方法は変えません。自然順で `07` と `7` のように値が同じ部分は、続く部分で順を決めます。フォルダ一覧では、それでも区別できない別表記を文字コード順に並べます。ENTRY LEVELの編集の初期値と受理する文法は[保存仕様](../playlist/storage-and-export.md)に従います。
+LEVELの整列は型付きの数値キーを優先し、文字列から読む必要がある場合だけ固定の文化圏で読みます。自然順の数値部分も `.` の固定の文法で比較し、名称やパスの比較方法は変えません。自然順で `07` と `7` のように値が同じ部分は、続く部分で順を決めます。プレイリストのフォルダ一覧（ツリー、プロパティ画面、出力）では、それでも区別できない別表記を文字コード順に並べます。ENTRY LEVELの編集の初期値と受理する文法は[保存仕様](../playlist/storage-and-export.md)に従います。
 
 ### スクロール領域
 
@@ -958,7 +958,7 @@ BMTのドラッグだけは、実際に適用したドラッグ対象のIDの集
 | `custom_table_render` | 初回や遅い描画などを間引いて記録する。全描画の回数ではない。 |
 | `table_first_visible` | メインの表の初回の可視描画。 |
 | `main_view_build` | 通常の仮想表示は `sortEngine=virtual`、詳細の専用経路は `isPlaylistDetailView=True` / `sortEngine=fast`。後者を仮想化の失敗とは解釈しない。同じ集合・条件の再表示では、入力と順序の再利用と `orderBuildMs=0` を確認できる。`viewBuildMs` は整列・絞込み後の表示順、逆引き、フォルダ別件数の構築時間で、通常一覧と対象集合の一覧だけが出す。通常一覧で昇順と降順が共有する値の捕捉は `sortMs` に入る。両一覧の `columnMs` は、その構築の後から画面への反映を終えるまでで、UIスレッドの順番待ち・差替えの準備・列の適用・表示設定を含む。列設定だけの時間ではない。 |
-| `playlist_source_build completed` | 詳細の元集合を作り直した要求。`sourceMaterializeMs` は構築の開始から採用の完了まで。内訳は、項目の読込みと選択 `entriesMs`、所持譜面の解決 `candidateMs`、参照の捕捉 `referenceMs`、成績の捕捉 `scoreMs`、行の投影 `projectionMs`、依存の逆引き `dependencyMs`。整列と一覧の構築は `main_view_build` に出る。 |
+| `playlist_source_build completed` | 詳細の元集合を作り直した要求。`sourceMaterializeMs` は構築の開始から採用の完了まで。内訳は、項目の読込みと選択 `entriesMs`、所持譜面の解決 `candidateMs`、参照の捕捉 `referenceMs`、成績の捕捉 `scoreMs`、行の投影 `projectionMs`、依存の逆引き `dependencyMs`。リソース健全性の索引の準備は `entriesMs` に入る。`projectionGcPauseMs` と `projectionGcCount` は投影の間のGCによる停止時間と回数で、`projectionMs` の内数。計測しない区間があるため、内訳の合計は `sourceMaterializeMs` と一致しない。整列と一覧の構築は `main_view_build` に出る。 |
 
 ### UI Automation による操作
 
@@ -1101,7 +1101,7 @@ BMTのドラッグだけは、実際に適用したドラッグ対象のIDの集
 
 | 仕様項目・主な条件 | 実装箇所 | テスト箇所・確認内容 |
 | --- | --- | --- |
-| 数値・日付の固定表示、表示と検索の整合、型付きキーと自然順 | `CustomTableColumnFactory`、`GridKeywordSearchQuery`、`LibraryChartRowSortEngine`、`NaturalComparer`、`PlaylistDetailSortEngine` | `CustomTableColumnFactoryTests.CreateMainColumns_FormatsStatusAndSuffixColumns` が固定数値・日付の表示を、`GridKeywordSearchQueryTests` が表示と検索の整合を、`LibraryChartRowSortEngineTests` が型付きキーと自然順の比較規則を、異なる文化圏の条件で確認する。`PlaylistViewPipelineTests.PlaylistDetailFolderSort_FindsEveryRowAtItsDisplayedPosition` が、詳細のFOLDER順の並びと全行の位置の照合を確認する。 |
+| 数値・日付の固定表示、表示と検索の整合、型付きキーと自然順 | `CustomTableColumnFactory`、`GridKeywordSearchQuery`、`LibraryChartRowSortEngine`、`NaturalComparer`、`PlaylistDetailSortEngine`、`BMSTable.GetSortedFolderList` | `CustomTableColumnFactoryTests.CreateMainColumns_FormatsStatusAndSuffixColumns` が固定数値・日付の表示を、`GridKeywordSearchQueryTests` が表示と検索の整合を、`LibraryChartRowSortEngineTests` が型付きキーと自然順の比較規則を、異なる文化圏の条件で確認する。`PlaylistViewPipelineTests.PlaylistDetailFolderSort_FindsEveryRowAtItsDisplayedPosition` が、詳細のFOLDER順の並びと全行の位置の照合を確認する。`BMSTableLoadTests.GetSortedFolderList_EqualNumericNotationsIgnoreInputOrder` が、フォルダ一覧の別表記の順を確認する。 |
 | 譜面一覧のフォルダ名編集の原文捕捉と終端 | `CustomTableView`、`MainChartList` | `CustomTableEditingTests.FolderEdit_CapturesOriginalBeforeTypingAndCompletesEachSessionOnce` が実編集部品を、`ChartListVirtualViewTests.MainChartList_CellEditSessionKeepsBeginningScopeUntilEnded` が開始範囲の配送を、`MainWindowChartPresentationWpfTests.MainWindowFolderEdit_DefaultTerminalPreservesOriginalAndNoOp` が既定端末の接続を確認する。 |
 | 導入済み・保留の一覧要求（対象集合の構築・採用） | [`RegularChartListOwner.PackageViews`](../../../BeMusicSeeker/ViewModels/ChartList/RegularChartListOwner.PackageViews.cs) | [`RegularChartViewBuildAndOrderingTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/ChartList/RegularChartViewBuildAndOrderingTests.cs) / [`RegularChartViewBuildAndOrderingTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/ChartList/RegularChartViewBuildAndOrderingTests.cs) の `PackageViewAsync_PreservesWarningsFiltersOrderAndSubsetCounts` は、新規・保留の全体と単一、BMSとBMSON、警告順、検索・モード・フォルダの件数、健全性索引のcold準備とwarm再利用を確認し、背景の所持16/128件でも同じ投影数を保つことを確認する。`PackageViewAsync_BlockedWorkerKeepsDispatcherResponsiveAndCannotOverwriteNewerView` は実Dispatcherと入力投影のゲートで、背景処理の待機中のUI応答、新要求の採用後の旧処理の拒否、停止時の実Taskの回収を確認する。`PackageViewAsync_QueuedUiEntryDoesNotBeginAfterNewSelectionInvalidation` は、UI入口の予約を保留したまま新しい選択の失効だけを通し、旧予約がleaseの発行・投影・詳細ソースの退役を始めず、Rowsと派生キャッシュを保持することを確認する。全カタログの追加複製がないことと、健全性索引のcold準備が背景処理内であることは、同じ入口から静的に確認する。 |
 | 現在幅によるURL列の表示・操作と局所失効 | `CustomTableColumn`、`CustomTableView.ApplyColumnWidthChange`、`CustomTableRowCache.InvalidateColumnValues` | `CustomTableColumnFactoryTests.CreateMainColumns_UsesCurrentWidthForUrlDisplayAndRawEditing` は一度生成した両URL列と空値の40→41→広幅→40、種別・配置・再クリック・tooltipと生URL編集/コピー/TSVを確認する。`CustomTableEditingTests.UrlWidth_RealClicksAndExplicitEditingKeepRawTargetAndPermission` は実factory/HitTestから取得回数、広幅の選択・再クリック、F2/文字入力とローカル/外部同期の開始判定を確認する。`UrlWidth_ChangeCommitsExistingUrlOrDestinationEditorOnce` は旧行・属性・入力の一回確定、候補Popup/editor解除と旧候補不受理を確認する。`CustomTablePhase6CacheTests.UrlWidth_ActualResizeRefreshesOnlyUrlValuesAndKeepsOtherRetainedCells` は設定通知あり/直接列の実resize、描画・tooltip・hit/action・カーソル解除、未編集中の他列値保持と未表示行の追加評価なしを確認する。標準端末の接続は既存 `MainWindowChartPresentationWpfTests.MainWindowPendingCellEditUsesDefaultTerminalAndMainChartOwnerRoute`、保存幅は列設定の対応表へ分担する。 |

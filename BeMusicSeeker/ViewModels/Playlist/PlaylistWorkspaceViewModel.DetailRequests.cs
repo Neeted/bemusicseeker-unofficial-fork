@@ -449,6 +449,8 @@ public sealed partial class PlaylistWorkspaceViewModel
                 + " referenceMs=" + timings.ReferenceMs
                 + " scoreMs=" + timings.ScoreMs
                 + " projectionMs=" + timings.ProjectionMs
+                + " projectionGcPauseMs=" + timings.ProjectionGcPauseMs
+                + " projectionGcCount=" + timings.ProjectionGcCount
                 + " dependencyMs=" + timings.DependencyMs);
             return true;
         }

@@ -556,19 +556,19 @@ internal sealed class ChartListSourceRow
     {
         if (chartInfoProjectionVersionProvider == null && packageEntry == null)
         {
-            return ChartInfoDisplaySnapshot.FromChartInfo(ChartInfo);
+            return new(ChartInfo);
         }
 
         int version = GetChartInfoDisplayCacheVersion();
         if (cachedChartInfoDisplayValid && cachedChartInfoDisplayVersion == version)
         {
-            return cachedChartInfoDisplay ?? ChartInfoDisplaySnapshot.Empty;
+            return cachedChartInfoDisplay;
         }
 
-        cachedChartInfoDisplay = ChartInfoDisplaySnapshot.FromChartInfo(ChartInfo);
+        cachedChartInfoDisplay = new(ChartInfo);
         cachedChartInfoDisplayVersion = version;
         cachedChartInfoDisplayValid = true;
-        return cachedChartInfoDisplay ?? ChartInfoDisplaySnapshot.Empty;
+        return cachedChartInfoDisplay;
     }
 
     private ChartScoreSnapshot GetScoreSnapshot()

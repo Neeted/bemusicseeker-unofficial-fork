@@ -1091,6 +1091,7 @@ public sealed class BMSTableLoadTests
         table.PublishHeaderCommitProperties(edit, receipt);
         return candidate.HasChanges;
     }
+
     /// <summary>固定文法・1〜7桁tickとoffsetを独立literalの壁時計/UTCで照合します。</summary>
     [TestMethod]
     public void LoadJson_PreservesFixedGrammarTicksAndOffset()
@@ -1173,6 +1174,7 @@ public sealed class BMSTableLoadTests
         CollectionAssert.AreEqual(expected, BMSTable.GetSortedFolderList(["LV1", "LV01"], []));
         CollectionAssert.AreEqual(expected, BMSTable.GetSortedFolderList(["LV01", "LV1"], []));
     }
+
     /// <summary>限定互換形式と全曜日をGregorianで受理します。</summary>
     [TestMethod]
     public void LoadJson_CompatibleAcceptsOnlyUnambiguousAdditionalDates()

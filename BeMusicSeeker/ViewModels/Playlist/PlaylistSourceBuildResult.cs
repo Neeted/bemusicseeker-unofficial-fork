@@ -20,6 +20,10 @@ internal sealed class PlaylistSourceBuildTimings
     internal long ScoreMs;
     /// <summary>行の投影です。</summary>
     internal long ProjectionMs;
+    /// <summary>行の投影の間に、GCがプロセス全体を停止した時間です。</summary>
+    internal long ProjectionGcPauseMs;
+    /// <summary>行の投影の間に始まったGCの回数です。</summary>
+    internal int ProjectionGcCount;
     /// <summary>依存索引の作成です。</summary>
     internal long DependencyMs;
 }

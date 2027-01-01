@@ -2,124 +2,81 @@ using BeMusicSeeker.Models.BmsLibraryInternal;
 
 namespace BeMusicSeeker.Models;
 
-internal sealed class ChartInfoDisplaySnapshot
+/// <summary>
+/// 変更不能な譜面詳細を、一覧の表示値と並べ替えキーとして読む窓口です。値は読まれたときに計算します。
+/// 一覧は全行分を作り、実際に表示するのは画面内の行だけなので、表示文字列を先に作りません。既定値は詳細がない譜面を表します。
+/// </summary>
+internal readonly struct ChartInfoDisplaySnapshot(ChartDetails chartInfo)
 {
-    internal static readonly ChartInfoDisplaySnapshot Empty = new(null);
+    internal string ChartLevelText => ChartInfoDisplayFormatter.FormatOptionalInt(chartInfo?.level);
 
-    private ChartInfoDisplaySnapshot(BeMusicSeeker.Models.ChartDetails chartInfo)
-    {
-        ChartLevelText = ChartInfoDisplayFormatter.FormatOptionalInt(chartInfo?.level);
-        ChartLevelSortKey = chartInfo?.level ?? 0;
-        ChartLevelUndefined = chartInfo == null || !chartInfo.level.HasValue;
-        ChartDifficultyText = ChartInfoDisplayFormatter.FormatDifficulty(chartInfo?.difficulty);
-        ChartDifficultySortKey = chartInfo?.difficulty;
-        ChartDifficultyColorKey = ChartInfoDisplayFormatter.GetDifficultyColorKey(chartInfo?.difficulty);
-        ChartDifficultyUndefined = chartInfo == null || !chartInfo.difficulty_defined;
-        ChartMainBpmText = ChartInfoDisplayFormatter.FormatOptionalDouble(chartInfo?.mainbpm);
-        ChartMainBpmSortKey = chartInfo?.mainbpm;
-        ChartMaxBpmText = ChartInfoDisplayFormatter.FormatOptionalDouble(chartInfo?.maxbpm);
-        ChartMaxBpmSortKey = chartInfo?.maxbpm;
-        ChartMinBpmText = ChartInfoDisplayFormatter.FormatOptionalDouble(chartInfo?.minbpm);
-        ChartMinBpmSortKey = chartInfo?.minbpm;
-        ChartDurationText = ChartInfoDisplayFormatter.FormatDuration(chartInfo?.length);
-        ChartDurationSortKey = chartInfo?.length;
-        ChartJudgeText = ChartInfoDisplayFormatter.FormatJudge(chartInfo?.judge);
-        ChartJudgeSortKey = chartInfo?.judge;
-        ChartJudgeColorKey = ChartInfoDisplayFormatter.GetJudgeColorKey(chartInfo?.judge);
-        ChartJudgePercentText = ChartInfoDisplayFormatter.FormatOptionalInt(chartInfo?.judge);
-        ChartFeatureText = chartInfo == null ? string.Empty : ChartInfoDisplayFormatter.FormatFeature(chartInfo.feature);
-        ChartFeatureSortKey = chartInfo?.feature;
-        ChartNotes = chartInfo?.notes;
-        ChartLongNotes = chartInfo?.ln;
-        ChartScratchNotes = ChartInfoDisplayFormatter.GetScratchNotes(chartInfo);
-        ChartTotalText = ChartInfoDisplayFormatter.FormatOptionalDouble(chartInfo?.total);
-        ChartTotalSortKey = chartInfo?.total;
-        ChartTotalUndefined = chartInfo == null || !chartInfo.total_defined;
-        ChartTotalPerNoteText = ChartInfoDisplayFormatter.FormatFixedTwo(ChartInfoDisplayFormatter.GetTotalPerNote(chartInfo));
-        ChartTotalPerNoteSortKey = ChartInfoDisplayFormatter.GetTotalPerNote(chartInfo);
-        ChartDensityText = ChartInfoDisplayFormatter.FormatOptionalDouble(chartInfo?.density);
-        ChartDensitySortKey = chartInfo?.density;
-        ChartPeakDensityText = ChartInfoDisplayFormatter.FormatOptionalDouble(chartInfo?.peakdensity);
-        ChartPeakDensitySortKey = chartInfo?.peakdensity;
-        ChartEndDensityText = ChartInfoDisplayFormatter.FormatOptionalDouble(chartInfo?.enddensity);
-        ChartEndDensitySortKey = chartInfo?.enddensity;
-        ChartSoflanCount = chartInfo?.speedchange_count;
-    }
+    internal double? ChartLevelSortKey => chartInfo?.level ?? 0;
 
-    internal string ChartLevelText { get; }
+    internal bool ChartLevelUndefined => chartInfo == null || !chartInfo.level.HasValue;
 
-    internal double? ChartLevelSortKey { get; }
+    internal string ChartDifficultyText => ChartInfoDisplayFormatter.FormatDifficulty(chartInfo?.difficulty);
 
-    internal bool ChartLevelUndefined { get; }
+    internal int? ChartDifficultySortKey => chartInfo?.difficulty;
 
-    internal string ChartDifficultyText { get; }
+    internal string ChartDifficultyColorKey => ChartInfoDisplayFormatter.GetDifficultyColorKey(chartInfo?.difficulty);
 
-    internal int? ChartDifficultySortKey { get; }
+    internal bool ChartDifficultyUndefined => chartInfo == null || !chartInfo.difficulty_defined;
 
-    internal string ChartDifficultyColorKey { get; }
+    internal string ChartMainBpmText => ChartInfoDisplayFormatter.FormatOptionalDouble(chartInfo?.mainbpm);
 
-    internal bool ChartDifficultyUndefined { get; }
+    internal double? ChartMainBpmSortKey => chartInfo?.mainbpm;
 
-    internal string ChartMainBpmText { get; }
+    internal string ChartMaxBpmText => ChartInfoDisplayFormatter.FormatOptionalDouble(chartInfo?.maxbpm);
 
-    internal double? ChartMainBpmSortKey { get; }
+    internal double? ChartMaxBpmSortKey => chartInfo?.maxbpm;
 
-    internal string ChartMaxBpmText { get; }
+    internal string ChartMinBpmText => ChartInfoDisplayFormatter.FormatOptionalDouble(chartInfo?.minbpm);
 
-    internal double? ChartMaxBpmSortKey { get; }
+    internal double? ChartMinBpmSortKey => chartInfo?.minbpm;
 
-    internal string ChartMinBpmText { get; }
+    internal string ChartDurationText => ChartInfoDisplayFormatter.FormatDuration(chartInfo?.length);
 
-    internal double? ChartMinBpmSortKey { get; }
+    internal int? ChartDurationSortKey => chartInfo?.length;
 
-    internal string ChartDurationText { get; }
+    internal string ChartJudgeText => ChartInfoDisplayFormatter.FormatJudge(chartInfo?.judge);
 
-    internal int? ChartDurationSortKey { get; }
+    internal int? ChartJudgeSortKey => chartInfo?.judge;
 
-    internal string ChartJudgeText { get; }
+    internal string ChartJudgeColorKey => ChartInfoDisplayFormatter.GetJudgeColorKey(chartInfo?.judge);
 
-    internal int? ChartJudgeSortKey { get; }
+    internal string ChartJudgePercentText => ChartInfoDisplayFormatter.FormatOptionalInt(chartInfo?.judge);
 
-    internal string ChartJudgeColorKey { get; }
+    internal string ChartFeatureText => chartInfo == null ? string.Empty : ChartInfoDisplayFormatter.FormatFeature(chartInfo.feature);
 
-    internal string ChartJudgePercentText { get; }
+    internal int? ChartFeatureSortKey => chartInfo?.feature;
 
-    internal string ChartFeatureText { get; }
+    internal int? ChartNotes => chartInfo?.notes;
 
-    internal int? ChartFeatureSortKey { get; }
+    internal int? ChartLongNotes => chartInfo?.ln;
 
-    internal int? ChartNotes { get; }
+    internal int? ChartScratchNotes => ChartInfoDisplayFormatter.GetScratchNotes(chartInfo);
 
-    internal int? ChartLongNotes { get; }
+    internal string ChartTotalText => ChartInfoDisplayFormatter.FormatOptionalDouble(chartInfo?.total);
 
-    internal int? ChartScratchNotes { get; }
+    internal double? ChartTotalSortKey => chartInfo?.total;
 
-    internal string ChartTotalText { get; }
+    internal bool ChartTotalUndefined => chartInfo == null || !chartInfo.total_defined;
 
-    internal double? ChartTotalSortKey { get; }
+    internal string ChartTotalPerNoteText => ChartInfoDisplayFormatter.FormatFixedTwo(ChartInfoDisplayFormatter.GetTotalPerNote(chartInfo));
 
-    internal bool ChartTotalUndefined { get; }
+    internal double? ChartTotalPerNoteSortKey => ChartInfoDisplayFormatter.GetTotalPerNote(chartInfo);
 
-    internal string ChartTotalPerNoteText { get; }
+    internal string ChartDensityText => ChartInfoDisplayFormatter.FormatOptionalDouble(chartInfo?.density);
 
-    internal double? ChartTotalPerNoteSortKey { get; }
+    internal double? ChartDensitySortKey => chartInfo?.density;
 
-    internal string ChartDensityText { get; }
+    internal string ChartPeakDensityText => ChartInfoDisplayFormatter.FormatOptionalDouble(chartInfo?.peakdensity);
 
-    internal double? ChartDensitySortKey { get; }
+    internal double? ChartPeakDensitySortKey => chartInfo?.peakdensity;
 
-    internal string ChartPeakDensityText { get; }
+    internal string ChartEndDensityText => ChartInfoDisplayFormatter.FormatOptionalDouble(chartInfo?.enddensity);
 
-    internal double? ChartPeakDensitySortKey { get; }
+    internal double? ChartEndDensitySortKey => chartInfo?.enddensity;
 
-    internal string ChartEndDensityText { get; }
-
-    internal double? ChartEndDensitySortKey { get; }
-
-    internal int? ChartSoflanCount { get; }
-
-    internal static ChartInfoDisplaySnapshot FromChartInfo(BeMusicSeeker.Models.ChartDetails chartInfo)
-    {
-        return chartInfo == null ? Empty : new ChartInfoDisplaySnapshot(chartInfo);
-    }
+    internal int? ChartSoflanCount => chartInfo?.speedchange_count;
 }

@@ -333,7 +333,7 @@ internal sealed class LibraryChartRow : NotificationObject
 
     internal BeMusicSeeker.Models.ChartDetails ChartInfo => Chart?.ChartInfo;
 
-    private ChartInfoDisplaySnapshot ChartInfoDisplay => Chart?.ChartInfoDisplay ?? ChartInfoDisplaySnapshot.Empty;
+    private ChartInfoDisplaySnapshot ChartInfoDisplay => Chart?.ChartInfoDisplay ?? default;
 
     public string ChartLevelText => ChartInfoDisplay.ChartLevelText;
 

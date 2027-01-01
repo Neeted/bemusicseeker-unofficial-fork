@@ -147,7 +147,6 @@ internal sealed class NormalLibraryRefreshPublisher
             Warnings = before.Warnings,
             ResourceHealthWarningsIgnored = before.ResourceHealthWarningsIgnored,
             ChartInfo = before.ChartInfo,
-            ChartInfoDisplay = before.ChartInfoDisplay,
             Score = before.Score,
             // 資源参照の取得・更新・解放は短命な保守入力であり、通常一覧の基本値の変更にはしません。
             Resources = before.Resources

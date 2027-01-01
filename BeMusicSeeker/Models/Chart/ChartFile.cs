@@ -113,8 +113,8 @@ internal sealed record ChartFile
     /// <summary>この捕捉値に適用した不変の詳細です。最新性の正本は詳細 owner が所有します。</summary>
     internal BeMusicSeeker.Models.ChartDetails ChartInfo { get; init; }
 
-    /// <summary>詳細から生成した表示値です。</summary>
-    internal ChartInfoDisplaySnapshot ChartInfoDisplay { get; init; }
+    /// <summary>詳細から導く表示値です。</summary>
+    internal ChartInfoDisplaySnapshot ChartInfoDisplay => new(ChartInfo);
 
     /// <summary>既存の形式別規則で表示する字幕です。</summary>
     internal string Subtitle { get; init; }
@@ -243,7 +243,6 @@ internal sealed record ChartFile
         Level = level;
         Mode = mode;
         ChartInfo = chartInfo;
-        ChartInfoDisplay = ChartInfoDisplaySnapshot.FromChartInfo(chartInfo);
         Subtitle = subtitle ?? string.Empty;
         Resources = resources;
         Stagefile = stagefile ?? string.Empty;

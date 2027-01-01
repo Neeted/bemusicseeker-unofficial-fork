@@ -55,6 +55,7 @@ public sealed class PlaylistViewPipelineTests
         var fallback = new PlaylistDetailSourceRow(new BMSTableEntry { md5 = owned.Md5, folder = "", parent = table }, owned);
         Assert.AreEqual("Owned", fallback.Folder);
     }
+
     /// <summary>タイトル昇順で二行をhashとともに並べ替え、絞込なしの件数を保ち、並替で行を欠落させません。</summary>
     [TestMethod]
     public void PlaylistDetailPresentationService_SortKeepsAllRowsVisible()
@@ -817,6 +818,7 @@ public sealed class PlaylistViewPipelineTests
             CollectionAssert.AreEqual(positions, identities.Select(view.IndexOfAutomationIdentity).ToArray());
         }
     }
+
     /// <summary>実factoryの文字クラスと補集合を順次要求し、同じ式だけが合流し、初回表示が各式の一行を選ぶことを確認します。式全体の大文字化による誤合流を検出します。</summary>
     [TestMethod]
     [DataRow(@"title:re:^\d$", @"title:re:^\D$", "1", "A")]

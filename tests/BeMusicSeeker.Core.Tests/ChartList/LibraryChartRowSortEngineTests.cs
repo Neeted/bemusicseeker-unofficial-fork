@@ -106,6 +106,7 @@ public sealed class LibraryChartRowSortEngineTests
             CultureInfo.CurrentCulture = previousCulture;
         }
     }
+
     /// <summary>異なる題名をAAA、bbbの順へ並べ、入力順やパス順に依存しません。</summary>
     [TestMethod]
     [TestCategory("SortEngine")]

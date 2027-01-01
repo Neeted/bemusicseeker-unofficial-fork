@@ -161,7 +161,7 @@ internal sealed class PlaylistDetailSourceRow
     internal bool HasEntryChartInfoDependency => resolvedChartSnapshot == null
         || string.IsNullOrWhiteSpace(resolvedChartSnapshot.Path);
 
-    private ChartInfoDisplaySnapshot ChartInfoDisplay => ChartInfoDisplaySnapshot.FromChartInfo(ChartInfo);
+    private ChartInfoDisplaySnapshot ChartInfoDisplay => new(ChartInfo);
 
     internal string ChartLevelText => ChartInfoDisplay.ChartLevelText;
 

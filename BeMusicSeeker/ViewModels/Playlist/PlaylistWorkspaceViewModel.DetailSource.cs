@@ -48,6 +48,8 @@ public sealed partial class PlaylistWorkspaceViewModel
         int scoreBaseline = scores?.Version ?? dataSource.ScoreSnapshotVersion;
         timings.ScoreMs = TakeStageMs();
         var rows = new List<PlaylistDetailSourceRow>(selected.Count);
+        TimeSpan gcPauseBefore = GC.GetTotalPauseDuration();
+        int gcCountBefore = GC.CollectionCount(0);
         foreach (PlaylistEntryChange entry in selected)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -58,6 +60,8 @@ public sealed partial class PlaylistWorkspaceViewModel
                 baseCandidateIndex));
         }
         timings.ProjectionMs = TakeStageMs();
+        timings.ProjectionGcPauseMs = (long)(GC.GetTotalPauseDuration() - gcPauseBefore).TotalMilliseconds;
+        timings.ProjectionGcCount = GC.CollectionCount(0) - gcCountBefore;
         return new(rows, timings)
         {
             ReferenceInput = references,
