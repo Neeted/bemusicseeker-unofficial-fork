@@ -153,7 +153,6 @@ internal sealed class PlaylistDetailDataSource : IPlaylistDetailDataSource
             entryValue,
             entryOrder,
             referenceInput);
-        if (referenceInput != null) { row = row.WithReferenceDisplay(referenceInput); }
         row.BaseCandidateProvider = baseCandidateProvider;
         return row.WithResourceHealthProjection(resolvedChart == null ? ResourceHealthWarningProjection.Empty
             : library.TryGetCurrentResourceHealthWarningProjection(resolvedChart));

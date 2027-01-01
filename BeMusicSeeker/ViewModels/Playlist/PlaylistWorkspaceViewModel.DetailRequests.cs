@@ -380,14 +380,17 @@ public sealed partial class PlaylistWorkspaceViewModel
                 cancellationToken,
                 ref cancellationStage);
             sourceRows = sourceBuild.SourceRows;
+            PlaylistSourceBuildTimings timings = sourceBuild.Timings;
             lock (DetailBuildState.SyncRoot)
             {
                 request.ReferenceInput = sourceBuild.ReferenceInput;
+                long dependencyStartMs = stopwatch.ElapsedMilliseconds;
                 request.InputDependencies = new(sourceRows, ReportDetailWork)
                 {
                     ReferenceInput = sourceBuild.ReferenceInput,
                     ReconciledBaseCandidateIndex = sourceBuild.BaseCandidateIndex
                 };
+                timings.DependencyMs = stopwatch.ElapsedMilliseconds - dependencyStartMs;
                 request.Identity = WithDetailVersions(request.Identity, sourceBuild.CatalogRevision, sourceBuild.PlaylistRevision,
                     sourceBuild.ScoreSnapshotVersion, sourceBuild.ChartInfoIndexVersion);
             }
@@ -436,11 +439,17 @@ public sealed partial class PlaylistWorkspaceViewModel
                 request,
                 terminalResult.ViewApply,
                 terminalResult.MainViewApply,
-                sourceBuild.SourceMaterializeMs);
+                folderStageMs: 0L);
             detailRetentionLog("playlist_source_build completed version=" + requestVersion
                 + " sourceCount=" + sourceBuild.SourceCount
                 + " viewCount=" + terminalResult.ViewApply.ViewCount
-                + " sourceMaterializeMs=" + (stopwatch.ElapsedMilliseconds - sourceStartMs));
+                + " sourceMaterializeMs=" + (stopwatch.ElapsedMilliseconds - sourceStartMs)
+                + " entriesMs=" + timings.EntriesMs
+                + " candidateMs=" + timings.CandidateMs
+                + " referenceMs=" + timings.ReferenceMs
+                + " scoreMs=" + timings.ScoreMs
+                + " projectionMs=" + timings.ProjectionMs
+                + " dependencyMs=" + timings.DependencyMs);
             return true;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

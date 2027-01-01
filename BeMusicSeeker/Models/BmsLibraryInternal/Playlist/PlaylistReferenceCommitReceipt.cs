@@ -24,10 +24,11 @@ internal sealed class PlaylistReferenceCommitReceipt
 /// <summary>要求した参照キーの存在するbucketだけを、同じ索引版とともに捕捉した不変入力です。</summary>
 internal sealed class PlaylistReferenceReadSnapshot
 {
-    /// <summary>要求範囲の存在する値だけを、同時捕捉した索引位置とともに不変化します。</summary>
+    /// <summary>要求範囲の存在する値だけを、同時捕捉した索引位置とともに写します。作成後は変更しません。全キーの作成と照会が速い通常の辞書で保持します。</summary>
     internal PlaylistReferenceReadSnapshot(long revision, IEnumerable<KeyValuePair<PlaylistEntryLookupKey, PlaylistReferenceDisplay>> values)
     {
-        Revision = revision; Values = values.ToImmutableDictionary(CatalogReadSnapshot.LookupKeyComparer);
+        Revision = revision;
+        Values = new Dictionary<PlaylistEntryLookupKey, PlaylistReferenceDisplay>(values, CatalogReadSnapshot.LookupKeyComparer);
     }
     /// <summary>Valuesを捕捉した同じ索引位置です。</summary>
     internal long Revision { get; }

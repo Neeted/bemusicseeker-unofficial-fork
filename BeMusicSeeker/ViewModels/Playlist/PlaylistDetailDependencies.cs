@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 
@@ -13,10 +15,10 @@ internal sealed class PlaylistDetailDependencies
     private bool indexed;
     private readonly Dictionary<BMSTableEntry, int> positions = [];
     private readonly HashSet<BMSTableEntry> entryChartInfoDependencies = [];
-    private readonly Dictionary<OwnedChartToken, HashSet<BMSTableEntry>> tokens = [];
-    private readonly Dictionary<PlaylistEntryLookupKey, HashSet<BMSTableEntry>> lookups = new(CatalogReadSnapshot.LookupKeyComparer);
-    private readonly Dictionary<string, HashSet<BMSTableEntry>> md5s = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, HashSet<BMSTableEntry>> sha256s = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<OwnedChartToken, DependentEntries> tokens = [];
+    private readonly Dictionary<PlaylistEntryLookupKey, DependentEntries> lookups = new(CatalogReadSnapshot.LookupKeyComparer);
+    private readonly Dictionary<string, DependentEntries> md5s = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DependentEntries> sha256s = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>所属列へ依存の索引を接続します。非表示行も含めます。</summary>
     /// <param name="rows">索引の対象であり、局所更新で書き換える行の一覧。</param>
@@ -37,6 +39,9 @@ internal sealed class PlaylistDetailDependencies
     {
         if (indexed) { return; }
         positions.EnsureCapacity(Rows.Count);
+        lookups.EnsureCapacity(Rows.Count);
+        md5s.EnsureCapacity(Rows.Count);
+        sha256s.EnsureCapacity(Rows.Count);
         for (int index = 0; index < Rows.Count; index++)
         {
             observeWork?.Invoke("playlist_dependency_index_entry");
@@ -100,14 +105,14 @@ internal sealed class PlaylistDetailDependencies
     {
         if (token == null) { return; }
         EnsureIndexed();
-        if (tokens.TryGetValue(token, out HashSet<BMSTableEntry> entries)) { target.UnionWith(entries); }
+        if (tokens.TryGetValue(token, out DependentEntries entries)) { entries.AddTo(target); }
     }
 
     internal void AddLookupDependents(PlaylistEntryLookupKey key, HashSet<BMSTableEntry> target)
     {
         if (!key.HasValue) { return; }
         EnsureIndexed();
-        if (lookups.TryGetValue(key, out HashSet<BMSTableEntry> entries)) { target.UnionWith(entries); }
+        if (lookups.TryGetValue(key, out DependentEntries entries)) { entries.AddTo(target); }
     }
 
     /// <summary>変更した詳細・成績・参照のハッシュに依存する行を集めます。採用の準備は変更がなくても空の集合で呼ぶため、空の照会では索引を作りません。</summary>
@@ -117,13 +122,13 @@ internal sealed class PlaylistDetailDependencies
         AddHashDependents(sha256s, sha256Keys, target);
     }
 
-    private void AddHashDependents(Dictionary<string, HashSet<BMSTableEntry>> index, IEnumerable<string> keys, HashSet<BMSTableEntry> target)
+    private void AddHashDependents(Dictionary<string, DependentEntries> index, IEnumerable<string> keys, HashSet<BMSTableEntry> target)
     {
         foreach (string key in keys ?? [])
         {
             if (string.IsNullOrWhiteSpace(key)) { continue; }
             EnsureIndexed();
-            if (index.TryGetValue(key, out HashSet<BMSTableEntry> entries)) { target.UnionWith(entries); }
+            if (index.TryGetValue(key, out DependentEntries entries)) { entries.AddTo(target); }
         }
     }
 
@@ -196,26 +201,60 @@ internal sealed class PlaylistDetailDependencies
     }
 
     /// <summary>譜面側とentry側のハッシュを登録します。所持行では通常同じ値なので、索引と同じ比較で等しければ一度だけ登録します。</summary>
-    private static void AddHashes(Dictionary<string, HashSet<BMSTableEntry>> index, string chartHash, string entryHash, BMSTableEntry entry)
+    private static void AddHashes(Dictionary<string, DependentEntries> index, string chartHash, string entryHash, BMSTableEntry entry)
     {
         if (!string.IsNullOrWhiteSpace(chartHash)) { Add(index, chartHash, entry); }
         if (!string.IsNullOrWhiteSpace(entryHash) && !StringComparer.OrdinalIgnoreCase.Equals(chartHash, entryHash)) { Add(index, entryHash, entry); }
     }
 
-    private static void RemoveHashes(Dictionary<string, HashSet<BMSTableEntry>> index, string chartHash, string entryHash, BMSTableEntry entry)
+    private static void RemoveHashes(Dictionary<string, DependentEntries> index, string chartHash, string entryHash, BMSTableEntry entry)
     {
         if (!string.IsNullOrWhiteSpace(chartHash)) { Remove(index, chartHash, entry); }
         if (!string.IsNullOrWhiteSpace(entryHash) && !StringComparer.OrdinalIgnoreCase.Equals(chartHash, entryHash)) { Remove(index, entryHash, entry); }
     }
 
-    private static void Add<TKey>(Dictionary<TKey, HashSet<BMSTableEntry>> index, TKey key, BMSTableEntry entry)
+    private static void Add<TKey>(Dictionary<TKey, DependentEntries> index, TKey key, BMSTableEntry entry)
     {
-        if (!index.TryGetValue(key, out HashSet<BMSTableEntry> entries)) { index.Add(key, entries = []); }
-        entries.Add(entry);
+        CollectionsMarshal.GetValueRefOrAddDefault(index, key, out _).Add(entry);
     }
 
-    private static void Remove<TKey>(Dictionary<TKey, HashSet<BMSTableEntry>> index, TKey key, BMSTableEntry entry)
+    private static void Remove<TKey>(Dictionary<TKey, DependentEntries> index, TKey key, BMSTableEntry entry)
     {
-        if (index.TryGetValue(key, out HashSet<BMSTableEntry> entries) && entries.Remove(entry) && entries.Count == 0) { index.Remove(key); }
+        ref DependentEntries entries = ref CollectionsMarshal.GetValueRefOrNullRef(index, key);
+        if (!Unsafe.IsNullRef(ref entries) && entries.Remove(entry)) { index.Remove(key); }
+    }
+
+    /// <summary>
+    /// 一つのキーに依存する行です。ほとんどのキーは一行だけに対応するため、一行なら直接持ち、二行目から集合を作ります。
+    /// 値型なので、変更は索引の中の要素への参照を通して行います。
+    /// </summary>
+    private struct DependentEntries
+    {
+        private BMSTableEntry single;
+        private HashSet<BMSTableEntry> many;
+
+        /// <summary>行を加えます。同じ行の再登録は一件のままです。</summary>
+        internal void Add(BMSTableEntry entry)
+        {
+            if (many != null) { many.Add(entry); }
+            else if (single == null || ReferenceEquals(single, entry)) { single = entry; }
+            else { many = [single, entry]; single = null; }
+        }
+
+        /// <summary>行を除き、依存する行がなくなったかを返します。登録のない行では何も変えません。</summary>
+        internal bool Remove(BMSTableEntry entry)
+        {
+            if (many != null) { return many.Remove(entry) && many.Count == 0; }
+            if (!ReferenceEquals(single, entry)) { return false; }
+            single = null;
+            return true;
+        }
+
+        /// <summary>依存する行を集計先へ加えます。</summary>
+        internal readonly void AddTo(HashSet<BMSTableEntry> target)
+        {
+            if (many != null) { target.UnionWith(many); }
+            else if (single != null) { target.Add(single); }
+        }
     }
 }

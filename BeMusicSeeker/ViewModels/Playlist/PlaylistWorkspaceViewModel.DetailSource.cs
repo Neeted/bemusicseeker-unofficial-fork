@@ -17,8 +17,10 @@ public sealed partial class PlaylistWorkspaceViewModel
     {
         IPlaylistDetailDataSource dataSource = Volatile.Read(ref detailDataSource)
             ?? throw new InvalidOperationException("Playlist detail data source is not attached.");
-        var stopwatch = Stopwatch.StartNew();
-        if (table == null) { return new([], 0, 0, 0, 0, new()); }
+        var timings = new PlaylistSourceBuildTimings();
+        if (table == null) { return new([], timings); }
+        var stage = Stopwatch.StartNew();
+        long TakeStageMs() { long elapsed = stage.ElapsedMilliseconds; stage.Restart(); return elapsed; }
         dataSource.EnsureEntriesLoaded(table, "BuildDetailSourceRows");
         // 本体候補の判定に使う索引は、構築の開始時に配送済みの索引を一度だけ読み、全行で共有する。以後の変化は採用前の照合が追従させる。
         CatalogBaseCandidateIndex baseCandidateIndex = Volatile.Read(ref deliveredBaseCandidateIndex);
@@ -30,8 +32,10 @@ public sealed partial class PlaylistWorkspaceViewModel
             cancellationToken.ThrowIfCancellationRequested();
             if (IsDetailEntryInScope(entry.After, folderName)) { selected.Add(entry); }
         }
+        timings.EntriesMs = TakeStageMs();
         cancellationStage = "entry_resolve";
         CatalogReadSnapshot catalog = dataSource.CapturePlaylistReadSnapshot(selected.Select(entry => LookupKey(entry.After)), cancellationToken);
+        timings.CandidateMs = TakeStageMs();
         var references = new ChartListReferenceInput((dataSource as PlaylistDetailDataSource)?.Library);
         references.CaptureInitial(selected.SelectMany(entry =>
         {
@@ -39,8 +43,10 @@ public sealed partial class PlaylistWorkspaceViewModel
             ChartDetails detail = current == null ? dataSource.ResolveChartInfo(entry.After.Sha256, entry.After.Md5) : null;
             return ReferenceKeys(entry.After, current, detail?.sha256);
         }), cancellationToken);
+        timings.ReferenceMs = TakeStageMs();
         BMSLibrary.ScoreSnapshot scores = dataSource.GetScoreSnapshot();
         int scoreBaseline = scores?.Version ?? dataSource.ScoreSnapshotVersion;
+        timings.ScoreMs = TakeStageMs();
         var rows = new List<PlaylistDetailSourceRow>(selected.Count);
         foreach (PlaylistEntryChange entry in selected)
         {
@@ -51,7 +57,8 @@ public sealed partial class PlaylistWorkspaceViewModel
             rows.Add(CreateDetailProjection(dataSource, entry.Entry, entry.After, chart, entry.AfterOrder ?? 0, scores, reference, references,
                 baseCandidateIndex));
         }
-        return new(rows, rows.Count, stopwatch.ElapsedMilliseconds, 0, 0, new() { TargetCount = rows.Count })
+        timings.ProjectionMs = TakeStageMs();
+        return new(rows, timings)
         {
             ReferenceInput = references,
             BaseCandidateIndex = baseCandidateIndex,

@@ -6,13 +6,22 @@ using System.Runtime.Serialization;
 namespace BeMusicSeeker.ViewModels;
 
 /// <summary>
-/// playlist source build stage の集計メトリクスです。
+/// 元集合の構築の区間別の時間（ミリ秒）です。性能ログだけに使います。
 /// </summary>
-internal sealed class PlaylistScoreProbeMetrics
+internal sealed class PlaylistSourceBuildTimings
 {
-    internal int TargetCount;
-
-    internal long TotalMs;
+    /// <summary>項目の読込みと捕捉、範囲の選択です。</summary>
+    internal long EntriesMs;
+    /// <summary>所持譜面の解決です。</summary>
+    internal long CandidateMs;
+    /// <summary>参照入力の捕捉です。</summary>
+    internal long ReferenceMs;
+    /// <summary>成績の捕捉です。</summary>
+    internal long ScoreMs;
+    /// <summary>行の投影です。</summary>
+    internal long ProjectionMs;
+    /// <summary>依存索引の作成です。</summary>
+    internal long DependencyMs;
 }
 
 /// <summary>
@@ -22,20 +31,12 @@ internal sealed class PlaylistSourceBuildResult
 {
     internal PlaylistSourceBuildResult(
         List<PlaylistDetailSourceRow> sourceRows,
-        int scoreUpdateTargetCount,
-        long entryResolveMs,
-        long scoreProbeMs,
-        long sourceMaterializeMs,
-        PlaylistScoreProbeMetrics scoreProbeMetrics)
+        PlaylistSourceBuildTimings timings)
     {
         SourceRows = sourceRows ?? [];
         SourceCount = SourceRows.Count;
         FolderCount = SourceCount;
-        ScoreUpdateTargetCount = scoreUpdateTargetCount;
-        EntryResolveMs = entryResolveMs;
-        ScoreProbeMs = scoreProbeMs;
-        SourceMaterializeMs = sourceMaterializeMs;
-        ScoreProbeMetrics = scoreProbeMetrics ?? new PlaylistScoreProbeMetrics();
+        Timings = timings;
     }
 
     internal List<PlaylistDetailSourceRow> SourceRows { get; }
@@ -52,15 +53,7 @@ internal sealed class PlaylistSourceBuildResult
 
     internal int FolderCount { get; }
 
-    internal int ScoreUpdateTargetCount { get; }
-
-    internal long EntryResolveMs { get; }
-
-    internal long ScoreProbeMs { get; }
-
-    internal long SourceMaterializeMs { get; }
-
-    internal PlaylistScoreProbeMetrics ScoreProbeMetrics { get; }
+    internal PlaylistSourceBuildTimings Timings { get; }
 }
 
 /// <summary>

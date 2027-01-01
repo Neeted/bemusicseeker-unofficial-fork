@@ -183,13 +183,14 @@ internal sealed class MainChartRowProjectionOwner
             resolvedChart,
             scoreSnapshot,
             entryChartInfo,
-            referenceInput == null ? _ => referenceDisplay
-                : chart => referenceInput.Resolve(chart?.Md5, chart?.Sha256),
+            referenceInput == null ? _ => referenceDisplay : null,
             GetTransientState,
             chart => ResolveChartInfo(library, chart),
             resolvedChartRef,
             entryValue,
             entryOrder);
+        // 共有入力の参照表示は、行が確定した hash / sha256 で一度だけ引きます。
+        if (referenceInput != null) { row = row.WithReferenceDisplay(referenceInput); }
         row.PlaybackStatusProvider = playbackStatusProvider;
         return row;
     }
