@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 using BeMusicSeeker.Models.LR2;
+using BeMusicSeeker.Models.Utils;
 
 namespace BeMusicSeeker.ViewModels;
 
@@ -266,9 +267,6 @@ internal sealed class ChartListOrder
             MainViewDataDependency.ChartInfo)
     ];
 
-    /// <summary>並列整列を始める件数です。実測では8,000件で逐次と同程度、32,000件で約2倍速くなります。</summary>
-    internal const int ParallelSortThreshold = 16384;
-
     private ChartListOrder(
         int[] indexes,
         string columnName,
@@ -392,7 +390,7 @@ internal sealed class ChartListOrder
         return true;
     }
 
-    /// <summary>捕捉済みの組だけから、行の値を読み直さずに <see cref="TryCreate"/> と同じ順序を作ります。</summary>
+    /// <summary>捕捉済みの組の主キーから <see cref="TryCreate"/> と同じ順序を作ります。題名の順は元集合で共有する順序を使います。</summary>
     internal static ChartListOrder Create(NormalLibraryOrderEntries captured, ListSortDirection direction)
     {
         if (!TryGetVirtualSortColumnDefinition(captured.ColumnName, out ChartListOrderColumnDefinition definition))
@@ -408,11 +406,8 @@ internal sealed class ChartListOrder
     {
         string[] titles = new string[rows.Length];
         for (int index = 0; index < titles.Length; index++) { titles[index] = rows[index].Title ?? string.Empty; }
-        return SortIndexes(titles, null, null, StringComparer.OrdinalIgnoreCase, ListSortDirection.Ascending, UseParallel(titles.Length, allowParallel));
+        return IndexedWork.SortIndexes<string, int>(titles, StringComparer.OrdinalIgnoreCase, null, null, ListSortDirection.Ascending, allowParallel);
     }
-
-    private static bool UseParallel(int count, bool allowParallel)
-        => allowParallel && count >= ParallelSortThreshold && Environment.ProcessorCount > 1;
 
     private static ChartListOrder Sort(ChartListOrderColumnDefinition definition, ListSortDirection direction, int count,
         Func<int, string> readText, Func<int, IComparable> readValue, Func<int, string> readTitle, NormalLibrarySourceRows source, bool allowParallel)
@@ -421,13 +416,17 @@ internal sealed class ChartListOrder
         NormalLibraryTitleOrder titleOrder = source?.GetTitleOrder(allowParallel);
         // 題名の列では副キーが主キーと同じ値・同じ比較規則になり、常に同値なので使いません。
         string[] titles = byTitle || titleOrder != null ? null : new string[count];
-        bool parallel = UseParallel(count, allowParallel);
         int[] indexes = byTitle && titleOrder != null && direction == ListSortDirection.Ascending ? titleOrder.Indexes
             : definition.KeyKind == ChartListOrderKeyKind.Comparable
-            ? SortIndexes(ReadKeys(readValue), titles, titleOrder?.Positions, Comparer<IComparable>.Create(CompareComparable), direction, parallel)
-            : SortIndexes(ReadKeys(readText), titles, titleOrder?.Positions, StringComparer.OrdinalIgnoreCase, direction, parallel);
+            ? SortKeys(ReadKeys(readValue), Comparer<IComparable>.Create(CompareComparable))
+            : SortKeys(ReadKeys(readText), StringComparer.OrdinalIgnoreCase);
         return new ChartListOrder(indexes, definition.NormalizedColumnName, direction, definition.SortProfile,
             definition.PropertyTypeName, definition.StringSortKind);
+
+        // 共有の題名順の位置は題名と基準位置の順を表すため、あれば題名の代わりに副キーとして比べます。
+        int[] SortKeys<TKey>(TKey[] keys, IComparer<TKey> comparer) => titles == null
+            ? IndexedWork.SortIndexes(keys, comparer, titleOrder?.Positions, Comparer<int>.Default, direction, allowParallel)
+            : IndexedWork.SortIndexes(keys, comparer, titles, StringComparer.OrdinalIgnoreCase, direction, allowParallel);
 
         TKey[] ReadKeys<TKey>(Func<int, TKey> read)
         {
@@ -439,32 +438,6 @@ internal sealed class ChartListOrder
             }
             return keys;
         }
-    }
-
-    /// <summary>
-    /// 捕捉済みのキーで基準位置を整列します。並列の整列は安定でないため、基準位置までを比較して逐次と同じ順序に確定します。
-    /// <paramref name="titlePositions"/> は題名と基準位置の順を表すので、あれば題名と基準位置の代わりに比較します。
-    /// </summary>
-    private static int[] SortIndexes<TKey>(TKey[] keys, string[] titles, int[] titlePositions, IComparer<TKey> comparer, ListSortDirection direction, bool parallel)
-    {
-        bool descending = direction == ListSortDirection.Descending;
-        if (parallel)
-        {
-            ParallelQuery<int> source = ParallelEnumerable.Range(0, keys.Length);
-            OrderedParallelQuery<int> ordered = descending
-                ? source.OrderByDescending(index => keys[index], comparer)
-                : source.OrderBy(index => keys[index], comparer);
-            if (titlePositions != null) { return [.. ordered.ThenBy(index => titlePositions[index])]; }
-            if (titles != null) { ordered = ordered.ThenBy(index => titles[index], StringComparer.OrdinalIgnoreCase); }
-            return [.. ordered.ThenBy(index => index)];
-        }
-        IEnumerable<int> sequential = Enumerable.Range(0, keys.Length);
-        IOrderedEnumerable<int> stable = descending
-            ? sequential.OrderByDescending(index => keys[index], comparer)
-            : sequential.OrderBy(index => keys[index], comparer);
-        if (titlePositions != null) { return [.. stable.ThenBy(index => titlePositions[index])]; }
-        if (titles != null) { stable = stable.ThenBy(index => titles[index], StringComparer.OrdinalIgnoreCase); }
-        return [.. stable];
     }
 
     internal static bool TryGetVirtualSortColumnMetadata(string columnName, out ChartListOrderColumnMetadata metadata)

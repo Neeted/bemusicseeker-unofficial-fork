@@ -34,7 +34,6 @@ internal sealed class PlaylistDetailSourceRow
 
     private readonly ChartFile resolvedChartSnapshot;
     private readonly ResourceHealthWarningProjection resourceHealthProjection;
-    private readonly bool hasResourceHealthProjection;
 
     /// <summary>reader または確定結果から受け取った entry 値です。Entry は識別にだけ使います。</summary>
     internal PlaylistEntryValue EntryValue { get; private set; }
@@ -73,13 +72,13 @@ internal sealed class PlaylistDetailSourceRow
 
     internal bool HasZeroNoteMismatchWarning => Chart?.Warnings?.Any(warning => warning.Kind == ChartWarningKind.ZeroNoteMismatch) ?? false;
 
-    internal bool HasHighlightedWarning => ChartWarningProjectionFormatter.HasHighlightedWarning(Chart, resourceHealthProjection, hasResourceHealthProjection);
+    internal bool HasHighlightedWarning => ChartWarningProjectionFormatter.HasHighlightedWarning(Chart, resourceHealthProjection, resourceHealthProjection != null);
 
-    internal string DisplayWarning => ChartWarningProjectionFormatter.BuildDisplayText(Chart, resourceHealthProjection, hasResourceHealthProjection);
+    internal string DisplayWarning => ChartWarningProjectionFormatter.BuildDisplayText(Chart, resourceHealthProjection, resourceHealthProjection != null);
 
-    internal string WarningDigestText => ChartWarningProjectionFormatter.BuildDigestText(Chart, resourceHealthProjection, hasResourceHealthProjection);
+    internal string WarningDigestText => ChartWarningProjectionFormatter.BuildDigestText(Chart, resourceHealthProjection, resourceHealthProjection != null);
 
-    internal string WarningTooltipText => ChartWarningProjectionFormatter.BuildTooltipText(Chart, resourceHealthProjection, hasResourceHealthProjection);
+    internal string WarningTooltipText => ChartWarningProjectionFormatter.BuildTooltipText(Chart, resourceHealthProjection, resourceHealthProjection != null);
 
     internal string comment => EntryValue.Comment ?? string.Empty;
 
@@ -232,7 +231,7 @@ internal sealed class PlaylistDetailSourceRow
 
     /// <summary>
     /// 捕捉したentry、所持譜面、成績と参照から詳細の元行を作ります。提供関数は作成中に一度だけ読み、行は保持しません。
-    /// 約10万行を一度に作るため、作成後の複製で値を足さず、ここで全て確定します。譜面と項目の値から求まる列は写しを持ちません。
+    /// 約10万行を一度に作るため、作成後の複製で値を足さず、ここで確定します。行の値から求める未所持行の本体候補だけは、<see cref="WithBaseCandidate"/> が後から付けます。譜面と項目の値から求まる列は写しを持ちません。
     /// </summary>
     /// <param name="referenceInput">参照表示を引く共有の捕捉値。指定すると <paramref name="playlistReferenceDisplayProvider"/> より優先します。</param>
     /// <param name="resourceHealthProjection">専門の管理主体から捕捉した警告。null なら譜面が持つ警告だけを使います。</param>
@@ -256,7 +255,6 @@ internal sealed class PlaylistDetailSourceRow
         EntryOrder = entryOrder;
         EntryChartInfo = entryChartInfo;
         this.resourceHealthProjection = resourceHealthProjection;
-        hasResourceHealthProjection = resourceHealthProjection != null;
         ChartFile chart = resolvedChart == null
             ? CreateEntryChartFile(scoreSnapshot)
             : CreateOwnedChartFile(resolvedChart, chartInfoProjectionProvider?.Invoke(resolvedChart), scoreSnapshot, chartTransientStateProvider);

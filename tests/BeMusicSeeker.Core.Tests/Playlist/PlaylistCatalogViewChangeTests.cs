@@ -1364,6 +1364,65 @@ public sealed class PlaylistCatalogViewChangeTests
         Assert.AreSame(middle, rows[0]); Assert.AreSame(first, rows[1]); Assert.AreSame(last, rows[2]);
     }
 
+    /// <summary>
+    /// 挿入・同値の置換・移動・除去の後も、選択・UI Automation・表示行の位置照会が現在の並びと一致し、除去した項目は-1になることを確認します。
+    /// 照会を挟まずに続けて変更する場合も含め、古い位置のまま照会・置換・除去する誤りと、作成直後の照会での無駄な探索を検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void LocalChanges_LocateEveryEntryAtItsCurrentPosition(bool locateAfterEachChange)
+    {
+        var table = new BMSTable();
+        PlaylistDetailSourceRow Row(string title, long order)
+            => new(new BMSTableEntry { md5 = order.ToString("x32"), title = title, parent = table }, null, entryOrder: order);
+        PlaylistDetailSourceRow Renamed(PlaylistDetailSourceRow row, string title)
+            => new(row.Entry, null, entryValue: row.EntryValue with { Title = title }, entryOrder: row.EntryOrder);
+        PlaylistDetailSourceRow b = Row("b", 0), d = Row("d", 1), f = Row("f", 2), h = Row("h", 3);
+        PlaylistDetailSourceRow[] all = [b, d, f, h, Row("a", 4)];
+        PlaylistRequestIdentity identity = PlaylistRequestFactory.CreateIdentity(table, PlaylistDetailSelectionScope.OrdinaryRoot, null,
+            PlaylistDetailFilter.PlaylistFilter, string.Empty, ChartModeFilter.All,
+            new ChartListSortParameters { ColumnsName = nameof(PlaylistDetailRow.Title), Direction = ListSortDirection.Ascending }, 0, 0, 0, 0, true);
+        var work = new List<string>();
+        var rows = new PlaylistDetailVirtualView([b, d, f, h], work.Add, identity);
+        object removedRow = rows[0], lastRow = rows[3];
+
+        void AssertPositions(params long[] expected)
+        {
+            Assert.AreEqual(expected.Length, rows.Count);
+            for (int index = 0; index < expected.Length; index++)
+            {
+                object? entry = rows.GetSelectionIdentity(index);
+                Assert.AreSame(all[expected[index]].Entry, entry);
+                Assert.AreEqual(index, rows.IndexOfSelectionIdentity(entry));
+                Assert.AreEqual(index, rows.IndexOfAutomationIdentity(entry));
+            }
+        }
+        void Change(PlaylistDetailSourceRow? before, PlaylistDetailSourceRow? after, params long[] expected)
+        {
+            rows.ApplyChange(before, after, identity, deferPosition: false);
+            rows.PublishChanges();
+            if (locateAfterEachChange) { AssertPositions(expected); }
+        }
+        Assert.AreEqual(4, work.Count(kind => kind == "playlist_order_buffer"));
+        AssertPositions(0, 1, 2, 3);
+        Assert.AreEqual(0, work.Count(kind => kind == "playlist_order_access"), "作成時の位置が正しい間は並び順を探索しません。");
+
+        Change(null, all[4], 4, 0, 1, 2, 3);
+        Change(d, Renamed(d, "D"), 4, 0, 1, 2, 3);
+        Change(f, Renamed(f, "0"), 2, 4, 0, 1, 3);
+        Change(b, null, 2, 4, 1, 3);
+
+        AssertPositions(2, 4, 1, 3);
+        Assert.AreEqual(3, rows.IndexOf(lastRow));
+        Assert.AreEqual(-1, rows.IndexOf(removedRow));
+        Assert.AreEqual(-1, rows.IndexOfSelectionIdentity(b.Entry));
+        Assert.AreEqual(-1, rows.IndexOfAutomationIdentity(b.Entry));
+        Assert.AreEqual(-1, rows.IndexOfSelectionIdentity(null));
+        Assert.AreEqual(-1, rows.IndexOfAutomationIdentity(null));
+        Assert.AreEqual("D", ((PlaylistDetailRow)rows[2]).Title);
+    }
+
     /// <summary>正規セル保存のLevel確定差分は同じRowsで並びを変え、memo確定差分は依存keyword所属だけを外します。</summary>
     [TestMethod]
     [DataRow(16)]

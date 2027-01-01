@@ -5,6 +5,7 @@ using System.Text;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
+using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.ViewModels;
 using BeMusicSeeker.Views;
@@ -790,30 +791,12 @@ public sealed class LibraryChartRowSortEngineTests
 
     }
 
-    /// <summary>playlist明細のclearとrank表示列を対応する比較値で並べ、同じscoreからsource/viewの率を一貫して算出します。</summary>
+    /// <summary>playlist明細の元行と表示行が、同じscoreから同じ率を算出することを確認します。</summary>
     [TestMethod]
     [TestCategory("SortEngine")]
-    public void PlaylistDetailSortEngine_ClearAndRankDisplayColumnsSort()
+    public void PlaylistDetailRow_RateMatchesSourceScore()
     {
         PlaylistDetailSourceRow hardAaa = CreatePlaylistDetailSourceRow("z_hard_aaa.bms", "Hard AAA", ClearType.HARD, RankType.AAA);
-        PlaylistDetailSourceRow easyAa = CreatePlaylistDetailSourceRow("a_easy_aa.bms", "Easy AA", ClearType.EASY, RankType.AA);
-
-        var clearSort = new ChartListSortParameters
-        {
-            ColumnsName = nameof(PlaylistDetailRow.clear),
-            Direction = ListSortDirection.Ascending
-        };
-        var rankSort = new ChartListSortParameters
-        {
-            ColumnsName = nameof(PlaylistDetailRow.rank),
-            Direction = ListSortDirection.Ascending
-        };
-
-        List<PlaylistDetailSourceRow> clearSorted = PlaylistDetailSortEngine.Sort([hardAaa, easyAa], clearSort, out _);
-        List<PlaylistDetailSourceRow> rankSorted = PlaylistDetailSortEngine.Sort([hardAaa, easyAa], rankSort, out _);
-
-        CollectionAssert.AreEqual(new[] { "a_easy_aa.bms", "z_hard_aaa.bms" }, clearSorted.Select(row => row.path).ToArray());
-        CollectionAssert.AreEqual(new[] { "a_easy_aa.bms", "z_hard_aaa.bms" }, rankSorted.Select(row => row.path).ToArray());
 
         Assert.AreEqual(0.95, hardAaa.rateDouble.GetValueOrDefault(), 0.000001);
         Assert.AreEqual(0.95, hardAaa.CreateViewRow().rateDouble.GetValueOrDefault(), 0.000001);
@@ -855,6 +838,76 @@ public sealed class LibraryChartRowSortEngineTests
         List<PlaylistDetailSourceRow> sorted = PlaylistDetailSortEngine.Sort(rows, new ChartListSortParameters { ColumnsName = nameof(PlaylistDetailRow.Title), Direction = direction }, out _);
 
         Assert.AreEqual(expected, string.Join(",", sorted.Select(row => row.EntryOrder)));
+    }
+
+    /// <summary>
+    /// 並列整列が始まる件数で、列の種類ごとの主キー・題名・表の基準順・渡された順を両方向で保ち、隣り合う全行が局所比較でも同じ順になることを確認します。
+    /// 同値行の入替わり、数値や列挙値の文字列比較、題名までの反転、全体と局所の規則の不一致を検出します。
+    /// </summary>
+    [TestMethod]
+    [TestCategory("SortEngine")]
+    [DataRow(ListSortDirection.Ascending)]
+    [DataRow(ListSortDirection.Descending)]
+    public void PlaylistDetailSortEngine_LargeTiedInputKeepsOrderAndAgreesWithLocalComparison(ListSortDirection direction)
+    {
+        const int pairs = (IndexedWork.ParallelSortThreshold + 100) / 2;
+        static int KeyGroup(int pair) => pair % 3;
+        static int TitleGroup(int pair) => pair / 3 % 2;
+        // 二行ずつの組は全ての比較値が同じで、渡された順だけで決まる。組の基準順は渡す順と逆にする。
+        PlaylistDetailSourceRow[] rows = [.. Enumerable.Range(0, pairs * 2).Select(index =>
+        {
+            int pair = index / 2, key = KeyGroup(pair);
+            bool variant = pair / 6 % 2 == 1;
+            string artist = new[] { "alpha", "beta", "gamma" }[key];
+            ChartFile chart = ChartTestValues.Empty() with
+            {
+                Title = TitleGroup(pair) == 0 ? "t2" : "t10",
+                Artist = variant ? artist.ToUpperInvariant() : artist,
+                Mode = new int?[] { null, 5, 14 }[key],
+                Score = ChartScoreSnapshot.FromBmsScore(new BMSScore
+                {
+                    clear = new[] { ClearType.FAILED, ClearType.EASY, ClearType.MAX }[key],
+                    perfect = new[] { 0, 10, 45 }[key],
+                    totalnotes = key == 0 ? 0 : 50
+                }, string.Empty)
+            };
+            var entry = new BMSTableEntry
+            {
+                level = new double?[] { null, 2, 10 }[key],
+                folder = (variant ? new[] { "LV02", "LV010", "" } : ["LV2", "LV10", ""])[key]
+            };
+            return new PlaylistDetailSourceRow(entry, chart, entryOrder: pairs - 1 - pair);
+        })];
+        bool descending = direction == ListSortDirection.Descending;
+
+        foreach (string column in new[] { nameof(PlaylistDetailRow.Title), nameof(PlaylistDetailRow.Artist), nameof(PlaylistDetailRow.mode),
+            nameof(PlaylistDetailRow.EntryLevelSortKey), nameof(PlaylistDetailRow.clear), nameof(PlaylistDetailRow.rank), nameof(PlaylistDetailRow.Folder) })
+        {
+            bool byTitle = column == nameof(PlaylistDetailRow.Title), byFolder = column == nameof(PlaylistDetailRow.Folder);
+            int[] keyOrder = byTitle ? [0] : byFolder && descending ? [1, 0, 2] : descending ? [2, 1, 0] : [0, 1, 2];
+            // 序数比較では t10 が t2 より前、自然順では後になる。題名が主キーのときだけ方向に従う。
+            int[] titleOrder = byFolder || (byTitle && descending) ? [0, 1] : [1, 0];
+            int[] expected = [.. from key in keyOrder
+                                 from title in titleOrder
+                                 from pair in Enumerable.Range(0, pairs).Reverse()
+                                 where (byTitle || KeyGroup(pair) == key) && TitleGroup(pair) == title
+                                 from index in new[] { pair * 2, pair * 2 + 1 }
+                                 select index];
+            var parameters = new ChartListSortParameters { ColumnsName = column, Direction = direction };
+
+            List<PlaylistDetailSourceRow> sorted = PlaylistDetailSortEngine.Sort(rows, parameters, out _);
+
+            CollectionAssert.AreEqual(expected.Select(index => rows[index]).ToArray(), sorted, column);
+            PlaylistRequestIdentity identity = PlaylistRequestFactory.CreateIdentity(new BMSTable(), PlaylistDetailSelectionScope.OrdinaryRoot, null,
+                PlaylistDetailFilter.PlaylistFilter, string.Empty, ChartModeFilter.All, parameters, 0, 0, 0, 0, true);
+            for (int position = 1; position < sorted.Count; position++)
+            {
+                PlaylistDetailSourceRow before = sorted[position - 1], after = sorted[position];
+                int compared = before.EntryOrder == after.EntryOrder ? 0 : -1;
+                Assert.AreEqual(compared, Math.Sign(PlaylistDetailSortEngine.Compare(before, after, identity)), column);
+                Assert.AreEqual(-compared, Math.Sign(PlaylistDetailSortEngine.Compare(after, before, identity)), column);
+            }
+        }
     }
 
     /// <summary>beatoraja DBから直接読むlamp整数の互換値と表示名を維持し、未知lampも数値で表示して欠落させません。</summary>

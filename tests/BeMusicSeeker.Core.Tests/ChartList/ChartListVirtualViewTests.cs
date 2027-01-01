@@ -4,6 +4,7 @@ using System.Diagnostics;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
+using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.TestSupport.Wpf;
@@ -3005,7 +3006,7 @@ public sealed class ChartListVirtualViewTests
         // 主キーは空値・alpha・beta（数値ではnull・5・7）の三群、題名はA・bの二群で、どちらも大小文字を交ぜます。
         string[] artists = ["", "alpha", "beta"], titles = ["a", "b"];
         int?[] modes = [null, 5, 7];
-        return [.. Enumerable.Range(0, ChartListOrder.ParallelSortThreshold + 100).Select(index =>
+        return [.. Enumerable.Range(0, IndexedWork.ParallelSortThreshold + 100).Select(index =>
         {
             bool upper = index / 6 % 2 == 1;
             string Case(string value) => upper ? value.ToUpperInvariant() : value;

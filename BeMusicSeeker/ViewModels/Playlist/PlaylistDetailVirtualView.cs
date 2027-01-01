@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Collections.Specialized;
 using System.Linq;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.Views;
 
 namespace BeMusicSeeker.ViewModels;
@@ -13,7 +14,8 @@ internal sealed class PlaylistDetailVirtualView : IList, IChartListViewMetadata,
 {
     private ImmutableList<PlaylistDetailSourceRow> sourceRows;
     // 順序木は捕捉した比較キーを保ち、編集中の最新表示投影だけをこちらで置換します。
-    private readonly Dictionary<BMSTableEntry, PlaylistDetailSourceRow> entries;
+    // Position は作成時か最後の変更時の表示位置です。ほかの行の変更でずれるため、使う前に木の行と照合します。
+    private readonly Dictionary<BMSTableEntry, (PlaylistDetailSourceRow Row, int Position)> entries;
     private readonly List<Action> notifications = [];
     private readonly Action<string> observeWork;
     private PlaylistRequestIdentity? currentIdentity;
@@ -37,8 +39,7 @@ internal sealed class PlaylistDetailVirtualView : IList, IChartListViewMetadata,
 
     /// <summary>entry索引と既存の順序検索だけで現在位置を照合します。</summary>
     public int IndexOfSelectionIdentity(object identity)
-        => identity is BMSTableEntry entry && entries.TryGetValue(entry, out PlaylistDetailSourceRow row)
-            ? currentIdentity.HasValue ? Find(row, currentIdentity.Value) : -1 : -1;
+        => currentIdentity.HasValue ? Locate(identity as BMSTableEntry) : -1;
 
     /// <summary>同じ表・選択範囲・folder・filter区分の再評価だけへ選択を引き継ぎます。</summary>
     public bool SharesSelectionIdentityScope(ICustomTableSelectionIdentitySource other)
@@ -59,8 +60,7 @@ internal sealed class PlaylistDetailVirtualView : IList, IChartListViewMetadata,
 
     /// <inheritdoc/>
     public int IndexOfAutomationIdentity(object identity)
-        => identity is BMSTableEntry entry && entries.TryGetValue(entry, out PlaylistDetailSourceRow row)
-            ? currentIdentity.HasValue ? Find(row, currentIdentity.Value) : sourceRows.IndexOf(row) : -1;
+        => Locate(identity as BMSTableEntry);
 
     /// <inheritdoc/>
     public int FindAutomationItem(string automationId, int startAfterIndex)
@@ -81,15 +81,22 @@ internal sealed class PlaylistDetailVirtualView : IList, IChartListViewMetadata,
         this.observeWork = observeWork;
         currentIdentity = identity;
         IReadOnlyList<PlaylistDetailSourceRow> ordered = sourceRows ?? [];
-        this.sourceRows = ordered.ToImmutableList();
         entries = new(ordered.Count);
-        // 不変木の列挙は配列より遅いため、渡された一覧を読みます。
-        foreach (PlaylistDetailSourceRow row in ordered)
-        {
-            entries.Add(row.Entry, row);
-            ChangeFolderCount(row, 1);
-            observeWork?.Invoke("playlist_order_buffer");
-        }
+        // 三つは互いに独立しているため同時に作る。不変木の列挙は配列より遅いため、どれも渡された一覧を読む。
+        IndexedWork.Run(
+            () => this.sourceRows = ordered.ToImmutableList(),
+            () =>
+            {
+                for (int index = 0; index < ordered.Count; index++)
+                {
+                    entries.Add(ordered[index].Entry, (ordered[index], index));
+                    observeWork?.Invoke("playlist_order_buffer");
+                }
+            },
+            () =>
+            {
+                for (int index = 0; index < ordered.Count; index++) { ChangeFolderCount(ordered[index], 1); }
+            });
     }
 
     public int Count => sourceRows.Count;
@@ -137,7 +144,8 @@ internal sealed class PlaylistDetailVirtualView : IList, IChartListViewMetadata,
     {
         currentIdentity = identity;
         BMSTableEntry entry = after?.Entry ?? before.Entry;
-        bool present = entries.TryGetValue(entry, out PlaylistDetailSourceRow ordered);
+        bool present = entries.TryGetValue(entry, out (PlaylistDetailSourceRow Row, int Position) placed);
+        PlaylistDetailSourceRow ordered = placed.Row;
         realizedRows.TryGetValue(entry, out PlaylistDetailRow realized);
         if (after != null && realized != null)
         {
@@ -155,13 +163,14 @@ internal sealed class PlaylistDetailVirtualView : IList, IChartListViewMetadata,
         {
             if (ordered.Folder != after.Folder) { ChangeFolderCount(ordered, -1); ChangeFolderCount(after, 1); }
             // 同値キーのままなので木の経路だけを置換します。
-            sourceRows = sourceRows.SetItem(Find(ordered, identity), after);
-            entries[entry] = after;
+            int position = Locate(entry);
+            sourceRows = sourceRows.SetItem(position, after);
+            entries[entry] = (after, position);
             observeWork?.Invoke("playlist_order_write");
             return;
         }
         if (!present && !matches) { return; }
-        int index = present ? Find(ordered, identity) : -1;
+        int index = Locate(entry);
         if (present)
         {
             ChangeFolderCount(ordered, -1);
@@ -178,7 +187,7 @@ internal sealed class PlaylistDetailVirtualView : IList, IChartListViewMetadata,
         }
         int low = FindInsertion(after, identity);
         sourceRows = sourceRows.Insert(low, after);
-        entries[entry] = after;
+        entries[entry] = (after, low);
         ChangeFolderCount(after, 1);
         observeWork?.Invoke("playlist_order_write");
         if (present)
@@ -201,11 +210,21 @@ internal sealed class PlaylistDetailVirtualView : IList, IChartListViewMetadata,
     private void QueueCollectionChange(NotifyCollectionChangedEventArgs args)
         => notifications.Add(() => CollectionChanged?.Invoke(this, args));
 
-    private int Find(PlaylistDetailSourceRow row, PlaylistRequestIdentity identity)
+    /// <summary>
+    /// 表示中の項目の位置を返し、なければ -1 を返します。UI Automation は行集合の交換のたびに取得済みの行の位置を繰り返し照会するため、
+    /// 控えた位置を先に照合し、ずれていたときだけ並び順で探します。UI以外のスレッドからも照会するため、見つけた位置は書き戻しません。
+    /// </summary>
+    private int Locate(BMSTableEntry entry)
     {
-        int index = FindInsertion(row, identity);
-        return index < sourceRows.Count && ReferenceEquals(sourceRows[index].Entry, row.Entry) ? index
-            : throw new InvalidOperationException("The playlist view lost its captured entry order.");
+        if (entry == null || !entries.TryGetValue(entry, out (PlaylistDetailSourceRow Row, int Position) placed)) { return -1; }
+        int index = placed.Position;
+        ImmutableList<PlaylistDetailSourceRow> rows = sourceRows;
+        if (index < rows.Count && ReferenceEquals(rows[index].Entry, entry)) { return index; }
+        // 位置がずれるのは ApplyChange の後だけで、そのとき並びの条件は必ず決まっている。
+        index = FindInsertion(placed.Row, currentIdentity.Value);
+        if (index >= sourceRows.Count || !ReferenceEquals(sourceRows[index].Entry, entry))
+        { throw new InvalidOperationException("The playlist view lost its captured entry order."); }
+        return index;
     }
 
     private int FindInsertion(PlaylistDetailSourceRow row, PlaylistRequestIdentity identity)
@@ -273,8 +292,8 @@ internal sealed class PlaylistDetailVirtualView : IList, IChartListViewMetadata,
             return -1;
         }
         if (value is not PlaylistDetailRow row || !realizedRows.TryGetValue(row.Entry, out PlaylistDetailRow realized)
-            || !ReferenceEquals(realized, row) || !entries.TryGetValue(row.Entry, out PlaylistDetailSourceRow source)) { return -1; }
-        return currentIdentity.HasValue ? Find(source, currentIdentity.Value) : sourceRows.IndexOf(source);
+            || !ReferenceEquals(realized, row)) { return -1; }
+        return Locate(row.Entry);
     }
 
     public void Insert(int index, object value)
