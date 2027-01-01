@@ -2942,7 +2942,8 @@ public sealed class ChartListVirtualViewTests
 
     /// <summary>
     /// 並列整列が始まる件数で、対象の列・題名・元の添字の順を昇順・降順とも保ち、並列を許さない場合とも一致することを確認します。
-    /// 空値・大小文字だけの違い・大量の同値を含め、並列整列で同値行の順序が入れ替わる誤りを検出します。
+    /// 通常一覧の元集合では、直接の整列・事前計算と同じ逐次の整列・捕捉済みの組からの整列も同じ順序になることを確認します。
+    /// 空値・大小文字だけの違い・大量の同値を含め、並列整列や共有の題名順で同値行の順序が入れ替わる誤りを検出します。
     /// </summary>
     [TestMethod]
     [DataRow(nameof(LibraryChartRow.Artist), ListSortDirection.Ascending)]
@@ -2953,19 +2954,84 @@ public sealed class ChartListVirtualViewTests
     [DataRow(nameof(LibraryChartRow.Title), ListSortDirection.Descending)]
     public void TryCreate_LargeInputKeepsKeyTitleAndSourceOrder(string columnName, ListSortDirection direction)
     {
+        ChartFile[] charts = CreateTiedSortCharts();
+        ChartListSourceRow[] rows = [.. charts.Select(chart => ChartListSourceRow.FromChartFile(chart))];
+        NormalLibrarySourceRows source = CreateNormalSource(charts, null);
+        int[] expected = ExpectedTiedSortOrder(charts.Length, columnName, direction);
+
+        Assert.IsTrue(ChartListOrder.TryCreate(rows, columnName, direction, out ChartListOrder parallel));
+        Assert.IsTrue(ChartListOrder.TryCreate(rows, columnName, direction, out ChartListOrder sequential, allowParallel: false));
+        Assert.IsTrue(ChartListOrder.TryCreate(source, columnName, direction, out ChartListOrder normal));
+        Assert.IsTrue(ChartListOrder.TryCreate(CreateNormalSource(charts, null), columnName, direction, out ChartListOrder prewarmed, allowParallel: false));
+        var captured = ChartListOrder.Create(new NormalLibraryOrderEntries(source, columnName), direction);
+
+        CollectionAssert.AreEqual(expected, parallel.Indexes.ToArray());
+        CollectionAssert.AreEqual(expected, sequential.Indexes.ToArray());
+        CollectionAssert.AreEqual(expected, normal.Indexes.ToArray());
+        CollectionAssert.AreEqual(expected, prewarmed.Indexes.ToArray());
+        CollectionAssert.AreEqual(expected, captured.Indexes.ToArray());
+    }
+
+    /// <summary>
+    /// 一つの元集合へ複数の列と方向を同時に要求しても、題名順の位置を一度だけ作り、すべての要求が正しい順序になることを確認します。
+    /// 作成途中の位置の公開と、要求ごとの作り直しを検出します。
+    /// </summary>
+    [TestMethod]
+    public void NormalSource_ConcurrentColumnRequestsUseOneCompletedTitleOrder()
+    {
+        ChartFile[] charts = CreateTiedSortCharts();
+        int positions = 0;
+        NormalLibrarySourceRows source = CreateNormalSource(charts, (kind, count) => { if (kind == "title_position") { Interlocked.Add(ref positions, count); } });
+        (string Column, ListSortDirection Direction)[] requests =
+        [
+            .. new[] { nameof(LibraryChartRow.Artist), nameof(LibraryChartRow.mode), nameof(LibraryChartRow.Title) }
+                .SelectMany(column => new[] { (column, ListSortDirection.Ascending), (column, ListSortDirection.Descending) })
+        ];
+        var orders = new ChartListOrder[requests.Length];
+
+        Parallel.For(0, requests.Length, new ParallelOptions { MaxDegreeOfParallelism = RegularChartListOwner.ResolveVirtualOrderPrewarmDegree(requests.Length) },
+            index => Assert.IsTrue(ChartListOrder.TryCreate(source, requests[index].Column, requests[index].Direction, out orders[index], allowParallel: false)));
+
+        for (int index = 0; index < requests.Length; index++)
+        {
+            CollectionAssert.AreEqual(ExpectedTiedSortOrder(charts.Length, requests[index].Column, requests[index].Direction), orders[index].Indexes.ToArray());
+        }
+        Assert.AreEqual(charts.Length, positions);
+    }
+
+    /// <summary>並列整列が始まる件数の譜面を、主キーと題名の同値が多数になるように作ります。パス順は入力順と同じです。</summary>
+    private static ChartFile[] CreateTiedSortCharts()
+    {
         // 主キーは空値・alpha・beta（数値ではnull・5・7）の三群、題名はA・bの二群で、どちらも大小文字を交ぜます。
-        int count = ChartListOrder.ParallelSortThreshold + 100;
-        static int Group(int index) => index % 3;
-        static int Title(int index) => index / 3 % 2;
         string[] artists = ["", "alpha", "beta"], titles = ["a", "b"];
         int?[] modes = [null, 5, 7];
-        ChartListSourceRow[] rows = [.. Enumerable.Range(0, count).Select(index =>
+        return [.. Enumerable.Range(0, ChartListOrder.ParallelSortThreshold + 100).Select(index =>
         {
             bool upper = index / 6 % 2 == 1;
             string Case(string value) => upper ? value.ToUpperInvariant() : value;
-            return ChartListSourceRow.FromChartFile(CreateFile(index + ".bms", Case(titles[Title(index)]), string.Empty,
-                artist: Case(artists[Group(index)]), mode: modes[Group(index)]));
+            return CreateFile($@"C:\Sort\{index:D5}.bms", Case(titles[TiedSortTitle(index)]), string.Empty, hash: $"{index + 1:x32}",
+                artist: Case(artists[TiedSortGroup(index)]), mode: modes[TiedSortGroup(index)]);
         })];
+    }
+
+    private static int TiedSortGroup(int index) => index % 3;
+
+    private static int TiedSortTitle(int index) => index / 3 % 2;
+
+    /// <summary>譜面を通常一覧の元集合にします。元集合の基準位置が入力順と同じことを前提として確かめます。</summary>
+    private static NormalLibrarySourceRows CreateNormalSource(ChartFile[] charts, Action<string, int>? observeWork)
+    {
+        var owner = new CatalogOwnedCollectionOwner();
+        owner.ReplaceChartsAndCaptureSnapshot(charts, []);
+        NormalLibrarySourceRows source = new MainChartRowProjectionOwner { NormalInputWorkObserver = observeWork }
+            .BuildNormalSourceRows(null, owner.CaptureSnapshot(true), true);
+        CollectionAssert.AreEqual(charts.Select(chart => chart.Path).ToArray(), source.Snapshot.BmsRows.Select(chart => chart.Path).ToArray());
+        return source;
+    }
+
+    /// <summary><see cref="CreateTiedSortCharts"/> の群の定義から、列（方向に従う）・題名の昇順・入力順の並びを導きます。</summary>
+    private static int[] ExpectedTiedSortOrder(int count, string columnName, ListSortDirection direction)
+    {
         bool byTitle = columnName == nameof(LibraryChartRow.Title), descending = direction == ListSortDirection.Descending;
         List<int> expected = [];
         foreach (int primary in byTitle ? (descending ? new[] { 1, 0 } : [0, 1]) : descending ? [2, 1, 0] : [0, 1, 2])
@@ -2973,15 +3039,10 @@ public sealed class ChartListVirtualViewTests
             foreach (int title in byTitle ? new[] { primary } : [0, 1])
             {
                 for (int index = 0; index < count; index++)
-                { if (Title(index) == title && (byTitle || Group(index) == primary)) { expected.Add(index); } }
+                { if (TiedSortTitle(index) == title && (byTitle || TiedSortGroup(index) == primary)) { expected.Add(index); } }
             }
         }
-
-        Assert.IsTrue(ChartListOrder.TryCreate(rows, columnName, direction, out ChartListOrder parallel));
-        Assert.IsTrue(ChartListOrder.TryCreate(rows, columnName, direction, out ChartListOrder sequential, allowParallel: false));
-
-        CollectionAssert.AreEqual(expected, parallel.Indexes.ToArray());
-        CollectionAssert.AreEqual(expected, sequential.Indexes.ToArray());
+        return [.. expected];
     }
 
     /// <summary>欠損・導入済みでは健全性投影を使い、保留・解析失敗等では使わない判断で画面条件に合わない警告投影を検出します。</summary>

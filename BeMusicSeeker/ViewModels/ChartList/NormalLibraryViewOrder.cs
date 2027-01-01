@@ -19,7 +19,7 @@ internal sealed class NormalLibraryViewOrder
 
     /// <summary>
     /// 初回または明示条件変更で評価済みの順序を採用します。<paramref name="captured"/> は同じ元集合・列から捕捉した共有の組で、未指定なら表示行だけを自分で捕捉します。
-    /// 逆引きとフォルダ別件数は自分専用に持ち、以後の差分を共有の組へ反映しません。
+    /// 逆引きとフォルダ別件数は自分専用に持ち、以後の差分を共有の組と元集合へ反映しません。
     /// </summary>
     internal NormalLibraryViewOrder(NormalLibrarySourceRows source, ChartListOrder order, Func<ChartListSourceRow, bool> matches,
         NormalLibraryOrderEntries captured = null)
@@ -35,7 +35,13 @@ internal sealed class NormalLibraryViewOrder
             int index = order.Indexes[position];
             initial[position] = captured?[index] ?? Capture(rows[index]);
         }
-        (entriesByToken, folders) = captured?.CreateOwnedIndex(initial) ?? NormalLibraryOrderEntries.CreateIndex(initial);
+        entriesByToken = captured?.CreateOwnedTokenIndex(initial) ?? NormalLibraryOrderEntries.CreateTokenIndex(initial);
+        if (initial.Length == source.Count) { folders = source.CreateFolderCounts(); }
+        else
+        {
+            folders = new(StringComparer.OrdinalIgnoreCase);
+            foreach (NormalLibraryOrderEntry entry in initial) { AddFolder(entry.Folder); }
+        }
         source.ObserveWork("order_buffer", initial.Length);
         // 一件ずつの追加は木の再調整を繰り返すため、整列済みの配列から一括で作ります。
         entries = ImmutableList.CreateRange(initial);

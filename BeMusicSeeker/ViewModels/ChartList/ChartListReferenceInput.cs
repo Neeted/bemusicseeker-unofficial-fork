@@ -73,7 +73,7 @@ internal sealed class ChartListReferenceInput
         return new(this, commit.Revision, next);
     }
 
-    /// <summary>元集合が最後の依存を失ったkeyだけを、照会で存在しない扱いにします。処理済み位置を変えず、退役keyの履歴を残しません。</summary>
+    /// <summary>元集合が最後の依存を失ったkeyだけを、照会で存在しない扱いにします。処理済み位置は変えません。捕捉した値にあったkeyは消失を差分に記録し、ほかのkeyは差分から除きます。</summary>
     internal ChartListReferenceInput RemoveDependencies(IEnumerable<PlaylistEntryLookupKey> keys)
     {
         ImmutableDictionary<PlaylistEntryLookupKey, PlaylistReferenceDisplay> next = changes;

@@ -110,7 +110,7 @@ internal sealed record ChartFile
     /// <summary>BMS の鍵盤構成を表す基本値です。</summary>
     internal int? Mode { get; init; }
 
-    /// <summary>この捕捉値に適用した不変の詳細です。最新性の正本は詳細 owner が所有します。</summary>
+    /// <summary>この捕捉値に適用した不変の詳細です。最新性の正本は詳細 owner が所有します。値の等しい別の実体への差替えは、譜面の変更として通知しません。</summary>
     internal BeMusicSeeker.Models.ChartDetails ChartInfo { get; init; }
 
     /// <summary>詳細から導く表示値です。</summary>

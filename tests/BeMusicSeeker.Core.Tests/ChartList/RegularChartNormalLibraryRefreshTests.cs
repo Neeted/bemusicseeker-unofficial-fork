@@ -945,13 +945,13 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
     }
 
     /// <summary>
-    /// 同じ列の昇順・降順を切り替えながら所属・並べ替え値・追加・削除・絞込みの適否を変え、行・順序・件数・フォルダ数が常に現在値から作り直した一覧と同じになることを確認します。
-    /// 基準位置と列の値が変わらないフォルダ移動の後に旧い所属を使う誤り、切替後の差分適用の不整合、単純な反転による副キー・同値行の逆転を検出します。
+    /// 昇順・降順と列を切り替えながら所属・並べ替え値・題名・追加・削除・絞込みの適否を変え、行・順序・件数・フォルダ数が常に現在値から作り直した一覧と同じになることを確認します。
+    /// 基準位置と列の値が変わらないフォルダ移動の後に旧い所属を使う誤り、題名の変更後に旧い題名順を使う誤り、切替後の差分適用の不整合、単純な反転による副キー・同値行の逆転を検出します。
     /// </summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public void SortDirectionToggle_MatchesRebuiltListAcrossCatalogChanges(bool filtered)
+    public void SortSwitch_MatchesRebuiltListAcrossCatalogChanges(bool filtered)
     {
         var databaseScope = new ApplicationDatabaseScope();
         WithTemporarySongDb(path =>
@@ -1005,11 +1005,11 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
                     relocatedTextFlags: new Dictionary<string, int> { [next] = 0 }));
                 Deliver();
             }
-            void Show(System.ComponentModel.ListSortDirection direction) => Assert.IsTrue(owner.TryApplyVirtualNormalLibrary(new()
+            void Show(System.ComponentModel.ListSortDirection direction, string column = nameof(LibraryChartRow.Artist)) => Assert.IsTrue(owner.TryApplyVirtualNormalLibrary(new()
             {
                 Library = library,
                 ModeFilter = mode,
-                SortColumnName = nameof(LibraryChartRow.Artist),
+                SortColumnName = column,
                 SortDirection = direction,
                 ColumnSelection = new MainChartListColumnSelection(new CustomTableColumnSettings(CustomTableColumnSettings.ViewKind.STANDARD), false, 0,
                     MainViewUpdateMode.FullScanAllChartsFilterSelected, System.Windows.Visibility.Collapsed, new PlaylistSummaryColumnSettings()),
@@ -1054,6 +1054,14 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
                 Show(descending); Check("(H),R,P,N,S", 3, 2);
                 Upsert(Current("H") with { Mode = 24 }); Check("H,R,P,N,S", 3, 3);
                 Show(ascending); Check("S,N,P,R,H", 3, 3);
+
+                // 全行の鍵盤構成が同じなので、modeの列の並びは題名だけで決まります。
+                Show(ascending, nameof(LibraryChartRow.mode)); Check("S,P,R,H,N", 3, 3);
+                Upsert(Current("P") with { Title = "T9", RawTitle = "T9" }); Check("S,R,H,N,P", 3, 3);
+                Move("N", "F2"); Check("S,R,H,N,P", 2, 2);
+                Show(descending, nameof(LibraryChartRow.mode)); Check("S,R,H,N,P", 2, 2);
+                Show(ascending, nameof(LibraryChartRow.Title)); Check("S,R,H,N,P", 2, 2);
+                Show(descending, nameof(LibraryChartRow.Title)); Check("P,N,H,R,S", 2, 2);
             }
             finally
             {

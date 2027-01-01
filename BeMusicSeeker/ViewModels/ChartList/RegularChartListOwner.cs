@@ -2136,6 +2136,8 @@ internal sealed partial class RegularChartListOwner : IDisposable
                 staleSkippedCount = descriptorCount;
                 return;
             }
+            // 列ごとの並列処理がそろって完成を待たないよう、どの列も使う題名順も先に用意します。
+            _ = (sourceRows as NormalLibrarySourceRows)?.GetTitleOrder(allowParallel: true);
 
             foreach (IGrouping<int, VirtualNormalLibrarySortDescriptor> stage in (descriptors ?? [])
                 .GroupBy(descriptor => descriptor.PrewarmPriority)

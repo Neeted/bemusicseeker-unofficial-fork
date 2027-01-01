@@ -369,7 +369,7 @@ internal sealed class ChartListOrder
     }
 
     /// <summary>
-    /// 主キーと題名を基準順に一度だけ捕捉し、列・題名・基準位置の順で整列します。
+    /// 主キーと題名を基準順に一度だけ捕捉し、列・題名・基準位置の順で整列します。通常一覧の元集合では、題名の代わりに共有の題名順の位置を使います。
     /// 呼出し側が既に列ごとの並列処理なら <paramref name="allowParallel"/> を偽にし、並列を重ねません。並列でも結果は逐次と同じです。
     /// </summary>
     internal static bool TryCreate(
@@ -385,9 +385,10 @@ internal sealed class ChartListOrder
             return false;
         }
 
-        IReadOnlyList<ChartListSourceRow> safeRows = (rows as NormalLibrarySourceRows)?.GetOrderedRows() ?? rows ?? [];
+        var source = rows as NormalLibrarySourceRows;
+        IReadOnlyList<ChartListSourceRow> safeRows = source?.GetOrderedRows() ?? rows ?? [];
         order = Sort(definition, direction, safeRows.Count, index => definition.StringKeySelector(safeRows[index]),
-            index => definition.ComparableKeySelector(safeRows[index]), index => safeRows[index]?.Title, allowParallel);
+            index => definition.ComparableKeySelector(safeRows[index]), index => safeRows[index]?.Title, source, allowParallel);
         return true;
     }
 
@@ -399,18 +400,32 @@ internal sealed class ChartListOrder
             throw new ArgumentException("Unknown chart sort column.", nameof(captured));
         }
         return Sort(definition, direction, captured.Count, index => captured[index].Key.Primary as string,
-            index => captured[index].Key.Primary, index => captured[index].Key.Title, allowParallel: true);
+            index => captured[index].Key.Primary, index => captured[index].Key.Title, captured.Source, allowParallel: true);
     }
 
-    private static ChartListOrder Sort(ChartListOrderColumnDefinition definition, ListSortDirection direction, int count,
-        Func<int, string> readText, Func<int, IComparable> readValue, Func<int, string> readTitle, bool allowParallel)
+    /// <summary>行を題名と基準位置の順に並べた、基準位置の配列を返します。題名の列の昇順と同じ順序です。</summary>
+    internal static int[] SortTitles(ChartListSourceRow[] rows, bool allowParallel)
     {
+        string[] titles = new string[rows.Length];
+        for (int index = 0; index < titles.Length; index++) { titles[index] = rows[index].Title ?? string.Empty; }
+        return SortIndexes(titles, null, null, StringComparer.OrdinalIgnoreCase, ListSortDirection.Ascending, UseParallel(titles.Length, allowParallel));
+    }
+
+    private static bool UseParallel(int count, bool allowParallel)
+        => allowParallel && count >= ParallelSortThreshold && Environment.ProcessorCount > 1;
+
+    private static ChartListOrder Sort(ChartListOrderColumnDefinition definition, ListSortDirection direction, int count,
+        Func<int, string> readText, Func<int, IComparable> readValue, Func<int, string> readTitle, NormalLibrarySourceRows source, bool allowParallel)
+    {
+        bool byTitle = definition.NormalizedColumnName == nameof(LibraryChartRow.Title);
+        NormalLibraryTitleOrder titleOrder = source?.GetTitleOrder(allowParallel);
         // 題名の列では副キーが主キーと同じ値・同じ比較規則になり、常に同値なので使いません。
-        string[] titles = definition.NormalizedColumnName == nameof(LibraryChartRow.Title) ? null : new string[count];
-        bool parallel = allowParallel && count >= ParallelSortThreshold && Environment.ProcessorCount > 1;
-        int[] indexes = definition.KeyKind == ChartListOrderKeyKind.Comparable
-            ? SortIndexes(ReadKeys(readValue), titles, Comparer<IComparable>.Create(CompareComparable), direction, parallel)
-            : SortIndexes(ReadKeys(readText), titles, StringComparer.OrdinalIgnoreCase, direction, parallel);
+        string[] titles = byTitle || titleOrder != null ? null : new string[count];
+        bool parallel = UseParallel(count, allowParallel);
+        int[] indexes = byTitle && titleOrder != null && direction == ListSortDirection.Ascending ? titleOrder.Indexes
+            : definition.KeyKind == ChartListOrderKeyKind.Comparable
+            ? SortIndexes(ReadKeys(readValue), titles, titleOrder?.Positions, Comparer<IComparable>.Create(CompareComparable), direction, parallel)
+            : SortIndexes(ReadKeys(readText), titles, titleOrder?.Positions, StringComparer.OrdinalIgnoreCase, direction, parallel);
         return new ChartListOrder(indexes, definition.NormalizedColumnName, direction, definition.SortProfile,
             definition.PropertyTypeName, definition.StringSortKind);
 
@@ -426,8 +441,11 @@ internal sealed class ChartListOrder
         }
     }
 
-    /// <summary>捕捉済みのキーで基準位置を整列します。並列の整列は安定でないため、基準位置までを比較して逐次と同じ順序に確定します。</summary>
-    private static int[] SortIndexes<TKey>(TKey[] keys, string[] titles, IComparer<TKey> comparer, ListSortDirection direction, bool parallel)
+    /// <summary>
+    /// 捕捉済みのキーで基準位置を整列します。並列の整列は安定でないため、基準位置までを比較して逐次と同じ順序に確定します。
+    /// <paramref name="titlePositions"/> は題名と基準位置の順を表すので、あれば題名と基準位置の代わりに比較します。
+    /// </summary>
+    private static int[] SortIndexes<TKey>(TKey[] keys, string[] titles, int[] titlePositions, IComparer<TKey> comparer, ListSortDirection direction, bool parallel)
     {
         bool descending = direction == ListSortDirection.Descending;
         if (parallel)
@@ -436,6 +454,7 @@ internal sealed class ChartListOrder
             OrderedParallelQuery<int> ordered = descending
                 ? source.OrderByDescending(index => keys[index], comparer)
                 : source.OrderBy(index => keys[index], comparer);
+            if (titlePositions != null) { return [.. ordered.ThenBy(index => titlePositions[index])]; }
             if (titles != null) { ordered = ordered.ThenBy(index => titles[index], StringComparer.OrdinalIgnoreCase); }
             return [.. ordered.ThenBy(index => index)];
         }
@@ -443,6 +462,7 @@ internal sealed class ChartListOrder
         IOrderedEnumerable<int> stable = descending
             ? sequential.OrderByDescending(index => keys[index], comparer)
             : sequential.OrderBy(index => keys[index], comparer);
+        if (titlePositions != null) { return [.. stable.ThenBy(index => titlePositions[index])]; }
         if (titles != null) { stable = stable.ThenBy(index => titles[index], StringComparer.OrdinalIgnoreCase); }
         return [.. stable];
     }

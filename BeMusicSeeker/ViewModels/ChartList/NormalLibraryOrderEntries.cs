@@ -14,7 +14,7 @@ internal sealed record NormalLibraryOrderEntry(OwnedChartToken Token, ChartListC
 internal sealed class NormalLibraryOrderEntries
 {
     private readonly NormalLibraryOrderEntry[] entries;
-    private readonly Lazy<(Dictionary<OwnedChartToken, NormalLibraryOrderEntry> ByToken, Dictionary<string, int> Folders)> unfiltered;
+    private readonly Lazy<Dictionary<OwnedChartToken, NormalLibraryOrderEntry>> unfilteredByToken;
 
     /// <summary>列のキー・題名・フォルダを、元集合の一巡で一度だけ捕捉します。</summary>
     internal NormalLibraryOrderEntries(NormalLibrarySourceRows source, string columnName)
@@ -31,7 +31,7 @@ internal sealed class NormalLibraryOrderEntries
         }
         source.ObserveWork("order_key", entries.Length);
         // 絞込み中の一覧は使わないため、絞込みのない一覧が最初に必要としたときに作ります。
-        unfiltered = new(() => CreateIndex(entries));
+        unfilteredByToken = new(() => CreateTokenIndex(entries));
     }
 
     /// <summary>捕捉した元集合の入力です。</summary>
@@ -46,24 +46,15 @@ internal sealed class NormalLibraryOrderEntries
     /// <summary>基準位置の行を返します。</summary>
     internal NormalLibraryOrderEntry this[int sourceIndex] => entries[sourceIndex];
 
-    /// <summary>一覧が所有して変更できる、表示行の逆引きとフォルダ別件数を作ります。全行を表示する場合は共有分を複製します。</summary>
-    internal (Dictionary<OwnedChartToken, NormalLibraryOrderEntry> ByToken, Dictionary<string, int> Folders) CreateOwnedIndex(NormalLibraryOrderEntry[] visible)
-    {
-        return visible.Length == entries.Length
-            ? (new(unfiltered.Value.ByToken), new(unfiltered.Value.Folders, unfiltered.Value.Folders.Comparer))
-            : CreateIndex(visible);
-    }
+    /// <summary>一覧が所有して変更できる、表示行の逆引きを作ります。全行を表示する場合は共有分を複製します。</summary>
+    internal Dictionary<OwnedChartToken, NormalLibraryOrderEntry> CreateOwnedTokenIndex(NormalLibraryOrderEntry[] visible)
+        => visible.Length == entries.Length ? new(unfilteredByToken.Value) : CreateTokenIndex(visible);
 
-    /// <summary>渡された行だけから、逆引きとフォルダ別件数を作ります。</summary>
-    internal static (Dictionary<OwnedChartToken, NormalLibraryOrderEntry> ByToken, Dictionary<string, int> Folders) CreateIndex(NormalLibraryOrderEntry[] rows)
+    /// <summary>渡された行だけから逆引きを作ります。</summary>
+    internal static Dictionary<OwnedChartToken, NormalLibraryOrderEntry> CreateTokenIndex(NormalLibraryOrderEntry[] rows)
     {
         var byToken = new Dictionary<OwnedChartToken, NormalLibraryOrderEntry>(rows.Length);
-        var folders = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        foreach (NormalLibraryOrderEntry entry in rows)
-        {
-            byToken.Add(entry.Token, entry);
-            if (!string.IsNullOrWhiteSpace(entry.Folder)) { folders[entry.Folder] = folders.GetValueOrDefault(entry.Folder) + 1; }
-        }
-        return (byToken, folders);
+        foreach (NormalLibraryOrderEntry entry in rows) { byToken.Add(entry.Token, entry); }
+        return byToken;
     }
 }

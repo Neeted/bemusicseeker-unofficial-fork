@@ -17,6 +17,8 @@ internal sealed class NormalLibrarySourceRows : IReadOnlyList<ChartListSourceRow
     private ImmutableDictionary<string, ImmutableHashSet<OwnedChartToken>> tokensBySha256;
     // 木の添字検索と投影辞書の検索を、整列・絞込み・順序構築・検索の行ごとに繰り返さないための基準順の配列です。次の入力へは引き継ぎません。
     private ChartListSourceRow[] orderedRows;
+    // 列と方向によらない値です。同じカタログ捕捉値から作った入力だけで共有し、カタログが変わった次の入力へは引き継ぎません。
+    private readonly ColumnIndependentValues columnIndependent;
 
     /// <summary>同じ確定時点の値・所属・順序を保持します。行getterで可変の現在値を検索しません。</summary>
     internal NormalLibrarySourceRows(BMSLibrary library, CatalogChartCollectionSnapshot snapshot,
@@ -37,6 +39,9 @@ internal sealed class NormalLibrarySourceRows : IReadOnlyList<ChartListSourceRow
         // nullは初回列挙前だけを表します。hash登録は同じ投影列挙に含め、元集合を二度読みません。
         tokensByMd5 = previous?.tokensByMd5;
         tokensBySha256 = previous?.tokensBySha256;
+        // 参照表示だけの交換では題名も所属も変わらないため、作成済みの値を使い続けます。
+        columnIndependent = previous != null && ReferenceEquals(snapshot, previous.Snapshot) && includeBmsonRows == previous.IncludeBmsonRows
+            ? previous.columnIndependent : new();
     }
 
     /// <summary>捕捉元のライブラリ識別です。</summary>
@@ -64,6 +69,48 @@ internal sealed class NormalLibrarySourceRows : IReadOnlyList<ChartListSourceRow
         int index = 0;
         foreach (ChartListSourceRow row in this) { rows[index++] = row; }
         return orderedRows = rows;
+    }
+
+    /// <summary>
+    /// 題名と基準位置の順を返します。どの列の整列でも、題名と基準位置の比較をこの位置の比較で置き換えられます。
+    /// 同時に要求されても作成は一度だけで、ほかの要求は完成を待ちます。
+    /// 並列処理の中から呼ぶ場合は <paramref name="allowParallel"/> を偽にし、待機中のワーカーと並列の整列がスレッドを取り合わないようにします。
+    /// </summary>
+    internal NormalLibraryTitleOrder GetTitleOrder(bool allowParallel)
+    {
+        ChartListSourceRow[] rows = GetOrderedRows();
+        lock (columnIndependent)
+        {
+            if (columnIndependent.TitleOrder == null)
+            {
+                int[] indexes = ChartListOrder.SortTitles(rows, allowParallel);
+                int[] positions = new int[indexes.Length];
+                for (int position = 0; position < indexes.Length; position++) { positions[indexes[position]] = position; }
+                ObserveWork("title_position", positions.Length);
+                columnIndependent.TitleOrder = new(indexes, positions);
+            }
+            return columnIndependent.TitleOrder;
+        }
+    }
+
+    /// <summary>絞込みのない一覧が所有して変更できる、フォルダ別件数の写しを返します。数え上げは一度だけで、空白だけのフォルダは除きます。</summary>
+    internal Dictionary<string, int> CreateFolderCounts()
+    {
+        ChartListSourceRow[] rows = GetOrderedRows();
+        lock (columnIndependent)
+        {
+            if (columnIndependent.FolderCounts == null)
+            {
+                var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                foreach (ChartListSourceRow row in rows)
+                {
+                    if (!string.IsNullOrWhiteSpace(row.Folder)) { counts[row.Folder] = counts.GetValueOrDefault(row.Folder) + 1; }
+                }
+                ObserveWork("folder_count", rows.Length);
+                columnIndependent.FolderCounts = counts;
+            }
+            return new(columnIndependent.FolderCounts, columnIndependent.FolderCounts.Comparer);
+        }
     }
 
     /// <summary>確定結果の構造共有rootを使う次の入力を作ります。現在カタログは捕捉し直しません。</summary>
@@ -304,4 +351,16 @@ internal sealed class NormalLibrarySourceRows : IReadOnlyList<ChartListSourceRow
         if (tokensByMd5 != null) { return; }
         foreach (ChartListSourceRow row in this) { }
     }
+
+    /// <summary>題名と所属だけから決まる値の置き場です。自身をロックして一度だけ作り、作成後の値は変更しません。</summary>
+    private sealed class ColumnIndependentValues
+    {
+        internal NormalLibraryTitleOrder TitleOrder { get; set; }
+        internal Dictionary<string, int> FolderCounts { get; set; }
+    }
 }
+
+/// <summary>元集合を題名（OrdinalIgnoreCase）と基準位置の順に並べた結果です。共有するため、呼出し側は変更しません。</summary>
+/// <param name="Indexes">題名順に並べた基準位置です。題名の昇順の結果と同じです。</param>
+/// <param name="Positions">基準位置ごとの、題名順での位置です。</param>
+internal sealed record NormalLibraryTitleOrder(int[] Indexes, int[] Positions);

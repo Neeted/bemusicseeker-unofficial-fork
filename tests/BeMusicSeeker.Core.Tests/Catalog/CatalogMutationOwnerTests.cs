@@ -213,6 +213,59 @@ public sealed class CatalogMutationOwnerTests
         Assert.AreEqual(bms.Length, work.GetValueOrDefault("source_visit"));
     }
 
+    /// <summary>
+    /// 同じ元集合から列の違う一覧を作っても、題名順とフォルダ別件数は一度だけ作り、一つの一覧への局所更新がほかの一覧へ混ざらないことを確認します。
+    /// 共有の件数を写さずに変更する誤り、列ごとや参照表示だけの交換での作り直し、局所更新での全件作成、カタログ変更前の入力からの引継ぎを検出します。
+    /// </summary>
+    [TestMethod]
+    public void NormalSourceAcrossColumns_SharesWorkButNotLocalChanges()
+    {
+        var owner = new CatalogOwnedCollectionOwner();
+        owner.ReplaceChartsAndCaptureSnapshot(
+            [.. new[] { @"A\a.bms", @"A\b.bms", @"B\c.bms" }.Select((name, index) => WithFolder(CreateBms(name, $"{index + 1:x32}")))], []);
+        var work = new Dictionary<string, int>();
+        NormalLibrarySourceRows source = new MainChartRowProjectionOwner
+        {
+            NormalInputWorkObserver = (kind, count) => work[kind] = work.GetValueOrDefault(kind) + count
+        }.BuildNormalSourceRows(null, owner.CaptureSnapshot(true), true);
+        static ChartFile WithFolder(ChartFile chart) => chart with { Folder = Path.GetDirectoryName(chart.Path) };
+        static NormalLibraryViewOrder CreateView(NormalLibrarySourceRows input, string column)
+        {
+            var entries = new NormalLibraryOrderEntries(input, column);
+            return new NormalLibraryViewOrder(input, ChartListOrder.Create(entries, System.ComponentModel.ListSortDirection.Ascending), null, entries);
+        }
+        void AssertWork(int rows)
+        {
+            Assert.AreEqual(rows, work.GetValueOrDefault("title_position"));
+            Assert.AreEqual(rows, work.GetValueOrDefault("folder_count"));
+        }
+
+        NormalLibraryViewOrder first = CreateView(source, nameof(LibraryChartRow.Artist));
+        Assert.AreEqual(2, first.DistinctFolderCount);
+        ChartFile before = source.Snapshot.BmsRows[0];
+        CatalogCommitReceipt moved = owner.ApplyMutation([], [new LibraryChartPathChange { Chart = before, OldPath = before.Path, NewPath = @"C:\Library\C\a.bms" }]);
+        Assert.IsTrue(moved.Snapshot.TryGetChart(before.Token, out ChartFile after, out _));
+        Assert.AreNotEqual(before.Folder, after.Folder);
+        Assert.IsTrue(first.TryApply(moved, out _));
+        Assert.AreEqual(3, first.DistinctFolderCount);
+        AssertWork(3);
+
+        NormalLibraryViewOrder second = CreateView(source, nameof(LibraryChartRow.path));
+        Assert.AreEqual(2, second.DistinctFolderCount);
+        AssertWork(3);
+        Assert.IsTrue(second.TryApply(moved, out _));
+        Assert.AreEqual(3, second.DistinctFolderCount);
+        Assert.AreEqual(3, first.DistinctFolderCount);
+
+        NormalLibrarySourceRows referenced = source.WithReferenceCommit(new PlaylistReferenceCommitReceipt(0, 1, []), out _);
+        Assert.AreNotSame(source, referenced);
+        Assert.AreEqual(2, CreateView(referenced, nameof(LibraryChartRow.Artist)).DistinctFolderCount);
+        AssertWork(3);
+
+        Assert.AreEqual(3, CreateView(first.Source, nameof(LibraryChartRow.Artist)).DistinctFolderCount);
+        AssertWork(6);
+    }
+
     private static void AssertRangeWork(RecordingCatalogStorageSequenceWorkObserver observer, int visitedCount, int materializedCount)
     {
         Assert.AreEqual(visitedCount, observer.VisitedEntryCount);
