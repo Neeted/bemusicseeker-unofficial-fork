@@ -1,7 +1,6 @@
 using System;
 using System.Globalization;
 using System.Linq;
-using System.Text;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
@@ -236,8 +235,6 @@ internal sealed class PlaylistDetailSourceRow
 
     internal int? ChartSoflanCount => ChartInfoDisplay.ChartSoflanCount;
 
-    internal string SearchText { get; private set; }
-
     /// <summary>捕捉したentry、所持譜面、成績と参照から詳細の元行を作ります。</summary>
     internal PlaylistDetailSourceRow(
         BMSTableEntry entry,
@@ -292,7 +289,6 @@ internal sealed class PlaylistDetailSourceRow
         lr2_bmsid = EntryValue.Lr2BmsId ?? string.Empty;
         EntryLevelSortKey = EntryValue.Level;
         Level = EntryValue.Level?.ToString("R", CultureInfo.InvariantCulture) ?? Chart?.LevelText ?? string.Empty;
-        SearchText = BuildSearchText();
         BaseCandidateState = IsOwned ? PlaylistBaseCandidateState.Owned : PlaylistBaseCandidateState.None;
     }
 
@@ -381,7 +377,6 @@ internal sealed class PlaylistDetailSourceRow
         copy.Url_diff = value.EffectiveUrlDiff;
         copy.comment = value.Comment ?? string.Empty;
         copy.memo = value.Memo ?? string.Empty;
-        copy.SearchText = copy.BuildSearchText();
         return copy;
     }
 
@@ -405,7 +400,6 @@ internal sealed class PlaylistDetailSourceRow
         var next = (PlaylistDetailSourceRow)MemberwiseClone();
         next.RefTablesSymbols = display.Symbols;
         next.RefTablesNames = display.Names;
-        next.SearchText = next.BuildSearchText();
         return next;
     }
 
@@ -518,26 +512,5 @@ internal sealed class PlaylistDetailSourceRow
             }
         }
         return string.Empty;
-    }
-
-    private string BuildSearchText()
-    {
-        var builder = new StringBuilder(128);
-        builder.Append(Title);
-        builder.Append('@');
-        builder.Append(genre);
-        builder.Append('@');
-        builder.Append(Artist);
-        builder.Append('@');
-        builder.Append(tag);
-        builder.Append('@');
-        builder.Append(path);
-        builder.Append('@');
-        builder.Append(RefTablesSymbols);
-        builder.Append('@');
-        builder.Append(memo);
-        builder.Append('@');
-        builder.Append(comment);
-        return builder.ToString().ToUpperInvariant();
     }
 }

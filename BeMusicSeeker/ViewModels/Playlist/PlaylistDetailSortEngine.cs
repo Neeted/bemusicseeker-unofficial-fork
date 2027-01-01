@@ -59,7 +59,8 @@ internal static class PlaylistDetailSortEngine
                 return SortByLegacyNaturalString(safeSource, keySelector, direction);
             }
             sortProfile = "string_fast_ordinal_ignore_case";
-            return SortByFastString(safeSource, keySelector, direction);
+            return SortByFastString(safeSource, keySelector, direction,
+                titleIsPrimary: string.Equals(columnName, nameof(PlaylistDetailSourceRow.Title), StringComparison.Ordinal));
         }
         if (nonNullableType == typeof(DateTime))
         {
@@ -162,14 +163,15 @@ internal static class PlaylistDetailSortEngine
         });
     }
 
-    private static List<PlaylistDetailSourceRow> SortByFastString(IEnumerable<PlaylistDetailSourceRow> source, Func<PlaylistDetailSourceRow, string> keySelector, ListSortDirection direction)
+    /// <summary>文字列の列を整列します。主キーが題名なら、同じ比較規則の副キーは常に同値なので省きます。</summary>
+    private static List<PlaylistDetailSourceRow> SortByFastString(IEnumerable<PlaylistDetailSourceRow> source, Func<PlaylistDetailSourceRow, string> keySelector, ListSortDirection direction, bool titleIsPrimary = false)
     {
         StringComparer comparer = StringComparer.OrdinalIgnoreCase;
-        if (direction == ListSortDirection.Ascending)
-        {
-            return [.. source.OrderBy(keySelector, comparer).ThenBy(GetTitleKey, comparer).ThenBy(row => row.EntryOrder)];
-        }
-        return [.. source.OrderByDescending(keySelector, comparer).ThenBy(GetTitleKey, comparer).ThenBy(row => row.EntryOrder)];
+        IOrderedEnumerable<PlaylistDetailSourceRow> ordered = direction == ListSortDirection.Ascending
+            ? source.OrderBy(keySelector, comparer)
+            : source.OrderByDescending(keySelector, comparer);
+        if (!titleIsPrimary) { ordered = ordered.ThenBy(GetTitleKey, comparer); }
+        return [.. ordered.ThenBy(row => row.EntryOrder)];
     }
 
     private static List<PlaylistDetailSourceRow> SortByLegacyNaturalString(IEnumerable<PlaylistDetailSourceRow> source, Func<PlaylistDetailSourceRow, string> keySelector, ListSortDirection direction)

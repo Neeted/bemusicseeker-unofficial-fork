@@ -37,7 +37,7 @@ public sealed class PlaylistViewPipelineTests
         PlaylistRequestIdentity identity = PlaylistRequestFactory.CreateIdentity(table, PlaylistDetailSelectionScope.OrdinaryRoot,
             null, PlaylistDetailFilter.PlaylistFilter, string.Empty, ChartModeFilter.All,
             new ChartListSortParameters { ColumnsName = nameof(PlaylistDetailRow.Title), Direction = ListSortDirection.Ascending }, 0, 0, 0, 0, true);
-        var rows = new PlaylistDetailVirtualView(source, distinctFolderCount: 1, identity: identity);
+        var rows = new PlaylistDetailVirtualView(source, identity: identity);
         var main = new MainChartListViewModel();
         main.SetRows(rows, updateSummary: true);
         Assert.AreEqual(4, rows.RowCount); Assert.AreEqual(1, rows.DistinctFolderCount);

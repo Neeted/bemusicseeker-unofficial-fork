@@ -115,8 +115,7 @@ internal static class PlaylistDetailPresentationService
             out sortStageMs);
         var stageStopwatch = Stopwatch.StartNew();
         var viewRows = new PlaylistDetailVirtualView(
-            sortedSourceRows,
-            CountDistinctFolders(sortedSourceRows), observeWork, identity);
+            sortedSourceRows, observeWork, identity);
         viewMaterializeMs = stageStopwatch.ElapsedMilliseconds;
         return viewRows;
     }
@@ -137,18 +136,5 @@ internal static class PlaylistDetailPresentationService
             }
         }
         return clones;
-    }
-
-    private static int CountDistinctFolders(IEnumerable<PlaylistDetailSourceRow> rows)
-    {
-        if (rows == null)
-        {
-            return -1;
-        }
-        return rows
-            .Where(row => !string.IsNullOrWhiteSpace(row?.Folder))
-            .Select(row => row.Folder)
-            .Distinct(System.StringComparer.OrdinalIgnoreCase)
-            .Count();
     }
 }

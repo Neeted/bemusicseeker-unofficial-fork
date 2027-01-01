@@ -13,7 +13,7 @@ internal sealed class PlaylistDetailVirtualView : IList, IChartListViewMetadata,
 {
     private ImmutableList<PlaylistDetailSourceRow> sourceRows;
     // 順序木は捕捉した比較キーを保ち、編集中の最新表示投影だけをこちらで置換します。
-    private readonly Dictionary<BMSTableEntry, PlaylistDetailSourceRow> entries = [];
+    private readonly Dictionary<BMSTableEntry, PlaylistDetailSourceRow> entries;
     private readonly List<Action> notifications = [];
     private readonly Action<string> observeWork;
     private PlaylistRequestIdentity? currentIdentity;
@@ -71,28 +71,32 @@ internal sealed class PlaylistDetailVirtualView : IList, IChartListViewMetadata,
         return -1;
     }
 
-    private readonly int distinctFolderCount;
     private readonly Dictionary<string, int> folderCounts = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>初回・明示条件変更の評価済み順序を取り込みます。局所更新では変更経路だけを共有します。</summary>
+    /// <summary>初回・明示条件変更の評価済み順序を取り込み、entry索引とフォルダ別件数を同じ一巡で作ります。局所更新では変更経路だけを共有します。</summary>
     internal PlaylistDetailVirtualView(
         IReadOnlyList<PlaylistDetailSourceRow> sourceRows,
-        int distinctFolderCount = -1, Action<string> observeWork = null, PlaylistRequestIdentity? identity = null)
+        Action<string> observeWork = null, PlaylistRequestIdentity? identity = null)
     {
         this.observeWork = observeWork;
         currentIdentity = identity;
-        this.sourceRows = (sourceRows ?? []).ToImmutableList();
-        foreach (PlaylistDetailSourceRow row in this.sourceRows)
-        { entries.Add(row.Entry, row); observeWork?.Invoke("playlist_order_buffer"); }
-        this.distinctFolderCount = distinctFolderCount;
-        if (distinctFolderCount >= 0) { foreach (PlaylistDetailSourceRow row in this.sourceRows) { ChangeFolderCount(row, 1); } }
+        IReadOnlyList<PlaylistDetailSourceRow> ordered = sourceRows ?? [];
+        this.sourceRows = ordered.ToImmutableList();
+        entries = new(ordered.Count);
+        // 不変木の列挙は配列より遅いため、渡された一覧を読みます。
+        foreach (PlaylistDetailSourceRow row in ordered)
+        {
+            entries.Add(row.Entry, row);
+            ChangeFolderCount(row, 1);
+            observeWork?.Invoke("playlist_order_buffer");
+        }
     }
 
     public int Count => sourceRows.Count;
 
     public int RowCount => Count;
 
-    public int DistinctFolderCount => distinctFolderCount < 0 ? -1 : folderCounts.Count;
+    public int DistinctFolderCount => folderCounts.Count;
 
     public int RealizedRowCount => realizedRows.Count;
 
@@ -240,7 +244,7 @@ internal sealed class PlaylistDetailVirtualView : IList, IChartListViewMetadata,
 
     private void ChangeFolderCount(PlaylistDetailSourceRow row, int delta)
     {
-        if (distinctFolderCount < 0 || string.IsNullOrWhiteSpace(row.Folder)) { return; }
+        if (string.IsNullOrWhiteSpace(row.Folder)) { return; }
         string folder = row.Folder;
         folderCounts.TryGetValue(folder, out int count);
         if (count + delta == 0) { folderCounts.Remove(folder); }

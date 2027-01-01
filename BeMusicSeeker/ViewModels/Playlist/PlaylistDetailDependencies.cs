@@ -10,7 +10,7 @@ namespace BeMusicSeeker.ViewModels;
 internal sealed class PlaylistDetailDependencies
 {
     private readonly Action<string> observeWork;
-    private readonly Dictionary<BMSTableEntry, int> positions = [];
+    private readonly Dictionary<BMSTableEntry, int> positions;
     private readonly HashSet<BMSTableEntry> entryChartInfoDependencies = [];
     private readonly Dictionary<OwnedChartToken, HashSet<BMSTableEntry>> tokens = [];
     private readonly Dictionary<PlaylistEntryLookupKey, HashSet<BMSTableEntry>> lookups = new(CatalogReadSnapshot.LookupKeyComparer);
@@ -22,6 +22,7 @@ internal sealed class PlaylistDetailDependencies
     {
         this.observeWork = observeWork;
         Rows = rows;
+        positions = new(rows.Count);
         for (int index = 0; index < rows.Count; index++)
         {
             observeWork?.Invoke("playlist_dependency_index_entry");
@@ -136,8 +137,8 @@ internal sealed class PlaylistDetailDependencies
         if (row.HasEntryChartInfoDependency) { entryChartInfoDependencies.Add(row.Entry); }
         if (row.OwnedCurrent?.Token != null) { Add(tokens, row.OwnedCurrent.Token, row.Entry); }
         if (row.LookupKey.HasValue) { Add(lookups, row.LookupKey, row.Entry); }
-        foreach (string value in new[] { row.hash, row.EntryValue.Md5 }) { if (!string.IsNullOrWhiteSpace(value)) { Add(md5s, value, row.Entry); } }
-        foreach (string value in new[] { row.sha256, row.EntryValue.Sha256 }) { if (!string.IsNullOrWhiteSpace(value)) { Add(sha256s, value, row.Entry); } }
+        AddHashes(md5s, row.hash, row.EntryValue.Md5, row.Entry);
+        AddHashes(sha256s, row.sha256, row.EntryValue.Sha256, row.Entry);
     }
 
     private void RemoveDependencies(PlaylistDetailSourceRow row)
@@ -145,8 +146,21 @@ internal sealed class PlaylistDetailDependencies
         entryChartInfoDependencies.Remove(row.Entry);
         if (row.OwnedCurrent?.Token != null) { Remove(tokens, row.OwnedCurrent.Token, row.Entry); }
         if (row.LookupKey.HasValue) { Remove(lookups, row.LookupKey, row.Entry); }
-        foreach (string value in new[] { row.hash, row.EntryValue.Md5 }) { if (!string.IsNullOrWhiteSpace(value)) { Remove(md5s, value, row.Entry); } }
-        foreach (string value in new[] { row.sha256, row.EntryValue.Sha256 }) { if (!string.IsNullOrWhiteSpace(value)) { Remove(sha256s, value, row.Entry); } }
+        RemoveHashes(md5s, row.hash, row.EntryValue.Md5, row.Entry);
+        RemoveHashes(sha256s, row.sha256, row.EntryValue.Sha256, row.Entry);
+    }
+
+    /// <summary>譜面側とentry側のハッシュを登録します。所持行では通常同じ値なので、索引と同じ比較で等しければ一度だけ登録します。</summary>
+    private static void AddHashes(Dictionary<string, HashSet<BMSTableEntry>> index, string chartHash, string entryHash, BMSTableEntry entry)
+    {
+        if (!string.IsNullOrWhiteSpace(chartHash)) { Add(index, chartHash, entry); }
+        if (!string.IsNullOrWhiteSpace(entryHash) && !StringComparer.OrdinalIgnoreCase.Equals(chartHash, entryHash)) { Add(index, entryHash, entry); }
+    }
+
+    private static void RemoveHashes(Dictionary<string, HashSet<BMSTableEntry>> index, string chartHash, string entryHash, BMSTableEntry entry)
+    {
+        if (!string.IsNullOrWhiteSpace(chartHash)) { Remove(index, chartHash, entry); }
+        if (!string.IsNullOrWhiteSpace(entryHash) && !StringComparer.OrdinalIgnoreCase.Equals(chartHash, entryHash)) { Remove(index, entryHash, entry); }
     }
 
     private static void Add<TKey>(Dictionary<TKey, HashSet<BMSTableEntry>> index, TKey key, BMSTableEntry entry)
