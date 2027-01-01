@@ -2723,7 +2723,6 @@ internal sealed partial class RegularChartListOwner : IDisposable
                 {
                     CurrentTreeMode = request.RefreshRequest.CurrentTreeMode,
                     HasVirtualNormalLibraryTreeFilter = hasTreeFilter,
-                    IsPlaylistDetailView = false,
                     HasFolderRowsOverride = request.HasFolderRowsOverride,
                     FolderRowsOverride = request.FolderRowsOverride,
                     SortCacheGeneration = CaptureSortGeneration(
@@ -4558,7 +4557,6 @@ internal sealed partial class RegularChartListOwner : IDisposable
             && !input.HasVirtualNormalLibraryTreeFilter
             && string.IsNullOrWhiteSpace(request.KeywordFilter)
             && request.ModeFilter == ChartModeFilter.All
-            && !input.IsPlaylistDetailView
             && rows.Count == stage.FolderCount && rows.Count == stage.KeywordCount && rows.Count == stage.ModeCount;
 
         if (isFolderMode && isTreeSelectionRequest
@@ -4588,7 +4586,6 @@ internal sealed partial class RegularChartListOwner : IDisposable
         List<LibraryChartRow> sortedRows = LibraryChartRowSortEngine.SortForMainView(
             rows,
             request.Sort,
-            input.IsPlaylistDetailView,
             out string sortProfile,
             out LibraryChartSortMetrics metrics);
         lease.Token.ThrowIfCancellationRequested();
@@ -4998,7 +4995,6 @@ internal sealed class RegularChartListBuildInput
 {
     internal MainViewUpdateMode CurrentTreeMode { get; set; }
     internal bool HasVirtualNormalLibraryTreeFilter { get; set; }
-    internal bool IsPlaylistDetailView { get; set; }
     internal bool HasFolderRowsOverride { get; set; }
     internal IEnumerable<LibraryChartRow> FolderRowsOverride { get; set; }
     internal NormalLibrarySortCacheGenerationSnapshot SortCacheGeneration { get; set; }

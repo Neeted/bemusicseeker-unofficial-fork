@@ -3345,7 +3345,6 @@ public sealed class ChartListVirtualViewTests
                 sortParameters.ColumnsName,
                 sortParameters.Direction,
                 hasValue: true),
-            isPlaylistDetailView: false,
             out _);
 
         CollectionAssert.AreEqual(

@@ -1,120 +1,31 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
-using System.Text.RegularExpressions;
 
 namespace Ribbit.Util;
 
 /// <summary>
-/// 自然順ソートを行う比較器です。
+/// 数値を値で比べる自然順の比較器です。<see cref="NaturalSortKey"/> を、この比較器の寿命の間だけ文字列ごとに再利用します。
 /// </summary>
-public class NaturalComparer : Comparer<string>, IDisposable
+/// <param name="isWhiteSpacePrior">空・空白だけの文字列を前に置くならtrue、後に置くならfalseです。</param>
+internal sealed class NaturalComparer(bool isWhiteSpacePrior = false) : Comparer<string>
 {
-    private static readonly Regex SplitRegex = new("([+-]?[0-9]+(\\.[0-9]*)?)", RegexOptions.Compiled);
+    private readonly Dictionary<string, NaturalSortKey> keys = new(StringComparer.Ordinal);
 
-    protected Dictionary<string, string[]> table;
-
-    protected bool isWhiteSpacePrior;
-
-    public NaturalComparer(bool isWhiteSpacePrior = false)
-    {
-        table = [];
-        this.isWhiteSpacePrior = isWhiteSpacePrior;
-    }
-
-    public NaturalComparer(bool isWhiteSpacePrior, int initialCapacity)
-    {
-        table = ((initialCapacity > 0) ? new Dictionary<string, string[]>(initialCapacity) : []);
-        this.isWhiteSpacePrior = isWhiteSpacePrior;
-    }
-
-    /// <summary>
-    /// 互換のために保持されている破棄メソッドです。
-    /// </summary>
-    public void Dispose()
-    {
-        table?.Clear();
-        table = null;
-    }
-
-    /// <summary>
-    /// 自然順（数値トークンを数値比較）で文字列を比較します。
-    /// </summary>
+    /// <summary>二つの文字列を自然順で比べます。反対称・推移を満たし、0は自然順で区別しない表記を表します。</summary>
     /// <param name="x">左辺文字列。</param>
     /// <param name="y">右辺文字列。</param>
-    /// <returns>比較結果。</returns>
+    /// <returns>左辺が前なら負、後なら正、同じ扱いなら0。</returns>
     public override int Compare(string x, string y)
-    {
-        if (x == y)
-        {
-            return 0;
-        }
-        if (isWhiteSpacePrior)
-        {
-            if (string.IsNullOrWhiteSpace(x))
-            {
-                return -1;
-            }
-            if (string.IsNullOrWhiteSpace(y))
-            {
-                return 1;
-            }
-        }
-        else
-        {
-            if (string.IsNullOrWhiteSpace(x))
-            {
-                return 1;
-            }
-            if (string.IsNullOrWhiteSpace(y))
-            {
-                return -1;
-            }
-        }
-        if (!table.TryGetValue(x, out string[] value))
-        {
-            value = SplitRegex.Split(x);
-            table.Add(x, value);
-        }
-        if (!table.TryGetValue(y, out string[] value2))
-        {
-            value2 = SplitRegex.Split(y);
-            table.Add(y, value2);
-        }
-        for (int i = 0; i < value.Length && i < value2.Length; i++)
-        {
-            if (value[i] != value2[i])
-            {
-                return PartCompare(value[i], value2[i]);
-            }
-        }
-        if (value2.Length > value.Length)
-        {
-            return 1;
-        }
-        if (value.Length > value2.Length)
-        {
-            return -1;
-        }
-        return 0;
-    }
+        => string.Equals(x, y, StringComparison.Ordinal) ? 0 : NaturalSortKey.Compare(GetKey(x), GetKey(y), isWhiteSpacePrior);
 
-    /// <summary>
-    /// 数値トークンを固定文化圏で比較し、名称トークンの従来の比較規則を維持します。
-    /// </summary>
-    /// <param name="left">左辺トークン文字列。</param>
-    /// <param name="right">右辺トークン文字列。</param>
-    /// <returns>比較結果。</returns>
-    protected static int PartCompare(string left, string right)
+    private NaturalSortKey GetKey(string value)
     {
-        if (!double.TryParse(left, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out double result))
+        value ??= string.Empty;
+        if (!keys.TryGetValue(value, out NaturalSortKey key))
         {
-            return left.CompareTo(right);
+            key = NaturalSortKey.Create(value);
+            keys.Add(value, key);
         }
-        if (!double.TryParse(right, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out double result2))
-        {
-            return left.CompareTo(right);
-        }
-        return result.CompareTo(result2);
+        return key;
     }
 }

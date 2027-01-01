@@ -8,6 +8,7 @@ using BeMusicSeeker.Models.LR2;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.ViewModels;
 using BeMusicSeeker.Views;
+using Ribbit.Util;
 
 namespace BeMusicSeeker.Tests;
 
@@ -32,7 +33,7 @@ public sealed class LibraryChartRowSortEngineTests
             Direction = ListSortDirection.Ascending
         };
 
-        List<LibraryChartRow> sorted = LibraryChartRowSortEngine.SortForMainView(source, ToSortSpecification(sortParameters), isPlaylistDetailView: false, out _);
+        List<LibraryChartRow> sorted = LibraryChartRowSortEngine.SortForMainView(source, ToSortSpecification(sortParameters), out _);
         string[] sortedPaths = [.. sorted.Select(row => row.path)];
 
         CollectionAssert.AreEqual(
@@ -56,13 +57,16 @@ public sealed class LibraryChartRowSortEngineTests
             Direction = ListSortDirection.Ascending
         };
 
-        List<LibraryChartRow> sorted = LibraryChartRowSortEngine.SortForMainView([folder10, folder2], ToSortSpecification(sortParameters), isPlaylistDetailView: false, out _);
+        List<LibraryChartRow> sorted = LibraryChartRowSortEngine.SortForMainView([folder10, folder2], ToSortSpecification(sortParameters), out _);
 
         CollectionAssert.AreEqual(new[] { "z.bms", "a.bms" }, sorted.Select(row => row.path).ToArray());
 
     }
 
-    /// <summary>異文化でもplaylistのfolder1.5とfolder2は固定小数点の自然順へ並べ、通常一覧用の文字列順へ変えません。</summary>
+    /// <summary>
+    /// 自然順は、数値を文化圏によらず値で比べ、同じ値の別表記では続く部分で順を決める。空白だけの値は指定側に集まり互いに同じ扱いになる。
+    /// 同じ値の別表記で比較を打ち切る誤り、小数部を独立した部分として数える誤り、空白どうしに順を付ける誤りを、全組の符号の一致で検出する。
+    /// </summary>
     [TestMethod]
     [TestCategory("SortEngine")]
     [DoNotParallelize]
@@ -70,35 +74,38 @@ public sealed class LibraryChartRowSortEngineTests
     [DataRow("de-DE")]
     [DataRow("fr-FR")]
     [DataRow("th-TH")]
-    public void Sort_FolderColumn_PreservesNaturalOrderInPlaylistDetailView(string cultureName)
+    public void NaturalComparer_OrdersNumericNotationsAsTotalOrder(string cultureName)
     {
+        string[][] ordered =
+        [
+            ["F-2 a"], ["F-1 a"], ["F+1 a", "F1 a", "F01 a", "F1.0 a", "F1. a"], ["F1 b", "F1.0 b"], ["F1.10 a"], ["F1.9 a"],
+            ["F2 a"], ["F7", "F07"], ["F07 a", "F7 a"], ["F7 b", "F7.0 b"], ["F07 c"], ["F10 a"], ["H1+2"], ["H1", "H01"], ["H"]
+        ];
+        string[] blanks = ["", " ", "\t"];
         CultureInfo previousCulture = CultureInfo.CurrentCulture;
-        CultureInfo previousUiCulture = CultureInfo.CurrentUICulture;
         try
         {
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(cultureName);
-            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(cultureName);
-            LibraryChartRow higherFolder = CreateLibraryChartRow("z.bms", "Z", level: 1, folder: "folder2");
-            LibraryChartRow lowerFolder = CreateLibraryChartRow("a.bms", "A", level: 1, folder: "folder1.5");
-
-            var sortParameters = new ChartListSortParameters
+            foreach (bool blankFirst in new[] { false, true })
             {
-                ColumnsName = nameof(LibraryChartRow.Folder),
-                Direction = ListSortDirection.Ascending
-            };
-
-            List<LibraryChartRow> sorted = LibraryChartRowSortEngine.SortForMainView([higherFolder, lowerFolder], ToSortSpecification(sortParameters), isPlaylistDetailView: true, out _);
-
-            CollectionAssert.AreEqual(new[] { "a.bms", "z.bms" }, sorted.Select(row => row.path).ToArray());
-
+                string[][] groups = blankFirst ? [blanks, .. ordered] : [.. ordered, blanks];
+                (string Value, int Group)[] values = [.. groups.SelectMany((group, index) => group.Select(value => (value, index)))];
+                var comparer = new NaturalComparer(blankFirst);
+                foreach ((string Value, int Group) left in values)
+                {
+                    foreach ((string Value, int Group) right in values)
+                    {
+                        Assert.AreEqual(Math.Sign(left.Group - right.Group), Math.Sign(comparer.Compare(left.Value, right.Value)),
+                            $"[{left.Value}] と [{right.Value}]、空白を前に置く指定={blankFirst}");
+                    }
+                }
+            }
         }
         finally
         {
             CultureInfo.CurrentCulture = previousCulture;
-            CultureInfo.CurrentUICulture = previousUiCulture;
         }
     }
-
     /// <summary>異なる題名をAAA、bbbの順へ並べ、入力順やパス順に依存しません。</summary>
     [TestMethod]
     [TestCategory("SortEngine")]
@@ -113,7 +120,7 @@ public sealed class LibraryChartRowSortEngineTests
             Direction = ListSortDirection.Ascending
         };
 
-        List<LibraryChartRow> sorted = LibraryChartRowSortEngine.SortForMainView([row1, row2], ToSortSpecification(sortParameters), isPlaylistDetailView: false, out _);
+        List<LibraryChartRow> sorted = LibraryChartRowSortEngine.SortForMainView([row1, row2], ToSortSpecification(sortParameters), out _);
 
         CollectionAssert.AreEqual(new[] { "a.bms", "b.bms" }, sorted.Select(row => row.path).ToArray());
 
@@ -132,7 +139,7 @@ public sealed class LibraryChartRowSortEngineTests
             Direction = ListSortDirection.Ascending
         };
 
-        List<LibraryChartRow> fastSorted = LibraryChartRowSortEngine.SortForMainView([title10, title2], ToSortSpecification(sortParameters), isPlaylistDetailView: false, out _, out LibraryChartSortMetrics metrics);
+        List<LibraryChartRow> fastSorted = LibraryChartRowSortEngine.SortForMainView([title10, title2], ToSortSpecification(sortParameters), out _, out LibraryChartSortMetrics metrics);
 
         CollectionAssert.AreEqual(new[] { "z_item10.bms", "a_item2.bms" }, fastSorted.Select(row => row.path).ToArray());
 
@@ -894,7 +901,7 @@ public sealed class LibraryChartRowSortEngineTests
             ColumnsName = nameof(LibraryChartRow.clear),
             Direction = ListSortDirection.Ascending
         };
-        List<LibraryChartRow> librarySorted = LibraryChartRowSortEngine.SortForMainView([max, assist, easy, failed], ToSortSpecification(clearSort), isPlaylistDetailView: false, out _);
+        List<LibraryChartRow> librarySorted = LibraryChartRowSortEngine.SortForMainView([max, assist, easy, failed], ToSortSpecification(clearSort), out _);
 
         CollectionAssert.AreEqual(new[] { "b_failed.bms", "m_assist.bms", "a_easy.bms", "z_max.bms" }, librarySorted.Select(row => row.path).ToArray());
 
@@ -944,7 +951,7 @@ public sealed class LibraryChartRowSortEngineTests
             Direction = ListSortDirection.Ascending
         };
 
-        List<LibraryChartRow> sorted = LibraryChartRowSortEngine.SortForMainView(source, ToSortSpecification(sortParameters), isPlaylistDetailView: false, out _);
+        List<LibraryChartRow> sorted = LibraryChartRowSortEngine.SortForMainView(source, ToSortSpecification(sortParameters), out _);
 
         CollectionAssert.AreEqual(expectedPaths, sorted.Select(row => row.path).ToArray(), columnName + " must use typed sort.");
 
@@ -958,7 +965,7 @@ public sealed class LibraryChartRowSortEngineTests
             Direction = direction
         };
 
-        List<LibraryChartRow> sorted = LibraryChartRowSortEngine.SortForMainView(source, ToSortSpecification(sortParameters), isPlaylistDetailView: false, out _);
+        List<LibraryChartRow> sorted = LibraryChartRowSortEngine.SortForMainView(source, ToSortSpecification(sortParameters), out _);
 
         CollectionAssert.AreEqual(expectedPaths, sorted.Select(row => row.path).ToArray(), columnName + " " + direction + " order mismatch.");
 

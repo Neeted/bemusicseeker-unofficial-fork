@@ -784,6 +784,39 @@ public sealed class PlaylistViewPipelineTests
         Assert.IsTrue(PlaylistDetailVirtualView.Matches(row, identities[0]));
     }
 
+    /// <summary>
+    /// 詳細をFOLDER順にすると、フォルダと題名の自然順、基準順で並び、すべての行の位置を表示どおりに引ける。入力の順には依存しない。
+    /// 整列と位置の探索の規則の不一致、同じ値の別表記（LV07とLV7）へ別の順位を付ける誤り、降順で題名まで反転する誤りを検出する。
+    /// </summary>
+    [TestMethod]
+    [DataRow(ListSortDirection.Ascending, "5,3,9,1,2,8,4,0,6,7")]
+    [DataRow(ListSortDirection.Descending, "0,4,2,8,5,3,9,1,6,7")]
+    public void PlaylistDetailFolderSort_FindsEveryRowAtItsDisplayedPosition(ListSortDirection direction, string expected)
+    {
+        (string Folder, string Title, long Order)[] inputs =
+        [
+            ("LV07 a", "T2", 5), ("LV7 a", "T10", 9), ("LV07 a", "T010", 3), ("LV7 a", "", 1), ("LV7 b", "T1", 8),
+            ("LV07 b", "T1", 2), ("LV07 c", "T1", 4), ("LV10 a", "T1", 0), ("", "T2", 7), (" ", "T1", 6)
+        ];
+        PlaylistDetailSourceRow[] rows = [.. inputs.Select(input => new PlaylistDetailSourceRow(
+            new BMSTableEntry { md5 = input.Order.ToString("D32"), title = input.Title, folder = input.Folder }, null, entryOrder: input.Order))];
+        Dictionary<object, long> orders = rows.ToDictionary(row => (object)row.Entry, row => row.EntryOrder, ReferenceEqualityComparer.Instance);
+        var sort = new ChartListSortParameters { ColumnsName = nameof(PlaylistDetailRow.Folder), Direction = direction };
+        PlaylistRequestIdentity identity = PlaylistRequestFactory.CreateIdentity(new BMSTable(), PlaylistDetailSelectionScope.OrdinaryRoot,
+            null, PlaylistDetailFilter.PlaylistFilter, null, ChartModeFilter.All, sort, 0, 0, 0, 0, true);
+
+        foreach (PlaylistDetailSourceRow[] source in new[] { rows, [.. rows.Reverse()] })
+        {
+            PlaylistDetailVirtualView view = PlaylistDetailPresentationService.ApplyVirtualViewFromSource(source,
+                null, ChartModeFilter.All, sort, out _, out _, out _, out _, out _, out _, out _, identity: identity);
+
+            object[] identities = [.. Enumerable.Range(0, view.Count).Select(view.GetSelectionIdentity)];
+            Assert.AreEqual(expected, string.Join(",", identities.Select(item => orders[item])));
+            int[] positions = [.. Enumerable.Range(0, view.Count)];
+            CollectionAssert.AreEqual(positions, identities.Select(view.IndexOfSelectionIdentity).ToArray());
+            CollectionAssert.AreEqual(positions, identities.Select(view.IndexOfAutomationIdentity).ToArray());
+        }
+    }
     /// <summary>実factoryの文字クラスと補集合を順次要求し、同じ式だけが合流し、初回表示が各式の一行を選ぶことを確認します。式全体の大文字化による誤合流を検出します。</summary>
     [TestMethod]
     [DataRow(@"title:re:^\d$", @"title:re:^\D$", "1", "A")]

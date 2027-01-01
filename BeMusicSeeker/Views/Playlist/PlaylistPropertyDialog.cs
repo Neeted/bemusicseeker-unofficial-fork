@@ -363,11 +363,8 @@ public partial class PlaylistPropertyDialog : ThemedWindow, IComponentConnector
         {
             return;
         }
-        ObservableCollection<string> folder_order = viewModel.folder_order;
-        using var comparer = new NaturalComparer();
-        List<string> list = [.. folder_order];
-        list.Sort(comparer);
-        viewModel.folder_order = new ObservableCollection<string>(list);
+        viewModel.folder_order = new ObservableCollection<string>(
+            viewModel.folder_order.Order(new NaturalComparer()).ThenBy(name => name, StringComparer.Ordinal));
     }
 }
 

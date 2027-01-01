@@ -1165,6 +1165,14 @@ public sealed class BMSTableLoadTests
         StringAssert.Contains(warnings.Single(), "last_update");
     }
 
+    /// <summary>自然順で同じ扱いの別表記のフォルダは、項目の追加順によらず文字コード順に並ぶ。入力順が表示や出力番号へ漏れる誤りを検出する。</summary>
+    [TestMethod]
+    public void GetSortedFolderList_EqualNumericNotationsIgnoreInputOrder()
+    {
+        string[] expected = ["LV01", "LV1"];
+        CollectionAssert.AreEqual(expected, BMSTable.GetSortedFolderList(["LV1", "LV01"], []));
+        CollectionAssert.AreEqual(expected, BMSTable.GetSortedFolderList(["LV01", "LV1"], []));
+    }
     /// <summary>限定互換形式と全曜日をGregorianで受理します。</summary>
     [TestMethod]
     public void LoadJson_CompatibleAcceptsOnlyUnambiguousAdditionalDates()

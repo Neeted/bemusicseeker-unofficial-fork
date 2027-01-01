@@ -52,14 +52,13 @@ internal static class PlaylistDetailSortEngine
 
         if (nonNullableType == typeof(string))
         {
-            Func<PlaylistDetailSourceRow, string> keySelector = GetStringSelector(columnName, property);
             if (string.Equals(columnName, nameof(PlaylistDetailSourceRow.Folder), StringComparison.Ordinal))
             {
-                sortProfile = "folder_natural_legacy";
-                return SortByLegacyNaturalString(safeSource, keySelector, direction);
+                sortProfile = "folder_natural";
+                return SortByNaturalFolder(safeSource, direction);
             }
             sortProfile = "string_fast_ordinal_ignore_case";
-            return SortByFastString(safeSource, keySelector, direction,
+            return SortByFastString(safeSource, GetStringSelector(columnName, property), direction,
                 titleIsPrimary: string.Equals(columnName, nameof(PlaylistDetailSourceRow.Title), StringComparison.Ordinal));
         }
         if (nonNullableType == typeof(DateTime))
@@ -125,17 +124,20 @@ internal static class PlaylistDetailSortEngine
             object leftValue = property?.GetValue(left), rightValue = property?.GetValue(right);
             if (natural)
             {
-                compared = (identity.SortDirection == ListSortDirection.Descending ? new NaturalComparer(isWhiteSpacePrior: true) : new NaturalComparer())
-                    .Compare(leftValue as string ?? string.Empty, rightValue as string ?? string.Empty);
+                compared = CompareNatural(leftValue as string, rightValue as string, isWhiteSpacePrior: identity.SortDirection == ListSortDirection.Descending);
             }
             else if (type == typeof(string) || type == null || !(type.IsEnum || type == typeof(bool) || type == typeof(int) || type == typeof(double) || type == typeof(DateTime)))
             { compared = StringComparer.OrdinalIgnoreCase.Compare(leftValue?.ToString() ?? string.Empty, rightValue?.ToString() ?? string.Empty); }
             else { compared = System.Collections.Comparer.Default.Compare(leftValue, rightValue); }
         }
         if (compared != 0) { return identity.SortDirection == ListSortDirection.Descending ? -Math.Sign(compared) : Math.Sign(compared); }
-        return natural ? new NaturalComparer().Compare(GetTitleKey(left), GetTitleKey(right))
+        return natural ? CompareNatural(GetTitleKey(left), GetTitleKey(right), isWhiteSpacePrior: false)
             : StringComparer.OrdinalIgnoreCase.Compare(GetTitleKey(left), GetTitleKey(right));
     }
+
+    private static int CompareNatural(string left, string right, bool isWhiteSpacePrior)
+        => string.Equals(left, right, StringComparison.Ordinal) ? 0
+            : NaturalSortKey.Compare(NaturalSortKey.Create(left), NaturalSortKey.Create(right), isWhiteSpacePrior);
 
     private static Func<PlaylistDetailSourceRow, string> GetStringSelector(string columnName, PropertyInfo property)
     {
@@ -174,14 +176,49 @@ internal static class PlaylistDetailSortEngine
         return [.. ordered.ThenBy(row => row.EntryOrder)];
     }
 
-    private static List<PlaylistDetailSourceRow> SortByLegacyNaturalString(IEnumerable<PlaylistDetailSourceRow> source, Func<PlaylistDetailSourceRow, string> keySelector, ListSortDirection direction)
+    /// <summary>
+    /// フォルダ、題名の自然順と表の基準順で整列します。<see cref="Compare"/> と同じ順序を保ちます。
+    /// 少ない種類が多数の行に現れるフォルダは値ごとの順位へ、題名は行ごとに一度だけ作る比較キーへ置き換え、比較のたびの分割を避けます。
+    /// </summary>
+    private static List<PlaylistDetailSourceRow> SortByNaturalFolder(IEnumerable<PlaylistDetailSourceRow> source, ListSortDirection direction)
     {
-        if (direction == ListSortDirection.Ascending)
+        PlaylistDetailSourceRow[] rows = [.. source];
+        Dictionary<string, int> folderRanks = RankFolders(rows, direction == ListSortDirection.Descending);
+        var keys = new NaturalFolderSortKey[rows.Length];
+        for (int index = 0; index < rows.Length; index++)
         {
-            return [.. source.OrderBy(keySelector, new NaturalComparer()).ThenBy(GetTitleKey, new NaturalComparer()).ThenBy(row => row.EntryOrder)];
+            PlaylistDetailSourceRow row = rows[index];
+            keys[index] = new NaturalFolderSortKey(folderRanks[row.Folder ?? string.Empty], NaturalSortKey.Create(GetTitleKey(row)), row.EntryOrder, index);
         }
-        return [.. source.OrderByDescending(keySelector, new NaturalComparer(isWhiteSpacePrior: true)).ThenBy(GetTitleKey, new NaturalComparer()).ThenBy(row => row.EntryOrder)];
+        Array.Sort(keys, static (left, right) =>
+        {
+            int compared = left.FolderRank.CompareTo(right.FolderRank);
+            if (compared == 0) { compared = NaturalSortKey.Compare(left.Title, right.Title, isWhiteSpacePrior: false); }
+            if (compared == 0) { compared = left.EntryOrder.CompareTo(right.EntryOrder); }
+            return compared == 0 ? left.SourceIndex.CompareTo(right.SourceIndex) : compared;
+        });
+        var sorted = new List<PlaylistDetailSourceRow>(rows.Length);
+        foreach (NaturalFolderSortKey key in keys) { sorted.Add(rows[key.SourceIndex]); }
+        return sorted;
     }
+
+    /// <summary>自然順で同じ扱いのフォルダ名へ同じ順位を付けます。降順では順位の符号を反転します。</summary>
+    private static Dictionary<string, int> RankFolders(PlaylistDetailSourceRow[] rows, bool descending)
+    {
+        var comparer = new NaturalComparer(isWhiteSpacePrior: descending);
+        string[] folders = [.. rows.Select(row => row.Folder ?? string.Empty).Distinct(StringComparer.Ordinal)];
+        Array.Sort(folders, comparer);
+        var ranks = new Dictionary<string, int>(folders.Length, StringComparer.Ordinal);
+        int rank = 0;
+        for (int index = 0; index < folders.Length; index++)
+        {
+            if (index > 0 && comparer.Compare(folders[index - 1], folders[index]) != 0) { rank++; }
+            ranks.Add(folders[index], descending ? -rank : rank);
+        }
+        return ranks;
+    }
+
+    private readonly record struct NaturalFolderSortKey(int FolderRank, NaturalSortKey Title, long EntryOrder, int SourceIndex);
 
     private static List<PlaylistDetailSourceRow> SortByTypedKey<TKey>(IEnumerable<PlaylistDetailSourceRow> source, Func<PlaylistDetailSourceRow, TKey> keySelector, ListSortDirection direction)
     {

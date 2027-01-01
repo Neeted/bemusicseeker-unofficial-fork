@@ -849,12 +849,8 @@ public partial class BMSTable : LR2SongDBExtended.playlist
         IEnumerable<string> enumerable = (folderOrder ?? Enumerable.Empty<string>())
             .Where(f => folderList.Contains(f))
             .Distinct(StringComparer.Ordinal);
-        List<string> list = [.. folderList.Except(enumerable)];
-        using (var comparer = new NaturalComparer())
-        {
-            list.Sort(comparer);
-        }
-        return [.. enumerable, .. list];
+        // 自然順で同じ扱いの別表記（LV1とLV01など）も、項目の追加順によらず同じ並びと出力番号にします。
+        return [.. enumerable, .. folderList.Except(enumerable).Order(new NaturalComparer()).ThenBy(name => name, StringComparer.Ordinal)];
     }
 
     /// <summary>
