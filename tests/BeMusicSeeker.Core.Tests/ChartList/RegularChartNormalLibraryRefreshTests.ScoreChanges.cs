@@ -14,7 +14,7 @@ namespace BeMusicSeeker.Tests;
 
 public sealed partial class RegularChartNormalLibraryRefreshTests
 {
-    /// <summary>通常の全件と専用元集合で、同じ1.00%の行を丸め前の数値で整列し、BP版と解析版が独立して表示・現在順・再利用順を更新することを実配送で確認します。</summary>
+    /// <summary>通常の全件と専用元集合で、同じ1.00%の行を丸め前の数値で整列し、BP版と解析版が独立して表示・現在順・再利用順を更新することを実配送で確認します。変更後の方向の切替も、行の中で変わった現在値に従います。</summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -44,7 +44,7 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
                 MainViewUpdateMode.FullScanAllChartsFilterSelected, System.Windows.Visibility.Collapsed, new PlaylistSummaryColumnSettings());
             const string sortColumn = nameof(LibraryChartRow.BpRatio);
 
-            (ChartListVirtualView View, bool CacheHit) BuildSorted()
+            (ChartListVirtualView View, bool CacheHit) BuildSorted(ListSortDirection direction = ListSortDirection.Ascending)
             {
                 if (subset)
                 {
@@ -58,7 +58,7 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
                         Mode = MainViewUpdateMode.FullScanAllChartsFilterSelected,
                         ModeFilter = ChartModeFilter.All,
                         SortColumnName = sortColumn,
-                        SortDirection = ListSortDirection.Ascending,
+                        SortDirection = direction,
                         ColumnSelection = columns,
                         Stopwatch = System.Diagnostics.Stopwatch.StartNew()
                     });
@@ -72,7 +72,7 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
                     Mode = MainViewUpdateMode.FullScanAllChartsFilterSelected,
                     ModeFilter = ChartModeFilter.All,
                     SortColumnName = sortColumn,
-                    SortDirection = ListSortDirection.Ascending,
+                    SortDirection = direction,
                     ColumnSelection = columns,
                     Stopwatch = System.Diagnostics.Stopwatch.StartNew()
                 });
@@ -97,12 +97,14 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
             (ChartListVirtualView View, bool CacheHit) initial = BuildSorted();
             Assert.IsFalse(initial.CacheHit);
             AssertOrder(initial.View, "Zulu", 10d / 1001, "Alpha", .01d);
+            AssertOrder(BuildSorted(ListSortDirection.Descending).View, "Alpha", .01d, "Zulu", 10d / 1001);
             (ChartListVirtualView View, bool CacheHit) cached = BuildSorted();
             Assert.IsTrue(cached.CacheHit);
             ReloadBp(0, 11);
             await DeliverReferencesAsync(fixture);
             Assert.AreSame(cached.View, fixture.Table.Rows);
             AssertOrder(cached.View, "Alpha", .01d, "Zulu", 11d / 1001);
+            AssertOrder(BuildSorted(ListSortDirection.Descending).View, "Zulu", 11d / 1001, "Alpha", .01d);
             (ChartListVirtualView View, bool CacheHit) rescored = BuildSorted();
             Assert.IsFalse(rescored.CacheHit);
             AssertOrder(rescored.View, "Alpha", .01d, "Zulu", 11d / 1001);
@@ -117,6 +119,7 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
             Assert.AreEqual(catalogRevision, fixture.Library.CatalogRevision);
             Assert.AreSame(beforeNotes, fixture.Table.Rows);
             AssertOrder(beforeNotes, "Zulu", 11d / 1001, "Alpha", 10d);
+            AssertOrder(BuildSorted(ListSortDirection.Descending).View, "Alpha", 10d, "Zulu", 11d / 1001);
             (ChartListVirtualView View, bool CacheHit) renoted = BuildSorted();
             Assert.IsFalse(renoted.CacheHit);
             AssertOrder(renoted.View, "Zulu", 11d / 1001, "Alpha", 10d);

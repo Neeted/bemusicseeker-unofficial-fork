@@ -658,7 +658,7 @@ public sealed class ChartListVirtualViewTests
     [TestMethod]
     public void MainChartList_ApplyRowsCommitsOwnedStateBeforeNotifications()
     {
-        ChartListVirtualView view = CreateView(out _, distinctFolderCount: 2);
+        ChartListVirtualView view = CreateView(out _);
         var mainChartList = new MainChartListViewModel
         {
             Rows = new List<object>(),
@@ -754,7 +754,7 @@ public sealed class ChartListVirtualViewTests
     [TestMethod]
     public void MainChartList_ApplyRowsSameReferenceSkipsPrepareAndUpdatesExplicitSummary()
     {
-        ChartListVirtualView view = CreateView(out _, distinctFolderCount: 2);
+        ChartListVirtualView view = CreateView(out _);
         var mainChartList = new MainChartListViewModel
         {
             Rows = view,
@@ -3273,7 +3273,7 @@ public sealed class ChartListVirtualViewTests
         StringAssert.Contains(sourceRows[0].WarningDigestText, BeMusicSeeker.Properties.Resources.WarningDigest_ResourceMissing);
     }
 
-    private static ChartListVirtualView CreateView(out Func<int> getCreatedCount, int distinctFolderCount = -1)
+    private static ChartListVirtualView CreateView(out Func<int> getCreatedCount)
     {
         List<ChartFile> files =
         [
@@ -3291,8 +3291,7 @@ public sealed class ChartListVirtualViewTests
             {
                 localCreatedCount++;
                 return MaterializeSourceRow(row);
-            },
-            distinctFolderCount);
+            });
         getCreatedCount = () => localCreatedCount;
         return view;
     }

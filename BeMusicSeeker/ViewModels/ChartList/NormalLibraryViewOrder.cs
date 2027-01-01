@@ -10,30 +10,32 @@ namespace BeMusicSeeker.ViewModels;
 /// <summary>通常一覧の派生順序・表示所属とhash依存だけを保持します。局所変更では不変木の変更経路を共有します。</summary>
 internal sealed class NormalLibraryViewOrder
 {
-    private ImmutableList<Entry> entries;
-    private readonly Dictionary<OwnedChartToken, Entry> entriesByToken;
-    private readonly Dictionary<string, int> folders = new(StringComparer.OrdinalIgnoreCase);
+    private ImmutableList<NormalLibraryOrderEntry> entries;
+    private readonly Dictionary<OwnedChartToken, NormalLibraryOrderEntry> entriesByToken;
+    private readonly Dictionary<string, int> folders;
     private readonly Func<ChartListSourceRow, bool> matches;
-    private readonly string columnName;
+    private readonly Func<ChartListSourceRow, ChartListCapturedSortKey> captureKey;
     private readonly ListSortDirection direction;
 
-    /// <summary>初回または明示条件変更で評価済みの順序を採用し、非表示行を含むhash依存を一回だけ構築します。</summary>
-    internal NormalLibraryViewOrder(NormalLibrarySourceRows source, ChartListOrder order, Func<ChartListSourceRow, bool> matches)
+    /// <summary>
+    /// 初回または明示条件変更で評価済みの順序を採用します。<paramref name="captured"/> は同じ元集合・列から捕捉した共有の組で、未指定なら表示行だけを自分で捕捉します。
+    /// 逆引きとフォルダ別件数は自分専用に持ち、以後の差分を共有の組へ反映しません。
+    /// </summary>
+    internal NormalLibraryViewOrder(NormalLibrarySourceRows source, ChartListOrder order, Func<ChartListSourceRow, bool> matches,
+        NormalLibraryOrderEntries captured = null)
     {
         Source = source;
-        columnName = order.ColumnName;
+        captureKey = ChartListOrder.CreateKeyCapture(order.ColumnName);
         direction = order.Direction;
         this.matches = matches ?? (_ => true);
-        ChartListSourceRow[] rows = source.GetOrderedRows();
-        var initial = new Entry[order.Count];
-        entriesByToken = new(initial.Length);
+        ChartListSourceRow[] rows = captured == null ? source.GetOrderedRows() : null;
+        var initial = new NormalLibraryOrderEntry[order.Count];
         for (int position = 0; position < initial.Length; position++)
         {
-            Entry entry = Capture(rows[order.Indexes[position]]);
-            initial[position] = entry;
-            entriesByToken.Add(entry.Token, entry);
-            AddFolder(entry.Folder);
+            int index = order.Indexes[position];
+            initial[position] = captured?[index] ?? Capture(rows[index]);
         }
+        (entriesByToken, folders) = captured?.CreateOwnedIndex(initial) ?? NormalLibraryOrderEntries.CreateIndex(initial);
         source.ObserveWork("order_buffer", initial.Length);
         // 一件ずつの追加は木の再調整を繰り返すため、整列済みの配列から一括で作ります。
         entries = ImmutableList.CreateRange(initial);
@@ -44,17 +46,17 @@ internal sealed class NormalLibraryViewOrder
     internal int Count => entries.Count;
     internal int DistinctFolderCount => folders.Count;
     internal OwnedChartToken TokenAt(int index) => entries[index].Token;
-    internal int IndexOf(OwnedChartToken token) => token != null && entriesByToken.TryGetValue(token, out Entry entry)
+    internal int IndexOf(OwnedChartToken token) => token != null && entriesByToken.TryGetValue(token, out NormalLibraryOrderEntry entry)
         ? Find(entry) : -1;
 
     /// <summary>同じ採用時点の順序とカタログ値から、各MD5の先頭表示パスを登録対象にします。</summary>
     internal IReadOnlyList<ScoreViewerTarget> CaptureScoreViewerTargets()
     {
-        ImmutableList<Entry> orderedEntries = entries;
+        ImmutableList<NormalLibraryOrderEntry> orderedEntries = entries;
         CatalogChartCollectionSnapshot snapshot = Source.Snapshot;
         var hashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         ImmutableArray<ScoreViewerTarget>.Builder targets = ImmutableArray.CreateBuilder<ScoreViewerTarget>();
-        foreach (Entry entry in orderedEntries)
+        foreach (NormalLibraryOrderEntry entry in orderedEntries)
         {
             if (snapshot.TryGetChart(entry.Token, out ChartFile chart, out _) && hashes.Add(chart.Md5))
             { targets.Add(new ScoreViewerTarget(chart.Md5, chart.Path, chart.Title)); }
@@ -70,11 +72,11 @@ internal sealed class NormalLibraryViewOrder
         if (commit.IsFullReplacement || commit.Snapshot == null || commit.BaseRevision != Source.Snapshot.CatalogRevision) { return false; }
         nextSource ??= Source.WithSnapshot(commit.Snapshot, commit.Changes);
         bool membershipChanged = !nextSource.HasSameMembershipOrder(Source);
-        var affected = new Dictionary<OwnedChartToken, (Entry Before, Entry After, int Index)>();
+        var affected = new Dictionary<OwnedChartToken, (NormalLibraryOrderEntry Before, NormalLibraryOrderEntry After, int Index)>();
         foreach (CatalogChartChange change in commit.Changes)
         {
-            entriesByToken.TryGetValue(change.Token, out Entry before);
-            Entry after = nextSource.TryGetRow(change.Token, out ChartListSourceRow row) && matches(row) ? Capture(row) : null;
+            entriesByToken.TryGetValue(change.Token, out NormalLibraryOrderEntry before);
+            NormalLibraryOrderEntry after = nextSource.TryGetRow(change.Token, out ChartListSourceRow row) && matches(row) ? Capture(row) : null;
             if (before != null && after != null && !membershipChanged && before.Folder == after.Folder
                 && ChartListOrder.CompareKeys(before.Key, after.Key, direction) == 0)
             {
@@ -87,12 +89,12 @@ internal sealed class NormalLibraryViewOrder
         }
         foreach (OwnedChartToken token in commit.OrderChangedTokens)
         {
-            if (affected.ContainsKey(token) || !entriesByToken.TryGetValue(token, out Entry entry)) { continue; }
+            if (affected.ContainsKey(token) || !entriesByToken.TryGetValue(token, out NormalLibraryOrderEntry entry)) { continue; }
             // 値・filter適否は不変です。捕捉済みキーを保ち、旧comparerで外して新comparerへ挿し直します。
             affected.Add(token, (entry, entry, Find(entry)));
         }
         // canonical位置が移る前に影響対象だけを除去します。値だけの更新では順序木を触りません。
-        foreach (KeyValuePair<OwnedChartToken, (Entry Before, Entry After, int Index)> pair in affected)
+        foreach (KeyValuePair<OwnedChartToken, (NormalLibraryOrderEntry Before, NormalLibraryOrderEntry After, int Index)> pair in affected)
         {
             if (pair.Value.Before != null)
             {
@@ -102,9 +104,9 @@ internal sealed class NormalLibraryViewOrder
             }
         }
         Source = nextSource;
-        foreach (KeyValuePair<OwnedChartToken, (Entry Before, Entry After, int Index)> pair in affected)
+        foreach (KeyValuePair<OwnedChartToken, (NormalLibraryOrderEntry Before, NormalLibraryOrderEntry After, int Index)> pair in affected)
         {
-            Entry after = pair.Value.After;
+            NormalLibraryOrderEntry after = pair.Value.After;
             if (after != null)
             {
                 entries = entries.Insert(FindInsertion(after), after);
@@ -112,7 +114,7 @@ internal sealed class NormalLibraryViewOrder
                 AddFolder(after.Folder);
             }
         }
-        foreach (KeyValuePair<OwnedChartToken, (Entry Before, Entry After, int Index)> pair in affected)
+        foreach (KeyValuePair<OwnedChartToken, (NormalLibraryOrderEntry Before, NormalLibraryOrderEntry After, int Index)> pair in affected)
         {
             orderChanged |= pair.Value.Index != IndexOf(pair.Key);
         }
@@ -139,7 +141,7 @@ internal sealed class NormalLibraryViewOrder
         foreach (OwnedChartToken token in tokens)
         {
             int oldIndex = IndexOf(token);
-            Entry next = Source.TryGetRow(token, out ChartListSourceRow row) && matches(row) ? Capture(row) : null;
+            NormalLibraryOrderEntry next = Source.TryGetRow(token, out ChartListSourceRow row) && matches(row) ? Capture(row) : null;
             if (oldIndex >= 0 && next != null && Compare(entries[oldIndex], next) == 0) { continue; }
             if (oldIndex >= 0)
             {
@@ -160,13 +162,13 @@ internal sealed class NormalLibraryViewOrder
         return changed;
     }
 
-    private Entry Capture(ChartListSourceRow row)
+    private NormalLibraryOrderEntry Capture(ChartListSourceRow row)
     {
         Source.ObserveWork("order_key", 1);
-        return new(row.Token, ChartListOrder.CaptureKey(row, columnName), row.Folder);
+        return new(row.Token, captureKey(row), row.Folder);
     }
 
-    private int Compare(Entry left, Entry right)
+    private int Compare(NormalLibraryOrderEntry left, NormalLibraryOrderEntry right)
     {
         Source.ObserveWork("order_compare", 1);
         int compared = ChartListOrder.CompareKeys(left.Key, right.Key, direction);
@@ -177,14 +179,14 @@ internal sealed class NormalLibraryViewOrder
         return leftPosition.CompareTo(rightPosition);
     }
 
-    private int Find(Entry entry)
+    private int Find(NormalLibraryOrderEntry entry)
     {
         int index = FindInsertion(entry);
         return index < entries.Count && ReferenceEquals(entries[index].Token, entry.Token) ? index
             : throw new InvalidOperationException("The normal view order lost its captured token.");
     }
 
-    private int FindInsertion(Entry entry)
+    private int FindInsertion(NormalLibraryOrderEntry entry)
     {
         int low = 0, high = entries.Count;
         while (low < high)
@@ -208,5 +210,4 @@ internal sealed class NormalLibraryViewOrder
             if (count == 1) { folders.Remove(folder); } else { folders[folder] = count - 1; }
         }
     }
-    private sealed record Entry(OwnedChartToken Token, ChartListCapturedSortKey Key, string Folder);
 }

@@ -612,11 +612,12 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
         }
     }
 
-    /// <summary>候補捕捉後の正規保守を配送前で止め、旧値の採用を待機させます。配送後は同じ候補へ対象差分だけを反映し、全構築をやり直しません。</summary>
+    /// <summary>候補捕捉後の正規保守を配送前で止め、旧値の採用を待機させます。配送後は同じ候補へ対象差分だけを反映し、全構築をやり直しません。候補が表示中と逆の方向でも、表示中の一覧への差分と混ざらず現在値順になります。</summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public void CatalogCandidate_WaitsForUndeliveredCommitAndResumesOnlyAffectedRows(bool deliveryBeforeAdoption)
+    [DataRow(false, System.ComponentModel.ListSortDirection.Ascending)]
+    [DataRow(true, System.ComponentModel.ListSortDirection.Ascending)]
+    [DataRow(true, System.ComponentModel.ListSortDirection.Descending)]
+    public void CatalogCandidate_WaitsForUndeliveredCommitAndResumesOnlyAffectedRows(bool deliveryBeforeAdoption, System.ComponentModel.ListSortDirection candidateDirection)
     {
         var databaseScope = new ApplicationDatabaseScope();
         WithTemporarySongDb(path =>
@@ -683,6 +684,7 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
                 table.RowProjection.NormalInputWorkObserver = (kind, amount) => work.Add((kind, amount));
                 table.RowsReplacing += captureThenCommit;
                 request.Stopwatch = System.Diagnostics.Stopwatch.StartNew();
+                request.SortDirection = candidateDirection;
                 Assert.AreEqual(deliveryBeforeAdoption, owner.TryApplyVirtualNormalLibrary(request).WasCommitted);
                 Assert.IsTrue(changed);
                 if (!deliveryBeforeAdoption)
@@ -702,7 +704,8 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
                     "世代が同じでも、背景構築の旧入力を新版のcacheへ再登録しません。");
                 Assert.IsTrue(work.Where(value => value.Kind is "projection_buffer" or "order_buffer").Sum(value => value.Count) <= 1);
                 Assert.AreEqual(0, ((ChartListVirtualView)table.Rows).RealizedRowCount);
-                CollectionAssert.AreEqual(new[] { "B background", "Z after あ" }, table.Rows.Cast<LibraryChartRow>().Select(row => row.Title).ToArray());
+                CollectionAssert.AreEqual(candidateDirection == System.ComponentModel.ListSortDirection.Ascending
+                    ? new[] { "B background", "Z after あ" } : ["Z after あ", "B background"], table.Rows.Cast<LibraryChartRow>().Select(row => row.Title).ToArray());
                 Assert.AreEqual("A before", captured.BmsRows.Single(chart => chart.Path == file).Title);
                 Assert.AreEqual(library.CatalogRevision, ((ChartListVirtualView)table.Rows).NormalInput.Snapshot.CatalogRevision);
             }
@@ -937,6 +940,126 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
                 while (queue.Count > 0) { queue.Dequeue()(); }
                 owner.StopAsync().GetAwaiter().GetResult();
                 library.RequestShutdown("catalog_membership_counts_test");
+            }
+        });
+    }
+
+    /// <summary>
+    /// 同じ列の昇順・降順を切り替えながら所属・並べ替え値・追加・削除・絞込みの適否を変え、行・順序・件数・フォルダ数が常に現在値から作り直した一覧と同じになることを確認します。
+    /// 基準位置と列の値が変わらないフォルダ移動の後に旧い所属を使う誤り、切替後の差分適用の不整合、単純な反転による副キー・同値行の逆転を検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void SortDirectionToggle_MatchesRebuiltListAcrossCatalogChanges(bool filtered)
+    {
+        var databaseScope = new ApplicationDatabaseScope();
+        WithTemporarySongDb(path =>
+        {
+            string root = Path.GetDirectoryName(path) ?? throw new InvalidOperationException();
+            ChartFile CreateChart(string name, string artist, string title, string folder, int mode = 24)
+            {
+                string directory = Path.Combine(root, folder);
+                Directory.CreateDirectory(directory);
+                string file = Path.Combine(directory, name + ".bms");
+                File.WriteAllText(file, "#PLAYER 1\r\n#TITLE " + title + "\r\n#ARTIST " + artist + "\r\n#GENRE " + name + "\r\n");
+                return BmsChartFileParser.ParseSnapshot(ChartFileContentReader.ReadSnapshot(file)) with { Mode = mode };
+            }
+            ChartFile[] charts =
+            [
+                CreateChart("P", "x", "T1", "F1"), CreateChart("Q", "x", "T1", "F1"), CreateChart("R", "y", "T2", "F2"),
+                CreateChart("S", "y", "T0", "F2"), CreateChart("H", "m", "T3", "F4", mode: 5)
+            ];
+            var gateway = new BmsLibraryDbGateway(databaseScope, new BmsDatabaseLoadOptions(true, true, true), path);
+            gateway.UpsertSongs(charts);
+            var library = new TestBmsLibrary(databaseScope, path) { BmsCharts = charts };
+            CatalogOwnedCollectionOwner catalog = OwnedChartCollectionTestSupport.GetOwnedCollectionOwner(library);
+            var mutations = new CatalogMutationOwner(catalog, gateway);
+            var queue = new Queue<Action>();
+            var table = new MainChartListViewModel();
+            using RegularChartListOwner owner = CreateOwner(table, CreateWorkspaceForOwner(table), action => action(), new ActionQueueUiScheduler(queue.Enqueue));
+            ChartModeFilter mode = filtered ? ChartModeFilter._24KEYS : ChartModeFilter.All;
+            var filters = new ChartListFilterSnapshot(string.Empty, mode);
+            owner.NormalLibraryRefreshApplied += (_, args) => owner.ApplyNotificationPresentation(library, args.NotificationBatch,
+                MainViewUpdateMode.FullScanAllChartsFilterSelected, null, filters, false);
+            void Deliver()
+            {
+                Task delivery = owner.DeliverPendingLibraryChangesAsync(library, CancellationToken.None);
+                while (queue.Count > 0) { queue.Dequeue()(); }
+                delivery.GetAwaiter().GetResult();
+            }
+            ChartFile Current(string name) => library.CaptureNormalLibraryChartSnapshot().BmsRows.Single(chart => Path.GetFileNameWithoutExtension(chart.Path) == name);
+            void Upsert(ChartFile value)
+            {
+                gateway.UpsertSongs([value]);
+                Assert.IsTrue(catalog.ApplyCommittedChartUpsert([value], out _));
+                Deliver();
+            }
+            void Move(string name, string folder)
+            {
+                ChartFile current = Current(name);
+                string next = Path.Combine(root, folder, Path.GetFileName(current.Path));
+                Directory.CreateDirectory(Path.Combine(root, folder));
+                File.Move(current.Path, next);
+                mutations.ApplyCatalogMutation(new(chartPathChanges: [new LibraryChartPathChange { Chart = current, OldPath = current.Path, NewPath = next }],
+                    relocatedTextFlags: new Dictionary<string, int> { [next] = 0 }));
+                Deliver();
+            }
+            void Show(System.ComponentModel.ListSortDirection direction) => Assert.IsTrue(owner.TryApplyVirtualNormalLibrary(new()
+            {
+                Library = library,
+                ModeFilter = mode,
+                SortColumnName = nameof(LibraryChartRow.Artist),
+                SortDirection = direction,
+                ColumnSelection = new MainChartListColumnSelection(new CustomTableColumnSettings(CustomTableColumnSettings.ViewKind.STANDARD), false, 0,
+                    MainViewUpdateMode.FullScanAllChartsFilterSelected, System.Windows.Visibility.Collapsed, new PlaylistSummaryColumnSettings()),
+                Mode = MainViewUpdateMode.FullScanAllChartsFilterSelected,
+                Stopwatch = System.Diagnostics.Stopwatch.StartNew(),
+                Reason = "sort_direction_toggle"
+            }).WasCommitted);
+            // (H) は絞込みで隠れている間だけ期待値から除きます。
+            void Check(string expected, int folders, int filteredFolders)
+            {
+                string[] names = [.. expected.Split(',').Where(name => !filtered || name != "(H)").Select(name => name.Trim('(', ')'))];
+                var rows = (ChartListVirtualView)table.Rows;
+                Assert.AreEqual(names.Length, rows.RowCount);
+                Assert.AreEqual(filtered ? filteredFolders : folders, rows.DistinctFolderCount);
+                CollectionAssert.AreEqual(names.Select(name => Current(name).Path).ToArray(),
+                    rows.Cast<LibraryChartRow>().Select(row => row.Chart.Path).ToArray());
+            }
+            const System.ComponentModel.ListSortDirection ascending = System.ComponentModel.ListSortDirection.Ascending;
+            const System.ComponentModel.ListSortDirection descending = System.ComponentModel.ListSortDirection.Descending;
+            try
+            {
+                owner.AttachNormalLibraryRefreshSource(library);
+                Deliver();
+                Show(ascending); Check("(H),P,Q,S,R", 3, 2);
+                Show(descending); Check("S,R,P,Q,(H)", 3, 2);
+
+                ChartFile before = Current("P");
+                Move("P", "F3");
+                CatalogChartCollectionSnapshot moved = library.CaptureNormalLibraryChartSnapshot();
+                Assert.AreEqual("P", Path.GetFileNameWithoutExtension(moved.BmsRows[0].Path), "基準位置が変わらない移動で、所属だけの変化を確かめる前提です。");
+                Assert.AreEqual(before.Artist, moved.BmsRows[0].Artist);
+                Assert.AreNotEqual(before.Folder, moved.BmsRows[0].Folder);
+                Check("S,R,P,Q,(H)", 4, 3);
+                Show(ascending); Check("(H),P,Q,S,R", 4, 3);
+
+                Upsert(Current("H") with { Artist = "z" }); Check("P,Q,S,R,(H)", 4, 3);
+                Upsert(CreateChart("N", "w", "T4", "F5")); Check("N,P,Q,S,R,(H)", 5, 4);
+                Assert.IsTrue(mutations.ApplyCatalogMutation(new(chartRemoveRequests: [OwnedChartRemoveRequest.FromChart(Current("Q"))])).Applied);
+                Deliver(); Check("N,P,S,R,(H)", 4, 3);
+                Move("P", "F2"); Check("N,P,S,R,(H)", 3, 2);
+                Upsert(Current("S") with { Artist = "a" }); Check("S,N,P,R,(H)", 3, 2);
+                Show(descending); Check("(H),R,P,N,S", 3, 2);
+                Upsert(Current("H") with { Mode = 24 }); Check("H,R,P,N,S", 3, 3);
+                Show(ascending); Check("S,N,P,R,H", 3, 3);
+            }
+            finally
+            {
+                while (queue.Count > 0) { queue.Dequeue()(); }
+                owner.StopAsync().GetAwaiter().GetResult();
+                library.RequestShutdown("sort_direction_toggle_test");
             }
         });
     }

@@ -23,17 +23,16 @@ internal sealed class ChartListVirtualView : IList, IChartListViewMetadata, INot
     private readonly ChartListScoreInput scoreInput;
     private readonly ChartSubsetReferenceRows subsetReferences;
     private int scorePosition;
-    private readonly int distinctFolderCount;
     private readonly object selectionScope;
     private readonly string automationScope;
 
-    /// <summary>初回の整列結果を採用し、以後は同じ元集合の実差分だけを反映します。専用一覧の参照入力も捕捉位置とともに受け取ります。selectionScopeは元集合を表す変更不能なキーで、未指定時は別viewへの選択復元を許可しません。</summary>
+    /// <summary>初回の整列結果を採用し、以後は同じ元集合の実差分だけを反映します。専用一覧の参照入力も捕捉位置とともに受け取ります。normalEntriesは通常一覧の整列に使った捕捉値で、昇順と降順の一覧が共有します。selectionScopeは元集合を表す変更不能なキーで、未指定時は別viewへの選択復元を許可しません。</summary>
     internal ChartListVirtualView(IReadOnlyList<ChartListSourceRow> sourceRows, ChartListOrder order,
-        Func<ChartListSourceRow, LibraryChartRow> rowFactory, int distinctFolderCount = -1,
+        Func<ChartListSourceRow, LibraryChartRow> rowFactory,
         Func<ChartListSourceRow, bool> normalFilter = null, ChartListScoreInput scoreInput = null,
         int? scorePosition = null, Action<string, int> observeWork = null,
         ChartListReferenceInput referenceInput = null, int catalogRevision = 0,
-        object selectionScope = null, bool isScoreViewerUnregistered = false)
+        object selectionScope = null, bool isScoreViewerUnregistered = false, NormalLibraryOrderEntries normalEntries = null)
     {
         this.selectionScope = selectionScope;
         IsScoreViewerUnregistered = isScoreViewerUnregistered;
@@ -44,12 +43,11 @@ internal sealed class ChartListVirtualView : IList, IChartListViewMetadata, INot
         this.sourceRows = subsetReferences ?? sourceRows ?? [];
         orderedIndexes = order?.Indexes ?? [];
         this.rowFactory = rowFactory ?? throw new ArgumentNullException(nameof(rowFactory));
-        this.distinctFolderCount = distinctFolderCount;
         this.scoreInput = scoreInput ?? (sourceRows as NormalLibrarySourceRows)?.ScoreInput;
         this.scorePosition = scorePosition ?? this.scoreInput?.Position ?? 0;
         if (sourceRows is NormalLibrarySourceRows normal)
         {
-            normalOrder = new(normal, order, normalFilter);
+            normalOrder = new(normal, order, normalFilter, normalEntries);
         }
         else if (this.scoreInput != null) { subsetOrder = new(this.sourceRows, order, normalFilter, observeWork); }
     }
@@ -155,7 +153,7 @@ internal sealed class ChartListVirtualView : IList, IChartListViewMetadata, INot
     }
     public int Count => normalOrder?.Count ?? subsetOrder?.Count ?? orderedIndexes.Count;
     public int RowCount => Count;
-    public int DistinctFolderCount => normalOrder?.DistinctFolderCount ?? subsetOrder?.DistinctFolderCount ?? distinctFolderCount;
+    public int DistinctFolderCount => normalOrder?.DistinctFolderCount ?? subsetOrder?.DistinctFolderCount ?? -1;
     public int RealizedRowCount => normalOrder != null ? realizedNormalRows.Count : realizedSubsetRows.Count;
     public bool IsReadOnly => true;
     public bool IsFixedSize => true;

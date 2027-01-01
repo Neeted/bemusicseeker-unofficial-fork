@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.TestSupport.Components;
@@ -10,7 +11,7 @@ namespace BeMusicSeeker.Tests;
 
 public sealed partial class RegularChartNormalLibraryRefreshTests
 {
-    /// <summary>背景16/128件の通常/専用元集合で別表headerを実確定し、参照検索の非表示加入・参照順序・選択を局所更新します。旧入力と未訪問行、同条件の次要求も確認します。</summary>
+    /// <summary>背景16/128件の通常/専用元集合で別表headerを実確定し、参照検索の非表示加入・参照順序・選択を局所更新します。旧入力と未訪問行、同条件の次要求、記号の変更後に方向を切り替えた順序も確認します。</summary>
     [TestMethod]
     [DataRow(16, false)]
     [DataRow(128, false)]
@@ -75,6 +76,16 @@ public sealed partial class RegularChartNormalLibraryRefreshTests
             fixture.Library.PlaylistReferenceWorkObserver = null;
             Assert.IsTrue(BuildReferenceView(fixture, subset, "playlist:Ready"));
             CollectionAssert.AreEqual(new[] { "A", "U" }, fixture.Table.Rows.Cast<LibraryChartRow>().Select(row => row.Title).ToArray());
+            void AssertDirection(ListSortDirection direction, params string[] titles)
+            {
+                Assert.IsTrue(BuildReferenceView(fixture, subset, "playlist:Ready", direction));
+                CollectionAssert.AreEqual(titles, fixture.Table.Rows.Cast<LibraryChartRow>().Select(row => row.Title).ToArray());
+            }
+            AssertDirection(ListSortDirection.Descending, "U", "A");
+            AssertDirection(ListSortDirection.Ascending, "A", "U");
+            fixture.Library.ApplyPlaylistReferenceEntryCommits([], [new(affected, "Z", "Ready A", 0, 0)]);
+            await DeliverReferencesAsync(fixture);
+            AssertDirection(ListSortDirection.Descending, "A", "U");
             fixture.Library.RemovePlaylistReferenceTables([affected]);
             await DeliverReferencesAsync(fixture);
             Assert.AreEqual(1, fixture.Table.Rows.Count);

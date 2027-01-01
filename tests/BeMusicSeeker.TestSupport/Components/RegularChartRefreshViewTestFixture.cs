@@ -17,7 +17,8 @@ internal static class RegularChartRefreshViewTestFixture
         => new(table, table.symbol, table.name, charts.Select(chart => new BMSTableEntry(chart)).ToArray());
 
     /// <remarks>CoreとWindowsのcaseで同じ入力準備・観測を共用します。渡されたモデルや媒体の寿命と回収は呼出元が所有し、既存の戻り値・失敗伝播を維持します。</remarks>
-    internal static bool BuildReferenceView(RegularScoreDeliveryTestFixture fixture, bool subset, string keyword)
+    internal static bool BuildReferenceView(RegularScoreDeliveryTestFixture fixture, bool subset, string keyword,
+        ListSortDirection direction = ListSortDirection.Ascending)
     {
         var columns = new MainChartListColumnSelection(new CustomTableColumnSettings(CustomTableColumnSettings.ViewKind.STANDARD), false, 0,
             MainViewUpdateMode.FullScanAllChartsFilterSelected, Visibility.Collapsed, new PlaylistSummaryColumnSettings());
@@ -33,7 +34,7 @@ internal static class RegularChartRefreshViewTestFixture
                 KeywordFilter = keyword,
                 ModeFilter = ChartModeFilter.All,
                 SortColumnName = nameof(LibraryChartRow.RefTablesSymbols),
-                SortDirection = ListSortDirection.Ascending,
+                SortDirection = direction,
                 ColumnSelection = columns,
                 Mode = MainViewUpdateMode.FullScanAllChartsFilterSelected,
                 Stopwatch = Stopwatch.StartNew()
@@ -45,7 +46,7 @@ internal static class RegularChartRefreshViewTestFixture
             KeywordFilter = keyword,
             ModeFilter = ChartModeFilter.All,
             SortColumnName = nameof(LibraryChartRow.RefTablesSymbols),
-            SortDirection = ListSortDirection.Ascending,
+            SortDirection = direction,
             ColumnSelection = columns,
             Mode = MainViewUpdateMode.FullScanAllChartsFilterSelected,
             Stopwatch = Stopwatch.StartNew()

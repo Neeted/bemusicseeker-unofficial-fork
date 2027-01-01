@@ -20,6 +20,7 @@ internal sealed class ChartSubsetViewOrder
     private readonly IReadOnlyList<ChartListSourceRow> source;
     private readonly ChartListOrder order;
     private readonly Func<ChartListSourceRow, bool> matches;
+    private readonly Func<ChartListSourceRow, ChartListCapturedSortKey> captureKey;
     private readonly Action<string, int> observe;
     private ImmutableList<Entry> entries;
     private readonly Dictionary<int, Entry> byIndex;
@@ -37,6 +38,7 @@ internal sealed class ChartSubsetViewOrder
         this.order = order;
         this.matches = matches ?? (_ => true);
         this.observe = observe;
+        captureKey = ChartListOrder.CreateKeyCapture(order.ColumnName);
         var initial = new Entry[order.Count];
         byIndex = new(initial.Length);
         byIdentity = new(source.Count);
@@ -167,7 +169,7 @@ internal sealed class ChartSubsetViewOrder
     {
         observe?.Invoke("order_key", 1);
         ChartListSourceRow row = source[index];
-        return new(index, ChartListOrder.CaptureKey(row, order.ColumnName), row.Folder);
+        return new(index, captureKey(row), row.Folder);
     }
     private int Compare(Entry left, Entry right)
     {

@@ -81,6 +81,11 @@ internal readonly struct NormalLibrarySortCacheKey : IEquatable<NormalLibrarySor
         ScoreGeneration, ChartInfoGeneration, MaintenanceGeneration, WarningGeneration, InstallDestinationGeneration,
         revision, ColumnName, Direction, RowCount);
 
+    /// <summary>昇順と降順で共有する値の有効性を比べるため、方向だけを置き換えた識別を返します。</summary>
+    internal NormalLibrarySortCacheKey WithDirection(ListSortDirection direction) => new(SourceGeneration, SortKeyGeneration,
+        ScoreGeneration, ChartInfoGeneration, MaintenanceGeneration, WarningGeneration, InstallDestinationGeneration,
+        ReferenceTablesGeneration, ColumnName, direction, RowCount);
+
     public bool Equals(NormalLibrarySortCacheKey other)
     {
         return SourceGeneration == other.SourceGeneration

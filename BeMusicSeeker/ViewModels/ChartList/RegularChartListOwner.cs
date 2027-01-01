@@ -78,7 +78,18 @@ internal sealed partial class RegularChartListOwner : IDisposable
     private ListSortDirection? folderSortDirection;
     private RegularNormalLibraryTreeFilter treeFilter;
     private ChartListSortSpecification currentSort;
-    private NormalLibrarySourceRows virtualSourceRows;
+    /// <summary>通常一覧の次の要求に使う元集合です。別の入力へ替わると、旧い入力から捕捉した並べ替えの組も手放します。</summary>
+    private NormalLibrarySourceRows virtualSourceRows
+    {
+        get;
+        set
+        {
+            if (!ReferenceEquals(field, value)) { sharedOrderEntries = null; }
+            field = value;
+        }
+    }
+    // 現在の並べ替え列だけを保持し、昇順と降順の切替で値の捕捉と索引の構築を繰り返しません。syncRootで保護します。
+    private (NormalLibrarySortCacheKey Key, NormalLibraryOrderEntries Entries)? sharedOrderEntries;
     private BMSLibrary virtualSourceRowsLibrary;
     private bool virtualSourceRowsLibraryReserved;
     private long virtualSourceRowsGeneration;
@@ -2164,11 +2175,10 @@ internal sealed partial class RegularChartListOwner : IDisposable
                             sourceGenerationAtLookup,
                             sortKeyGenerationAtLookup,
                             CaptureExternalVersions(library, default),
-                            useCache: true,
                             out bool cacheHit,
                             out _,
                             out _,
-                            out _, allowParallelSort: false);
+                            out _, prewarm: true);
                         if (cacheHit)
                         {
                             Interlocked.Increment(ref stageCacheHitCount);
@@ -2565,15 +2575,15 @@ internal sealed partial class RegularChartListOwner : IDisposable
     {
         lock (syncRoot)
         {
-            if (disposed || !IsCurrentUnsafe(key, currentExternalVersions) || input?.IsCurrent == false
-                || input != null && input.References.Revision < CaptureRequiredReferenceRevision(input.Library))
-            {
-                return false;
-            }
+            if (!CanPublishVirtualOrderUnsafe(key, currentExternalVersions, input)) { return false; }
             virtualOrderCache[key] = order;
             return true;
         }
     }
+
+    private bool CanPublishVirtualOrderUnsafe(NormalLibrarySortCacheKey key, RegularChartListExternalVersions currentExternalVersions, NormalLibrarySourceRows input)
+        => !disposed && IsCurrentUnsafe(key, currentExternalVersions) && input?.IsCurrent != false
+            && (input == null || input.References.Revision >= CaptureRequiredReferenceRevision(input.Library));
 
     /// <summary>入力の参照差分が現在の必要位置を覆う場合だけ専用整列cacheを公開します。</summary>
     internal bool TryPublishVirtualSubsetOrder(
@@ -3731,7 +3741,8 @@ internal sealed partial class RegularChartListOwner : IDisposable
         }
 
         stageStartMs = stopwatch.ElapsedMilliseconds;
-        ChartListOrder fullOrder = GetOrCreateVirtualNormalLibraryOrder(
+        var keywordQuery = GridKeywordSearchQuery.Parse(request.KeywordFilter);
+        (ChartListOrder fullOrder, NormalLibraryOrderEntries orderEntries) = GetOrCreateVirtualNormalLibraryOrder(
             sourceRows,
             request.Library,
             request.SortColumnName,
@@ -3739,11 +3750,11 @@ internal sealed partial class RegularChartListOwner : IDisposable
             sourceRowsSourceGeneration,
             sourceRowsSortKeyGeneration,
             request.ExternalVersions,
-            useCache: true,
             out bool sortCacheHit,
             out NormalLibrarySortCacheKey sortCacheKey,
             out long orderCacheLookupMs,
-            out long orderBuildMs, scorePosition);
+            out long orderBuildMs, scorePosition,
+            filtered: request.TreeFilter != null || request.ScoreViewerCatalogue != null || keywordQuery.HasTokens || request.ModeFilter != ChartModeFilter.All);
         if (lease.Token.IsCancellationRequested)
         {
             return RegularVirtualNormalLibraryApplyResult.NotCommitted();
@@ -3755,7 +3766,7 @@ internal sealed partial class RegularChartListOwner : IDisposable
             sourceRows,
             fullOrder.Indexes,
             request.TreeFilter,
-            GridKeywordSearchQuery.Parse(request.KeywordFilter),
+            keywordQuery,
             request.ModeFilter,
             out int folderFilteredCount,
             out int keywordFilteredCount,
@@ -3782,7 +3793,7 @@ internal sealed partial class RegularChartListOwner : IDisposable
             selectionScope: request.ScoreViewerCatalogue == null
                 ? (request.Library, request.IncludeBmsonRows, request.TreeFilter?.Kind, request.TreeFilter?.Term)
                 : (request.Library, MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected),
-            isScoreViewerUnregistered: request.ScoreViewerCatalogue != null);
+            isScoreViewerUnregistered: request.ScoreViewerCatalogue != null, normalEntries: orderEntries);
         int distinctFolderCount = rowsView.DistinctFolderCount;
         long viewBuildMs = stopwatch.ElapsedMilliseconds - stageStartMs;
         stageStartMs += viewBuildMs;
@@ -4056,6 +4067,7 @@ internal sealed partial class RegularChartListOwner : IDisposable
         return order;
     }
 
+    /// <summary>対象集合の整列済み添字を絞り込みます。<paramref name="orderedIndexes"/> には同じ元集合から作った順序だけを渡し、ここでは範囲を検査しません。</summary>
     internal static int[] ApplyVirtualChartSubsetFilters(
         IReadOnlyList<ChartListSourceRow> sourceRows,
         IReadOnlyList<int> orderedIndexes,
@@ -4162,7 +4174,12 @@ internal sealed partial class RegularChartListOwner : IDisposable
         finally { lock (syncRoot) { normalReferenceCaptures.Remove(referenceCapture); } }
     }
 
-    private ChartListOrder GetOrCreateVirtualNormalLibraryOrder(
+    /// <summary>
+    /// 順序キャッシュを引き、なければ整列します。画面の要求では、整列と表示順の構築に使う捕捉済みの組も返します。
+    /// 順序が計算済みの絞込み（<paramref name="filtered"/>）では、共有の組があれば使い、なければ返しません。表示行だけを読めば足り、全行の捕捉が検索を遅らせるためです。
+    /// 起動時準備（<paramref name="prewarm"/>）は表示順を作らず、列ごとに並列なので、組を作らずに逐次で整列します。
+    /// </summary>
+    private (ChartListOrder Order, NormalLibraryOrderEntries Entries) GetOrCreateVirtualNormalLibraryOrder(
         IReadOnlyList<ChartListSourceRow> sourceRows,
         BMSLibrary library,
         string columnName,
@@ -4170,11 +4187,10 @@ internal sealed partial class RegularChartListOwner : IDisposable
         long expectedSourceGeneration,
         long expectedSortKeyGeneration,
         RegularChartListExternalVersions externalVersions,
-        bool useCache,
         out bool cacheHit,
         out NormalLibrarySortCacheKey cacheKey,
         out long orderCacheLookupMs,
-        out long orderBuildMs, int? scorePosition = null, bool allowParallelSort = true)
+        out long orderBuildMs, int? scorePosition = null, bool prewarm = false, bool filtered = false)
     {
         var lookupStopwatch = Stopwatch.StartNew();
         int rowCount = sourceRows?.Count ?? 0;
@@ -4183,45 +4199,66 @@ internal sealed partial class RegularChartListOwner : IDisposable
             throw new ArgumentException("Unsupported virtual normal library sort column.", nameof(columnName));
         }
 
-        if (useCache)
+        var input = sourceRows as NormalLibrarySourceRows;
+        cacheKey = CreateVirtualOrderKey(
+            expectedSourceGeneration,
+            expectedSortKeyGeneration,
+            normalizedColumnName,
+            direction,
+            rowCount,
+            CaptureExternalVersions(library, externalVersions, scorePosition ?? input?.ScoreInput?.Position),
+            input?.References.Revision);
+        if (TryGetVirtualOrder(cacheKey, out ChartListOrder cachedOrder))
         {
-            cacheKey = CreateVirtualOrderKey(
-                expectedSourceGeneration,
-                expectedSortKeyGeneration,
-                normalizedColumnName,
-                direction,
-                rowCount,
-                CaptureExternalVersions(library, externalVersions, scorePosition ?? (sourceRows as NormalLibrarySourceRows)?.ScoreInput?.Position),
-                (sourceRows as NormalLibrarySourceRows)?.References.Revision);
-            if (TryGetVirtualOrder(cacheKey, out ChartListOrder cachedOrder))
-            {
-                lookupStopwatch.Stop();
-                cacheHit = true;
-                orderCacheLookupMs = lookupStopwatch.ElapsedMilliseconds;
-                orderBuildMs = 0L;
-                return cachedOrder;
-            }
-        }
-        else
-        {
-            cacheKey = default;
+            lookupStopwatch.Stop();
+            cacheHit = true;
+            orderCacheLookupMs = lookupStopwatch.ElapsedMilliseconds;
+            orderBuildMs = 0L;
+            return (cachedOrder, prewarm || input == null ? null
+                : GetOrCaptureOrderEntries(input, cacheKey, library, externalVersions, captureMissing: !filtered));
         }
 
         lookupStopwatch.Stop();
         var buildStopwatch = Stopwatch.StartNew();
-        if (!ChartListOrder.TryCreate(sourceRows, normalizedColumnName, direction, out ChartListOrder order, allowParallelSort))
+        NormalLibraryOrderEntries entries = prewarm || input == null ? null
+            : GetOrCaptureOrderEntries(input, cacheKey, library, externalVersions, captureMissing: true);
+        ChartListOrder order;
+        if (entries != null) { order = ChartListOrder.Create(entries, direction); }
+        else if (!ChartListOrder.TryCreate(sourceRows, normalizedColumnName, direction, out order, allowParallel: !prewarm))
         {
             throw new ArgumentException("Unsupported virtual normal library sort column.", nameof(columnName));
         }
         buildStopwatch.Stop();
-        if (useCache)
-        {
-            TryPublishVirtualOrder(cacheKey, order, CaptureExternalVersions(library, externalVersions), sourceRows as NormalLibrarySourceRows);
-        }
+        TryPublishVirtualOrder(cacheKey, order, CaptureExternalVersions(library, externalVersions), input);
         cacheHit = false;
         orderCacheLookupMs = lookupStopwatch.ElapsedMilliseconds;
         orderBuildMs = buildStopwatch.ElapsedMilliseconds;
-        return order;
+        return (order, entries);
+    }
+
+    /// <summary>
+    /// 同じ入力・同じ列の値から捕捉した組があれば再利用し、なければ捕捉して置き換えます。<paramref name="captureMissing"/> が偽なら捕捉せずnullを返します。
+    /// 入力の同一性は、位置と列の値が変わらないフォルダ移動でも旧い所属を使わないための条件です。順序キャッシュと同じ世代の検査も通ったものだけを残します。
+    /// </summary>
+    private NormalLibraryOrderEntries GetOrCaptureOrderEntries(NormalLibrarySourceRows input, NormalLibrarySortCacheKey key,
+        BMSLibrary library, RegularChartListExternalVersions externalVersions, bool captureMissing)
+    {
+        NormalLibrarySortCacheKey sharedKey = key.WithDirection(ListSortDirection.Ascending);
+        lock (syncRoot)
+        {
+            if (sharedOrderEntries is { } shared && ReferenceEquals(shared.Entries.Source, input) && shared.Key.Equals(sharedKey)) { return shared.Entries; }
+        }
+        if (!captureMissing) { return null; }
+        var captured = new NormalLibraryOrderEntries(input, key.ColumnName);
+        RegularChartListExternalVersions currentVersions = CaptureExternalVersions(library, externalVersions);
+        lock (syncRoot)
+        {
+            if (ReferenceEquals(virtualSourceRows, input) && CanPublishVirtualOrderUnsafe(key, currentVersions, input))
+            {
+                sharedOrderEntries = (sharedKey, captured);
+            }
+        }
+        return captured;
     }
 
     private static RegularChartListExternalVersions CaptureExternalVersions(
@@ -4236,6 +4273,7 @@ internal sealed partial class RegularChartListOwner : IDisposable
                 requestLibrary.MaintenanceHydrationCompletedVersion);
     }
 
+    /// <summary>通常一覧の整列済み添字を絞り込みます。<paramref name="orderedIndexes"/> には同じ元集合から作った順序だけを渡し、ここでは範囲を検査しません。</summary>
     internal static int[] ApplyVirtualNormalLibraryFilters(
         IReadOnlyList<ChartListSourceRow> sourceRows,
         IReadOnlyList<int> orderedIndexes,
@@ -4250,10 +4288,10 @@ internal sealed partial class RegularChartListOwner : IDisposable
         out long modeStageMs,
         Func<ChartListSourceRow, bool> candidateFilter = null)
     {
+        var stageStopwatch = Stopwatch.StartNew();
         // 局所更新後の入力は順序だけを再利用して絞り込むことがあるため、整列を通らない場合もここで行配列を用意します。
         sourceRows = (sourceRows as NormalLibrarySourceRows)?.GetOrderedRows() ?? sourceRows;
         int[] indexes = [.. orderedIndexes];
-        var stageStopwatch = Stopwatch.StartNew();
         if (treeFilter != null || candidateFilter != null)
         {
             indexes = [.. indexes.Where(index =>

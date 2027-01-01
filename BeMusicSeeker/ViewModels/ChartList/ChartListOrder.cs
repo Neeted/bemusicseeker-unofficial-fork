@@ -307,12 +307,13 @@ internal sealed class ChartListOrder
         if (Count == 0) { return true; }
         int previousIndex = Indexes[0];
         if (previousIndex < 0 || previousIndex >= Count) { return false; }
-        ChartListCapturedSortKey previous = CaptureKey(rows[previousIndex], ColumnName);
+        Func<ChartListSourceRow, ChartListCapturedSortKey> captureKey = CreateKeyCapture(ColumnName);
+        ChartListCapturedSortKey previous = captureKey(rows[previousIndex]);
         for (int i = 1; i < Count; i++)
         {
             int index = Indexes[i];
             if (index < 0 || index >= Count) { return false; }
-            ChartListCapturedSortKey current = CaptureKey(rows[index], ColumnName);
+            ChartListCapturedSortKey current = captureKey(rows[index]);
             int comparison = CompareKeys(previous, current, Direction);
             if (comparison > 0 || comparison == 0 && previousIndex >= index) { return false; }
             previousIndex = index;
@@ -322,15 +323,22 @@ internal sealed class ChartListOrder
     }
 
     /// <summary>全体整列と局所挿入で同じ列・同じ比較規則を使うため、不変の派生キーを捕捉します。</summary>
-    internal static ChartListCapturedSortKey CaptureKey(ChartListSourceRow row, string columnName)
+    internal static ChartListCapturedSortKey CaptureKey(ChartListSourceRow row, string columnName) => CreateKeyCapture(columnName)(row);
+
+    /// <summary>列定義を一度だけ検索し、多数の行から続けてキーを捕捉する関数を返します。</summary>
+    internal static Func<ChartListSourceRow, ChartListCapturedSortKey> CreateKeyCapture(string columnName)
     {
         if (!TryGetVirtualSortColumnDefinition(columnName, out ChartListOrderColumnDefinition definition))
         {
             throw new ArgumentException("Unknown chart sort column.", nameof(columnName));
         }
-        return new(definition.KeyKind == ChartListOrderKeyKind.String
-            ? definition.StringKeySelector(row) : definition.ComparableKeySelector(row),
-            row.Title ?? string.Empty, definition.KeyKind);
+        if (definition.KeyKind == ChartListOrderKeyKind.String)
+        {
+            Func<ChartListSourceRow, string> selectText = definition.StringKeySelector;
+            return row => new(selectText(row), row.Title ?? string.Empty, ChartListOrderKeyKind.String);
+        }
+        Func<ChartListSourceRow, IComparable> selectValue = definition.ComparableKeySelector;
+        return row => new(selectValue(row), row.Title ?? string.Empty, ChartListOrderKeyKind.Comparable);
     }
 
     /// <summary>基準順序の同値判定を除く、列と副キーTitleの共通比較です。</summary>
@@ -378,40 +386,44 @@ internal sealed class ChartListOrder
         }
 
         IReadOnlyList<ChartListSourceRow> safeRows = (rows as NormalLibrarySourceRows)?.GetOrderedRows() ?? rows ?? [];
-        // 題名の列では副キーが主キーと同じ値・同じ比較規則になり、常に同値なので使いません。
-        bool titleIsPrimary = definition.NormalizedColumnName == nameof(LibraryChartRow.Title);
-        string[] titles = titleIsPrimary ? null : new string[safeRows.Count];
-        bool parallel = allowParallel && safeRows.Count >= ParallelSortThreshold && Environment.ProcessorCount > 1;
-        int[] indexes;
-        if (definition.KeyKind == ChartListOrderKeyKind.Comparable)
-        {
-            indexes = SortIndexes(CaptureKeys(definition.ComparableKeySelector), titles, Comparer<IComparable>.Create(CompareComparable), direction, parallel);
-        }
-        else
-        {
-            indexes = SortIndexes(CaptureKeys(definition.StringKeySelector), titles, StringComparer.OrdinalIgnoreCase, direction, parallel);
-        }
+        order = Sort(definition, direction, safeRows.Count, index => definition.StringKeySelector(safeRows[index]),
+            index => definition.ComparableKeySelector(safeRows[index]), index => safeRows[index]?.Title, allowParallel);
+        return true;
+    }
 
-        TKey[] CaptureKeys<TKey>(Func<ChartListSourceRow, TKey> selector)
+    /// <summary>捕捉済みの組だけから、行の値を読み直さずに <see cref="TryCreate"/> と同じ順序を作ります。</summary>
+    internal static ChartListOrder Create(NormalLibraryOrderEntries captured, ListSortDirection direction)
+    {
+        if (!TryGetVirtualSortColumnDefinition(captured.ColumnName, out ChartListOrderColumnDefinition definition))
         {
-            var keys = new TKey[safeRows.Count];
+            throw new ArgumentException("Unknown chart sort column.", nameof(captured));
+        }
+        return Sort(definition, direction, captured.Count, index => captured[index].Key.Primary as string,
+            index => captured[index].Key.Primary, index => captured[index].Key.Title, allowParallel: true);
+    }
+
+    private static ChartListOrder Sort(ChartListOrderColumnDefinition definition, ListSortDirection direction, int count,
+        Func<int, string> readText, Func<int, IComparable> readValue, Func<int, string> readTitle, bool allowParallel)
+    {
+        // 題名の列では副キーが主キーと同じ値・同じ比較規則になり、常に同値なので使いません。
+        string[] titles = definition.NormalizedColumnName == nameof(LibraryChartRow.Title) ? null : new string[count];
+        bool parallel = allowParallel && count >= ParallelSortThreshold && Environment.ProcessorCount > 1;
+        int[] indexes = definition.KeyKind == ChartListOrderKeyKind.Comparable
+            ? SortIndexes(ReadKeys(readValue), titles, Comparer<IComparable>.Create(CompareComparable), direction, parallel)
+            : SortIndexes(ReadKeys(readText), titles, StringComparer.OrdinalIgnoreCase, direction, parallel);
+        return new ChartListOrder(indexes, definition.NormalizedColumnName, direction, definition.SortProfile,
+            definition.PropertyTypeName, definition.StringSortKind);
+
+        TKey[] ReadKeys<TKey>(Func<int, TKey> read)
+        {
+            var keys = new TKey[count];
             for (int index = 0; index < keys.Length; index++)
             {
-                ChartListSourceRow row = safeRows[index];
-                keys[index] = selector(row);
-                if (titles != null) { titles[index] = row?.Title ?? string.Empty; }
+                keys[index] = read(index);
+                if (titles != null) { titles[index] = readTitle(index) ?? string.Empty; }
             }
             return keys;
         }
-
-        order = new ChartListOrder(
-            indexes,
-            definition.NormalizedColumnName,
-            direction,
-            definition.SortProfile,
-            definition.PropertyTypeName,
-            definition.StringSortKind);
-        return true;
     }
 
     /// <summary>捕捉済みのキーで基準位置を整列します。並列の整列は安定でないため、基準位置までを比較して逐次と同じ順序に確定します。</summary>
