@@ -2940,6 +2940,50 @@ public sealed class ChartListVirtualViewTests
         Assert.IsFalse(empty.IsSortedFor(rows));
     }
 
+    /// <summary>
+    /// 並列整列が始まる件数で、対象の列・題名・元の添字の順を昇順・降順とも保ち、並列を許さない場合とも一致することを確認します。
+    /// 空値・大小文字だけの違い・大量の同値を含め、並列整列で同値行の順序が入れ替わる誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(nameof(LibraryChartRow.Artist), ListSortDirection.Ascending)]
+    [DataRow(nameof(LibraryChartRow.Artist), ListSortDirection.Descending)]
+    [DataRow(nameof(LibraryChartRow.mode), ListSortDirection.Ascending)]
+    [DataRow(nameof(LibraryChartRow.mode), ListSortDirection.Descending)]
+    [DataRow(nameof(LibraryChartRow.Title), ListSortDirection.Ascending)]
+    [DataRow(nameof(LibraryChartRow.Title), ListSortDirection.Descending)]
+    public void TryCreate_LargeInputKeepsKeyTitleAndSourceOrder(string columnName, ListSortDirection direction)
+    {
+        // 主キーは空値・alpha・beta（数値ではnull・5・7）の三群、題名はA・bの二群で、どちらも大小文字を交ぜます。
+        int count = ChartListOrder.ParallelSortThreshold + 100;
+        static int Group(int index) => index % 3;
+        static int Title(int index) => index / 3 % 2;
+        string[] artists = ["", "alpha", "beta"], titles = ["a", "b"];
+        int?[] modes = [null, 5, 7];
+        ChartListSourceRow[] rows = [.. Enumerable.Range(0, count).Select(index =>
+        {
+            bool upper = index / 6 % 2 == 1;
+            string Case(string value) => upper ? value.ToUpperInvariant() : value;
+            return ChartListSourceRow.FromChartFile(CreateFile(index + ".bms", Case(titles[Title(index)]), string.Empty,
+                artist: Case(artists[Group(index)]), mode: modes[Group(index)]));
+        })];
+        bool byTitle = columnName == nameof(LibraryChartRow.Title), descending = direction == ListSortDirection.Descending;
+        List<int> expected = [];
+        foreach (int primary in byTitle ? (descending ? new[] { 1, 0 } : [0, 1]) : descending ? [2, 1, 0] : [0, 1, 2])
+        {
+            foreach (int title in byTitle ? new[] { primary } : [0, 1])
+            {
+                for (int index = 0; index < count; index++)
+                { if (Title(index) == title && (byTitle || Group(index) == primary)) { expected.Add(index); } }
+            }
+        }
+
+        Assert.IsTrue(ChartListOrder.TryCreate(rows, columnName, direction, out ChartListOrder parallel));
+        Assert.IsTrue(ChartListOrder.TryCreate(rows, columnName, direction, out ChartListOrder sequential, allowParallel: false));
+
+        CollectionAssert.AreEqual(expected, parallel.Indexes.ToArray());
+        CollectionAssert.AreEqual(expected, sequential.Indexes.ToArray());
+    }
+
     /// <summary>欠損・導入済みでは健全性投影を使い、保留・解析失敗等では使わない判断で画面条件に合わない警告投影を検出します。</summary>
     [TestMethod]
     public void VirtualChartSubsetResourceHealthProjection_MatchesMaterializedModes()

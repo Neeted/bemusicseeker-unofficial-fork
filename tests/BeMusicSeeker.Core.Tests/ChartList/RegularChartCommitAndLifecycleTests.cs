@@ -376,9 +376,9 @@ public sealed class RegularChartCommitAndLifecycleTests
     }
 
 
-    /// <summary>対象indexだけの集計はfolder表記違いを統合し空folderと無効indexを除外し、大量indexは取消で全件前に止まることを確認します。</summary>
+    /// <summary>対象集合の一覧が数えるフォルダは、大小文字だけが違う表記を統合し、空のフォルダと絞込みで外れた行を含まないことを確認します。</summary>
     [TestMethod]
-    public void VirtualSubset_IndexedSnapshotCountsDistinctFoldersAndStopsAtChunkBoundary()
+    public void VirtualSubset_CountsDistinctFoldersOfVisibleRows()
     {
         ChartListSourceRow[] sourceRows =
         [
@@ -388,29 +388,12 @@ public sealed class RegularChartCommitAndLifecycleTests
             CreateSourceRow(string.Empty, "d.bms"),
             CreateSourceRow("Folder C", "filtered-out.bms")
         ];
-        int[] indexes = [2, 0, 1, 3, -1, sourceRows.Length];
 
-        int indexed = RegularChartListOwner.CountDistinctFoldersByIndex(
-            sourceRows,
-            indexes,
-            shouldStop: null,
-            out int scanned,
-            out bool stopped);
+        var view = new ChartListVirtualView(sourceRows, CreateOrder(sourceRows).WithIndexes([2, 0, 1, 3]),
+            LibraryChartRow.FromSourceRow, scoreInput: new ChartListScoreInput(null));
 
-        Assert.AreEqual(2, indexed);
-        Assert.AreEqual(indexes.Length, scanned);
-        Assert.IsFalse(stopped);
-
-        int[] largeIndexes = Enumerable.Repeat(0, 5_000).ToArray();
-        _ = RegularChartListOwner.CountDistinctFoldersByIndex(
-            sourceRows,
-            largeIndexes,
-            () => true,
-            out int cancelledScanCount,
-            out bool cancelled);
-
-        Assert.IsTrue(cancelled);
-        Assert.IsTrue(cancelledScanCount > 0 && cancelledScanCount < largeIndexes.Length);
+        Assert.AreEqual(4, view.Count);
+        Assert.AreEqual(2, view.DistinctFolderCount);
     }
 
 

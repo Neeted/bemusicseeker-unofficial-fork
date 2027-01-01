@@ -184,6 +184,35 @@ public sealed class CatalogMutationOwnerTests
         Assert.AreEqual(includeBmsonRows ? 64 : 0, source.BmsonRows.Count);
     }
 
+    /// <summary>
+    /// 局所更新で生まれた入力を既存の順序で絞り込み、続けて表示順を作っても、全行の投影の検索は一巡だけで済むことを確認します。
+    /// 整列を通らない絞込みが行ごとの投影検索へ戻り、表示順の構築でもう一度全件を検索する誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    public void NormalSourceAfterLocalChange_FilterAndOrderShareOneProjectionPass()
+    {
+        var owner = new CatalogOwnedCollectionOwner(new RecordingCatalogStorageSequenceWorkObserver());
+        ChartFile[] bms = [.. Enumerable.Range(0, 16).Select(index => CreateBms($"bms-{index:D3}.bms", $"{index + 1:x32}"))];
+        owner.ReplaceChartsAndCaptureSnapshot(bms, []);
+        var work = new Dictionary<string, int>();
+        var projectionOwner = new MainChartRowProjectionOwner
+        {
+            NormalInputWorkObserver = (kind, count) => work[kind] = work.GetValueOrDefault(kind) + count
+        };
+        CatalogChartCollectionSnapshot snapshot = owner.CaptureSnapshot(true);
+        NormalLibrarySourceRows initial = projectionOwner.BuildNormalSourceRows(null, snapshot, true);
+        Assert.IsTrue(ChartListOrder.TryCreate(initial, nameof(LibraryChartRow.path), System.ComponentModel.ListSortDirection.Descending, out ChartListOrder order));
+        NormalLibrarySourceRows changed = initial.WithSnapshot(snapshot, []);
+        work.Clear();
+
+        int[] indexes = RegularChartListOwner.ApplyVirtualNormalLibraryFilters(changed, order.Indexes, null,
+            GridKeywordSearchQuery.Parse("path:bms-00"), ChartModeFilter.All, out _, out _, out _, out _, out _, out _);
+        var view = new NormalLibraryViewOrder(changed, order.WithIndexes(indexes), null);
+
+        Assert.AreEqual(10, view.Count);
+        Assert.AreEqual(bms.Length, work.GetValueOrDefault("source_visit"));
+    }
+
     private static void AssertRangeWork(RecordingCatalogStorageSequenceWorkObserver observer, int visitedCount, int materializedCount)
     {
         Assert.AreEqual(visitedCount, observer.VisitedEntryCount);

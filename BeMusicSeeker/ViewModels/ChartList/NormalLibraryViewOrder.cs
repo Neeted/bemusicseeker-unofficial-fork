@@ -11,7 +11,7 @@ namespace BeMusicSeeker.ViewModels;
 internal sealed class NormalLibraryViewOrder
 {
     private ImmutableList<Entry> entries;
-    private readonly Dictionary<OwnedChartToken, Entry> entriesByToken = [];
+    private readonly Dictionary<OwnedChartToken, Entry> entriesByToken;
     private readonly Dictionary<string, int> folders = new(StringComparer.OrdinalIgnoreCase);
     private readonly Func<ChartListSourceRow, bool> matches;
     private readonly string columnName;
@@ -24,17 +24,19 @@ internal sealed class NormalLibraryViewOrder
         columnName = order.ColumnName;
         direction = order.Direction;
         this.matches = matches ?? (_ => true);
-        ImmutableList<Entry>.Builder initial = ImmutableList.CreateBuilder<Entry>();
-        foreach (int index in order.Indexes)
+        ChartListSourceRow[] rows = source.GetOrderedRows();
+        var initial = new Entry[order.Count];
+        entriesByToken = new(initial.Length);
+        for (int position = 0; position < initial.Length; position++)
         {
-            Entry entry = Capture(source[index]);
-            initial.Add(entry);
+            Entry entry = Capture(rows[order.Indexes[position]]);
+            initial[position] = entry;
             entriesByToken.Add(entry.Token, entry);
             AddFolder(entry.Folder);
         }
-        source.ObserveWork("order_buffer", initial.Count);
-        entries = initial.ToImmutable();
-
+        source.ObserveWork("order_buffer", initial.Length);
+        // 一件ずつの追加は木の再調整を繰り返すため、整列済みの配列から一括で作ります。
+        entries = ImmutableList.CreateRange(initial);
     }
 
     /// <summary>この順序が処理済みの不変入力です。</summary>

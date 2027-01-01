@@ -22,8 +22,8 @@ internal sealed class ChartSubsetViewOrder
     private readonly Func<ChartListSourceRow, bool> matches;
     private readonly Action<string, int> observe;
     private ImmutableList<Entry> entries;
-    private readonly Dictionary<int, Entry> byIndex = [];
-    private readonly Dictionary<object, int> byIdentity = [];
+    private readonly Dictionary<int, Entry> byIndex;
+    private readonly Dictionary<object, int> byIdentity;
     private readonly Dictionary<string, HashSet<int>> byMd5 = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<int>> bySha256 = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<OwnedChartToken, HashSet<int>> byToken = [];
@@ -37,28 +37,32 @@ internal sealed class ChartSubsetViewOrder
         this.order = order;
         this.matches = matches ?? (_ => true);
         this.observe = observe;
-        ImmutableList<Entry>.Builder initial = ImmutableList.CreateBuilder<Entry>();
+        var initial = new Entry[order.Count];
+        byIndex = new(initial.Length);
+        byIdentity = new(source.Count);
         Entry previous = null;
         bool sorted = true;
-        foreach (int index in order.Indexes)
+        for (int position = 0; position < initial.Length; position++)
         {
+            int index = order.Indexes[position];
             Entry entry = Capture(index);
             sorted &= previous == null || Compare(previous, entry) <= 0;
             previous = entry;
-            initial.Add(entry);
+            initial[position] = entry;
             byIndex.Add(index, entry);
             AddFolder(entry.Folder);
         }
-        observe?.Invoke("order_buffer", initial.Count);
-        if (!sorted) { initial.Sort(Compare); }
-        entries = initial.ToImmutable();
+        observe?.Invoke("order_buffer", initial.Length);
+        if (!sorted) { Array.Sort(initial, Compare); }
+        entries = ImmutableList.CreateRange(initial);
         for (int i = 0; i < source.Count; i++)
         {
-            byIdentity.TryAdd(source[i].SelectionIdentity, i);
+            ChartListSourceRow row = source[i];
+            byIdentity.TryAdd(row.SelectionIdentity, i);
             observe?.Invoke("hash_dependency_visit", 1);
-            AddKey(byMd5, source[i].ReferenceMd5, i);
-            AddKey(bySha256, source[i].ReferenceSha256, i);
-            if ((source[i].PackageEntry != null || source[i].UsesCatalogCurrentValues) && source[i].Token is OwnedChartToken token)
+            AddKey(byMd5, row.ReferenceMd5, i);
+            AddKey(bySha256, row.ReferenceSha256, i);
+            if ((row.PackageEntry != null || row.UsesCatalogCurrentValues) && row.Token is OwnedChartToken token)
             {
                 if (!byToken.TryGetValue(token, out HashSet<int> indexes)) { byToken.Add(token, indexes = []); }
                 indexes.Add(i);
@@ -162,7 +166,8 @@ internal sealed class ChartSubsetViewOrder
     private Entry Capture(int index)
     {
         observe?.Invoke("order_key", 1);
-        return new(index, ChartListOrder.CaptureKey(source[index], order.ColumnName), source[index].Folder);
+        ChartListSourceRow row = source[index];
+        return new(index, ChartListOrder.CaptureKey(row, order.ColumnName), row.Folder);
     }
     private int Compare(Entry left, Entry right)
     {

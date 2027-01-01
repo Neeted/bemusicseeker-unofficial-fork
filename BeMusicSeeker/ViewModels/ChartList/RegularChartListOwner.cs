@@ -2118,6 +2118,8 @@ internal sealed partial class RegularChartListOwner : IDisposable
                 out sourceGenerationAtLookup,
                 out sortKeyGenerationAtLookup);
             rowCount = sourceRows.Count;
+            // 列ごとの並列処理が同じ行配列を重複して作らないよう、先に一度だけ用意します。
+            _ = (sourceRows as NormalLibrarySourceRows)?.GetOrderedRows();
             if (!IsCurrentVirtualGeneration(sourceGenerationAtLookup, sortKeyGenerationAtLookup))
             {
                 staleSkippedCount = descriptorCount;
@@ -2166,7 +2168,7 @@ internal sealed partial class RegularChartListOwner : IDisposable
                             out bool cacheHit,
                             out _,
                             out _,
-                            out _);
+                            out _, allowParallelSort: false);
                         if (cacheHit)
                         {
                             Interlocked.Increment(ref stageCacheHitCount);
@@ -3430,10 +3432,10 @@ internal sealed partial class RegularChartListOwner : IDisposable
             + " orderedRows=" + (result.Order?.Count ?? 0)
             + " viewRowsCreated=" + (result.RowsView?.RealizedRowCount ?? 0)
             + " distinctFolderCount=" + result.DistinctFolderCount
-            + " summaryFolderCountReuse=" + result.SummaryCacheHit
             + " sourceRowsReuse=" + result.SourceRowsCacheHit
             + " orderCacheLookupMs=" + result.OrderCacheLookupMs
             + " orderBuildMs=" + result.OrderBuildMs
+            + " viewBuildMs=" + result.ViewBuildMs
             + " totalMs=" + request.Stopwatch.ElapsedMilliseconds);
     }
 
@@ -3498,6 +3500,7 @@ internal sealed partial class RegularChartListOwner : IDisposable
             + " sourceRowsSignature=" + result.SourceRowsSignature
             + " orderCacheLookupMs=" + result.OrderCacheLookupMs
             + " orderBuildMs=" + result.OrderBuildMs
+            + " viewBuildMs=" + result.ViewBuildMs
             + " totalMs=" + request.Stopwatch.ElapsedMilliseconds);
     }
 
@@ -3767,9 +3770,6 @@ internal sealed partial class RegularChartListOwner : IDisposable
         }
 
         ChartListOrder order = fullOrder.WithIndexes(viewOrderedIndexes);
-        int distinctFolderCount = -1;
-        bool summaryCacheHit = false;
-
         stageStartMs = stopwatch.ElapsedMilliseconds;
         ChartListVirtualView rowsView = null;
         rowsView = new ChartListVirtualView(
@@ -3778,13 +3778,14 @@ internal sealed partial class RegularChartListOwner : IDisposable
             row => ReferenceEquals(mainChartList.Rows, rowsView)
                 ? CreateVirtualRow(request.Library, row)
                 : mainChartList.RowProjection.CreateSubsetRow(request.Library, row, includeResourceHealth: true),
-            distinctFolderCount,
-            CreateNormalFilter(request), scorePosition: scorePosition,
+            normalFilter: CreateNormalFilter(request), scorePosition: scorePosition,
             selectionScope: request.ScoreViewerCatalogue == null
                 ? (request.Library, request.IncludeBmsonRows, request.TreeFilter?.Kind, request.TreeFilter?.Term)
                 : (request.Library, MainViewUpdateMode.ScoreViewerUnregisteredFilterSelected),
             isScoreViewerUnregistered: request.ScoreViewerCatalogue != null);
-        distinctFolderCount = rowsView.DistinctFolderCount;
+        int distinctFolderCount = rowsView.DistinctFolderCount;
+        long viewBuildMs = stopwatch.ElapsedMilliseconds - stageStartMs;
+        stageStartMs += viewBuildMs;
         presentation = RegularChartListPresentationResult.ForVirtual(
                 new MainChartListRowsApplyRequest
                 {
@@ -3816,14 +3817,14 @@ internal sealed partial class RegularChartListOwner : IDisposable
             distinctFolderCount,
             sourceRowsCacheHit,
             sortCacheHit,
-            summaryCacheHit,
             sourceRowsMs,
             folderStageMs,
             keywordStageMs,
             modeStageMs,
             sortStageMs,
             orderCacheLookupMs,
-            orderBuildMs);
+            orderBuildMs,
+            viewBuildMs);
     }
 
     internal RegularVirtualChartSubsetApplyResult TryApplyVirtualChartSubset(
@@ -3943,16 +3944,6 @@ internal sealed partial class RegularChartListOwner : IDisposable
         }
 
         ChartListOrder order = fullOrder.WithIndexes(viewOrderedIndexes);
-        int distinctFolderCount = CountDistinctFoldersByIndex(
-            sourceRows,
-            viewOrderedIndexes,
-            () => lease.Token.IsCancellationRequested,
-            out _,
-            out _);
-        if (lease.Token.IsCancellationRequested)
-        {
-            return default;
-        }
         stageStartMs = stopwatch.ElapsedMilliseconds;
         var rowsView = new ChartListVirtualView(
             sourceRows,
@@ -3961,9 +3952,12 @@ internal sealed partial class RegularChartListOwner : IDisposable
                 request.Library,
                 row,
                 request.ApplyResourceHealthProjection),
-            distinctFolderCount, CreateSubsetFilter(request.KeywordFilter, request.ModeFilter), scoreInput, scorePosition,
-            (kind, count) => mainChartList.RowProjection.NormalInputWorkObserver?.Invoke(kind, count), referenceInput, catalogRevision,
+            normalFilter: CreateSubsetFilter(request.KeywordFilter, request.ModeFilter), scoreInput: scoreInput, scorePosition: scorePosition,
+            observeWork: (kind, count) => mainChartList.RowProjection.NormalInputWorkObserver?.Invoke(kind, count), referenceInput: referenceInput, catalogRevision: catalogRevision,
             selectionScope: (request.Library, request.TreeMode, request.SubsetName, request.SourceProjectionMode, request.SelectionContext));
+        int distinctFolderCount = rowsView.DistinctFolderCount;
+        long viewBuildMs = stopwatch.ElapsedMilliseconds - stageStartMs;
+        stageStartMs += viewBuildMs;
         presentation = RegularChartListPresentationResult.ForVirtual(
                 new MainChartListRowsApplyRequest
                 {
@@ -3998,7 +3992,8 @@ internal sealed partial class RegularChartListOwner : IDisposable
             sortStageMs,
             sortCacheHit,
             orderCacheLookupMs,
-            orderBuildMs);
+            orderBuildMs,
+            viewBuildMs);
     }
 
     private ChartListOrder GetOrCreateVirtualChartSubsetOrder(
@@ -4071,7 +4066,7 @@ internal sealed partial class RegularChartListOwner : IDisposable
         out long keywordStageMs,
         out long modeStageMs)
     {
-        int[] indexes = [.. (orderedIndexes ?? []).Where(index => sourceRows != null && index >= 0 && index < sourceRows.Count)];
+        int[] indexes = [.. orderedIndexes];
         var stageStopwatch = Stopwatch.StartNew();
         if (keywordQuery != null && keywordQuery.HasTokens)
         {
@@ -4179,7 +4174,7 @@ internal sealed partial class RegularChartListOwner : IDisposable
         out bool cacheHit,
         out NormalLibrarySortCacheKey cacheKey,
         out long orderCacheLookupMs,
-        out long orderBuildMs, int? scorePosition = null)
+        out long orderBuildMs, int? scorePosition = null, bool allowParallelSort = true)
     {
         var lookupStopwatch = Stopwatch.StartNew();
         int rowCount = sourceRows?.Count ?? 0;
@@ -4214,7 +4209,7 @@ internal sealed partial class RegularChartListOwner : IDisposable
 
         lookupStopwatch.Stop();
         var buildStopwatch = Stopwatch.StartNew();
-        if (!ChartListOrder.TryCreate(sourceRows, normalizedColumnName, direction, out ChartListOrder order))
+        if (!ChartListOrder.TryCreate(sourceRows, normalizedColumnName, direction, out ChartListOrder order, allowParallelSort))
         {
             throw new ArgumentException("Unsupported virtual normal library sort column.", nameof(columnName));
         }
@@ -4255,7 +4250,9 @@ internal sealed partial class RegularChartListOwner : IDisposable
         out long modeStageMs,
         Func<ChartListSourceRow, bool> candidateFilter = null)
     {
-        int[] indexes = [.. (orderedIndexes ?? []).Where(index => sourceRows != null && index >= 0 && index < sourceRows.Count)];
+        // 局所更新後の入力は順序だけを再利用して絞り込むことがあるため、整列を通らない場合もここで行配列を用意します。
+        sourceRows = (sourceRows as NormalLibrarySourceRows)?.GetOrderedRows() ?? sourceRows;
+        int[] indexes = [.. orderedIndexes];
         var stageStopwatch = Stopwatch.StartNew();
         if (treeFilter != null || candidateFilter != null)
         {
@@ -4287,45 +4284,6 @@ internal sealed partial class RegularChartListOwner : IDisposable
         modeFilteredCount = indexes.Length;
         modeStageMs = stageStopwatch.ElapsedMilliseconds;
         return indexes;
-    }
-
-    internal static int CountDistinctFoldersByIndex(
-        IReadOnlyList<ChartListSourceRow> sourceRows,
-        IReadOnlyList<int> orderedIndexes,
-        Func<bool> shouldStop,
-        out int scannedIndexCount,
-        out bool stopped)
-    {
-        scannedIndexCount = 0;
-        stopped = false;
-        if (sourceRows == null || orderedIndexes == null)
-        {
-            return -1;
-        }
-
-        var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        for (int position = 0; position < orderedIndexes.Count; position++)
-        {
-            if (position > 0
-                && (position & 1023) == 0
-                && shouldStop?.Invoke() == true)
-            {
-                stopped = true;
-                break;
-            }
-            int sourceIndex = orderedIndexes[position];
-            scannedIndexCount++;
-            if (sourceIndex < 0 || sourceIndex >= sourceRows.Count)
-            {
-                continue;
-            }
-            string folder = sourceRows[sourceIndex]?.Folder;
-            if (!string.IsNullOrWhiteSpace(folder))
-            {
-                folders.Add(folder);
-            }
-        }
-        return folders.Count;
     }
 
     private RegularChartListTerminalResult TryCommitCore(
@@ -5396,7 +5354,8 @@ internal readonly struct RegularVirtualChartSubsetApplyResult
         long sortMs,
         bool sortCacheHit,
         long orderCacheLookupMs,
-        long orderBuildMs)
+        long orderBuildMs,
+        long viewBuildMs)
     {
         Terminal = terminal;
         RowsView = rowsView;
@@ -5414,13 +5373,14 @@ internal readonly struct RegularVirtualChartSubsetApplyResult
         SortCacheHit = sortCacheHit;
         OrderCacheLookupMs = orderCacheLookupMs;
         OrderBuildMs = orderBuildMs;
+        ViewBuildMs = viewBuildMs;
     }
 
     /// <summary>UIの同じ要求leaseで採用した終端を、構築済みの計測結果へ結び付けます。</summary>
     internal RegularVirtualChartSubsetApplyResult WithTerminal(RegularChartListTerminalResult terminal)
         => new(terminal, RowsView, Order, SortCacheKey, SourceRowCount, KeywordCount, ModeCount,
             DistinctFolderCount, SourceRowsSignature, SourceRowsMs, KeywordMs, ModeMs, SortMs,
-            SortCacheHit, OrderCacheLookupMs, OrderBuildMs);
+            SortCacheHit, OrderCacheLookupMs, OrderBuildMs, ViewBuildMs);
 
     internal bool WasCommitted => Terminal.WasCommitted;
     internal RegularChartListTerminalResult Terminal { get; }
@@ -5439,6 +5399,8 @@ internal readonly struct RegularVirtualChartSubsetApplyResult
     internal bool SortCacheHit { get; }
     internal long OrderCacheLookupMs { get; }
     internal long OrderBuildMs { get; }
+    /// <summary>表示順と逆引きの構築時間です。画面への反映は含みません。</summary>
+    internal long ViewBuildMs { get; }
 }
 
 internal readonly struct RegularVirtualNormalLibraryApplyResult
@@ -5455,14 +5417,14 @@ internal readonly struct RegularVirtualNormalLibraryApplyResult
         int distinctFolderCount,
         bool sourceRowsCacheHit,
         bool sortCacheHit,
-        bool summaryCacheHit,
         long sourceRowsMs,
         long folderMs,
         long keywordMs,
         long modeMs,
         long sortMs,
         long orderCacheLookupMs,
-        long orderBuildMs)
+        long orderBuildMs,
+        long viewBuildMs)
     {
         Terminal = terminal;
         RowsView = rowsView;
@@ -5475,7 +5437,6 @@ internal readonly struct RegularVirtualNormalLibraryApplyResult
         DistinctFolderCount = distinctFolderCount;
         SourceRowsCacheHit = sourceRowsCacheHit;
         SortCacheHit = sortCacheHit;
-        SummaryCacheHit = summaryCacheHit;
         SourceRowsMs = sourceRowsMs;
         FolderMs = folderMs;
         KeywordMs = keywordMs;
@@ -5483,6 +5444,7 @@ internal readonly struct RegularVirtualNormalLibraryApplyResult
         SortMs = sortMs;
         OrderCacheLookupMs = orderCacheLookupMs;
         OrderBuildMs = orderBuildMs;
+        ViewBuildMs = viewBuildMs;
     }
 
     internal bool WasCommitted => Terminal.WasCommitted;
@@ -5497,7 +5459,6 @@ internal readonly struct RegularVirtualNormalLibraryApplyResult
     internal int DistinctFolderCount { get; }
     internal bool SourceRowsCacheHit { get; }
     internal bool SortCacheHit { get; }
-    internal bool SummaryCacheHit { get; }
     internal long SourceRowsMs { get; }
     internal long FolderMs { get; }
     internal long KeywordMs { get; }
@@ -5505,12 +5466,14 @@ internal readonly struct RegularVirtualNormalLibraryApplyResult
     internal long SortMs { get; }
     internal long OrderCacheLookupMs { get; }
     internal long OrderBuildMs { get; }
+    /// <summary>表示順と逆引きの構築時間です。画面への反映は含みません。</summary>
+    internal long ViewBuildMs { get; }
 
     /// <summary>ワーカーで構築した同じ候補へ、UI採用と必要配送後の終端を結びます。</summary>
     internal RegularVirtualNormalLibraryApplyResult WithTerminal(RegularChartListTerminalResult terminal)
         => new(terminal, RowsView, Order, SortCacheKey, SourceRowCount, FolderCount, KeywordCount, ModeCount,
-            DistinctFolderCount, SourceRowsCacheHit, SortCacheHit, SummaryCacheHit, SourceRowsMs, FolderMs,
-            KeywordMs, ModeMs, SortMs, OrderCacheLookupMs, OrderBuildMs);
+            DistinctFolderCount, SourceRowsCacheHit, SortCacheHit, SourceRowsMs, FolderMs,
+            KeywordMs, ModeMs, SortMs, OrderCacheLookupMs, OrderBuildMs, ViewBuildMs);
 
     internal static RegularVirtualNormalLibraryApplyResult NotCommitted() => default;
 }

@@ -833,6 +833,22 @@ public sealed class LibraryChartRowSortEngineTests
         Assert.AreEqual(expected, string.Join(",", sorted.Select(row => row.Title + row.EntryOrder)));
     }
 
+    /// <summary>プレイリスト詳細を題名で並べるとき、大小文字だけが違う題名は同値とし、方向によらず表の基準順の昇順に並ぶことを確認します。</summary>
+    [TestMethod]
+    [TestCategory("SortEngine")]
+    [DataRow(ListSortDirection.Ascending, "1,2,3,0")]
+    [DataRow(ListSortDirection.Descending, "0,1,2,3")]
+    public void PlaylistDetailSortEngine_EqualTitlesKeepEntryOrder(ListSortDirection direction, string expected)
+    {
+        static PlaylistDetailSourceRow Row(string title, long order)
+            => new(new BMSTableEntry { md5 = new string('9', 32), title = title }, null, entryOrder: order);
+        PlaylistDetailSourceRow[] rows = [Row("same", 3), Row("SAME", 2), Row("Same", 1), Row("Z", 0)];
+
+        List<PlaylistDetailSourceRow> sorted = PlaylistDetailSortEngine.Sort(rows, new ChartListSortParameters { ColumnsName = nameof(PlaylistDetailRow.Title), Direction = direction }, out _);
+
+        Assert.AreEqual(expected, string.Join(",", sorted.Select(row => row.EntryOrder)));
+    }
+
     /// <summary>beatoraja DBから直接読むlamp整数の互換値と表示名を維持し、未知lampも数値で表示して欠落させません。</summary>
     [TestMethod]
     [TestCategory("SortEngine")]

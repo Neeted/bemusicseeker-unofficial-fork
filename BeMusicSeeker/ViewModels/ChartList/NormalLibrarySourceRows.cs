@@ -7,7 +7,7 @@ using BeMusicSeeker.Models.BmsLibraryInternal;
 
 namespace BeMusicSeeker.ViewModels;
 
-/// <summary>捕捉したカタログrootから通常一覧を投影します。不変値の投影だけを共有し、変更ごとの全件長配列を持ちません。</summary>
+/// <summary>捕捉したカタログrootから通常一覧を投影します。不変値の投影だけを共有し、全件を読む処理が使う行配列は局所変更で作りません。</summary>
 internal sealed class NormalLibrarySourceRows : IReadOnlyList<ChartListSourceRow>
 {
     private readonly Func<ChartFile, ChartListSourceRow> project;
@@ -15,6 +15,8 @@ internal sealed class NormalLibrarySourceRows : IReadOnlyList<ChartListSourceRow
     private readonly Action<string, int> observeWork;
     private ImmutableDictionary<string, ImmutableHashSet<OwnedChartToken>> tokensByMd5;
     private ImmutableDictionary<string, ImmutableHashSet<OwnedChartToken>> tokensBySha256;
+    // 木の添字検索と投影辞書の検索を、整列・絞込み・順序構築・検索の行ごとに繰り返さないための基準順の配列です。次の入力へは引き継ぎません。
+    private ChartListSourceRow[] orderedRows;
 
     /// <summary>同じ確定時点の値・所属・順序を保持します。行getterで可変の現在値を検索しません。</summary>
     internal NormalLibrarySourceRows(BMSLibrary library, CatalogChartCollectionSnapshot snapshot,
@@ -50,8 +52,19 @@ internal sealed class NormalLibrarySourceRows : IReadOnlyList<ChartListSourceRow
     /// <summary>非同期候補の採用時だけ現在の確定版と照合します。</summary>
     internal bool IsCurrent => Library == null || Snapshot.CatalogRevision == Library.CatalogRevision;
     public int Count => Snapshot.BmsRows.Count + (IncludeBmsonRows ? Snapshot.BmsonRows.Count : 0);
-    public ChartListSourceRow this[int index] => Project(index < Snapshot.BmsRows.Count
+    public ChartListSourceRow this[int index] => orderedRows is { } rows ? rows[index] : Project(index < Snapshot.BmsRows.Count
         ? Snapshot.BmsRows[index] : Snapshot.BmsonRows[index - Snapshot.BmsRows.Count]);
+
+    /// <summary>基準順の全行を返します。呼出し側は変更しません。局所更新後の入力では最初の全件処理で一度だけ作ります。</summary>
+    internal ChartListSourceRow[] GetOrderedRows()
+    {
+        PrepareForOrder();
+        if (orderedRows is { } prepared) { return prepared; }
+        var rows = new ChartListSourceRow[Count];
+        int index = 0;
+        foreach (ChartListSourceRow row in this) { rows[index++] = row; }
+        return orderedRows = rows;
+    }
 
     /// <summary>確定結果の構造共有rootを使う次の入力を作ります。現在カタログは捕捉し直しません。</summary>
     internal NormalLibrarySourceRows WithSnapshot(CatalogChartCollectionSnapshot snapshot, IReadOnlyList<CatalogChartChange> changes,
@@ -247,6 +260,8 @@ internal sealed class NormalLibrarySourceRows : IReadOnlyList<ChartListSourceRow
         ImmutableDictionary<string, ImmutableHashSet<OwnedChartToken>>.Builder sha256 = md5 != null
             ? ImmutableDictionary.CreateBuilder<string, ImmutableHashSet<OwnedChartToken>>(StringComparer.OrdinalIgnoreCase) : null;
         ImmutableDictionary<ChartFile, ChartListSourceRow>.Builder initialProjections = md5 != null ? projections.ToBuilder() : null;
+        ChartListSourceRow[] initialRows = md5 != null ? new ChartListSourceRow[Count] : null;
+        int initialIndex = 0;
         ChartListSourceRow ProjectInitial(ChartFile chart)
         {
             if (md5 != null && chart.Token != null)
@@ -262,6 +277,7 @@ internal sealed class NormalLibrarySourceRows : IReadOnlyList<ChartListSourceRow
                 ObserveProjection(chart);
                 initialProjections.Add(chart, row = project(chart));
             }
+            initialRows[initialIndex++] = row;
             return row;
         }
         foreach (ChartFile chart in Snapshot.BmsRows) { yield return ProjectInitial(chart); }
@@ -274,6 +290,7 @@ internal sealed class NormalLibrarySourceRows : IReadOnlyList<ChartListSourceRow
             tokensBySha256 = sha256.ToImmutable();
             tokensByMd5 = md5.ToImmutable();
             projections = initialProjections.ToImmutable();
+            orderedRows = initialRows;
             References.CaptureInitial(ReferenceKeys());
             observeWork?.Invoke("reference_capture", 1);
         }
