@@ -2380,6 +2380,28 @@ For example, a differential chart by itself is typically added to <code>Pending<
 <div class="markdown-alert markdown-alert-caution"><p class="markdown-alert-title">Caution</p><p>With the default settings, packages temporarily extracted from archives or URLs are deleted when the app exits, even while shown in Pending, and are not restored on the next startup. Install packages you need before exiting. To keep them, turn off the setting described in <a href="#temporary-file-cleanup">Temporary File Cleanup</a>. Source folders and source archives you select directly are excluded from this temporary-file cleanup.</p></div>
 <p>When you open the Pending root or an individual package, an operation bar with <code>Estimate</code>, <code>Set first candidate</code>, <code>Install</code>, and <code>Clear</code> appears below the search field. Select charts in the central list and use these buttons for the same actions as <code>Estimate install destination</code>, <code>Set first candidate as INSTL DST</code>, <code>Install to estimated install destination</code>, and <code>Clear install destination</code> in the context menu. Use Ctrl / Shift to select multiple charts. Charts belonging to the same package are processed together as a package, just as with the context menu. All four buttons are disabled when no charts are selected.</p>
 <p><code>Estimate</code> only estimates the destination. Check the results before clicking <code>Install</code>. Estimation that keeps unrelated candidates and installation as new remain available from the context menu.</p>
+<p>The checkboxes on the right of the operation bar let you change the following settings without leaving Pending. You can use them even when no charts are selected. Changes are saved automatically and also appear in the settings window.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Checkbox</th>
+<th>Corresponding setting</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Hold new packages</td>
+<td><code>Install</code> → <code>Add packages to pending instead of automatically installing them, even when identified as new</code></td>
+<td>Adds packages to Pending even when they are identified as new. Applies from the next import.</td>
+</tr>
+<tr>
+<td>Auto-clean temp folder</td>
+<td><code>Advanced</code> → <code>Temporary folder</code> → <code>Clean up the temporary folder automatically</code></td>
+<td>Deletes temporary files when you exit the app or remove packages from the Pending list. See <a href="#temporary-file-cleanup">Temporary File Cleanup</a> for details.</td>
+</tr>
+</tbody>
+</table></div>
 <p>Turning ON automatic installation leaves existing pending packages in place. For destinations determined through manual estimation, candidate selection, or text entry, use <code>Install to estimated install destination</code> to install them.</p>
 <h4 id="checking-destinations-and-warning">Checking Destinations and WARNING</h4>
 <div class="table-scroll"><table>

@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
@@ -12,13 +15,14 @@ using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Wpf;
 using BeMusicSeeker.ViewModels;
 using BeMusicSeeker.Views;
+using BeMusicSeeker.Views.Dialogs;
 
 namespace BeMusicSeeker.Tests;
 
 
 public sealed partial class MainWindowPackageMaintenanceWpfTests
 {
-    /// <summary>保留rootと個別表示だけで検索下・一覧上へ現れ、他区分・概要では高さを残さず、履歴バーとも排他的に表示します。</summary>
+    /// <summary>保留rootと個別表示だけで検索下・一覧上へ現れ、他区分・概要では高さを残さず、履歴バーとも排他的に表示します。設定の切替えはボタンの後に並び、一行に収まらない幅では二つまとめて次の行へ移り、切れません。</summary>
     /// <remarks>実ApplyRowsからcompiled Bindingと実配置までを確認し、区分の分類判断は既存の一覧テストへ任せます。</remarks>
     [TestMethod]
     public void PendingInstallBar_TracksPresentedSectionAndCollapsesOutsidePending()
@@ -32,6 +36,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                 var history = (Border)window.FindName("playHistorySummaryBar");
                 var search = (Border)window.FindName("mainTableToolbar");
                 var table = (CustomTableView)window.FindName("customTableView");
+                (CheckBox keep, CheckBox auto) = PendingBarSettings(window);
                 var pendingRoot = (TreeViewItem)window.FindName("treeViewItemInstallPending");
                 PackageChartEntry entry = CreatePendingBarEntry("A");
                 var package = ChartPackage.FromChartEntries([entry]);
@@ -46,6 +51,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                 child.IsSelected = true;
                 PresentPendingBarRows(vm, [LibraryChartRow.FromPackageChartEntry(entry)]);
                 AssertVisiblePendingBar();
+                AssertSettingsWrapTogether();
 
                 // 通常・導入済み・保守・playlist詳細・履歴は同じAuto行に余白を残しません。
                 foreach (MainViewUpdateMode mode in new[] { MainViewUpdateMode.FolderFilterSelected,
@@ -68,12 +74,49 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                 TestUiDispatcherHost.ProcessQueuedPresentation();
                 AssertVisiblePendingBar();
 
+                void AssertSettingsWrapTogether()
+                {
+                    // バー自身の幅を指定し、フォント・画面・右ペインの最小幅に結果を左右されないようにします。
+                    SetBarWidth(1200);
+                    Rect last = BoundsInBar(PendingBarButtons(window)[^1]);
+                    Rect wideKeep = BoundsInBar(keep);
+                    Rect wideAuto = BoundsInBar(auto);
+                    double wideHeight = bar.ActualHeight;
+                    Assert.IsTrue(last.Right <= wideKeep.Left && wideKeep.Right <= wideAuto.Left, "ボタン、新規でも保留、自動整理の順に並びます。");
+                    Assert.IsTrue(wideKeep.Top < last.Bottom && last.Top < wideKeep.Bottom && wideAuto.Top < last.Bottom && last.Top < wideAuto.Bottom,
+                        "広い幅ではボタンと同じ行に並びます。");
+
+                    // 自動整理だけが収まらない幅にして、片方だけが折り返す配置と区別します。
+                    SetBarWidth(wideAuto.Right - 1);
+                    last = BoundsInBar(PendingBarButtons(window)[^1]);
+                    Rect narrowKeep = BoundsInBar(keep);
+                    Rect narrowAuto = BoundsInBar(auto);
+                    Assert.IsTrue(narrowKeep.Top >= last.Bottom && narrowAuto.Top >= last.Bottom, "二つとも次の行へ移ります。");
+                    Assert.AreEqual(narrowKeep.Top + narrowKeep.Height / 2, narrowAuto.Top + narrowAuto.Height / 2, 1d);
+                    Assert.IsTrue(narrowAuto.Right <= bar.ActualWidth);
+                    Assert.AreEqual(wideKeep.Width, narrowKeep.Width, 0.5);
+                    Assert.AreEqual(wideAuto.Width, narrowAuto.Width, 0.5);
+                    Assert.IsTrue(bar.ActualHeight > wideHeight);
+                    AssertVisiblePendingBar();
+                    bar.ClearValue(FrameworkElement.WidthProperty);
+                    AssertVisiblePendingBar();
+                }
+                void SetBarWidth(double width)
+                {
+                    bar.Width = width;
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    bar.UpdateLayout();
+                }
+                Rect BoundsInBar(FrameworkElement element)
+                    => new(element.TranslatePoint(new Point(), bar), new Size(element.ActualWidth, element.ActualHeight));
                 void AssertVisiblePendingBar()
                 {
                     TestUiDispatcherHost.ProcessQueuedPresentation();
                     bar.UpdateLayout();
                     Assert.AreEqual(Visibility.Visible, bar.Visibility);
                     Assert.IsTrue(bar.ActualHeight > 0);
+                    Assert.IsTrue(bar.IsAncestorOf(keep) && bar.IsAncestorOf(auto));
+                    Assert.IsTrue(keep.IsVisible && auto.IsVisible);
                     Assert.AreEqual(Visibility.Collapsed, history.Visibility);
                     var parent = (Grid)bar.Parent;
                     double top = bar.TranslatePoint(new Point(), parent).Y;
@@ -85,6 +128,7 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                     TestUiDispatcherHost.ProcessQueuedPresentation();
                     ((Grid)bar.Parent).UpdateLayout();
                     Assert.AreEqual(Visibility.Collapsed, bar.Visibility);
+                    Assert.IsFalse(keep.IsVisible || auto.IsVisible);
                     Assert.AreEqual(0d, ((Grid)bar.Parent).RowDefinitions[Grid.GetRow(bar)].ActualHeight,
                         "同じ行の履歴バーが非表示のときは空白を残しません。");
                 }
@@ -243,7 +287,113 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
             installTreeTerminal: new MainWindowInstallTreeTerminal((_, _) => Task.FromResult(true)));
     }
 
-    /// <summary>6言語の実切替で短縮名と正式tooltip/Automation名が更新され、バー自身の背景がLight/Darkの意味brushへ追従し、ボタンが共通の省スペースボタンスタイルの見た目を保ちます。</summary>
+    /// <summary>設定の切替えは未選択でも使え、切り替えた時点で対応する項目だけを保存し、設定画面側の値と双方向に一致します。一覧の選択とボタンの有効条件は変えず、自動整理をオンに戻しても確認しません。保存に失敗した切替えは保存済みの表示へ戻して一度だけ通知し、その後も連動します。</summary>
+    /// <remarks>項目の取違え、片方向の接続、表示だけが切り替わる誤り、復元でのBindingの喪失を、実コントロールと実ファイルで検出します。自動整理のViewModel単体の保存と失敗は <c>SettingsDialogBehaviorTests</c> が分担します。</remarks>
+    [TestMethod]
+    public void PendingInstallBar_SettingShortcutsSaveImmediatelyAndRevertOnSaveFailure()
+    {
+        using var files = new SettingsFiles();
+        Settings values = TestSettingsFactory.OpenSettings(files.Path);
+        values.StartupSelectInstallPending = false;
+        values.KeepInstallablePackagesPending = false;
+        values.AutoCleanTempDirectory = true;
+        values.Save();
+        var dialogs = new SettingsDialogHarness.RecordingDialogService
+        {
+            MessageResult = UiDialogResult.FromMessageBoxResult(MessageBoxResult.OK)
+        };
+        MainWindowPackageMaintenanceTestHarness.RunConstructorOnly(
+            values,
+            (scope, vm, window) =>
+            {
+                MainWindowPresentationTestHarness.ShowCompiledContent(scope, vm, window);
+                var table = (CustomTableView)window.FindName("customTableView");
+                Button[] buttons = PendingBarButtons(window);
+                (CheckBox keep, CheckBox auto) = PendingBarSettings(window);
+                LibraryChartRow[] rows = [LibraryChartRow.FromPackageChartEntry(CreatePendingBarEntry("A")), LibraryChartRow.FromPackageChartEntry(CreatePendingBarEntry("B"))];
+                PresentPendingBarRows(vm, rows);
+                Assert.AreEqual(0, table.GetSelectedRowsSnapshot().Count);
+                Assert.IsTrue(keep.IsEnabled && auto.IsEnabled);
+                AssertSettings(expectedKeep: false, expectedAuto: true);
+                AssertButtonsEnabled(false);
+
+                Toggle(keep);
+                AssertSettings(expectedKeep: true, expectedAuto: true);
+                Toggle(auto);
+                AssertSettings(expectedKeep: true, expectedAuto: false);
+                AssertButtonsEnabled(false);
+
+                vm.SettingDialog.KeepInstallablePackagesPending = false;
+                vm.SettingDialog.AutoCleanTempDirectory = true;
+                AssertSettings(expectedKeep: false, expectedAuto: true);
+
+                table.SelectRowsByPredicate(_ => true);
+                AssertButtonsEnabled(true);
+                Toggle(keep);
+                Toggle(auto);
+                AssertSettings(expectedKeep: true, expectedAuto: false);
+                Toggle(auto);
+                AssertSettings(expectedKeep: true, expectedAuto: true);
+                CollectionAssert.AreEquivalent(rows, table.GetSelectedRowsSnapshot().Cast<LibraryChartRow>().ToArray());
+                AssertButtonsEnabled(true);
+                Assert.AreEqual(0, dialogs.MessageCount);
+
+                using (File.Open(files.Path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    Toggle(keep);
+                    AssertRejected(expectedMessages: 1);
+                    Toggle(auto);
+                    AssertRejected(expectedMessages: 2);
+                }
+                AssertSettings(expectedKeep: true, expectedAuto: true);
+
+                Toggle(keep);
+                Toggle(auto);
+                AssertSettings(expectedKeep: false, expectedAuto: false);
+                vm.SettingDialog.KeepInstallablePackagesPending = true;
+                vm.SettingDialog.AutoCleanTempDirectory = true;
+                AssertSettings(expectedKeep: true, expectedAuto: true);
+                Assert.AreEqual(2, dialogs.MessageCount);
+                Assert.AreEqual(0, dialogs.ConfirmationCount);
+
+                // 保存は切替えの中で同期に終わるため、画面への反映だけを待ちます。
+                static void Toggle(CheckBox box)
+                {
+                    ((IToggleProvider)new CheckBoxAutomationPeer(box)).Toggle();
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                }
+                void AssertSettings(bool expectedKeep, bool expectedAuto)
+                {
+                    AssertDisplayed(expectedKeep, expectedAuto);
+                    Settings saved = TestSettingsFactory.OpenSettings(files.Path);
+                    Assert.AreEqual(expectedKeep, saved.KeepInstallablePackagesPending);
+                    Assert.AreEqual(expectedAuto, saved.AutoCleanTempDirectory);
+                }
+                void AssertDisplayed(bool expectedKeep, bool expectedAuto)
+                {
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    Assert.AreEqual(expectedKeep, keep.IsChecked);
+                    Assert.AreEqual(expectedAuto, auto.IsChecked);
+                    Assert.AreEqual(expectedKeep, vm.SettingDialog.KeepInstallablePackagesPending);
+                    Assert.AreEqual(expectedAuto, vm.SettingDialog.AutoCleanTempDirectory);
+                }
+                void AssertRejected(int expectedMessages)
+                {
+                    AssertDisplayed(expectedKeep: true, expectedAuto: true);
+                    Assert.AreEqual(expectedMessages, dialogs.MessageCount);
+                    Assert.AreEqual(Resources.Error, dialogs.LastMessageCaption);
+                    StringAssert.Contains(dialogs.LastMessageText, files.Path);
+                }
+                void AssertButtonsEnabled(bool enabled)
+                {
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    foreach (Button button in buttons) { Assert.AreEqual(enabled, button.IsEnabled); }
+                }
+            },
+            dialogService: dialogs);
+    }
+
+    /// <summary>6言語の実切替で短縮名と正式tooltip/Automation名が更新され、バー自身の背景がLight/Darkの意味brushへ追従し、ボタンと設定のチェックボックスが共通スタイルの見た目を保ちます。右ペインの最小幅でも、どの言語の短縮名もバーの幅に収まります。</summary>
     /// <remarks>辞書のキー/非空/整合はLocalizationResourceParityTestsへ分担し、ここではResourceServiceとthemeからcompiled Bindingへの接続だけを確認します。ボタンの配色・状態のテーマ追従は共通スタイルの既存テスト(SettingsControlPresentationTests・DialogPresentationTests)が担当し、画面内に旧スタイル（個別の配色・テンプレート・無効時の不透明度）を残さないことをここで確認します。</remarks>
     [TestMethod]
     public void PendingInstallBar_UpdatesLocalizedNamesAndThemeBrushes()
@@ -260,9 +410,15 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                 Button[] buttons = PendingBarButtons(window);
                 PresentPendingBarRows(vm, [LibraryChartRow.FromPackageChartEntry(CreatePendingBarEntry("A"))]);
                 table.SelectRowsByPredicate(_ => true);
-                AssertToolbarKeepsCanonicalPresentation(buttons);
+                (CheckBox keep, CheckBox auto) = PendingBarSettings(window);
+                AssertToolbarKeepsCanonicalPresentation(buttons, keep);
+                AssertToolbarKeepsCanonicalPresentation([], auto);
                 try
                 {
+                    Window.GetWindow(bar).Width = 600;
+                    TestUiDispatcherHost.ProcessQueuedPresentation();
+                    ColumnDefinition rightPane = ((Grid)bar.Parent).ColumnDefinitions[Grid.GetColumn(bar)];
+                    Assert.AreEqual(rightPane.MinWidth, rightPane.ActualWidth, 0.5, "右ペインが最小幅であることを前提にします。");
                     foreach (string culture in new[] { "ja-JP", "en-US", "fr-FR", "ko-KR", "zh-CN", "zh-TW" })
                     {
                         ResourceService.Current.ChangeCulture(culture);
@@ -274,6 +430,15 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
                             Assert.AreEqual(labels[i], buttons[i].Content);
                             Assert.AreEqual(formalNames[i], buttons[i].ToolTip);
                             Assert.AreEqual(formalNames[i], AutomationProperties.GetName(buttons[i]));
+                        }
+                        Assert.AreEqual(Resources.Pending_install_keep_new, keep.Content);
+                        Assert.AreEqual(Resources.Pending_install_keep_new_tooltip, keep.ToolTip);
+                        Assert.AreEqual(Resources.Pending_install_auto_clean_temp, auto.Content);
+                        Assert.AreEqual(Resources.Pending_install_auto_clean_temp_tooltip, auto.ToolTip);
+                        bar.UpdateLayout();
+                        foreach (CheckBox box in new[] { keep, auto })
+                        {
+                            Assert.IsTrue(box.TranslatePoint(new Point(box.ActualWidth, 0), bar).X <= bar.ActualWidth, $"{culture}: {box.Name}");
                         }
                     }
                     foreach (string theme in new[] { AppThemeService.Light, AppThemeService.Dark })
@@ -303,6 +468,9 @@ public sealed partial class MainWindowPackageMaintenanceWpfTests
 
     private static Button[] PendingBarButtons(MainWindow window)
         => [(Button)window.FindName("pendingInstallEstimateButton"), (Button)window.FindName("pendingInstallFirstCandidateButton"), (Button)window.FindName("pendingInstallExecuteButton"), (Button)window.FindName("pendingInstallClearButton")];
+
+    private static (CheckBox Keep, CheckBox Auto) PendingBarSettings(MainWindow window)
+        => ((CheckBox)window.FindName("pendingInstallKeepNewCheckBox"), (CheckBox)window.FindName("pendingInstallAutoCleanTempCheckBox"));
 
     private static void PresentPendingBarRows(MainWindowViewModel vm, LibraryChartRow[] rows,
         MainViewUpdateMode mode = MainViewUpdateMode.PendingInstallFolderSelected)

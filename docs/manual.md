@@ -1480,6 +1480,13 @@ When you open the Pending root or an individual package, an operation bar with `
 
 `Estimate` only estimates the destination. Check the results before clicking `Install`. Estimation that keeps unrelated candidates and installation as new remain available from the context menu.
 
+The checkboxes on the right of the operation bar let you change the following settings without leaving Pending. You can use them even when no charts are selected. Changes are saved automatically and also appear in the settings window.
+
+| Checkbox | Corresponding setting | Effect |
+| --- | --- | --- |
+| Hold new packages | `Install` → `Add packages to pending instead of automatically installing them, even when identified as new` | Adds packages to Pending even when they are identified as new. Applies from the next import. |
+| Auto-clean temp folder | `Advanced` → `Temporary folder` → `Clean up the temporary folder automatically` | Deletes temporary files when you exit the app or remove packages from the Pending list. See [Temporary File Cleanup](#temporary-file-cleanup) for details. |
+
 Turning ON automatic installation leaves existing pending packages in place. For destinations determined through manual estimation, candidate selection, or text entry, use `Install to estimated install destination` to install them.
 
 #### Checking Destinations and WARNING

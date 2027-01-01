@@ -112,6 +112,18 @@ public class Resources
     /// <summary>保留譜面の操作バーに表示するクリアの短縮名です。</summary>
     public static string Pending_install_clear => ResourceManager.GetString("Pending_install_clear", resourceCulture);
 
+    /// <summary>保留譜面の操作バーで、新規判定でも保留に追加する設定を切り替えるチェックボックスの短縮名です。</summary>
+    public static string Pending_install_keep_new => ResourceManager.GetString("Pending_install_keep_new", resourceCulture);
+
+    /// <summary>新規判定でも保留に追加する設定の、適用時期と対象外を示すツールチップです。</summary>
+    public static string Pending_install_keep_new_tooltip => ResourceManager.GetString("Pending_install_keep_new_tooltip", resourceCulture);
+
+    /// <summary>保留譜面の操作バーで、一時フォルダの自動整理を切り替えるチェックボックスの短縮名です。</summary>
+    public static string Pending_install_auto_clean_temp => ResourceManager.GetString("Pending_install_auto_clean_temp", resourceCulture);
+
+    /// <summary>一時フォルダの自動整理で、保留中のパッケージも削除されることを示すツールチップです。</summary>
+    public static string Pending_install_auto_clean_temp_tooltip => ResourceManager.GetString("Pending_install_auto_clean_temp_tooltip", resourceCulture);
+
     /// <summary>起動時のソートキャッシュ準備範囲の表示文言です。</summary>
     public static string Startup_sort_cache_label => ResourceManager.GetString("Startup_sort_cache_label", resourceCulture);
 

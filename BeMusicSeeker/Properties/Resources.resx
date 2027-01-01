@@ -4054,6 +4054,24 @@ ON：加えて画像・動画などの使用リソースをすべて要求し、
   <data name="Pending_install_clear" xml:space="preserve">
     <value>クリア</value>
   </data>
+  <data name="Pending_install_keep_new" xml:space="preserve">
+    <value>新規でも保留</value>
+  </data>
+  <data name="Pending_install_keep_new_tooltip" xml:space="preserve">
+    <value>新規と判定したパッケージも自動インストールせず、保留に追加します。
+次の取り込みから適用します。
+保留に追加した新規パッケージの導入先は自動推定しません。
+譜面の自動収集には適用しません。</value>
+  </data>
+  <data name="Pending_install_auto_clean_temp" xml:space="preserve">
+    <value>一時フォルダ自動整理</value>
+  </data>
+  <data name="Pending_install_auto_clean_temp_tooltip" xml:space="preserve">
+    <value>オンの間は、アプリの終了時に一時ファイルを削除します。
+保留の一覧から削除したパッケージの一時ファイルも削除します。
+アーカイブやURLから展開した保留中のパッケージも、終了時に削除します。
+オフの間に残したファイルは、オンに戻すと遅くとも次回起動時に削除します。</value>
+  </data>
   <data name="Settings_install_destination_section" xml:space="preserve">
     <value>インストール先</value>
   </data>
