@@ -2574,7 +2574,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         return false;
     }
 
-    private bool TryCreatePlayHistoryDateSearchSnapshot(out PlayHistoryDateSearchTerm snapshot)
+    private bool TryCreatePlayHistoryDateSearchSnapshot(out DateSearchTerm snapshot)
     {
         snapshot = null;
         return base.DataContext is MainWindowViewModel viewModel
@@ -7278,7 +7278,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
         bool hasContextMenuState = TryGetPlayHistoryContextMenuState(row, out PlayHistoryContextMenuState state);
         viewModel.PlayHistory.TryCreateDateSearchSnapshot(
             customTableView?.GetSelectedRowsSnapshot(),
-            out PlayHistoryDateSearchTerm dateSearchSnapshot);
+            out DateSearchTerm dateSearchSnapshot);
 
         CancelRelatedDocumentRequest();
         RightClickActionResolutionInput configuredInput = null;
@@ -7338,7 +7338,7 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector, 
 
     private void playHistoryContextMenuItemAddDateRangeToSearchClick(object sender, RoutedEventArgs e)
     {
-        if (sender is not MenuItem { Tag: PlayHistoryDateSearchTerm dateSearchSnapshot }
+        if (sender is not MenuItem { Tag: DateSearchTerm dateSearchSnapshot }
             || base.DataContext is not MainWindowViewModel viewModel
             || !viewModel.PlayHistory.TryAppendDateSearchSnapshot(
                 dateSearchSnapshot,

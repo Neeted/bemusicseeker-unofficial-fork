@@ -91,6 +91,9 @@ internal sealed class PlaylistDetailSourceRow
 
     internal string memo { get; private set; }
 
+    /// <summary>所属項目の追加日時（<c>adddate</c>）です。保存値をそのまま返し、並べ替えは秒未満も含めて比べます。</summary>
+    internal DateTime AddDate => EntryValue.AddDate;
+
     internal string hash { get; }
 
     internal string sha256 { get; private set; }

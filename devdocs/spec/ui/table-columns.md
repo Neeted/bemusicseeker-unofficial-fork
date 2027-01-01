@@ -132,8 +132,13 @@ LR2互換性警告の画面は、LR2連携モードと単独動作モードの�
 | 27 | `ChartPeakDensity` | `PEAK` | 40 |
 | 28 | `ChartEndDensity` | `END` | 40 |
 | 29 | `PlaylistSymbols` | `PLAYLIST` | 70 |
+| 30 | `AddDate` | `ADD DATE` | 130 |
 
 `BaseCandidate` は、プレイリスト詳細の設定（`PLAYLIST`。未所持のみの表示もこの設定を使います）でだけ表示対象にし、列選択メニューにもプレイリスト詳細でだけ出します。保存済みの列設定にこの列の設定がない場合は、表示する状態で `Url2` の直後の表示位置へ補い、それより後ろの列の表示位置を一つずつ後ろへずらします。他の列の幅・可視性と、列どうしの前後関係は変えません。
+
+`AddDate` は、プレイリスト項目の追加日時（`playlist_entry.adddate`）を `yyyy-MM-dd HH:mm:ss` で表示します。所持・未所持を問わず保存値を時刻帯の変換なしで使い、並べ替えは表示に出ない秒未満も含めて比べます。編集はできません。列の表示対象と列選択メニューの項目は、`BaseCandidate` と同じくプレイリスト詳細だけです。
+
+保存済みの列設定に `AddDate` がない場合は、補完を行わず、初期値（表示、幅130、表示位置は未設定）のまま使います。表示位置が未設定の列は可視列の末尾に並ぶため、既存の設定では右端に表示されます。利用者が列を移動するまで位置は確定せず、幅・位置・表示状態を変更した後はその値を保ちます。日時の検索は[キーワード検索](keyword-search.md#正規表現の表示候補)を参照します。
 
 #### ゼロノート
 
@@ -325,6 +330,7 @@ LR2互換性警告の画面は、LR2連携モードと単独動作モードの�
 | Url1 | `URL1` | 40 | unbounded | true | true | 40 DIPは取得アイコン、広幅は元URLの通常セル |
 | Url2 | `URL2` | 40 | unbounded | true | true | 40 DIPは取得アイコン、広幅は元URLの通常セル |
 | BaseCandidate | `BASE` | 40 | 40 | false | true | 幅固定。プレイリスト詳細にだけ置き、本体候補のある未所持行にフォルダのアイコンを描く（[未所持行の本体候補](../playlist/base-candidates.md#列)） |
+| AddDate | `ADD DATE` | 120 | unbounded | true | true | 中央揃え。プレイリスト詳細にだけ置き、項目の追加日時を表示する |
 | Hash | `MD5 HASH` | 40 | 240 | true | true | 最大幅のみ制限 |
 | Sha256 | `SHA256 HASH` | 40 | 480 | true | true | 最大幅のみ制限 |
 | WavHealth | `WAV` | 40 | 50 | true | true | リソース健全性 |
@@ -396,7 +402,9 @@ URL1/URL2の役割は、保存済みの `Width` だけから復元し、別の�
 | BP% の初期配置、旧設定の補完、表示切替 | `CustomTableColumnSettings`、`CustomTableColumnFactory`、譜面一覧の列選択メニュー | [列設定のテスト](../../../tests/BeMusicSeeker.Core.Tests/CustomTable/CustomTableColumnSettingsTests.cs)で初期化・旧XML・同じ位置の列がある場合の隣接・保存後の利用者の配置を確認する。[列メニューのテスト](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowChartPresentationWpfTests.cs)で通常一覧とプレイリスト詳細の設定切替を確認する。 |
 | BP% の計算・表示と両入力の更新 | `ChartScoreSnapshot.GetBpRatio`、`ChartListOrder`、プレイリスト詳細の並べ替え | [表示とコピー](../../../tests/BeMusicSeeker.Core.Tests/CustomTable/CustomTableColumnFactoryTests.cs)で分母・欠損・0・100%超の表示を確認する。[通常一覧](../../../tests/BeMusicSeeker.Core.Tests/ChartList/RegularChartNormalLibraryRefreshTests.ScoreChanges.cs)と[プレイリスト詳細](../../../tests/BeMusicSeeker.Core.Tests/Playlist/PlaylistCatalogViewChangeTests.cs)で、表示上同値の比率の整列と、BP・NOTES それぞれの変更後の表示と順序を確認する。 |
 | 本体候補列の保存済み設定への一度だけの補完（`Url2` の直後、後ろの列を一つずつ後ろへ） | `CustomTableColumnSettings.EnsureChartInfoColumnDefaults` | `CustomTableColumnSettingsTests` の `SavedPlaylistColumnsWithoutBaseCandidate_InsertVisibleAfterUrl2KeepingOtherChoices`（旧版の保存XML、手組みの配置、`Url2` が非表示、他の表示種別）、`SavedBaseCandidateChoice_SurvivesSaveReloadAndRepeatedCompletion`（補完の重ね掛け・保存・読戻し）、`SavedColumnSettingsFromPreviousVersion_ResaveRemainingElementsAndPreserveUserChoices`（保存要素の集合） |
-| 列選択メニューの本体候補列の項目（`URL2` の直後、プレイリスト詳細でだけ表示、チェックと表示状態の連動） | [`MainWindow.xaml`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.xaml) の `tableColumnHeaderContextMenu` | [`MainWindowChartPresentationWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowChartPresentationWpfTests.cs) の `ColumnHeaderMenu_BaseCandidateItemFollowsPlaylistVisibilityAndTogglesItsLayout` |
+| 追加日時列（`AddDate`）の表示・編集不可・プレイリスト詳細だけの出現、秒未満を含む並べ替え | `CustomTableColumnFactory`、`PlaylistDetailSourceRow.AddDate`、`PlaylistDetailSortEngine` | `CustomTableColumnFactoryTests.AddDateColumn_ShowsStoredTimestampOnlyInPlaylistDetail`（文化圏・時刻帯によらない秒までの表示、所持・未所持行、他の表示種別）、`LibraryChartRowSortEngineTests.PlaylistDetailSortEngine_AddDateUsesStoredValueThenTitleAndEntryOrder`（列の並べ替え名からの実整列と同値順） |
+| 追加日時列の設定がない保存値での右端の表示と、利用者の幅・位置・非表示の保持 | `CustomTableColumnSettings.AddDate`、`CustomTableColumnFactory` | `CustomTableColumnSettingsTests.SavedPlaylistColumnsWithoutAddDate_AppearRightmostAndKeepUserChoices`（旧版の保存XML、保存・読戻し、他の表示種別） |
+| 列選択メニューの本体候補列の項目（`URL2` の直後）と追加日時列の項目（プレイリスト詳細でだけ表示、チェックと表示状態の連動） | [`MainWindow.xaml`](../../../BeMusicSeeker/Views/MainWindow/MainWindow.xaml) の `tableColumnHeaderContextMenu` | [`MainWindowChartPresentationWpfTests`](../../../tests/BeMusicSeeker.Windows.Tests/MainWindow/MainWindowChartPresentationWpfTests.cs) の `ColumnHeaderMenu_PlaylistOnlyItemsFollowPlaylistVisibilityAndToggleTheirLayouts` |
 | 導入先候補0・1・2件と設定先有無、表示装飾と生パスの分離 | [`CustomTableColumnFactory`](../../../BeMusicSeeker/Views/CustomTable/CustomTableColumn.cs) の `InstallDst` | [`CustomTableColumnFactoryTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/CustomTable/CustomTableColumnFactoryTests.cs)、[`CustomTableColumnFactoryTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTableColumnFactoryTests.cs) の `InstallDestinationCell_DecoratesCandidatesWithoutChangingEditPaths`: 6通りの表示、編集初期値、セルコピー・TSVの生パス、モデルの導入先、候補項目を確認する。 |
 | 候補の印と長い導入先の省略表示 | `CustomTableColumnFactory`、`CustomTableSurface` | [`CustomTablePhase6CacheTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/CustomTable/CustomTablePhase6CacheTests.cs)、[`CustomTablePhase6CacheTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTablePhase6CacheTests.cs) の `InstallDestinationCell_RendersCandidateMarkerInsideNarrowCell`: 幅250px・既定行高で実列を描画し、候補0・1・2件と設定先有無について、長いパスが省略されても候補の印の字形がセルのクリップ内に残ることを確認する。 |
 | 省略判定と描画の書体・文字列の一致 | [`CustomTableTextLayoutCache`](../../../BeMusicSeeker/Views/CustomTable/CustomTableTextLayoutCache.cs) | [`CustomTableTextLayoutCacheTests`（Core）](../../../tests/BeMusicSeeker.Core.Tests/CustomTable/CustomTableTextLayoutCacheTests.cs)、[`CustomTableTextLayoutCacheTests`（Windows）](../../../tests/BeMusicSeeker.Windows.Tests/CustomTable/CustomTableTextLayoutCacheTests.cs) |

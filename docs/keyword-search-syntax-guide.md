@@ -26,6 +26,7 @@ Available search fields vary by screen. You can always check the candidates show
 | Anything outside a backup folder | `-path:backup` |
 | Charts referenced by a playlist | `playlist:"Satellite Sub"` |
 | Play Log entries from a date | `date:2026-08-27` |
+| Charts added in August 2026, in Playlist detail | `month:2026-08` |
 
 Separate conditions with spaces. Only rows matching every condition are shown.
 
@@ -226,12 +227,13 @@ title:alpha|beta
 | `memo` | Memo; Playlist detail only |
 | `base` | Whether an unowned chart has base candidates; Playlist detail only. `true` matches unowned rows with candidates, and `false` matches unowned rows without candidates. Owned rows match neither |
 | `comment` | Comment; Playlist detail only |
+| `date` / `year` / `month` | Date and time, year, or month in the `ADD DATE` column; Playlist detail only. See [Search by Date and Time](#search-by-date-and-time) for the formats |
 
 `RATE` is displayed as a percentage, but numeric conditions and regular expressions use a value from 0 to 1. `rate:>=0.8` matches 80% or higher; `rate:re:^0[.]8$` matches 80%. Regular expressions also use `.` as the decimal separator.
 
 `WAV`, `BGA`, and `MOVIE` use the same 0 to 1 scale. `wav:<1` matches charts with missing audio files, and `wav:1` matches charts with all of them. Use `bga:undefined` for charts whose column shows `-`, and `bga:defined` for charts that show a value.
 
-Without a field, the main chart list searches TITLE, ARTIST, GENRE, TAG, PATH, playlist display symbols, MD5, and SHA256. Playlist detail also searches memo and comment.
+Without a field, the main chart list searches TITLE, ARTIST, GENRE, TAG, PATH, playlist display symbols, MD5, and SHA256. Playlist detail also searches memo and comment. To search the added date, specify a field such as `date`.
 
 ### Playlist List
 
@@ -245,8 +247,9 @@ Without a field, the main chart list searches TITLE, ARTIST, GENRE, TAG, PATH, p
 | `symbol` | Display symbol |
 | `header` | Header URL |
 | `data` | Data URL |
+| `date` / `year` / `month` | Date and time, year, or month in the `LAST UPDATE` column. See [Search by Date and Time](#search-by-date-and-time) for the formats |
 
-Without a field, the Playlist list searches all the information shown in this table.
+Without a field, the Playlist list searches all the information shown in this table except the update date.
 
 While you type, this screen suggests Search fields but not Search values.
 
@@ -357,11 +360,17 @@ clear:HC
 oldclear:NC newclear:HC
 ```
 
-### Search by Play Date and Time
+### Search by Date and Time
 
-In Play Log, you can enter a date, a date and time, or a period.
+You can enter a date, a date and time, or a period on the following screens. The formats are the same on all of them.
 
-For a specific time, an easy option is to copy the displayed DATE value, place it in double quotes, and add `date:` before it.
+| Screen | Column searched |
+| :--- | :--- |
+| Play Log | `DATE` |
+| Playlist detail | `ADD DATE` |
+| Playlist list | `LAST UPDATE` |
+
+For a specific time, an easy option is to copy the value shown in the column, place it in double quotes, and add `date:` before it.
 
 ```text
 date:2026-08-27
@@ -371,7 +380,7 @@ date:"2026/08/27 10:22:50"
 date:"2026/08/27 10:22:50..2026/08/27 11:04:12"
 ```
 
-A period includes plays at both its start and end times.
+A period includes rows at exactly its start and end times. To narrow by year or month, enter a condition such as `year:2026`, `month:2026-08`, or `month:8`.
 
 You can also select two or more Play Log rows, right-click, and choose **Add period to search**. This adds a period from the earliest through the latest selected play while keeping the conditions already in the search box.
 

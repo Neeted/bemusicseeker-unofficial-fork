@@ -407,6 +407,7 @@ public sealed class CustomTableColumnSettingsTests
                 foreach (string column in new[]
                 {
                     nameof(CustomTableColumnSettings.BaseCandidate),
+                    nameof(CustomTableColumnSettings.AddDate),
                     nameof(CustomTableColumnSettings.BpPercent),
                     nameof(CustomTableColumnSettings.PlayHistoryPlayClear),
                     nameof(CustomTableColumnSettings.PlayHistoryPlayBp),
@@ -576,6 +577,52 @@ public sealed class CustomTableColumnSettingsTests
             Assert.IsFalse(CustomTableColumnFactory.CreateMainColumns(restored).Any(column => column.Id == "BaseCandidate"), "非表示の選択は列にも反映される。");
         }
         finally { if (Directory.Exists(directory)) { Directory.Delete(directory, recursive: true); } }
+    }
+
+    /// <summary>
+    /// 追加日時列（AddDate）の設定を持たない旧版の保存値では、補完なしでプレイリスト詳細の可視列の右端に現れ、そのまま保存・再読込みしても右端に留まり、
+    /// 利用者が変えた幅・位置・非表示は補完を重ねても保たれることを確認する。位置の確定による並びの変化、利用者の選択の上書き、他の一覧への出現を検出する。
+    /// 他の列が変わらないことは本体候補列の補完のテストが全列で確認する。
+    /// </summary>
+    [TestMethod]
+    public void SavedPlaylistColumnsWithoutAddDate_AppearRightmostAndKeepUserChoices()
+    {
+        string path = CopySavedColumnSettingsFixture();
+        Assert.IsFalse(SavedSettingElement(XDocument.Load(path), "PlaylistCustomTableColumnSettings").Descendants("AddDate").Any(), "前提: 旧版の保存値に列がない。");
+        Settings Reopen()
+        {
+            Settings reopened = TestSettingsFactory.OpenSettings(path);
+            Settings.EnsureColumnSettingDefaults(reopened);
+            Settings.EnsureColumnSettingDefaults(reopened);
+            return reopened;
+        }
+
+        Settings settings = Reopen();
+        Assert.AreEqual("AddDate", CustomTableColumnFactory.CreateMainColumns(settings.PlaylistCustomTableColumnSettings)[^1].Id);
+        foreach (CustomTableColumnSettings other in new[] { settings.StandardCustomTableColumnSettings, settings.FullScanCustomTableColumnSettings, settings.InstallCustomTableColumnSettings, settings.PlayHistoryCustomTableColumnSettings })
+        {
+            Assert.IsFalse(CustomTableColumnFactory.CreateMainColumns(other).Any(column => column.Id == "AddDate"), other.Kind.ToString());
+        }
+        settings.PlaylistCustomTableColumnSettings.Title.Width++;
+        settings.Save();
+
+        settings = Reopen();
+        CustomTableColumnSettings columns = settings.PlaylistCustomTableColumnSettings;
+        Assert.IsTrue(SavedSettingElement(XDocument.Load(path), "PlaylistCustomTableColumnSettings").Descendants("AddDate").Any(), "保存後は列の設定を持つ。");
+        Assert.AreEqual("AddDate", CustomTableColumnFactory.CreateMainColumns(columns)[^1].Id);
+        columns.AddDate.Width = 177;
+        columns.AddDate.DisplayIndex = 3;
+        settings.Save();
+
+        settings = Reopen();
+        columns = settings.PlaylistCustomTableColumnSettings;
+        Assert.AreEqual((177, 3, Visibility.Visible), (columns.AddDate.Width, columns.AddDate.DisplayIndex, columns.AddDate.Visibility));
+        columns.AddDate.Visibility = Visibility.Hidden;
+        settings.Save();
+
+        columns = Reopen().PlaylistCustomTableColumnSettings;
+        Assert.AreEqual((177, 3, Visibility.Hidden), (columns.AddDate.Width, columns.AddDate.DisplayIndex, columns.AddDate.Visibility));
+        Assert.IsFalse(CustomTableColumnFactory.CreateMainColumns(columns).Any(column => column.Id == "AddDate"));
     }
 
     /// <summary>手組みの旧配置: Status0, Folder1, Title2, Url2=3, Artist=4（非表示）, Url1=5, Comment=6（幅123）。他の列は100以降の一意な位置で、本体候補列は位置が未設定です。</summary>

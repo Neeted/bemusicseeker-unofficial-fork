@@ -507,7 +507,7 @@ public sealed class GridKeywordSearchQueryTests
         Assert.AreEqual(0, GridKeywordSearchQuery.Parse("title:re:^(alpha|beta)$").GetDiagnostics(GridKeywordSearchContext.ChartList).Count);
     }
 
-    /// <summary>memoの対応画面と非対応画面、および履歴だけの空date警告を区別することを確認し、表示先に関係なく同じ診断を出す誤りを検出します。</summary>
+    /// <summary>memoの対応画面と非対応画面、および日時列を持つ画面だけの空date警告を区別することを確認し、表示先に関係なく同じ診断を出す誤りを検出します。</summary>
     [TestMethod]
     public void GetDiagnostics_ReportsContextSpecificWarnings()
     {
@@ -518,8 +518,11 @@ public sealed class GridKeywordSearchQueryTests
         Assert.AreEqual(GridKeywordSearchDiagnosticKind.UnknownField, memoQuery.GetDiagnostics(GridKeywordSearchContext.PlaylistSummary)[0].Kind);
 
         var emptyDateQuery = GridKeywordSearchQuery.Parse("date:");
-        Assert.IsTrue(emptyDateQuery.GetDiagnostics(GridKeywordSearchContext.PlayHistory)
-            .Any(diagnostic => diagnostic.Kind == GridKeywordSearchDiagnosticKind.InvalidDate));
+        foreach (GridKeywordSearchContext context in new[] { GridKeywordSearchContext.PlayHistory, GridKeywordSearchContext.PlaylistDetail, GridKeywordSearchContext.PlaylistSummary })
+        {
+            Assert.IsTrue(emptyDateQuery.GetDiagnostics(context)
+                .Any(diagnostic => diagnostic.Kind == GridKeywordSearchDiagnosticKind.InvalidDate), context.ToString());
+        }
         Assert.IsFalse(emptyDateQuery.GetDiagnostics(GridKeywordSearchContext.ChartList)
             .Any(diagnostic => diagnostic.Kind == GridKeywordSearchDiagnosticKind.InvalidDate));
     }
@@ -994,8 +997,8 @@ public sealed class GridKeywordSearchQueryTests
             Assert.IsTrue(GridKeywordSearchQuery.Parse("date:\"" + copiedDate + "\"").MatchesPlayHistoryRow(row));
             Assert.IsTrue(GridKeywordSearchQuery.Parse("date:\"" + copiedDate + ".." + copiedDate + "\"").MatchesPlayHistoryRow(row));
 
-            Assert.IsTrue(PlayHistoryDateSearchTerm.TryParse("9999-12-31", out PlayHistoryDateSearchTerm maximumDay));
-            Assert.IsTrue(maximumDay.Matches(PlayHistoryWallClockSecond.FromDateTime(DateTime.MaxValue)));
+            Assert.IsTrue(DateSearchTerm.TryParse("9999-12-31", out DateSearchTerm maximumDay));
+            Assert.IsTrue(maximumDay.Matches(WallClockSecond.FromDateTime(DateTime.MaxValue)));
         }
         finally
         {
@@ -1104,7 +1107,7 @@ public sealed class GridKeywordSearchQueryTests
         PlayHistoryRow first = CreatePlayHistoryRow(finalized: true, playedAt: playedAt);
         PlayHistoryRow second = CreatePlayHistoryRow(finalized: true, playedAt: playedAt);
 
-        Assert.IsTrue(PlayHistoryDateSearchTerm.TryCreate([first, second], out PlayHistoryDateSearchTerm term));
+        Assert.IsTrue(DateSearchTerm.TryCreate([first, second], out DateSearchTerm term));
 
         string timestamp = first.PlayedAt.ToString("yyyy/MM/dd HH:mm:ss", CultureInfo.InvariantCulture);
         Assert.AreEqual($"date:\"{timestamp}..{timestamp}\"", term.Clause);
@@ -1118,10 +1121,10 @@ public sealed class GridKeywordSearchQueryTests
         DateTimeOffset firstInstant = new(2026, 11, 1, 5, 30, 0, TimeSpan.Zero);
         DateTimeOffset secondInstant = new(2026, 11, 1, 6, 30, 0, TimeSpan.Zero);
 
-        var firstEastern = PlayHistoryWallClockSecond.FromUnixSeconds(
+        var firstEastern = WallClockSecond.FromUnixSeconds(
             firstInstant.ToUnixTimeSeconds(),
             eastern);
-        var secondEastern = PlayHistoryWallClockSecond.FromUnixSeconds(
+        var secondEastern = WallClockSecond.FromUnixSeconds(
             secondInstant.ToUnixTimeSeconds(),
             eastern);
 
@@ -1135,21 +1138,21 @@ public sealed class GridKeywordSearchQueryTests
         Assert.AreEqual(30, firstEastern.Minute);
         Assert.AreEqual(0, firstEastern.Second);
 
-        Assert.IsTrue(PlayHistoryDateSearchTerm.TryParse(
+        Assert.IsTrue(DateSearchTerm.TryParse(
             "2026/11/01 01:30:00",
-            out PlayHistoryDateSearchTerm singleTimestamp));
-        Assert.IsTrue(PlayHistoryDateSearchTerm.TryParse(
+            out DateSearchTerm singleTimestamp));
+        Assert.IsTrue(DateSearchTerm.TryParse(
             "2026/11/01 01:29:59..2026/11/01 01:30:01",
-            out PlayHistoryDateSearchTerm containingRange));
+            out DateSearchTerm containingRange));
         Assert.IsTrue(singleTimestamp.Matches(firstEastern));
         Assert.IsTrue(singleTimestamp.Matches(secondEastern));
         Assert.IsTrue(containingRange.Matches(firstEastern));
         Assert.IsTrue(containingRange.Matches(secondEastern));
 
-        var firstUtc = PlayHistoryWallClockSecond.FromUnixSeconds(
+        var firstUtc = WallClockSecond.FromUnixSeconds(
             firstInstant.ToUnixTimeSeconds(),
             TimeZoneInfo.Utc);
-        var secondUtc = PlayHistoryWallClockSecond.FromUnixSeconds(
+        var secondUtc = WallClockSecond.FromUnixSeconds(
             secondInstant.ToUnixTimeSeconds(),
             TimeZoneInfo.Utc);
 
@@ -1456,7 +1459,9 @@ public sealed class GridKeywordSearchQueryTests
         AssertSetEqual(months, snapshot.GetValues(GridKeywordSearchContext.PlayHistory, "month"));
         AssertSetEqual(playHistoryTypes, snapshot.GetValues(GridKeywordSearchContext.PlayHistory, "type"));
         AssertSetEqual(playHistoryTypes, snapshot.GetValues(GridKeywordSearchContext.PlayHistory, "kind"));
-        foreach (string field in new[] { "finalized", "month", "type", "kind" })
+        AssertSetEqual(months, snapshot.GetValues(GridKeywordSearchContext.PlaylistDetail, "month"));
+        AssertSetEqual(Array.Empty<string>(), snapshot.GetValues(GridKeywordSearchContext.ChartList, "month"));
+        foreach (string field in new[] { "finalized", "type", "kind" })
         {
             AssertSetEqual(Array.Empty<string>(), snapshot.GetValues(GridKeywordSearchContext.ChartList, field));
             AssertSetEqual(Array.Empty<string>(), snapshot.GetValues(GridKeywordSearchContext.PlaylistDetail, field));
@@ -1592,6 +1597,118 @@ public sealed class GridKeywordSearchQueryTests
         var entry = new BMSTableEntry { md5 = new string('9', 32), title = "x", artist = "y" };
         return new PlaylistDetailSourceRow(entry, null).WithBaseCandidate(
             state == PlaylistBaseCandidateState.Available ? ("song", "abc") : ("nothing", "abc"), builder.ToIndex());
+    }
+
+    /// <summary>
+    /// プレイリスト詳細の追加日時（所持・未所持行）とプレイリスト一覧の更新日時を、プレイログと同じ日付・秒・両端を含む範囲・年・月・否定・OR・正規表現で検索でき、
+    /// 項目指定のない語は日時に一致しないことを確認します。秒未満の比較、境界の脱落、時刻帯の変換、対象日時の取り違え、正規表現候補の欠落、通常語への混入を検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow("date:2026-08-27", "AB")]
+    [DataRow("date:2026/8/27", "AB")]
+    [DataRow("date:20260827", "AB")]
+    [DataRow("date:\"2026-08-27 12:34:56\"", "A")]
+    [DataRow("date:\"2026/08/27 12:34:56..2026/08/27 13:34:56\"", "AB")]
+    [DataRow("date:\"2026/08/27 00:00:00..2026/08/27 12:34:56\"", "A")]
+    [DataRow("-date:2026-08-27", "CD")]
+    [DataRow("date:2026-08-28|2025-08-27", "CD")]
+    [DataRow("year:2026", "ABC")]
+    [DataRow("-year:2026", "D")]
+    [DataRow("month:8", "ABCD")]
+    [DataRow("month:2026-08", "ABC")]
+    [DataRow("month:2025/8", "D")]
+    [DataRow("date:re:\"^2026-08-27 12:34:56$\"", "A")]
+    [DataRow("date:re:^2026/08/27$", "AB")]
+    [DataRow("date:re:^2026-08-27$", "AB")]
+    [DataRow("year:re:^2026$", "ABC")]
+    [DataRow("month:re:^2026-08$", "ABC")]
+    [DataRow("month:re:^08$", "ABCD")]
+    [DataRow("2026", "")]
+    [DataRow("2026-08-27", "")]
+    [DataRow("re:^2026-08-27", "")]
+    public void DateSearch_PlaylistDetailAndSummaryFollowPlayHistorySemantics(string expression, string expected)
+    {
+        var query = GridKeywordSearchQuery.Parse(expression);
+        Assert.AreEqual(expected, MatchingDateRows(value => query.MatchesPlaylistDetail(DateRow(value, owned: false))), "未所持行");
+        Assert.AreEqual(expected, MatchingDateRows(value => query.MatchesPlaylistDetail(DateRow(value, owned: true))), "所持行");
+        Assert.AreEqual(expected, MatchingDateRows(value => query.MatchesPlaylistSummary(new PlaylistSummaryRow { LastUpdate = value })), "プレイリスト一覧");
+        Assert.AreEqual(0, query.GetDiagnostics(GridKeywordSearchContext.PlaylistDetail).Count);
+        Assert.AreEqual(0, query.GetDiagnostics(GridKeywordSearchContext.PlaylistSummary).Count);
+    }
+
+    /// <summary>
+    /// プレイリスト詳細・一覧の不正なdateは、否定でも不一致になって日付の警告だけを出し、有効なOR候補は通常どおり一致することを確認します。
+    /// 警告がプレイログに限られたまま残る誤り、不正値の否定が全件一致になる誤りを検出します。不正な書式の網羅はプレイログのテストが分担します。
+    /// </summary>
+    [TestMethod]
+    [DataRow("date:", "")]
+    [DataRow("date:>=2026-08-27", "")]
+    [DataRow("date:\"2026/08/28 00:00:00..2026/08/27 00:00:00\"", "")]
+    [DataRow("-date:bad", "")]
+    [DataRow("date:bad|2026-08-28", "C")]
+    public void DateSearch_InvalidTermsMismatchAndWarnInPlaylistContexts(string expression, string expected)
+    {
+        var query = GridKeywordSearchQuery.Parse(expression);
+        Assert.AreEqual(expected, MatchingDateRows(value => query.MatchesPlaylistDetail(DateRow(value, owned: false))));
+        Assert.AreEqual(expected, MatchingDateRows(value => query.MatchesPlaylistSummary(new PlaylistSummaryRow { LastUpdate = value })));
+        foreach (GridKeywordSearchContext context in new[] { GridKeywordSearchContext.PlaylistDetail, GridKeywordSearchContext.PlaylistSummary })
+        {
+            Assert.AreEqual(GridKeywordSearchDiagnosticKind.InvalidDate, query.GetDiagnostics(context).Single().Kind, context.ToString());
+        }
+    }
+
+    /// <summary>
+    /// 日時列のない通常一覧と統合・整理候補一覧では、日時の項目が否定・正規表現・不正値でも不一致で、未知の項目の診断が一件だけ出ることを確認します。
+    /// 他の画面への対応の漏れ出し、否定の全件一致、日付の警告の重複を検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow("date:2026-08-27", "date")]
+    [DataRow("-date:2026-08-27", "date")]
+    [DataRow("date:re:.*", "date")]
+    [DataRow("date:bad", "date")]
+    [DataRow("year:2026", "year")]
+    [DataRow("-year:2026", "year")]
+    [DataRow("month:8", "month")]
+    [DataRow("-month:8", "month")]
+    public void DateFields_UnsupportedContextsMismatchAndReportUnknownField(string expression, string field)
+    {
+        ChartFile file = CreateFile();
+        var query = GridKeywordSearchQuery.Parse(expression);
+        Assert.IsFalse(query.MatchesLibraryChartRow(LibraryChartRow.FromChartFile(file)));
+        Assert.IsFalse(query.MatchesChartListSourceRow(CreateSourceRow(file)));
+        Assert.IsFalse(query.MatchesDuplicateMergeCandidate("p", "f", "t", "a", "s"));
+        foreach (GridKeywordSearchContext context in new[]
+        {
+            GridKeywordSearchContext.ChartList, GridKeywordSearchContext.DuplicateMergeCandidate, GridKeywordSearchContext.AudioDuplicateCandidate
+        })
+        {
+            GridKeywordSearchDiagnostic diagnostic = query.GetDiagnostics(context).Single();
+            Assert.AreEqual(GridKeywordSearchDiagnosticKind.UnknownField, diagnostic.Kind, context.ToString());
+            Assert.AreEqual(field, diagnostic.Value, context.ToString());
+        }
+    }
+
+    /// <summary>秒未満、同日の別時刻、翌日の零時、前年の四つの日時のうち、条件に一致した行の名前を返します。</summary>
+    private static string MatchingDateRows(Func<DateTime, bool> matches)
+    {
+        (string Name, DateTime Value)[] rows =
+        [
+            ("A", new DateTime(2026, 8, 27, 12, 34, 56).AddTicks(9999999)),
+            ("B", new DateTime(2026, 8, 27, 13, 34, 56, DateTimeKind.Utc)),
+            ("C", new DateTime(2026, 8, 28)),
+            ("D", new DateTime(2025, 8, 27, 12, 34, 56, DateTimeKind.Local))
+        ];
+        return string.Concat(rows.Where(row => matches(row.Value)).Select(row => row.Name));
+    }
+
+    /// <summary>追加日時以外に日付と一致する文字列を持たない元行を作ります。</summary>
+    private static PlaylistDetailSourceRow DateRow(DateTime addDate, bool owned)
+    {
+        var entry = new BMSTableEntry { md5 = new string('9', 32), title = "x", artist = "y", adddate = addDate };
+        ChartFile? chart = owned ? ChartTestValues.Empty() with { Path = @"C:\Songs\x.bms", Md5 = new string('9', 32), Title = "x", Artist = "y" } : null;
+        var row = new PlaylistDetailSourceRow(entry, chart);
+        Assert.AreEqual(owned, row.IsOwned);
+        return row;
     }
 
     private sealed class SearchAssistanceSettingsStore : IKeywordSearchHistorySettingsStore, IKeywordSearchFavoritesSettingsStore

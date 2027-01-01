@@ -811,6 +811,28 @@ public sealed class LibraryChartRowSortEngineTests
         Assert.AreEqual(0.95, hardAaa.CreateViewRow().rateDouble.GetValueOrDefault(), 0.000001);
     }
 
+    /// <summary>
+    /// プレイリスト詳細の追加日時列は、表示に出ない秒未満を含む保存値で並び、同値は方向によらず題名・表の基準順の昇順になることを確認します。
+    /// 表示文字列での比較と、列の並べ替え名が元行に解決されず題名順へ落ちる誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    [TestCategory("SortEngine")]
+    [DataRow(ListSortDirection.Ascending, "Z0,Y1,A2,B3,B4")]
+    [DataRow(ListSortDirection.Descending, "A2,B3,B4,Y1,Z0")]
+    public void PlaylistDetailSortEngine_AddDateUsesStoredValueThenTitleAndEntryOrder(ListSortDirection direction, string expected)
+    {
+        string sortName = CustomTableColumnFactory.CreateMainColumns(new CustomTableColumnSettings(CustomTableColumnSettings.ViewKind.PLAYLIST))
+            .Single(column => column.Id == "AddDate").SortMemberPath;
+        DateTime second = new(2026, 8, 27, 12, 34, 56);
+        PlaylistDetailSourceRow Row(string title, long ticks, long order)
+            => new(new BMSTableEntry { md5 = new string('9', 32), title = title, adddate = second.AddTicks(ticks) }, null, entryOrder: order);
+        PlaylistDetailSourceRow[] rows = [Row("B", 2, 4), Row("A", 2, 2), Row("Z", 0, 0), Row("B", 2, 3), Row("Y", 1, 1)];
+
+        List<PlaylistDetailSourceRow> sorted = PlaylistDetailSortEngine.Sort(rows, new ChartListSortParameters { ColumnsName = sortName, Direction = direction }, out _);
+
+        Assert.AreEqual(expected, string.Join(",", sorted.Select(row => row.Title + row.EntryOrder)));
+    }
+
     /// <summary>beatoraja DBから直接読むlamp整数の互換値と表示名を維持し、未知lampも数値で表示して欠落させません。</summary>
     [TestMethod]
     [TestCategory("SortEngine")]

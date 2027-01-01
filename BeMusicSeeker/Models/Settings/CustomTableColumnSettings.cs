@@ -116,6 +116,8 @@ public class CustomTableColumnSettings : ObservableObject
 
     private ColumnLayout _BaseCandidate;
 
+    private ColumnLayout _AddDate;
+
     private ColumnLayout _Clear;
 
     private ColumnLayout _Rank;
@@ -432,6 +434,16 @@ public class CustomTableColumnSettings : ObservableObject
                 RaisePropertyChanged("BaseCandidate");
             }
         }
+    }
+
+    /// <summary>
+    /// プレイリスト詳細の追加日時列（<c>ADD DATE</c>）の幅・表示位置・表示状態です。この列の設定を持たない保存済みの設定は補完せず、
+    /// 初期値の「表示・位置未設定（負）」のまま使います。位置が未設定の列は可視列の末尾に並びます。
+    /// </summary>
+    public ColumnLayout AddDate
+    {
+        get { return _AddDate; }
+        set { if (_AddDate != value) { _AddDate = value; RaisePropertyChanged(nameof(AddDate)); } }
     }
 
     public ColumnLayout Clear
@@ -1208,6 +1220,7 @@ public class CustomTableColumnSettings : ObservableObject
         ApplyColumnOrder(GetColumnLayoutsForCurrentKind());
         // 引数なしのコンストラクターは、旧設定に保存値がない列を検出できるように、これらの位置を未設定のままにする。
         BaseCandidate = CreateHiddenLayout(40);
+        AddDate = new ColumnLayout { Width = 130 };
         BpPercent = CreateHiddenLayout(60);
     }
 
@@ -1322,7 +1335,8 @@ public class CustomTableColumnSettings : ObservableObject
                         ChartDensity,
                         ChartPeakDensity,
                         ChartEndDensity,
-                        PlaylistSymbols);
+                        PlaylistSymbols,
+                        AddDate);
                     Folder.Width = 80;
                     break;
                 }
@@ -1441,7 +1455,8 @@ public class CustomTableColumnSettings : ObservableObject
             Combo,
             Bp,
             _BpPercent,
-            CharcterEncoding
+            CharcterEncoding,
+            AddDate
         ];
     }
 

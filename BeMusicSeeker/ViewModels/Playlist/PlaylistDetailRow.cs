@@ -134,6 +134,9 @@ internal sealed class PlaylistDetailRow : NotificationObject
 
     public string rankingString => source.rankingString;
 
+    /// <summary>所属項目の追加日時です。</summary>
+    public DateTime AddDate => source.AddDate;
+
     public DateTime? rankingLastupdate => source.rankingLastupdate;
 
     /// <summary>

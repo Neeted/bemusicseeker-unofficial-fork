@@ -492,7 +492,7 @@ hr {
 <li class="toc-level-3"><a href="#情報の有無を検索する">情報の有無を検索する</a></li>
 <li class="toc-level-3"><a href="#候補から選べる主な検索値">候補から選べる主な検索値</a></li>
 <li class="toc-level-3"><a href="#クリア状態を検索する">クリア状態を検索する</a></li>
-<li class="toc-level-3"><a href="#プレイ日時を検索する">プレイ日時を検索する</a></li>
+<li class="toc-level-3"><a href="#日時を検索する">日時を検索する</a></li>
 </ul></details></li>
 <li class="toc-level-2"><details open><summary><a href="#高度な検索">高度な検索</a></summary><ul>
 <li class="toc-level-3"><a href="#正規表現">正規表現</a></li>
@@ -550,6 +550,10 @@ hr {
 <tr>
 <td style="text-align: left;">指定日のプレイログを表示する</td>
 <td style="text-align: left;"><code>date:2026-08-27</code></td>
+</tr>
+<tr>
+<td style="text-align: left;">プレイリスト詳細で、2026年8月に追加された譜面を表示する</td>
+<td style="text-align: left;"><code>month:2026-08</code></td>
 </tr>
 </tbody>
 </table></div>
@@ -824,11 +828,15 @@ title:alpha|beta
 <td style="text-align: left;"><code>comment</code></td>
 <td style="text-align: left;">コメント（プレイリスト詳細のみ）</td>
 </tr>
+<tr>
+<td style="text-align: left;"><code>date</code> / <code>year</code> / <code>month</code></td>
+<td style="text-align: left;"><code>ADD DATE</code> 列の追加日時・年・月（プレイリスト詳細のみ）。入力方法は<a href="#日時を検索する">日時を検索する</a>を参照してください</td>
+</tr>
 </tbody>
 </table></div>
 <p><code>RATE</code> の表示は百分率ですが、数値条件と正規表現は0～1の尺度を使います。<code>rate:&gt;=0.8</code> は80%以上、<code>rate:re:^0[.]8$</code> は80%に一致します。正規表現でも小数点は <code>.</code> を使います。</p>
 <p><code>WAV</code>・<code>BGA</code>・<code>MOVIE</code> も同じく0～1の尺度を使います。<code>wav:&lt;1</code> は音源が不足している譜面、<code>wav:1</code> はすべてそろっている譜面に一致します。列が <code>-</code> の譜面は <code>bga:undefined</code>、値が表示されている譜面は <code>bga:defined</code> で探せます。</p>
-<p>検索対象を指定しない場合、メインの譜面一覧では TITLE、ARTIST、GENRE、TAG、PATH、プレイリストの表示記号、MD5、SHA256 を検索します。プレイリスト詳細では、さらにメモとコメントも検索します。</p>
+<p>検索対象を指定しない場合、メインの譜面一覧では TITLE、ARTIST、GENRE、TAG、PATH、プレイリストの表示記号、MD5、SHA256 を検索します。プレイリスト詳細では、さらにメモとコメントも検索します。追加日時を探すときは <code>date</code> などを指定してください。</p>
 <h3 id="プレイリスト一覧">プレイリスト一覧</h3>
 <div class="table-scroll"><table>
 <thead>
@@ -870,9 +878,13 @@ title:alpha|beta
 <td style="text-align: left;"><code>data</code></td>
 <td style="text-align: left;">データURL</td>
 </tr>
+<tr>
+<td style="text-align: left;"><code>date</code> / <code>year</code> / <code>month</code></td>
+<td style="text-align: left;"><code>LAST UPDATE</code> 列の更新日時・年・月。入力方法は<a href="#日時を検索する">日時を検索する</a>を参照してください</td>
+</tr>
 </tbody>
 </table></div>
-<p>検索対象を指定しない場合は、表にあるすべての情報を検索します。</p>
+<p>検索対象を指定しない場合は、更新日時を除き、表にあるすべての情報を検索します。</p>
 <p>入力中は検索対象の候補だけが表示され、検索値の候補は表示されません。</p>
 <h3 id="プレイログ">プレイログ</h3>
 <div class="table-scroll"><table>
@@ -1087,16 +1099,38 @@ rank:undefined
 <div class="highlight"><pre><span></span><code>clear:HC
 oldclear:NC newclear:HC
 </code></pre></div>
-<h3 id="プレイ日時を検索する">プレイ日時を検索する</h3>
-<p>プレイログでは、日付、日時、期間を指定できます。</p>
-<p>特定の日時を探す場合は、DATE欄の表示をコピーし、ダブルクォートで囲んで先頭に <code>date:</code> を付ける方法が簡単です。</p>
+<h3 id="日時を検索する">日時を検索する</h3>
+<p>次の画面では、日付、日時、期間を指定できます。入力方法はどの画面でも同じです。</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th style="text-align: left;">画面</th>
+<th style="text-align: left;">検索する列</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">プレイログ</td>
+<td style="text-align: left;"><code>DATE</code></td>
+</tr>
+<tr>
+<td style="text-align: left;">プレイリスト詳細</td>
+<td style="text-align: left;"><code>ADD DATE</code></td>
+</tr>
+<tr>
+<td style="text-align: left;">プレイリスト一覧</td>
+<td style="text-align: left;"><code>LAST UPDATE</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>特定の日時を探す場合は、列の表示をコピーし、ダブルクォートで囲んで先頭に <code>date:</code> を付ける方法が簡単です。</p>
 <div class="highlight"><pre><span></span><code>date:2026-08-27
 date:2026/8/27
 date:20260827
 date:"2026/08/27 10:22:50"
 date:"2026/08/27 10:22:50..2026/08/27 11:04:12"
 </code></pre></div>
-<p>期間検索では、開始日時と終了日時のプレイも結果に含まれます。</p>
+<p>期間検索では、開始日時と終了日時ちょうどの行も結果に含まれます。年や月で絞り込む場合は、<code>year:2026</code>、<code>month:2026-08</code>、<code>month:8</code> のように入力します。</p>
 <p>プレイログで2行以上を選択して右クリックし、［検索に期間を追加］を選ぶと、選択した最も早い日時から最も遅い日時までの条件を検索欄へ追加できます。すでに入力してある条件は残ります。</p>
 <hr/>
 <h2 id="高度な検索">高度な検索</h2>

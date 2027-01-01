@@ -136,7 +136,7 @@ internal static class KeywordSearchCatalog
                 => context == GridKeywordSearchContext.PlaylistSummary || context == GridKeywordSearchContext.PlayHistory ? [] : DefinedValues,
             "finalized" => context == GridKeywordSearchContext.PlayHistory ? BooleanValues : [],
             "base" => context == GridKeywordSearchContext.PlaylistDetail ? BooleanValues : [],
-            "month" => context == GridKeywordSearchContext.PlayHistory ? MonthValues : [],
+            "month" => context is GridKeywordSearchContext.PlayHistory or GridKeywordSearchContext.PlaylistDetail ? MonthValues : [],
             "type" or "kind" => context == GridKeywordSearchContext.PlayHistory ? PlayHistoryTypeValues : [],
             "playlist" or "ref" or "table" => context == GridKeywordSearchContext.PlaylistSummary
                 ? []

@@ -40,7 +40,7 @@ internal sealed class PlayHistoryRow
         SourceKey = historyId.ToString(CultureInfo.InvariantCulture);
         HistoryId = historyId;
         PlayedAtUnix = playedAtUnix;
-        PlayedAtWallClockSecond = PlayHistoryWallClockSecond.FromUnixSeconds(playedAtUnix, TimeZoneInfo.Local);
+        PlayedAtWallClockSecond = WallClockSecond.FromUnixSeconds(playedAtUnix, TimeZoneInfo.Local);
         PlayedAt = ToLocalDateTime(PlayedAtWallClockSecond);
         RawHash = rawHash ?? string.Empty;
         Md5 = md5 ?? string.Empty;
@@ -209,7 +209,7 @@ internal sealed class PlayHistoryRow
     /// <summary>
     /// Gets the displayed local wall-clock timestamp at whole-second precision.
     /// </summary>
-    internal PlayHistoryWallClockSecond PlayedAtWallClockSecond { get; }
+    internal WallClockSecond PlayedAtWallClockSecond { get; }
 
     public DateTime PlayedAt { get; }
 
@@ -427,7 +427,7 @@ internal sealed class PlayHistoryRow
         return clone;
     }
 
-    private static DateTime ToLocalDateTime(PlayHistoryWallClockSecond wallClock)
+    private static DateTime ToLocalDateTime(WallClockSecond wallClock)
     {
         return DateTime.SpecifyKind(wallClock.ToDateTime(), DateTimeKind.Local);
     }

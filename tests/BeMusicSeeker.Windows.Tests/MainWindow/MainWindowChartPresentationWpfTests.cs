@@ -208,12 +208,12 @@ public sealed class MainWindowChartPresentationWpfTests
     }
 
     /// <summary>
-    /// compiled列メニューに本体候補列（BASE）の項目がURL2の直後にあり、プレイリスト詳細の列メニューの表示状態にだけ従って見え、
-    /// チェックの切替えが本体候補列の表示状態（<c>ColumnsSettings.BaseCandidate.Visibility</c>）へ反映されることを確認します。
+    /// compiled列メニューに本体候補列（BASE、URL2の直後）と追加日時列（ADD DATE）の項目があり、プレイリスト詳細の列メニューの表示状態にだけ従って見え、
+    /// チェックの切替えが各列の表示状態へ反映されることを確認します。
     /// 項目の欠落、URL1・URL2と異なる表示条件、別の列の設定への束縛の取り違えを検出します。
     /// </summary>
     [TestMethod]
-    public void ColumnHeaderMenu_BaseCandidateItemFollowsPlaylistVisibilityAndTogglesItsLayout()
+    public void ColumnHeaderMenu_PlaylistOnlyItemsFollowPlaylistVisibilityAndToggleTheirLayouts()
     {
         WithSimpleTextBoxStyles(() =>
         {
@@ -226,21 +226,26 @@ public sealed class MainWindowChartPresentationWpfTests
                     MenuItem[] items = [.. menu.Items.OfType<MenuItem>()];
                     int url2 = Array.FindIndex(items, item => (string)item.Header == "URL2");
                     Assert.IsTrue(url2 >= 0);
-                    MenuItem item = items[url2 + 1];
-                    Assert.AreEqual("BASE", item.Header);
+                    Assert.AreEqual("BASE", items[url2 + 1].Header);
+                    CustomTableColumnSettings columns = viewModel.MainChartList.ColumnsSettings;
+                    foreach ((MenuItem item, CustomTableColumnSettings.ColumnLayout layout) in new[]
+                    {
+                        (items[url2 + 1], columns.BaseCandidate),
+                        (items.Single(other => Equals(other.Header, "ADD DATE")), columns.AddDate)
+                    })
+                    {
+                        viewModel.PlaylistWorkspace.ColumnSettingsVisibilityForPlaylist = Visibility.Collapsed;
+                        Assert.AreEqual(Visibility.Collapsed, item.Visibility, "プレイリスト詳細以外では見えない。");
+                        viewModel.PlaylistWorkspace.ColumnSettingsVisibilityForPlaylist = Visibility.Visible;
+                        Assert.AreEqual(Visibility.Visible, item.Visibility, "プレイリスト詳細では見える。");
 
-                    viewModel.PlaylistWorkspace.ColumnSettingsVisibilityForPlaylist = Visibility.Collapsed;
-                    Assert.AreEqual(Visibility.Collapsed, item.Visibility, "プレイリスト詳細以外では見えない。");
-                    viewModel.PlaylistWorkspace.ColumnSettingsVisibilityForPlaylist = Visibility.Visible;
-                    Assert.AreEqual(Visibility.Visible, item.Visibility, "プレイリスト詳細では見える。");
-
-                    CustomTableColumnSettings.ColumnLayout layout = viewModel.MainChartList.ColumnsSettings.BaseCandidate;
-                    item.IsChecked = true;
-                    Assert.AreEqual(Visibility.Visible, layout.Visibility);
-                    item.IsChecked = false;
-                    Assert.AreNotEqual(Visibility.Visible, layout.Visibility, "チェックを外すと非表示になる。");
-                    layout.Visibility = Visibility.Visible;
-                    Assert.IsTrue(item.IsChecked, "設定の表示状態がチェックへ反映される。");
+                        item.IsChecked = true;
+                        Assert.AreEqual(Visibility.Visible, layout.Visibility);
+                        item.IsChecked = false;
+                        Assert.AreNotEqual(Visibility.Visible, layout.Visibility, "チェックを外すと非表示になる。");
+                        layout.Visibility = Visibility.Visible;
+                        Assert.IsTrue(item.IsChecked, "設定の表示状態がチェックへ反映される。");
+                    }
                 });
         });
     }

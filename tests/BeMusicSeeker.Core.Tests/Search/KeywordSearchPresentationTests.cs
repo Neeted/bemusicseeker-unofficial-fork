@@ -140,6 +140,14 @@ public sealed class KeywordSearchPresentationTests
         {
             Assert.IsFalse(System.Text.RegularExpressions.Regex.IsMatch(help, @"\bbase\b"), "base はプレイリスト詳細の項目だけ。");
         }
+        foreach (string field in new[] { "date", "year", "month" })
+        {
+            string pattern = @"\b" + field + @"\b";
+            StringAssert.Matches(playlistDetailHelp, new System.Text.RegularExpressions.Regex(pattern));
+            StringAssert.Matches(summaryHelp, new System.Text.RegularExpressions.Regex(pattern));
+            StringAssert.Matches(playHistoryHelp, new System.Text.RegularExpressions.Regex(pattern));
+            StringAssert.DoesNotMatch(chartListHelp, new System.Text.RegularExpressions.Regex(pattern));
+        }
         StringAssert.Contains(playlistDetailHelp, "clear");
         StringAssert.Contains(playlistDetailHelp, "rate");
         StringAssert.Contains(playlistDetailHelp, "bp");
@@ -200,6 +208,32 @@ public sealed class KeywordSearchPresentationTests
         if (supported)
         {
             CollectionAssert.AreEqual(new[] { "true", "false" }, values.VisibleItems.Select(item => item.DisplayText).ToArray());
+        }
+    }
+
+    /// <summary>
+    /// date / year / month の項目名が日時列を持つ画面だけに出て、月の値の候補はプレイリスト詳細とプレイログだけに出ることを確認します。
+    /// 表示先ごとの候補の過不足と、自由入力の日付・年へ候補を出す誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(GridKeywordSearchContext.ChartList, false, false)]
+    [DataRow(GridKeywordSearchContext.PlaylistDetail, true, true)]
+    [DataRow(GridKeywordSearchContext.PlaylistSummary, true, false)]
+    [DataRow(GridKeywordSearchContext.PlayHistory, true, true)]
+    public void KsaDateFields_CandidatesFollowContext(GridKeywordSearchContext context, bool supported, bool monthValues)
+    {
+        KeywordSearchAssistanceOwner assistance = new(null, context, KeywordSearchCatalogSnapshot.Empty);
+        string[] fields = assistance.Focus(string.Empty, 0).VisibleItems.Select(item => item.DisplayText).ToArray();
+        foreach (string field in new[] { "date:", "year:", "month:" })
+        {
+            Assert.AreEqual(supported, fields.Contains(field), field);
+            KeywordSearchPresentationState values = assistance.Refresh(field, field.Length);
+            bool expected = field == "month:" && monthValues;
+            Assert.AreEqual(expected, values.VisibleItems.Any(item => item.DisplayText == "12"), field);
+            if (!expected && supported)
+            {
+                Assert.IsFalse(values.Sections.Any(section => section.Kind == KeywordSearchPresentationSectionKind.Values), field);
+            }
         }
     }
 

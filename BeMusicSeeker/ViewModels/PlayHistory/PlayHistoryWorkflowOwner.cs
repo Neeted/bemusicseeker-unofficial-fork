@@ -163,9 +163,9 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
     /// <returns><see langword="true"/> only when at least two Play Log rows are selected.</returns>
     internal bool TryCreateDateSearchSnapshot(
         IEnumerable<object> selectedRows,
-        out PlayHistoryDateSearchTerm snapshot)
+        out DateSearchTerm snapshot)
     {
-        return PlayHistoryDateSearchTerm.TryCreate(
+        return DateSearchTerm.TryCreate(
             (selectedRows ?? []).OfType<PlayHistoryRow>(),
             out snapshot);
     }
@@ -178,7 +178,7 @@ public sealed partial class PlayHistoryWorkflowOwner : ViewModel, ISettingsDialo
     /// <param name="updatedKeywordFilter">The final keyword filter when the snapshot is valid.</param>
     /// <returns><see langword="true"/> when a date range was appended.</returns>
     internal bool TryAppendDateSearchSnapshot(
-        PlayHistoryDateSearchTerm snapshot,
+        DateSearchTerm snapshot,
         string keywordFilter,
         out string updatedKeywordFilter)
     {

@@ -1072,7 +1072,7 @@ In BeMusicSeeker, installed difficulty tables and custom playlists can be manage
 
 The playlist summary lists each playlist's chart count, owned count, unowned count, ownership rate, external sync status, and beatoraja `.bmt` output settings. You can click `NAME`, `PREFIX`, or `SYMBOL` cells to edit them inline; If you show the hidden-by-default `FOLDER NAME` column, you can edit the playlist properties folder name from the list. When the folder name is unset, the playlist-name-derived folder name is shown with a background color indicating that it is actually unset. If you show the hidden-by-default `HEADER` and `DATA` columns, you can open the resolved header and data URIs, including relative URIs resolved from the page/header URI.
 
-From the search field at the upper right, you can switch the ownership filter between `All`, `OWNED=100%`, and `OWNED<100%`.
+From the search field at the upper right, you can switch the ownership filter between `All`, `OWNED=100%`, and `OWNED<100%`. Enter a condition such as `date:2026-08-27` or `month:2026-08` in the search box to narrow the list by the update date in the `LAST UPDATE` column.
 
 When you find a table whose number of unowned charts has increased, **double-click the row to move to that playlist's detail view.**
 
@@ -1106,6 +1106,8 @@ The external-data initialization section reloads the external playlist URL regar
 ![Playlist Detail](img/manual/en/playlist-detail.png)
 
 Inspect owned and unowned charts in the playlist. If the same chart is listed more than once in a folder, the playlist uses the comment and URL from the first row. Unowned charts appear as `[NO SONG]`. See [Context Menu](#context-menu) for playback and external pages, and [Downloading Main Packages and Additional Charts](#downloading-main-packages-and-additional-charts) for obtaining files.
+
+The `ADD DATE` column shows when each chart was added to the playlist. It uses the added date (`adddate`) from the difficulty table data if there is one, or the time BeMusicSeeker imported the chart otherwise. Charts copied or moved from Playlist detail to another folder or playlist keep the added date of the original row. Click the column header to sort by the added date, or enter a condition such as `date:2026-08-27` or `month:2026-08` in the search box to show charts added on that day or in that month. If you do not need the column, hide it from the context menu of the column headers.
 
 #### Playlist Operations and Export
 

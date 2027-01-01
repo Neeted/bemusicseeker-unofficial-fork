@@ -491,7 +491,7 @@ hr {
 <li class="toc-level-3"><a href="#search-by-whether-information-is-available">Search by Whether Information Is Available</a></li>
 <li class="toc-level-3"><a href="#common-suggested-values">Common Suggested Values</a></li>
 <li class="toc-level-3"><a href="#search-by-clear-status">Search by Clear Status</a></li>
-<li class="toc-level-3"><a href="#search-by-play-date-and-time">Search by Play Date and Time</a></li>
+<li class="toc-level-3"><a href="#search-by-date-and-time">Search by Date and Time</a></li>
 </ul></details></li>
 <li class="toc-level-2"><details open><summary><a href="#advanced-search">Advanced Search</a></summary><ul>
 <li class="toc-level-3"><a href="#regular-expressions">Regular Expressions</a></li>
@@ -549,6 +549,10 @@ hr {
 <tr>
 <td style="text-align: left;">Play Log entries from a date</td>
 <td style="text-align: left;"><code>date:2026-08-27</code></td>
+</tr>
+<tr>
+<td style="text-align: left;">Charts added in August 2026, in Playlist detail</td>
+<td style="text-align: left;"><code>month:2026-08</code></td>
 </tr>
 </tbody>
 </table></div>
@@ -823,11 +827,15 @@ title:alpha|beta
 <td style="text-align: left;"><code>comment</code></td>
 <td style="text-align: left;">Comment; Playlist detail only</td>
 </tr>
+<tr>
+<td style="text-align: left;"><code>date</code> / <code>year</code> / <code>month</code></td>
+<td style="text-align: left;">Date and time, year, or month in the <code>ADD DATE</code> column; Playlist detail only. See <a href="#search-by-date-and-time">Search by Date and Time</a> for the formats</td>
+</tr>
 </tbody>
 </table></div>
 <p><code>RATE</code> is displayed as a percentage, but numeric conditions and regular expressions use a value from 0 to 1. <code>rate:&gt;=0.8</code> matches 80% or higher; <code>rate:re:^0[.]8$</code> matches 80%. Regular expressions also use <code>.</code> as the decimal separator.</p>
 <p><code>WAV</code>, <code>BGA</code>, and <code>MOVIE</code> use the same 0 to 1 scale. <code>wav:&lt;1</code> matches charts with missing audio files, and <code>wav:1</code> matches charts with all of them. Use <code>bga:undefined</code> for charts whose column shows <code>-</code>, and <code>bga:defined</code> for charts that show a value.</p>
-<p>Without a field, the main chart list searches TITLE, ARTIST, GENRE, TAG, PATH, playlist display symbols, MD5, and SHA256. Playlist detail also searches memo and comment.</p>
+<p>Without a field, the main chart list searches TITLE, ARTIST, GENRE, TAG, PATH, playlist display symbols, MD5, and SHA256. Playlist detail also searches memo and comment. To search the added date, specify a field such as <code>date</code>.</p>
 <h3 id="playlist-list">Playlist List</h3>
 <div class="table-scroll"><table>
 <thead>
@@ -869,9 +877,13 @@ title:alpha|beta
 <td style="text-align: left;"><code>data</code></td>
 <td style="text-align: left;">Data URL</td>
 </tr>
+<tr>
+<td style="text-align: left;"><code>date</code> / <code>year</code> / <code>month</code></td>
+<td style="text-align: left;">Date and time, year, or month in the <code>LAST UPDATE</code> column. See <a href="#search-by-date-and-time">Search by Date and Time</a> for the formats</td>
+</tr>
 </tbody>
 </table></div>
-<p>Without a field, the Playlist list searches all the information shown in this table.</p>
+<p>Without a field, the Playlist list searches all the information shown in this table except the update date.</p>
 <p>While you type, this screen suggests Search fields but not Search values.</p>
 <h3 id="play-log">Play Log</h3>
 <div class="table-scroll"><table>
@@ -1086,16 +1098,38 @@ rank:undefined
 <div class="highlight"><pre><span></span><code>clear:HC
 oldclear:NC newclear:HC
 </code></pre></div>
-<h3 id="search-by-play-date-and-time">Search by Play Date and Time</h3>
-<p>In Play Log, you can enter a date, a date and time, or a period.</p>
-<p>For a specific time, an easy option is to copy the displayed DATE value, place it in double quotes, and add <code>date:</code> before it.</p>
+<h3 id="search-by-date-and-time">Search by Date and Time</h3>
+<p>You can enter a date, a date and time, or a period on the following screens. The formats are the same on all of them.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th style="text-align: left;">Screen</th>
+<th style="text-align: left;">Column searched</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">Play Log</td>
+<td style="text-align: left;"><code>DATE</code></td>
+</tr>
+<tr>
+<td style="text-align: left;">Playlist detail</td>
+<td style="text-align: left;"><code>ADD DATE</code></td>
+</tr>
+<tr>
+<td style="text-align: left;">Playlist list</td>
+<td style="text-align: left;"><code>LAST UPDATE</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>For a specific time, an easy option is to copy the value shown in the column, place it in double quotes, and add <code>date:</code> before it.</p>
 <div class="highlight"><pre><span></span><code>date:2026-08-27
 date:2026/8/27
 date:20260827
 date:"2026/08/27 10:22:50"
 date:"2026/08/27 10:22:50..2026/08/27 11:04:12"
 </code></pre></div>
-<p>A period includes plays at both its start and end times.</p>
+<p>A period includes rows at exactly its start and end times. To narrow by year or month, enter a condition such as <code>year:2026</code>, <code>month:2026-08</code>, or <code>month:8</code>.</p>
 <p>You can also select two or more Play Log rows, right-click, and choose <strong>Add period to search</strong>. This adds a period from the earliest through the latest selected play while keeping the conditions already in the search box.</p>
 <hr/>
 <h2 id="advanced-search">Advanced Search</h2>

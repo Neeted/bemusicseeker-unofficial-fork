@@ -919,6 +919,42 @@ public sealed class CustomTableColumnFactoryTests
         }
     }
 
+    /// <summary>
+    /// 追加日時の列（ADD DATE）は、所持・未所持行とも保存値を時刻帯・文化圏によらず秒まで表示し、中央揃え・編集不可で、プレイリスト詳細にだけ置く。
+    /// 仏暦などの文化圏の書式、時刻帯の変換、未所持行の空欄、表示状態の列設定を持つ他の一覧への出現を検出する。
+    /// </summary>
+    [TestMethod]
+    [DoNotParallelize]
+    public void AddDateColumn_ShowsStoredTimestampOnlyInPlaylistDetail()
+    {
+        CultureInfo previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("th-TH");
+            CustomTableColumn column = CustomTableColumnFactory.CreateMainColumns(new CustomTableColumnSettings(CustomTableColumnSettings.ViewKind.PLAYLIST))
+                .Single(item => item.Id == "AddDate");
+            Assert.AreEqual("ADD DATE", column.Header);
+            Assert.AreEqual(TextAlignment.Center, column.Alignment);
+            Assert.AreEqual((true, true), (column.CanResize, column.CanReorder));
+            Assert.IsNull(column.EditPropertyName, "編集できない。");
+            ChartFile file = ChartTestValues.Empty() with { Path = @"C:\Songs\Owned\chart.bms", Md5 = new string('9', 32), Title = "Song" };
+            foreach (ChartFile? chart in new[] { file, null })
+            {
+                var entry = new BMSTableEntry { md5 = new string('9', 32), title = "Song", adddate = new DateTime(2026, 8, 27, 12, 34, 56, DateTimeKind.Utc).AddTicks(9999999) };
+                PlaylistDetailRow row = new PlaylistDetailSourceRow(entry, chart).CreateViewRow();
+                Assert.AreEqual(chart != null, row.IsOwned);
+                Assert.AreEqual("2026-08-27 12:34:56", column.GetText(row));
+            }
+        }
+        finally { CultureInfo.CurrentCulture = previous; }
+        foreach (CustomTableColumnSettings.ViewKind kind in Enum.GetValues<CustomTableColumnSettings.ViewKind>().Where(kind => kind != CustomTableColumnSettings.ViewKind.PLAYLIST))
+        {
+            var settings = new CustomTableColumnSettings(kind);
+            settings.AddDate.Visibility = Visibility.Visible;
+            Assert.IsFalse(CustomTableColumnFactory.CreateMainColumns(settings).Any(other => other.Id == "AddDate"), kind.ToString());
+        }
+    }
+
     /// <summary>指定した判定の行を、実の索引の照合で作ります。Available と None は未所持行で、索引に一致する題名・作者の組があるかだけが異なります。</summary>
     private static PlaylistDetailRow CreateBaseRow(PlaylistBaseCandidateState state)
     {

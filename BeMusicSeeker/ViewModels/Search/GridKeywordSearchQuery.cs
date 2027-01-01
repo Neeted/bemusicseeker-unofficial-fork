@@ -72,11 +72,14 @@ internal sealed class GridKeywordSearchQuery
     /// <summary>WAV・BGA・MOVIE列のリソース存在率を検索する項目です。項目を指定しない語の対象には含めません。</summary>
     private static readonly string[] ResourceHealthFields = ["wav", "bga", "movie"];
 
+    /// <summary>日時列を検索する項目です。プレイ履歴はDATE、プレイリスト詳細はADD DATE、プレイリスト一覧はLAST UPDATEを対象にします。</summary>
+    private static readonly string[] DateFields = ["date", "year", "month"];
+
     private static readonly string[] ChartListFields = ["title", "artist", "genre", "tag", "path", "playlist", "ref", "table", "md5", "hash", "sha256", .. BaseChartFields, .. ScoreFields, .. ResourceHealthFields];
 
-    private static readonly string[] PlaylistDetailFields = ["title", "artist", "genre", "tag", "path", "playlist", "ref", "table", "md5", "hash", "sha256", "memo", "comment", "base", .. BaseChartFields, .. ScoreFields, .. ResourceHealthFields];
+    private static readonly string[] PlaylistDetailFields = ["title", "artist", "genre", "tag", "path", "playlist", "ref", "table", "md5", "hash", "sha256", "memo", "comment", "base", .. DateFields, .. BaseChartFields, .. ScoreFields, .. ResourceHealthFields];
 
-    private static readonly string[] PlaylistSummaryFields = ["id", "output", "name", "folder", "foldername", "prefix", "symbol", "header", "data"];
+    private static readonly string[] PlaylistSummaryFields = ["id", "output", "name", "folder", "foldername", "prefix", "symbol", "header", "data", .. DateFields];
 
     /// <summary>統合候補一覧の検索で使う項目です。項目を指定しない語は、この五項目のいずれかへの一致として評価します。</summary>
     private static readonly string[] DuplicateMergeCandidateFields = ["path", "folder", "title", "artist", "status"];
@@ -84,7 +87,7 @@ internal sealed class GridKeywordSearchQuery
     private static readonly string[] PlayHistoryFields =
     [
         "title", "artist", "path", "folder", "playlist", "ref", "table", "md5", "hash", "sha256",
-        "date", "year", "month", "type", "kind", "clear", "oldclear", "newclear", "finalized", "source"
+        .. DateFields, "type", "kind", "clear", "oldclear", "newclear", "finalized", "source"
     ];
 
     private readonly SearchCondition[] conditions;
@@ -121,6 +124,8 @@ internal sealed class GridKeywordSearchQuery
             return [];
         }
         List<GridKeywordSearchDiagnostic> diagnostics = [];
+        // 日時列のない画面ではdate自体が未対応項目なので、値の書式の警告を重ねません。
+        bool supportsDate = GetKnownFields(context).Contains("date");
         foreach (SearchCondition condition in conditions)
         {
             if (!string.IsNullOrEmpty(condition.Field) && !GetKnownFields(context).Contains(condition.Field))
@@ -129,7 +134,7 @@ internal sealed class GridKeywordSearchQuery
             }
             if (condition.DiagnosticKind != GridKeywordSearchDiagnosticKind.None
                 && (condition.DiagnosticKind != GridKeywordSearchDiagnosticKind.InvalidDate
-                    || context == GridKeywordSearchContext.PlayHistory))
+                    || supportsDate))
             {
                 diagnostics.Add(new GridKeywordSearchDiagnostic(condition.DiagnosticKind, condition.DiagnosticValue));
             }
@@ -142,7 +147,7 @@ internal sealed class GridKeywordSearchQuery
                 else if (alternative.IsInvalid
                     && !condition.IsRegex
                     && string.Equals(condition.Field, "date", StringComparison.Ordinal)
-                    && context == GridKeywordSearchContext.PlayHistory)
+                    && supportsDate)
                 {
                     diagnostics.Add(new GridKeywordSearchDiagnostic(GridKeywordSearchDiagnosticKind.InvalidDate, alternative.Term));
                 }
@@ -348,10 +353,10 @@ internal sealed class GridKeywordSearchQuery
         }
         if (!isRegex)
         {
+            Func<WallClockSecond, bool> dateMatcher = CreateDateMatcher(field, term);
             bool isInvalidDate = string.Equals(field, "date", StringComparison.Ordinal)
-                && (HasUnclosedQuote(rawAlternative)
-                    || !PlayHistoryDateSearchTerm.TryParse(term, out _));
-            return new SearchAlternative(term, regex: null, isInvalid: isInvalidDate, isEmpty: false);
+                && (HasUnclosedQuote(rawAlternative) || dateMatcher == null);
+            return new SearchAlternative(term, regex: null, isInvalid: isInvalidDate, isEmpty: false, dateMatcher);
         }
         try
         {
@@ -491,7 +496,9 @@ internal sealed class GridKeywordSearchQuery
                     ? MatchesResourceHealthCondition(condition, GetResourceHealthFraction(condition.Field, row))
                     : string.Equals(condition.Field, "base", StringComparison.Ordinal) && !condition.IsRegex
                         ? condition.Alternatives.Any(alternative => MatchesBaseCandidateAlternative(alternative, row.BaseCandidateState))
-                        : condition.Alternatives.Any(alternative => MatchesAlternative(alternative, GetPlaylistDetailValues(row, condition.Field)));
+                        : IsDateField(condition.Field) && !condition.IsRegex
+                            ? MatchesDateCondition(condition, WallClockSecond.FromDateTime(row.AddDate))
+                            : condition.Alternatives.Any(alternative => MatchesAlternative(alternative, GetPlaylistDetailValues(row, condition.Field)));
         return condition.IsNegated ? !matched : matched;
     }
 
@@ -519,7 +526,9 @@ internal sealed class GridKeywordSearchQuery
         {
             return false;
         }
-        bool matched = condition.Alternatives.Any(alternative => MatchesAlternative(alternative, GetPlaylistSummaryValues(row, condition.Field)));
+        bool matched = IsDateField(condition.Field) && !condition.IsRegex
+            ? MatchesDateCondition(condition, WallClockSecond.FromDateTime(row.LastUpdate))
+            : condition.Alternatives.Any(alternative => MatchesAlternative(alternative, GetPlaylistSummaryValues(row, condition.Field)));
         return condition.IsNegated ? !matched : matched;
     }
 
@@ -533,8 +542,8 @@ internal sealed class GridKeywordSearchQuery
             ? condition.Alternatives.Any(alternative => MatchesPlayHistoryClearAlternative(alternative, row, condition.Field))
             : string.Equals(condition.Field, "finalized", StringComparison.Ordinal) && !condition.IsRegex
                 ? condition.Alternatives.Any(alternative => MatchesBooleanAlternative(alternative, row.Finalized))
-                : IsPlayHistoryDateField(condition.Field) && !condition.IsRegex
-                    ? condition.Alternatives.Any(alternative => MatchesPlayHistoryDateAlternative(alternative, row, condition.Field))
+                : IsDateField(condition.Field) && !condition.IsRegex
+                    ? MatchesDateCondition(condition, row.PlayedAtWallClockSecond)
                     : condition.Alternatives.Any(alternative => MatchesAlternative(alternative, GetPlayHistoryValues(row, condition.Field)));
         return condition.IsNegated ? !matched : matched;
     }
@@ -875,6 +884,14 @@ internal sealed class GridKeywordSearchQuery
                 break;
             case "comment":
                 yield return row.comment;
+                break;
+            case "date":
+            case "year":
+            case "month":
+                foreach (string value in GetDateValues(row.AddDate, field))
+                {
+                    yield return value;
+                }
                 break;
             case "base":
                 // 正規表現へ渡す検索候補値です。未所持行は true / false、所持行は空欄です。
@@ -1440,6 +1457,14 @@ internal sealed class GridKeywordSearchQuery
             case "data":
                 yield return row.DataUriText;
                 break;
+            case "date":
+            case "year":
+            case "month":
+                foreach (string value in GetDateValues(row.LastUpdate, field))
+                {
+                    yield return value;
+                }
+                break;
         }
     }
 
@@ -1461,7 +1486,7 @@ internal sealed class GridKeywordSearchQuery
                 yield return row.BestClear;
                 yield return row.Source;
                 yield return row.SourcePath;
-                yield return FormatPlayHistoryDate(row.PlayedAt);
+                yield return FormatDate(row.PlayedAt);
                 break;
             case "title":
                 yield return row.Title;
@@ -1493,17 +1518,12 @@ internal sealed class GridKeywordSearchQuery
                 yield return row.Sha256;
                 break;
             case "date":
-                yield return DateTimeDisplayFormatter.FormatTimestamp(row.PlayedAt);
-                yield return FormatPlayHistoryDate(row.PlayedAt);
-                yield return row.PlayedAt.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture);
-                break;
             case "year":
-                yield return row.PlayedAt.ToString("yyyy", CultureInfo.InvariantCulture);
-                break;
             case "month":
-                yield return row.PlayedAt.ToString("yyyy-MM", CultureInfo.InvariantCulture);
-                yield return row.PlayedAt.ToString("yyyy/MM", CultureInfo.InvariantCulture);
-                yield return row.PlayedAt.ToString("MM", CultureInfo.InvariantCulture);
+                foreach (string value in GetDateValues(row.PlayedAt, field))
+                {
+                    yield return value;
+                }
                 break;
             case "type":
             case "kind":
@@ -1593,36 +1613,63 @@ internal sealed class GridKeywordSearchQuery
         return expected.HasValue && expected.Value == value;
     }
 
-    private static bool IsPlayHistoryDateField(string field)
+    private static bool IsDateField(string field)
     {
-        return string.Equals(field, "date", StringComparison.Ordinal)
-            || string.Equals(field, "year", StringComparison.Ordinal)
-            || string.Equals(field, "month", StringComparison.Ordinal);
+        return field != null && DateFields.Contains(field);
     }
 
-    private static bool MatchesPlayHistoryDateAlternative(SearchAlternative alternative, PlayHistoryRow row, string field)
+    /// <summary>
+    /// 日時の検索語を、表示上の壁時計と照合する条件へ変換します。行ごとの再解析を避けるため、検索式の構築時に一度だけ呼びます。
+    /// 日時の項目でない場合と、値を解釈できない場合は null です。
+    /// </summary>
+    private static Func<WallClockSecond, bool> CreateDateMatcher(string field, string term)
     {
-        if (alternative.IsInvalid || alternative.IsEmpty || row == null)
+        string text = term?.Trim() ?? string.Empty;
+        switch (field)
         {
-            return false;
+            case "date":
+                return DateSearchTerm.TryParse(text, out DateSearchTerm dateTerm) ? dateTerm.Matches : null;
+            case "year":
+                return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int year)
+                    ? value => value.Year == year
+                    : null;
+            case "month":
+                return TryParseMonthTerm(text, out int? yearPart, out int month)
+                    ? value => value.Month == month && (!yearPart.HasValue || value.Year == yearPart.Value)
+                    : null;
+            default:
+                return null;
         }
-        string term = alternative.Term?.Trim() ?? string.Empty;
-        if (string.Equals(field, "date", StringComparison.Ordinal))
-        {
-            return PlayHistoryDateSearchTerm.TryParse(term, out PlayHistoryDateSearchTerm dateTerm)
-                && dateTerm.Matches(row.PlayedAtWallClockSecond);
-        }
-        if (string.Equals(field, "year", StringComparison.Ordinal))
-        {
-            return int.TryParse(term, NumberStyles.Integer, CultureInfo.InvariantCulture, out int year)
-                && row.PlayedAt.Year == year;
-        }
-        return TryParsePlayHistoryMonthTerm(term, out int? yearPart, out int month)
-            && row.PlayedAt.Month == month
-            && (!yearPart.HasValue || row.PlayedAt.Year == yearPart.Value);
     }
 
-    private static bool TryParsePlayHistoryMonthTerm(string term, out int? year, out int month)
+    private static bool MatchesDateCondition(SearchCondition condition, WallClockSecond value)
+    {
+        return condition.Alternatives.Any(alternative => !alternative.IsInvalid && !alternative.IsEmpty
+            && alternative.DateMatcher?.Invoke(value) == true);
+    }
+
+    /// <summary>正規表現へ渡す日時の検索候補値です。dateは列の表示と、互換の日付だけの二形式を含みます。</summary>
+    private static IEnumerable<string> GetDateValues(DateTime value, string field)
+    {
+        switch (field)
+        {
+            case "date":
+                yield return DateTimeDisplayFormatter.FormatTimestamp(value);
+                yield return FormatDate(value);
+                yield return value.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture);
+                break;
+            case "year":
+                yield return value.ToString("yyyy", CultureInfo.InvariantCulture);
+                break;
+            case "month":
+                yield return value.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+                yield return value.ToString("yyyy/MM", CultureInfo.InvariantCulture);
+                yield return value.ToString("MM", CultureInfo.InvariantCulture);
+                break;
+        }
+    }
+
+    private static bool TryParseMonthTerm(string term, out int? year, out int month)
     {
         year = null;
         month = 0;
@@ -1652,9 +1699,9 @@ internal sealed class GridKeywordSearchQuery
         return true;
     }
 
-    private static string FormatPlayHistoryDate(DateTime playedAt)
+    private static string FormatDate(DateTime value)
     {
-        return playedAt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        return value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
     }
 
     private static bool Contains(string value, string term)
@@ -1703,17 +1750,21 @@ internal sealed class GridKeywordSearchQuery
     {
         internal static readonly SearchAlternative Empty = new(string.Empty, regex: null, isInvalid: false, isEmpty: true);
 
-        internal SearchAlternative(string term, Regex regex, bool isInvalid, bool isEmpty)
+        internal SearchAlternative(string term, Regex regex, bool isInvalid, bool isEmpty, Func<WallClockSecond, bool> dateMatcher = null)
         {
             Term = term ?? string.Empty;
             Regex = regex;
             IsInvalid = isInvalid;
             IsEmpty = isEmpty;
+            DateMatcher = dateMatcher;
         }
 
         internal string Term { get; }
 
         internal Regex Regex { get; }
+
+        /// <summary>構築時に解析した日時の条件です。日時の項目でない語と、解釈できない語では null です。</summary>
+        internal Func<WallClockSecond, bool> DateMatcher { get; }
 
         internal bool IsInvalid { get; }
 

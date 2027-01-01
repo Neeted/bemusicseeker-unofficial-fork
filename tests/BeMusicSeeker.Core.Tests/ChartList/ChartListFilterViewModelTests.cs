@@ -155,9 +155,9 @@ public sealed class ChartListFilterViewModelTests
     [TestMethod]
     public void PlayHistoryDateSearchTerm_AppendsWithoutNormalizingExistingKeyword()
     {
-        Assert.IsTrue(PlayHistoryDateSearchTerm.TryParse(
+        Assert.IsTrue(DateSearchTerm.TryParse(
             "2026/08/27 10:22:50..2026/08/27 11:04:12",
-            out PlayHistoryDateSearchTerm term));
+            out DateSearchTerm term));
 
         const string clause = "date:\"2026/08/27 10:22:50..2026/08/27 11:04:12\"";
         Assert.AreEqual(clause, term.AppendTo(string.Empty));
