@@ -140,7 +140,7 @@ public sealed class PlaylistWorkspaceDetailRefreshTests
     [TestMethod]
     public async Task RequestDetailRefresh_ChartInfoChangedDuringBuild_IsReconciledOnceByNextRequest()
     {
-        PlaylistWorkspaceViewModel workspace = CreateDetailWorkspace(out FakePlaylistDetailDataSource dataSource);
+        using PlaylistWorkspaceViewModel workspace = CreateDetailWorkspace(out FakePlaylistDetailDataSource dataSource);
         BeMusicSeeker.Models.ChartDetails Info(int version) => new() { sha256 = new string('a', 64), parser_version = version, notes = version * 100 };
         dataSource.ChartInfo = Info(1);
         dataSource.ResolveChartInfoAction = () => dataSource.ChartInfo = Info(++dataSource.CurrentChartInfoIndexVersion);

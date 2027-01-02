@@ -2,7 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
 using BeMusicSeeker.Models.BmsLibraryInternal;
+using BeMusicSeeker.Models.Utils;
 
 namespace BeMusicSeeker.Models;
 
@@ -91,8 +94,15 @@ public partial class BMSTable
     {
         using (ReaderWriterLock.GetReaderGuard())
         {
-            return new(this, PlaylistEntriesRevision,
-                [.. _entries.Select(entry => new PlaylistEntryChange(entry, null, entry.CaptureValue(), null, entryOrder[entry]))]);
+            BMSTableEntry[] captured = [.. _entries];
+            var values = new PlaylistEntryChange[captured.Length];
+            // 値の捕捉は項目ごとに独立し、表の排他を取り直さない。URLと親MD5の遅延解析も、その項目の欄だけを変える。
+            IndexedWork.For(values.Length, index =>
+            {
+                BMSTableEntry entry = captured[index];
+                values[index] = new(entry, null, entry.CaptureValue(), null, entryOrder[entry]);
+            }, CancellationToken.None);
+            return new(this, PlaylistEntriesRevision, ImmutableCollectionsMarshal.AsImmutableArray(values));
         }
     }
 

@@ -67,6 +67,7 @@ internal sealed class PlaylistDetailDataSource : IPlaylistDetailDataSource
 
     // 行ごとに委譲を作らず、全行が同じ提供関数を共有する。
     private readonly Func<string, string, IReadOnlyList<BaseCandidate>> baseCandidateProvider;
+    private readonly Func<ChartFile, BeMusicSeeker.Models.ChartDetails> chartInfoProvider;
 
     internal PlaylistDetailDataSource(
         BMSLibrary library,
@@ -77,6 +78,7 @@ internal sealed class PlaylistDetailDataSource : IPlaylistDetailDataSource
         this.playlists = playlists ?? throw new ArgumentNullException(nameof(playlists));
         this.rowProjection = rowProjection ?? throw new ArgumentNullException(nameof(rowProjection));
         baseCandidateProvider = this.library.FindBaseCandidates;
+        chartInfoProvider = chart => rowProjection.ResolveChartInfo(library, chart);
     }
 
     /// <summary>確定結果の接続元が同じ library であることを検査する識別です。</summary>
@@ -154,7 +156,8 @@ internal sealed class PlaylistDetailDataSource : IPlaylistDetailDataSource
             entryOrder,
             referenceInput,
             resolvedChart == null ? ResourceHealthWarningProjection.Empty
-                : library.TryGetCurrentResourceHealthWarningProjection(resolvedChart) ?? ResourceHealthWarningProjection.Empty);
+                : library.TryGetCurrentResourceHealthWarningProjection(resolvedChart) ?? ResourceHealthWarningProjection.Empty,
+            chartInfoProvider);
         row.BaseCandidateProvider = baseCandidateProvider;
         return row;
     }

@@ -16,6 +16,11 @@ internal sealed class MainChartRowProjectionOwner
     // UIの導入先更新とpackage workerの投影が重なる。値は不変なので、全件複製せず一キーの読書きだけを同期する。
     private readonly ConcurrentDictionary<string, (ChartFile Identity, ChartFileTransientState State)> transientStatesByKey = new(StringComparer.Ordinal);
     private Func<ChartFile, ChartFileStatus> playbackStatusProvider;
+    // 約10万行の作成で、行ごとに委譲を作らない。
+    private readonly Func<ChartFile, bool, ChartFileTransientState> transientStateProvider;
+
+    internal MainChartRowProjectionOwner() => transientStateProvider = GetTransientState;
+
     /// <summary>現在の再生状態の読取り口を、表示行の生成時へ直接渡します。</summary>
     internal void SetPlaybackStatusProvider(Func<ChartFile, ChartFileStatus> provider) => playbackStatusProvider = provider;
 
@@ -166,6 +171,7 @@ internal sealed class MainChartRowProjectionOwner
     }
 
     /// <summary>捕捉済みのentry値・順序・所持譜面・個人成績・順位・警告を詳細行へ渡します。参照入力があればその不変値を共有します。複数のスレッドから同時に呼べます。</summary>
+    /// <param name="chartInfoProvider">所持譜面の現在の譜面情報を引く関数。全行で共有し、行ごとに作りません。null なら譜面が持つ情報を使います。</param>
     internal PlaylistDetailSourceRow CreatePlaylistDetailSourceRow(
         BMSLibrary library,
         BMSTableEntry entry,
@@ -176,16 +182,17 @@ internal sealed class MainChartRowProjectionOwner
         PlaylistEntryValue entryValue = null,
         long entryOrder = 0,
         ChartListReferenceInput referenceInput = null,
-        ResourceHealthWarningProjection resourceHealthProjection = null)
+        ResourceHealthWarningProjection resourceHealthProjection = null,
+        Func<ChartFile, BeMusicSeeker.Models.ChartDetails> chartInfoProvider = null)
         // 共有入力の参照表示は、行が確定した hash / sha256 で一度だけ引きます。
         => new(
             entry,
             resolvedChart,
             scoreSnapshot,
             entryChartInfo,
-            referenceInput == null ? _ => CaptureReferenceDisplay(library, resolvedChart) : null,
-            GetTransientState,
-            chart => ResolveChartInfo(library, chart),
+            referenceInput == null ? CreateReferenceDisplayProvider(library, resolvedChart) : null,
+            transientStateProvider,
+            chartInfoProvider,
             resolvedChartRef,
             entryValue,
             entryOrder,
@@ -194,6 +201,9 @@ internal sealed class MainChartRowProjectionOwner
         {
             PlaybackStatusProvider = playbackStatusProvider
         };
+
+    /// <summary>共有入力がない呼出しだけが使う参照表示の提供関数です。共有入力のある行で委譲を確保しないよう、呼出元から分けます。</summary>
+    private static Func<ChartFile, PlaylistReferenceDisplay> CreateReferenceDisplayProvider(BMSLibrary library, ChartFile chart) => _ => CaptureReferenceDisplay(library, chart);
 
     internal ChartFileTransientState GetTransientState(ChartFile chart, bool includeWarningSnapshot)
     {
