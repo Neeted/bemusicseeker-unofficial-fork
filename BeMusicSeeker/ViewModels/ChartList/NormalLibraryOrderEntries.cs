@@ -1,11 +1,18 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using BeMusicSeeker.Models;
+using BeMusicSeeker.Models.Utils;
 
 namespace BeMusicSeeker.ViewModels;
 
 /// <summary>通常一覧の一行について、表示順の構築と局所更新に使う値を捕捉した不変の組です。</summary>
-internal sealed record NormalLibraryOrderEntry(OwnedChartToken Token, ChartListCapturedSortKey Key, string Folder);
+internal sealed record NormalLibraryOrderEntry(OwnedChartToken Token, ChartListCapturedSortKey Key, string Folder)
+{
+    /// <summary>行の現在値を捕捉します。件数が多いと複数のスレッドから同時に呼ばれるため、列の値の取得は共有する状態を変更しません。</summary>
+    internal static NormalLibraryOrderEntry Capture(ChartListSourceRow row, Func<ChartListSourceRow, ChartListCapturedSortKey> captureKey)
+        => new(row.Token, captureKey(row), row.Folder);
+}
 
 /// <summary>
 /// 一つの元集合と並べ替え列から捕捉した、基準位置順の不変な行の組です。昇順と降順の一覧で共有します。
@@ -24,11 +31,7 @@ internal sealed class NormalLibraryOrderEntries
         ChartListSourceRow[] rows = source.GetOrderedRows();
         Func<ChartListSourceRow, ChartListCapturedSortKey> captureKey = ChartListOrder.CreateKeyCapture(columnName);
         entries = new NormalLibraryOrderEntry[rows.Length];
-        for (int index = 0; index < entries.Length; index++)
-        {
-            ChartListSourceRow row = rows[index];
-            entries[index] = new(row.Token, captureKey(row), row.Folder);
-        }
+        IndexedWork.For(entries.Length, index => entries[index] = NormalLibraryOrderEntry.Capture(rows[index], captureKey), CancellationToken.None);
         source.ObserveWork("order_key", entries.Length);
         // 絞込み中の一覧は使わないため、絞込みのない一覧が最初に必要としたときに作ります。
         unfilteredByToken = new(() => CreateTokenIndex(entries));

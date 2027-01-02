@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.ComponentModel;
+using System.Threading;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
+using BeMusicSeeker.Models.Utils;
 
 namespace BeMusicSeeker.ViewModels;
 
@@ -30,21 +32,22 @@ internal sealed class NormalLibraryViewOrder
         this.matches = matches ?? (_ => true);
         ChartListSourceRow[] rows = captured == null ? source.GetOrderedRows() : null;
         var initial = new NormalLibraryOrderEntry[order.Count];
-        for (int position = 0; position < initial.Length; position++)
+        IndexedWork.For(initial.Length, position =>
         {
             int index = order.Indexes[position];
-            initial[position] = captured?[index] ?? Capture(rows[index]);
-        }
-        entriesByToken = captured?.CreateOwnedTokenIndex(initial) ?? NormalLibraryOrderEntries.CreateTokenIndex(initial);
-        if (initial.Length == source.Count) { folders = source.CreateFolderCounts(); }
-        else
-        {
-            folders = new(StringComparer.OrdinalIgnoreCase);
-            foreach (NormalLibraryOrderEntry entry in initial) { AddFolder(entry.Folder); }
-        }
+            initial[position] = captured?[index] ?? NormalLibraryOrderEntry.Capture(rows[index], captureKey);
+        }, CancellationToken.None);
+        if (captured == null) { source.ObserveWork("order_key", initial.Length); }
         source.ObserveWork("order_buffer", initial.Length);
-        // 一件ずつの追加は木の再調整を繰り返すため、整列済みの配列から一括で作ります。
-        entries = ImmutableList.CreateRange(initial);
+        Dictionary<OwnedChartToken, NormalLibraryOrderEntry> byToken = null;
+        Dictionary<string, int> folderCounts = null;
+        // 三つは互いに独立しているため同時に作る。木は、一件ずつの追加が再調整を繰り返すため、整列済みの配列から一括で作る。
+        IndexedWork.Run(
+            () => byToken = captured?.CreateOwnedTokenIndex(initial) ?? NormalLibraryOrderEntries.CreateTokenIndex(initial),
+            () => folderCounts = initial.Length == source.Count ? source.CreateFolderCounts() : CountFolders(initial),
+            () => entries = ImmutableList.CreateRange(initial));
+        entriesByToken = byToken;
+        folders = folderCounts;
     }
 
     /// <summary>この順序が処理済みの不変入力です。</summary>
@@ -171,7 +174,7 @@ internal sealed class NormalLibraryViewOrder
     private NormalLibraryOrderEntry Capture(ChartListSourceRow row)
     {
         Source.ObserveWork("order_key", 1);
-        return new(row.Token, captureKey(row), row.Folder);
+        return NormalLibraryOrderEntry.Capture(row, captureKey);
     }
 
     private int Compare(NormalLibraryOrderEntry left, NormalLibraryOrderEntry right)
@@ -203,6 +206,16 @@ internal sealed class NormalLibraryViewOrder
             else { high = middle; }
         }
         return low;
+    }
+
+    private static Dictionary<string, int> CountFolders(NormalLibraryOrderEntry[] rows)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (NormalLibraryOrderEntry entry in rows)
+        {
+            if (!string.IsNullOrWhiteSpace(entry.Folder)) { counts[entry.Folder] = counts.GetValueOrDefault(entry.Folder) + 1; }
+        }
+        return counts;
     }
 
     private void AddFolder(string folder)
