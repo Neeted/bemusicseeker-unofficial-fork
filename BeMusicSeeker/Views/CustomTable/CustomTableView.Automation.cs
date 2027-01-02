@@ -553,12 +553,15 @@ public sealed partial class CustomTableView
             CheckAvailable();
             // 行の子の照会を覚える。WPFの再列挙も含まれるが、それは照会済みの行の更新だけが起こす。
             childrenQueried = true;
-            if (Bounds.IsEmpty) { return []; }
+            // 画面外の行は作成済みのセルだけを返す。空にすると、並べ替えで行が可視範囲を出入りするたびに、WPFがセルの除去と追加を一件ずつ通知する。
+            Rect bounds = Bounds;
+            bool visible = !bounds.IsEmpty && bounds.Width > 0d && bounds.Height > 0d;
             List<AutomationPeer> children = [];
             foreach (CustomTableColumnLayoutEntry entry in Root.Table.GetColumnLayoutSnapshot().VisibleEntries)
             {
                 if (!cells.TryGetValue(entry.Column.Id, out CustomTableCellAutomationPeer cell))
                 {
+                    if (!visible) { continue; }
                     cell = new CustomTableCellAutomationPeer(this, entry.Column.Id);
                     cells.Add(entry.Column.Id, cell);
                 }

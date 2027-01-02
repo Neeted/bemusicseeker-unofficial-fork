@@ -102,7 +102,7 @@ public sealed class CustomTableAutomationPeerTests
             // スクロール前に子のキャッシュを満たしておき、配送を待たない照会が最新の可視範囲を返すことを後で確かめる。
             AutomationPeer rowBefore = root.GetChildren().First(child => child.GetAutomationControlType() == AutomationControlType.ListItem);
             Assert.AreEqual("record:0", rowBefore.GetAutomationId());
-            Assert.AreEqual(1, rowBefore.GetChildren().Count);
+            Assert.AreEqual("cell:Title", rowBefore.GetChildren().Single().GetAutomationId());
             scroll.SetScrollPercent(100d, 100d);
             Assert.AreEqual(100d, scroll.HorizontalScrollPercent, 0.001d);
             Assert.AreEqual(100d, scroll.VerticalScrollPercent, 0.001d);
@@ -111,7 +111,8 @@ public sealed class CustomTableAutomationPeerTests
             string[] idsAfter = [.. root.GetChildren().Where(child => child.GetAutomationControlType() == AutomationControlType.ListItem).Select(child => child.GetAutomationId())];
             Assert.IsFalse(idsAfter.Contains("record:0"), "配送前の照会でも、スクロール後の可視の行だけを子として返す。");
             Assert.IsTrue(idsAfter.Contains("record:99"));
-            Assert.AreEqual(0, rowBefore.GetChildren().Count, "可視範囲を外れた行は、配送前の照会でも子を持たない。");
+            Assert.IsFalse(rowBefore.GetChildren().Any(child => child.GetAutomationId() == "cell:Title"), "画面外へ出た行も、配送前の照会で、見えなくなった列のセルを子に残さない。");
+            Assert.IsTrue(rowBefore.GetChildren().All(child => child.IsOffscreen()));
             AutomationPeer row = root.GetChildren().First(child => child.GetAutomationControlType() == AutomationControlType.ListItem);
             AutomationPeer cell = row.GetChildren().Single();
             Assert.AreEqual("cell:Second", cell.GetAutomationId());
@@ -388,6 +389,86 @@ public sealed class CustomTableAutomationPeerTests
             Assert.AreEqual(0, AccessTotal(), "行の高さの変更の処理中に行集合を読む。");
             TestUiDispatcherHost.ProcessQueuedBackground();
         });
+    }
+
+    /// <summary>
+    /// 子を照会済みの行は、画面外でも作成済みの可視列のセルだけを同じ対象のまま子に保ち、新しいセルの作成と値の読取りをしないことを確認します。
+    /// 横スクロール・列の削除・可視範囲への復帰は、配送前・描画前の照会にも反映します。
+    /// </summary>
+    /// <remarks>
+    /// 画面外へ出た行の子を空にする・作り直す誤り、上端に接するだけの行を可視とみなして値を読む誤り、見えなくなった列や削除した列のセルを残す誤り、
+    /// 戻った行が画面外のときの子を返し続ける誤りを検出します。描画による読取りと混ざらないよう、途中でDispatcherを消化しません。
+    /// </remarks>
+    [TestMethod]
+    public void OffscreenRow_KeepsOnlyExistingCellsOfVisibleColumnsAndRefreshesOnReturn()
+    {
+        var source = new RecordingSource(100);
+        WithTable(source, (table, root) =>
+        {
+            ScrollBar vertical = table.Children.OfType<ScrollBar>().Single(bar => bar.Orientation == Orientation.Vertical);
+            ScrollBar horizontal = table.Children.OfType<ScrollBar>().Single(bar => bar.Orientation == Orientation.Horizontal);
+            Assert.IsTrue(vertical.Maximum >= 50d);
+            Assert.IsTrue(horizontal.Maximum > 0d);
+            AutomationPeer queried = root.GetChildren().Single(child => child.GetAutomationId() == "record:0");
+            AutomationPeer[] original = [.. queried.GetChildren()];
+            AssertCells(queried, "cell:Title", "cell:Second");
+
+            source.ResetAccessCounts();
+            foreach (int position in new[] { 2, 50 })
+            {
+                vertical.Value = position;
+                AutomationPeer[] kept = [.. queried.GetChildren()];
+                Assert.AreEqual(original.Length, kept.Length, $"縦位置 {position}");
+                for (int index = 0; index < kept.Length; index++)
+                {
+                    Assert.AreSame(original[index], kept[index]);
+                    Assert.IsTrue(kept[index].IsOffscreen());
+                    Assert.AreEqual(Rect.Empty, kept[index].GetBoundingRectangle());
+                }
+                Assert.AreEqual(0, source.AccessCount(0), "子を照会済みの画面外の行の値を読む。");
+            }
+
+            // 可視の行の子は外部の利用側が先に照会し得る。一度も可視でなく、可視範囲のすぐ上に接する行を検索で取得する。
+            IRawElementProviderSimple unqueriedProvider = Pattern<IItemContainerProvider>(root, PatternInterface.ItemContainer)
+                .FindItemByProperty(null, AutomationElementIdentifiers.AutomationIdProperty.Id, "record:49");
+            AutomationPeer unqueried = Peer(unqueriedProvider);
+            Assert.AreEqual(50, table.FirstVisibleRowIndex);
+            AssertCells(unqueried);
+            AssertNotRead();
+
+            horizontal.Value = horizontal.Maximum;
+            AssertCells(queried, "cell:Second");
+            Assert.AreSame(original[1], queried.GetChildren().Single());
+            AssertCells(unqueried);
+            AssertNotRead();
+            AssertCells(root.GetChildren().First(child => child.GetAutomationControlType() == AutomationControlType.ListItem && !child.IsOffscreen()),
+                "cell:Second", "cell:Third");
+
+            vertical.Value = 49;
+            AssertCells(unqueried, "cell:Second", "cell:Third");
+            vertical.Value = 0;
+            AssertCells(queried, "cell:Second", "cell:Third");
+            Assert.AreSame(original[1], queried.GetChildren()[0]);
+
+            horizontal.Value = 0;
+            vertical.Value = 50;
+            table.Columns = [Column("Title", 200), Column("Third", 200)];
+            AssertCells(queried, "cell:Title", "cell:Third");
+            Assert.ThrowsExactly<ElementNotAvailableException>(() => original[1].GetAutomationId());
+
+            GC.KeepAlive(queried);
+            GC.KeepAlive(unqueriedProvider);
+            GC.KeepAlive(original);
+
+            void AssertNotRead()
+            {
+                Assert.AreEqual(0, source.AccessCount(0), "子を照会済みの画面外の行の値を読む。");
+                Assert.AreEqual(0, source.AccessCount(49), "子を照会していない画面外の行の値を読む。");
+            }
+        }, [Column("Title", 200), Column("Second", 200), Column("Third", 200)]);
+
+        static void AssertCells(AutomationPeer row, params string[] expected)
+            => CollectionAssert.AreEqual(expected, row.GetChildren().Select(child => child.GetAutomationId()).ToArray(), row.GetAutomationId());
     }
 
     /// <summary>
