@@ -133,6 +133,52 @@ public sealed class PlaylistWorkspaceDetailRefreshTests
         }
     }
 
+    /// <summary>
+    /// 元行の作成中に譜面情報の索引が更新されても、作成結果は照会を始める前の版を持ち、同じ条件の次の要求で一度だけ最新の情報へ揃うことを確認します。
+    /// 照会の後で版を読み、古い値の行を最新とみなして表示を残す誤りと、揃った後も照会を繰り返す誤りを検出します。
+    /// </summary>
+    [TestMethod]
+    public async Task RequestDetailRefresh_ChartInfoChangedDuringBuild_IsReconciledOnceByNextRequest()
+    {
+        PlaylistWorkspaceViewModel workspace = CreateDetailWorkspace(out FakePlaylistDetailDataSource dataSource);
+        BeMusicSeeker.Models.ChartDetails Info(int version) => new() { sha256 = new string('a', 64), parser_version = version, notes = version * 100 };
+        dataSource.ChartInfo = Info(1);
+        dataSource.ResolveChartInfoAction = () => dataSource.ChartInfo = Info(++dataSource.CurrentChartInfoIndexVersion);
+        workspace.RequestDetailSelection(new BMSTable { entries = [new TestablePlaylistEntry(new string('4', 32), "building")] });
+        workspace.InitializePlaylistDetailFilter(ChartListFilterSnapshot.Default);
+
+        await Refresh();
+        int version = dataSource.ChartInfoIndexVersion;
+        Assert.IsTrue(version > 1);
+        Assert.AreEqual(1, workspace.DetailViewState.Source.LastBuiltChartInfoIndexVersion);
+        Assert.AreNotSame(dataSource.ChartInfo, workspace.DetailViewState.Source.Rows.Single().EntryChartInfo);
+
+        int resolved = 0;
+        dataSource.ResolveChartInfoAction = () => resolved++;
+        await Refresh();
+        Assert.IsTrue(resolved > 0);
+        AssertCurrent();
+
+        resolved = 0;
+        await Refresh();
+        Assert.AreEqual(0, resolved);
+        AssertCurrent();
+
+        async Task Refresh()
+        {
+            Task completion = workspace.RequestDetailRefreshTask(MainViewUpdateMode.PlaylistFilterSelected,
+                MainViewUpdateMode.PlaylistFilterSelected, MainViewUpdateMode.PlaylistFilterSelected, false, default);
+            try { await completion; }
+            finally { await Task.WhenAll(completion, workspace.WaitForDetailBuildIdleAsync()); }
+        }
+        void AssertCurrent()
+        {
+            Assert.AreEqual(version, workspace.DetailViewState.Source.LastBuiltChartInfoIndexVersion);
+            Assert.AreSame(dataSource.ChartInfo, workspace.DetailViewState.Source.Rows.Single().EntryChartInfo);
+            Assert.AreEqual(version * 100, workspace.DetailViewState.View.Rows.Cast<PlaylistDetailRow>().Single().ChartNotes);
+        }
+    }
+
     /// <summary>現要求のchart情報更新を新しいsource行へ反映し、旧行の情報を変えず新しい情報版を採用して既存表示の破壊や更新漏れを検出します。</summary>
     [TestMethod]
     public void TryPatchDetailSourceChartInfo_ReplacesCurrentGenerationWithoutMutatingOldRow()

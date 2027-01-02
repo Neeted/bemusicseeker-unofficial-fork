@@ -70,7 +70,7 @@ internal static class IndexedWork
 
     /// <summary>
     /// 整数のキーと重複しない整数の副キーで、0 からの番号を整列します。方向は主キーだけに適用します。
-    /// 比較が整数だけで済み、並列に分けなくても約22万件を30ms未満で整列できるため、呼出元のスレッドで処理します。
+    /// 比較が整数だけで済み、約22万件では並列の整列より速いため、呼出元のスレッドで処理します。
     /// </summary>
     internal static int[] SortIndexes(long[] keys, int[] uniqueSeconds, ListSortDirection direction)
     {

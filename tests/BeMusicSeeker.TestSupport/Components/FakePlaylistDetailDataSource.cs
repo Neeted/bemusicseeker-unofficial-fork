@@ -105,9 +105,14 @@ internal sealed class FakePlaylistDetailDataSource : IPlaylistDetailDataSource
 
     public CatalogBaseCandidateIndex? GetBaseCandidateIndex() => BaseCandidateIndex;
 
+    /// <summary>譜面情報の値を読んだ後、返す前に実行する処理です。照会の途中での索引の更新を再現します。</summary>
+    internal Action? ResolveChartInfoAction { get; set; }
+
     public BeMusicSeeker.Models.ChartDetails ResolveChartInfo(string sha256, string md5)
     {
-        return ChartInfo;
+        BeMusicSeeker.Models.ChartDetails captured = ChartInfo;
+        ResolveChartInfoAction?.Invoke();
+        return captured;
     }
 
     public PlaylistDetailSourceRow CreateSourceRow(

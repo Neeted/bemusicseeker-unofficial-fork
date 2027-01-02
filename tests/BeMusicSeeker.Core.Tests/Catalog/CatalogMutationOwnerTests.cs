@@ -1,7 +1,9 @@
 using System.Collections;
+using System.Collections.Concurrent;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 using BeMusicSeeker.Models.LR2;
+using BeMusicSeeker.Models.Utils;
 using BeMusicSeeker.TestSupport.Components;
 using BeMusicSeeker.TestSupport.Files;
 using BeMusicSeeker.ViewModels;
@@ -186,31 +188,51 @@ public sealed class CatalogMutationOwnerTests
 
     /// <summary>
     /// 局所更新で生まれた入力を既存の順序で絞り込み、続けて表示順を作っても、全行の投影の検索は一巡だけで済むことを確認します。
-    /// 整列を通らない絞込みが行ごとの投影検索へ戻り、表示順の構築でもう一度全件を検索する誤りを検出します。
+    /// 照会を並列に分ける件数でも、行は基準順に並び、変わらない譜面は更新前と同じ行を、変わった譜面は一度だけ作って共有する行を使うことも確認します。
+    /// 整列を通らない絞込みが行ごとの投影検索へ戻る誤り、表示順の構築でもう一度全件を検索する誤り、行の位置ずれ・欠落・古い行の残留・重複した作成、BMSONの脱落と混入を検出します。
     /// </summary>
     [TestMethod]
-    public void NormalSourceAfterLocalChange_FilterAndOrderShareOneProjectionPass()
+    [DataRow(16, false)]
+    [DataRow(IndexedWork.ParallelThreshold, true)]
+    public void NormalSourceAfterLocalChange_FilterAndOrderShareOneProjectionPass(int bmsCount, bool includeBmsonRows)
     {
         var owner = new CatalogOwnedCollectionOwner(new RecordingCatalogStorageSequenceWorkObserver());
-        ChartFile[] bms = [.. Enumerable.Range(0, 16).Select(index => CreateBms($"bms-{index:D3}.bms", $"{index + 1:x32}"))];
-        owner.ReplaceChartsAndCaptureSnapshot(bms, []);
-        var work = new Dictionary<string, int>();
+        ChartFile[] bms = [.. Enumerable.Range(0, bmsCount).Select(index => CreateBms($"bms-{index:D3}.bms", $"{index + 1:x32}"))];
+        ChartFile[] bmson = [.. Enumerable.Range(0, 2).Select(index => CreateBmson($"bmson-{index:D3}.bmson", $"{index + 100000:x32}"))];
+        owner.ReplaceChartsAndCaptureSnapshot(bms, bmson);
+        var work = new ConcurrentDictionary<string, int>();
         var projectionOwner = new MainChartRowProjectionOwner
         {
-            NormalInputWorkObserver = (kind, count) => work[kind] = work.GetValueOrDefault(kind) + count
+            NormalInputWorkObserver = (kind, count) => work.AddOrUpdate(kind, count, (_, current) => current + count)
         };
-        CatalogChartCollectionSnapshot snapshot = owner.CaptureSnapshot(true);
-        NormalLibrarySourceRows initial = projectionOwner.BuildNormalSourceRows(null, snapshot, true);
+        NormalLibrarySourceRows initial = projectionOwner.BuildNormalSourceRows(null, owner.CaptureSnapshot(includeBmsonRows), includeBmsonRows);
         Assert.IsTrue(ChartListOrder.TryCreate(initial, nameof(LibraryChartRow.path), System.ComponentModel.ListSortDirection.Descending, out ChartListOrder order));
-        NormalLibrarySourceRows changed = initial.WithSnapshot(snapshot, []);
+        ChartListSourceRow[] before = initial.GetOrderedRows();
+        CatalogCommitReceipt commit = owner.CommitCurrentValues([owner.BmsRows[5], owner.BmsonRows[^1]], (current, _) => current with { Artist = "changed" });
+        Assert.AreEqual(2, commit.Changes.Count);
         work.Clear();
+        NormalLibrarySourceRows changed = initial.WithSnapshot(commit.Snapshot, commit.Changes);
+        Assert.AreEqual(0, work.GetValueOrDefault("projection") + work.GetValueOrDefault("source_visit"));
 
         int[] indexes = RegularChartListOwner.ApplyVirtualNormalLibraryFilters(changed, order.Indexes, null,
             GridKeywordSearchQuery.Parse("path:bms-00"), ChartModeFilter.All, out _, out _, out _, out _, out _, out _);
         var view = new NormalLibraryViewOrder(changed, order.WithIndexes(indexes), null);
 
+        ChartFile[] expected = includeBmsonRows ? [.. commit.Snapshot.BmsRows, .. commit.Snapshot.BmsonRows] : [.. commit.Snapshot.BmsRows];
+        int[] changedIndexes = includeBmsonRows ? [5, expected.Length - 1] : [5];
         Assert.AreEqual(10, view.Count);
-        Assert.AreEqual(bms.Length, work.GetValueOrDefault("source_visit"));
+        Assert.AreEqual(expected.Length, work.GetValueOrDefault("source_visit"));
+        Assert.AreEqual(changedIndexes.Length, work.GetValueOrDefault("projection"));
+        ChartListSourceRow[] after = changed.GetOrderedRows();
+        Assert.AreEqual(expected.Length, after.Length);
+        for (int index = 0; index < after.Length; index++)
+        {
+            Assert.AreSame(expected[index], after[index].CapturedChart);
+            Assert.AreEqual(!changedIndexes.Contains(index), ReferenceEquals(before[index], after[index]), $"index={index}");
+            Assert.IsTrue(changed.TryGetRow(expected[index].Token, out ChartListSourceRow shared));
+            Assert.AreSame(shared, after[index]);
+        }
+        Assert.AreEqual(changedIndexes.Length, work.GetValueOrDefault("projection"));
     }
 
     /// <summary>

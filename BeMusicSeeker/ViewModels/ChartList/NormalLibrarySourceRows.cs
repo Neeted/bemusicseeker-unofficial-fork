@@ -3,8 +3,10 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Threading;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
+using BeMusicSeeker.Models.Utils;
 
 namespace BeMusicSeeker.ViewModels;
 
@@ -63,14 +65,22 @@ internal sealed class NormalLibrarySourceRows : IReadOnlyList<ChartListSourceRow
     public ChartListSourceRow this[int index] => orderedRows is { } rows ? rows[index] : Project(index < Snapshot.BmsRows.Count
         ? Snapshot.BmsRows[index] : Snapshot.BmsonRows[index - Snapshot.BmsRows.Count]);
 
-    /// <summary>基準順の全行を返します。呼出し側は変更しません。局所更新後の入力では最初の全件処理で一度だけ作ります。</summary>
+    /// <summary>基準順の全行を返します。呼出し側は変更しません。局所更新後の入力では最初の全件処理で作ります。</summary>
     internal ChartListSourceRow[] GetOrderedRows()
     {
         PrepareForOrder();
         if (orderedRows is { } prepared) { return prepared; }
-        var rows = new ChartListSourceRow[Count];
-        int index = 0;
-        foreach (ChartListSourceRow row in this) { rows[index++] = row; }
+        // 大半は作成済みの投影を不変辞書から引くだけなので、照会を並列にする。未作成の行は、辞書の更新が競合しないよう順に作る。
+        ChartFile[] charts = [.. Snapshot.BmsRows, .. IncludeBmsonRows ? Snapshot.BmsonRows : []];
+        var rows = new ChartListSourceRow[charts.Length];
+        ImmutableDictionary<ChartFile, ChartListSourceRow> existing = projections;
+        IndexedWork.For(rows.Length, index => rows[index] = existing.GetValueOrDefault(charts[index]), CancellationToken.None);
+        int reused = 0;
+        for (int index = 0; index < rows.Length; index++)
+        {
+            if (rows[index] == null) { rows[index] = Project(charts[index]); } else { reused++; }
+        }
+        ObserveWork("source_visit", reused);
         return orderedRows = rows;
     }
 

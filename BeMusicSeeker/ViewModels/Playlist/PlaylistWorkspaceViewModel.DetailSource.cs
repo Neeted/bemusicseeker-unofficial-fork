@@ -43,6 +43,8 @@ public sealed partial class PlaylistWorkspaceViewModel
             targets[index] = (reference, catalog.Resolve(reference));
         }, cancellationToken);
         timings.CandidateMs = TakeStageMs();
+        // 照会の途中で索引が更新されても後の照合で差を検出できるよう、譜面情報の版は照会より前に読む。
+        int chartInfoVersion = dataSource.ChartInfoIndexVersion;
         var references = new ChartListReferenceInput((dataSource as PlaylistDetailDataSource)?.Library);
         references.CaptureInitial(selected.SelectMany((entry, index) =>
         {
@@ -75,7 +77,7 @@ public sealed partial class PlaylistWorkspaceViewModel
             CatalogRevision = catalog.CatalogRevision,
             PlaylistRevision = entries.Revision,
             ScoreSnapshotVersion = scoreBaseline,
-            ChartInfoIndexVersion = dataSource.ChartInfoIndexVersion
+            ChartInfoIndexVersion = chartInfoVersion
         };
     }
 

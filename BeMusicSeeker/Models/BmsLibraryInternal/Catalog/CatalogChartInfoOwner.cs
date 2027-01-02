@@ -1198,6 +1198,12 @@ internal sealed class CatalogChartInfoOwner
         PublishWorkflowEvent(CatalogChartInfoOwnerEvent.Warning(reason, charts, md5s));
     }
 
+    /// <summary>
+    /// SHA-256、MD5 の順に譜面情報を探し、なければ null を返します。複数のスレッドから同時に呼べます。
+    /// SHA-256 で見つかる場合は索引の更新を待たず、更新中は更新前か更新後の行を返します。見つからない場合だけ更新の完了を待ちます。
+    /// </summary>
+    /// <param name="shouldLazyLoad">見つからないとき、索引を読み込んでから探し直すかを返します。</param>
+    /// <param name="lazyLoad">索引の読込み。引数は読込みの理由です。</param>
     internal BeMusicSeeker.Models.ChartDetails ResolveChartInfo(
         string sha256,
         string md5,
