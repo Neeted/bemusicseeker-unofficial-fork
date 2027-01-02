@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace BeMusicSeeker.Models.Utils;
 
-/// <summary>番号ごとの独立した計算と番号の整列を件数に応じて並列に行い、互いに独立した少数の処理を同時に実行します。どれも結果は逐次と同じです。</summary>
+/// <summary>番号ごとの独立した計算と番号の整列を件数に応じて並列に行い（整数だけの整列は呼出元のスレッドで行います）、互いに独立した少数の処理を同時に実行します。どれも結果は逐次と同じです。</summary>
 internal static class IndexedWork
 {
     /// <summary>並列に分ける最小の件数です。これより少ない件数では短縮が小さいため、呼出元のスレッドで順に処理します。</summary>
@@ -66,6 +66,29 @@ internal static class IndexedWork
             : sequential.OrderBy(index => keys[index], comparer);
         if (seconds != null) { stable = stable.ThenBy(index => seconds[index], secondComparer); }
         return [.. stable];
+    }
+
+    /// <summary>
+    /// 整数のキーと重複しない整数の副キーで、0 からの番号を整列します。方向は主キーだけに適用します。
+    /// 比較が整数だけで済み、並列に分けなくても約22万件を30ms未満で整列できるため、呼出元のスレッドで処理します。
+    /// </summary>
+    internal static int[] SortIndexes(long[] keys, int[] uniqueSeconds, ListSortDirection direction)
+    {
+        bool descending = direction == ListSortDirection.Descending;
+        var items = new NumberItem[keys.Length];
+        // ビット反転は、全ての整数の大小を桁あふれなしに逆にする。
+        for (int index = 0; index < items.Length; index++) { items[index] = new(descending ? ~keys[index] : keys[index], uniqueSeconds[index], index); }
+        Array.Sort(items);
+        return Array.ConvertAll(items, item => item.Index);
+    }
+
+    private readonly record struct NumberItem(long Key, int Second, int Index) : IComparable<NumberItem>
+    {
+        public int CompareTo(NumberItem other)
+        {
+            int compared = Key.CompareTo(other.Key);
+            return compared != 0 ? compared : Second.CompareTo(other.Second);
+        }
     }
 
     private static void ThrowOriginal(Action work)

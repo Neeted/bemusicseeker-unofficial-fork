@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -96,7 +97,8 @@ internal sealed class CatalogChartInfoOwner
 
     private readonly object lazyDisplayIndexGate = new();
 
-    private Dictionary<string, BeMusicSeeker.Models.ChartDetails> indexBySha256 =
+    // 一覧は全行の譜面情報を複数のスレッドから照会するため、SHA-256 の照会だけは indexGate を取らずに読む。更新は indexGate の中で行う。
+    private volatile ConcurrentDictionary<string, BeMusicSeeker.Models.ChartDetails> indexBySha256 =
         new(StringComparer.OrdinalIgnoreCase);
 
     private Dictionary<string, SortedDictionary<string, BeMusicSeeker.Models.ChartDetails>> indexByMd5 =
@@ -1327,22 +1329,21 @@ internal sealed class CatalogChartInfoOwner
         IEnumerable<BeMusicSeeker.Models.ChartDetails> rows,
         bool hydrated)
     {
-        var bySha256 = new Dictionary<string, BeMusicSeeker.Models.ChartDetails>(StringComparer.OrdinalIgnoreCase);
-        var byMd5 = new Dictionary<string, SortedDictionary<string, BeMusicSeeker.Models.ChartDetails>>(StringComparer.OrdinalIgnoreCase);
-        int inputRows = 0;
+        var accepted = new List<(string Sha256, BeMusicSeeker.Models.ChartDetails Row)>();
         foreach (BeMusicSeeker.Models.ChartDetails row in rows ?? [])
         {
-            if (!TryGetSha256(row, out string sha256))
-            {
-                continue;
-            }
-            inputRows++;
-            bySha256[sha256] = row;
-            AddMd5Candidate(byMd5, row, sha256);
+            if (TryGetSha256(row, out string sha256)) { accepted.Add((sha256, row)); }
         }
+        // 書込みは常に一つずつなので並行度は1とし、拡張の繰返しを避けるため件数を先に渡す。
+        var bySha256 = new ConcurrentDictionary<string, BeMusicSeeker.Models.ChartDetails>(concurrencyLevel: 1, accepted.Count, StringComparer.OrdinalIgnoreCase);
+        var byMd5 = new Dictionary<string, SortedDictionary<string, BeMusicSeeker.Models.ChartDetails>>(StringComparer.OrdinalIgnoreCase);
+        // 二つの索引は互いに独立しているため、全件の構築を待つ時間を短くするよう同時に作る。
+        IndexedWork.Run(
+            () => { foreach ((string sha256, BeMusicSeeker.Models.ChartDetails row) in accepted) { bySha256[sha256] = row; } },
+            () => { foreach ((string sha256, BeMusicSeeker.Models.ChartDetails row) in accepted) { AddMd5Candidate(byMd5, row, sha256); } });
         var result = new ChartInfoIndexUpdateResult
         {
-            InputRows = inputRows,
+            InputRows = accepted.Count,
             BySha256Count = bySha256.Count,
             ByMd5Count = byMd5.Count,
             ChangedMd5s = [.. byMd5.Keys],
@@ -1460,13 +1461,15 @@ internal sealed class CatalogChartInfoOwner
 
     private BeMusicSeeker.Models.ChartDetails ResolveChartInfoFromIndex(string sha256, string md5)
     {
+        if (!string.IsNullOrWhiteSpace(sha256)
+            && indexBySha256.TryGetValue(sha256, out BeMusicSeeker.Models.ChartDetails bySha256))
+        {
+            return bySha256;
+        }
         lock (indexGate)
         {
-            if (!string.IsNullOrWhiteSpace(sha256)
-                && indexBySha256.TryGetValue(sha256, out BeMusicSeeker.Models.ChartDetails bySha256))
-            {
-                return bySha256;
-            }
+            // 排他を待つ間に更新が完了した場合も、更新前か更新後のどちらかの結果にするため、SHA-256 から調べ直す。
+            if (!string.IsNullOrWhiteSpace(sha256) && indexBySha256.TryGetValue(sha256, out bySha256)) { return bySha256; }
             if (!string.IsNullOrWhiteSpace(md5)
                 && indexByMd5.TryGetValue(md5, out SortedDictionary<string, BeMusicSeeker.Models.ChartDetails> candidates)
                 && candidates.Count > 0)

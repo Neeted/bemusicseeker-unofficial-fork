@@ -2147,7 +2147,8 @@ public sealed class CatalogMutationOwnerTests
     }
 
     /// <summary>
-    /// 同MD5の譜面情報追加後は決定的なSHA-256候補へ解決し、SHA-256を明示した検索はその一致行を優先する。
+    /// 同MD5の譜面情報追加後は決定的なSHA-256候補へ解決し、SHA-256を明示した検索はその一致行を優先する。大小文字は区別しない。
+    /// 同じキーの行の更新と索引の全置換の後は、旧い行を返さない。
     /// </summary>
     [TestMethod]
     public void ChartInfoOwner_UpsertUsesSha256ThenDeterministicMd5Candidate()
@@ -2174,6 +2175,18 @@ public sealed class CatalogMutationOwnerTests
 
         Assert.AreSame(second, owner.ResolveChartInfo(null, first.md5, null, null));
         Assert.AreSame(first, owner.ResolveChartInfo(first.sha256, null, null, null));
+        Assert.AreSame(first, owner.ResolveChartInfo(first.sha256.ToUpperInvariant(), first.md5, null, null));
+        Assert.AreSame(second, owner.ResolveChartInfo(null, first.md5.ToUpperInvariant(), null, null));
+
+        BeMusicSeeker.Models.ChartDetails updated = first with { notes = 1 };
+        int version = owner.ChartInfoIndexVersion;
+        owner.UpsertIndex([updated], "test");
+        Assert.AreSame(updated, owner.ResolveChartInfo(first.sha256, null, null, null));
+        Assert.IsTrue(owner.ChartInfoIndexVersion > version);
+
+        owner.ReplaceIndex([second], hydrated: true);
+        Assert.IsNull(owner.ResolveChartInfo(first.sha256, null, null, null));
+        Assert.AreSame(second, owner.ResolveChartInfo(second.sha256, null, null, null));
     }
 
     /// <summary>

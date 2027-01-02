@@ -22,6 +22,7 @@ internal sealed class NormalLibrarySourceRows : IReadOnlyList<ChartListSourceRow
     private readonly ColumnIndependentValues columnIndependent;
 
     /// <summary>同じ確定時点の値・所属・順序を保持します。行getterで可変の現在値を検索しません。</summary>
+    /// <param name="keepsTitlesAndFolders">所属の順序と、すべての行の題名・フォルダが <paramref name="previous"/> と同じことを、呼出元が確かめた場合だけ真にします。</param>
     internal NormalLibrarySourceRows(BMSLibrary library, CatalogChartCollectionSnapshot snapshot,
         bool includeBmsonRows, Func<ChartFile, ChartListSourceRow> project, NormalLibrarySourceRows previous = null,
         Action<string, int> observeWork = null, ChartListScoreInput scoreInput = null, ChartListReferenceInput referenceInput = null,

@@ -418,7 +418,7 @@ internal sealed class ChartListOrder
         string[] titles = byTitle || titleOrder != null ? null : new string[count];
         int[] indexes = byTitle && titleOrder != null && direction == ListSortDirection.Ascending ? titleOrder.Indexes
             : definition.KeyKind == ChartListOrderKeyKind.Comparable
-            ? SortKeys(ReadKeys(readValue), Comparer<IComparable>.Create(CompareComparable))
+            ? SortNumbers(ReadKeys(index => ToOrderedNumber(readValue(index))))
             : SortKeys(ReadKeys(readText), StringComparer.OrdinalIgnoreCase);
         return new ChartListOrder(indexes, definition.NormalizedColumnName, direction, definition.SortProfile,
             definition.PropertyTypeName, definition.StringSortKind);
@@ -427,6 +427,9 @@ internal sealed class ChartListOrder
         int[] SortKeys<TKey>(TKey[] keys, IComparer<TKey> comparer) => titles == null
             ? IndexedWork.SortIndexes(keys, comparer, titleOrder?.Positions, Comparer<int>.Default, direction, allowParallel)
             : IndexedWork.SortIndexes(keys, comparer, titles, StringComparer.OrdinalIgnoreCase, direction, allowParallel);
+
+        int[] SortNumbers(long[] keys) => titleOrder != null
+            ? IndexedWork.SortIndexes(keys, titleOrder.Positions, direction) : SortKeys(keys, Comparer<long>.Default);
 
         TKey[] ReadKeys<TKey>(Func<int, TKey> read)
         {
@@ -516,6 +519,20 @@ internal sealed class ChartListOrder
         }
         return left.CompareTo(right);
     }
+
+    /// <summary>数値の列の値を、<see cref="CompareComparable"/> と同じ大小関係の整数へ写します。ボックス化した値を比べるより速く整列するために使います。</summary>
+    /// <exception cref="NotSupportedException">列の定義が、ここにない型の値を返した。</exception>
+    private static long ToOrderedNumber(IComparable value) => value switch
+    {
+        null => long.MinValue,
+        int number => number,
+        ClearType clear => (int)clear,
+        DateTime time => time.Ticks,
+        // NaN は null の次に小さく、正負のゼロは等しい。ほかの値は、符号を除いたビット列の大小が絶対値の大小と一致する。
+        double number when double.IsNaN(number) => long.MinValue + 1,
+        double number => number >= 0d ? BitConverter.DoubleToInt64Bits(Math.Abs(number)) : -BitConverter.DoubleToInt64Bits(-number),
+        _ => throw new NotSupportedException("Unsupported chart sort value: " + value.GetType())
+    };
 
     private static double? TryParseLevel(string levelText)
     {

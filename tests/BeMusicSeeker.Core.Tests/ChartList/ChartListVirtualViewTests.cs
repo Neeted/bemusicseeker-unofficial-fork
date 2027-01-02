@@ -2050,7 +2050,7 @@ public sealed class ChartListVirtualViewTests
             Assert.IsTrue(ChartListOrder.TryCreate(nullableRows, nameof(LibraryChartRow.ChartNotes), direction, out ChartListOrder order));
             ChartListSourceRow[] sorted = [.. order.Indexes.Select(index => nullableRows[index])];
             CollectionAssert.AreEquivalent(new[] { "Alpha", "Bravo", "Charlie", "Missing" }, sorted.Select(row => row.Title).ToArray());
-            // NULLの位置は仕様で固定せず、定義値の部分列だけを独立期待と比較する。
+            // NULLの位置は TryCreate_NumericValuesKeepDefinedOrderInEveryInput が担当し、ここでは定義値の部分列だけを独立期待と比較する。
             CollectionAssert.AreEqual(direction == ListSortDirection.Ascending
                 ? new[] { "Alpha", "Bravo", "Charlie" } : new[] { "Charlie", "Alpha", "Bravo" },
                 sorted.Where(row => row.ChartNotes.HasValue).Select(row => row.Title).ToArray());
@@ -2894,7 +2894,8 @@ public sealed class ChartListVirtualViewTests
         StringAssert.Contains(bmsonRow.WarningDigestText, BeMusicSeeker.Properties.Resources.WarningDigest_DuplicateChart);
     }
 
-    /// <summary>通常・重複・全走査・導入の実列factoryが配送するsortキーを混在sourceで受理し、UI列と仮想sortの接続不整合を検出します。</summary>
+    /// <summary>通常・重複・全走査・導入の実列factoryが配送するsortキーを混在sourceで受理し、UI列と仮想sortの接続不整合を検出します。
+    /// 登録済みの全列が、数値の列すべてに値がある行でも整列でき、整列が扱わない型を返す列がないことも確認します。</summary>
     [TestMethod]
     public void VirtualSortRouteColumns_CreateOrdersForAllChartListViewKinds()
     {
@@ -2906,6 +2907,19 @@ public sealed class ChartListVirtualViewTests
             new { Name = "INSTALL", Setting = new CustomTableColumnSettings(CustomTableColumnSettings.ViewKind.INSTALL) }
         };
         List<ChartListSourceRow> sourceRows = BuildOwnerBackedSourceRows(CreateSampleSortFiles(), CreateSampleSortBmsons());
+        string md5 = new string('c', 32), sha256 = new string('d', 64);
+        var complete = ChartListSourceRow.FromChartFile(ChartFileProjection.WithChartInfo(
+            CreateFile("complete.bms", "Complete", "folder", level: 1, mode: 7, hash: md5, sha256: sha256, scoreSeed: 1, maintenanceSeed: 1),
+            CreateChartInfo(sha256, md5, 1, 1, 150.0, 300.0)));
+        sourceRows.Add(complete);
+        foreach (ChartListOrderColumnMetadata column in ChartListOrder.GetVirtualSortColumnMetadata())
+        {
+            if (column.KeyKind == ChartListOrderKeyKind.Comparable)
+            {
+                Assert.IsNotNull(ChartListOrder.CaptureKey(complete, column.NormalizedColumnName).Primary, column.NormalizedColumnName + " の値を用意していません。");
+            }
+            Assert.IsTrue(ChartListOrder.TryCreate(sourceRows, column.NormalizedColumnName, ListSortDirection.Ascending, out _), column.NormalizedColumnName);
+        }
 
         foreach (var item in settings)
         {
@@ -2971,6 +2985,64 @@ public sealed class ChartListVirtualViewTests
         CollectionAssert.AreEqual(expected, normal.Indexes.ToArray());
         CollectionAssert.AreEqual(expected, prewarmed.Indexes.ToArray());
         CollectionAssert.AreEqual(expected, captured.Indexes.ToArray());
+    }
+
+    /// <summary>
+    /// 小数・整数・クリア状態・日時の列で、空値・非数・無限大・負の数・符号の違うゼロを含む値の順が、どの入力から作っても定義どおりになり、局所比較とも一致することを確認します。
+    /// 負の小数の逆転、小数の切捨て、特殊値の混同、降順での桁あふれ、題名と行番号までの反転、クリア状態の名前順、日時の種別による区別を検出します。
+    /// </summary>
+    [TestMethod]
+    [DataRow(nameof(LibraryChartRow.ChartMainBpmSortKey), ListSortDirection.Ascending)]
+    [DataRow(nameof(LibraryChartRow.ChartMainBpmSortKey), ListSortDirection.Descending)]
+    [DataRow(nameof(LibraryChartRow.ChartDurationSortKey), ListSortDirection.Ascending)]
+    [DataRow(nameof(LibraryChartRow.ChartDurationSortKey), ListSortDirection.Descending)]
+    [DataRow(nameof(LibraryChartRow.clear), ListSortDirection.Ascending)]
+    [DataRow(nameof(LibraryChartRow.clear), ListSortDirection.Descending)]
+    [DataRow(nameof(LibraryChartRow.rankingLastupdate), ListSortDirection.Ascending)]
+    [DataRow(nameof(LibraryChartRow.rankingLastupdate), ListSortDirection.Descending)]
+    public void TryCreate_NumericValuesKeepDefinedOrderInEveryInput(string columnName, ListSortDirection direction)
+    {
+        var time = new DateTime(2026, 5, 15, 1, 2, 3, DateTimeKind.Utc);
+        // 昇順に並べた値の群です。二つの値を持つ群は、値の表し方が違っても同値です。
+        object?[][] groups = columnName switch
+        {
+            nameof(LibraryChartRow.ChartMainBpmSortKey) =>
+            [
+                [null], [double.NaN, BitConverter.Int64BitsToDouble(0x7FF8000000000000)], [double.NegativeInfinity], [-150.5], [-0.5], [-0.0, 0.0],
+                [0.5], [150.25], [150.5], [double.PositiveInfinity]
+            ],
+            nameof(LibraryChartRow.ChartDurationSortKey) => [[null], [int.MinValue], [-1], [0], [1], [int.MaxValue]],
+            nameof(LibraryChartRow.clear) => [[ClearType.NO_SONG], [ClearType.NO_PLAY], [ClearType.FAILED], [ClearType.EASY], [ClearType.MAX], [(ClearType)99]],
+            _ => [[null], [DateTime.MinValue], [time.AddTicks(-1)], [time, DateTime.SpecifyKind(time, DateTimeKind.Local)], [time.AddTicks(1)]]
+        };
+        int count = groups.Length;
+        ChartFile[] charts = [.. new[] { "b", "A", "a" }.SelectMany((title, slot) => groups.Select((values, group) =>
+        {
+            int index = slot * count + group;
+            object? value = title == "A" ? values[^1] : values[0];
+            ChartFile file = CreateFile($@"C:\Sort\{index:D2}.bms", title, string.Empty, hash: $"{index + 1:x32}");
+            return columnName switch
+            {
+                nameof(LibraryChartRow.ChartMainBpmSortKey) => ChartFileProjection.WithChartInfo(file, new() { mainbpm = (double?)value }),
+                nameof(LibraryChartRow.ChartDurationSortKey) => ChartFileProjection.WithChartInfo(file, new() { length = (int?)value }),
+                nameof(LibraryChartRow.clear) => ChartFileProjection.WithScore(file, new((ClearType)value!)),
+                _ => ChartFileProjection.WithScore(file, new(ClearType.EASY, ranking: value is DateTime updated ? new Lr2IrRanking(1, 1, updated) : null))
+            };
+        }))];
+        IEnumerable<int> primaryOrder = Enumerable.Range(0, count);
+        int[] expected = [.. (direction == ListSortDirection.Ascending ? primaryOrder : primaryOrder.Reverse())
+            .SelectMany(group => new[] { count + group, 2 * count + group, group })];
+        ChartListSourceRow[] rows = [.. charts.Select(chart => ChartListSourceRow.FromChartFile(chart))];
+        NormalLibrarySourceRows source = CreateNormalSource(charts, null);
+
+        Assert.IsTrue(ChartListOrder.TryCreate(rows, columnName, direction, out ChartListOrder subset));
+        Assert.IsTrue(ChartListOrder.TryCreate(source, columnName, direction, out ChartListOrder normal));
+        var captured = ChartListOrder.Create(new NormalLibraryOrderEntries(source, columnName), direction);
+
+        CollectionAssert.AreEqual(expected, subset.Indexes.ToArray());
+        CollectionAssert.AreEqual(expected, normal.Indexes.ToArray());
+        CollectionAssert.AreEqual(expected, captured.Indexes.ToArray());
+        Assert.IsTrue(subset.IsSortedFor(rows));
     }
 
     /// <summary>
