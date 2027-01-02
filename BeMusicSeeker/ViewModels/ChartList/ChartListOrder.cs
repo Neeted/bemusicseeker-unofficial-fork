@@ -398,7 +398,7 @@ internal sealed class ChartListOrder
             throw new ArgumentException("Unknown chart sort column.", nameof(captured));
         }
         return Sort(definition, direction, captured.Count, index => captured[index].Key.Primary as string,
-            index => captured[index].Key.Primary, index => captured[index].Key.Title, captured.Source, allowParallel: true);
+            index => captured[index].Key.Primary, null, captured.Source, allowParallel: true);
     }
 
     /// <summary>行を題名と基準位置の順に並べた、基準位置の配列を返します。題名の列の昇順と同じ順序です。</summary>
@@ -414,7 +414,7 @@ internal sealed class ChartListOrder
     {
         bool byTitle = definition.NormalizedColumnName == nameof(LibraryChartRow.Title);
         NormalLibraryTitleOrder titleOrder = source?.GetTitleOrder(allowParallel);
-        // 題名の列では副キーが主キーと同じ値・同じ比較規則になり、常に同値なので使いません。
+        // 題名の列では副キーが主キーと同じ値・同じ比較規則になり、常に同値なので使いません。readTitle は元集合がないときだけ使います。
         string[] titles = byTitle || titleOrder != null ? null : new string[count];
         int[] indexes = byTitle && titleOrder != null && direction == ListSortDirection.Ascending ? titleOrder.Indexes
             : definition.KeyKind == ChartListOrderKeyKind.Comparable

@@ -842,7 +842,7 @@ public sealed class LibraryChartRowSortEngineTests
 
     /// <summary>
     /// 並列整列が始まる件数で、列の種類ごとの主キー・題名・表の基準順・渡された順を両方向で保ち、隣り合う全行が局所比較でも同じ順になることを確認します。
-    /// 同値行の入替わり、数値や列挙値の文字列比較、題名までの反転、全体と局所の規則の不一致を検出します。
+    /// 同値行の入替わり、数値や列挙値の文字列比較、題名までの反転、題名の大小文字の区別、全体と局所の規則の不一致を検出します。
     /// </summary>
     [TestMethod]
     [TestCategory("SortEngine")]
@@ -854,14 +854,14 @@ public sealed class LibraryChartRowSortEngineTests
         static int KeyGroup(int pair) => pair % 3;
         static int TitleGroup(int pair) => pair / 3 % 2;
         // 二行ずつの組は全ての比較値が同じで、渡された順だけで決まる。組の基準順は渡す順と逆にする。
-        PlaylistDetailSourceRow[] rows = [.. Enumerable.Range(0, pairs * 2).Select(index =>
+        PlaylistDetailSourceRow[] CreateRows(bool mixTitleCase) => [.. Enumerable.Range(0, pairs * 2).Select(index =>
         {
             int pair = index / 2, key = KeyGroup(pair);
             bool variant = pair / 6 % 2 == 1;
-            string artist = new[] { "alpha", "beta", "gamma" }[key];
+            string artist = new[] { "alpha", "beta", "gamma" }[key], title = TitleGroup(pair) == 0 ? "t2" : "t10";
             ChartFile chart = ChartTestValues.Empty() with
             {
-                Title = TitleGroup(pair) == 0 ? "t2" : "t10",
+                Title = mixTitleCase && variant ? title.ToUpperInvariant() : title,
                 Artist = variant ? artist.ToUpperInvariant() : artist,
                 Mode = new int?[] { null, 5, 14 }[key],
                 Score = ChartScoreSnapshot.FromBmsScore(new BMSScore
@@ -878,12 +878,15 @@ public sealed class LibraryChartRowSortEngineTests
             };
             return new PlaylistDetailSourceRow(entry, chart, entryOrder: pairs - 1 - pair);
         })];
+        // FOLDERの列は題名も文化圏に従う自然順で比べ、大小文字の扱いを定めていないため、混ぜない行を使う。
+        PlaylistDetailSourceRow[] mixedRows = CreateRows(mixTitleCase: true), folderRows = CreateRows(mixTitleCase: false);
         bool descending = direction == ListSortDirection.Descending;
 
         foreach (string column in new[] { nameof(PlaylistDetailRow.Title), nameof(PlaylistDetailRow.Artist), nameof(PlaylistDetailRow.mode),
             nameof(PlaylistDetailRow.EntryLevelSortKey), nameof(PlaylistDetailRow.clear), nameof(PlaylistDetailRow.rank), nameof(PlaylistDetailRow.Folder) })
         {
             bool byTitle = column == nameof(PlaylistDetailRow.Title), byFolder = column == nameof(PlaylistDetailRow.Folder);
+            PlaylistDetailSourceRow[] rows = byFolder ? folderRows : mixedRows;
             int[] keyOrder = byTitle ? [0] : byFolder && descending ? [1, 0, 2] : descending ? [2, 1, 0] : [0, 1, 2];
             // 序数比較では t10 が t2 より前、自然順では後になる。題名が主キーのときだけ方向に従う。
             int[] titleOrder = byFolder || (byTitle && descending) ? [0, 1] : [1, 0];

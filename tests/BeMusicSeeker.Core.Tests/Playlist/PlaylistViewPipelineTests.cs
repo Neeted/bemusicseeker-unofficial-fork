@@ -56,6 +56,13 @@ public sealed class PlaylistViewPipelineTests
         Assert.AreEqual("Owned", fallback.Folder);
     }
 
+    /// <summary>画面と同じ仮想表示を作り、全行を表示順に読み出します。</summary>
+    private static List<PlaylistDetailRow> ReadViewRows(IReadOnlyList<PlaylistDetailSourceRow> sourceRows, string? keywordFilter, ChartModeFilter modeFilter,
+        ChartListSortParameters sortParameters, out string sortProfile, out int keywordCount, out int modeCount,
+        out long keywordStageMs, out long modeStageMs, out long sortStageMs, out long viewMaterializeMs)
+        => [.. PlaylistDetailPresentationService.ApplyVirtualViewFromSource(sourceRows, keywordFilter, modeFilter, sortParameters, out sortProfile,
+            out keywordCount, out modeCount, out keywordStageMs, out modeStageMs, out sortStageMs, out viewMaterializeMs).Cast<PlaylistDetailRow>()];
+
     /// <summary>タイトル昇順で二行をhashとともに並べ替え、絞込なしの件数を保ち、並替で行を欠落させません。</summary>
     [TestMethod]
     public void PlaylistDetailPresentationService_SortKeepsAllRowsVisible()
@@ -69,7 +76,7 @@ public sealed class PlaylistViewPipelineTests
             Direction = ListSortDirection.Ascending
         };
 
-        List<PlaylistDetailRow> result = PlaylistDetailPresentationService.ApplyViewFromSource(
+        List<PlaylistDetailRow> result = ReadViewRows(
             sourceRows,
             keywordFilter: null,
             modeFilter: ChartModeFilter.All,
@@ -104,7 +111,7 @@ public sealed class PlaylistViewPipelineTests
             Direction = ListSortDirection.Ascending
         };
 
-        List<PlaylistDetailRow> result = PlaylistDetailPresentationService.ApplyViewFromSource(
+        List<PlaylistDetailRow> result = ReadViewRows(
             sourceRows,
             keywordFilter: "target",
             modeFilter: ChartModeFilter._7KEYS,
@@ -519,7 +526,7 @@ public sealed class PlaylistViewPipelineTests
             Direction = ListSortDirection.Ascending
         };
 
-        List<PlaylistDetailRow> result = PlaylistDetailPresentationService.ApplyViewFromSource(
+        List<PlaylistDetailRow> result = ReadViewRows(
             sourceRows,
             keywordFilter: "SPECIAL",
             modeFilter: ChartModeFilter.All,
@@ -556,7 +563,7 @@ public sealed class PlaylistViewPipelineTests
             sha256: "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd");
         var sourceRows = new PlaylistDetailSourceRow[] { matchedRow, filteredRow };
 
-        List<PlaylistDetailRow> result = PlaylistDetailPresentationService.ApplyViewFromSource(
+        List<PlaylistDetailRow> result = ReadViewRows(
             sourceRows,
             keywordFilter: "title:Matched memo:special md5:333333 sha256:abab",
             modeFilter: ChartModeFilter.All,
@@ -581,7 +588,7 @@ public sealed class PlaylistViewPipelineTests
     {
         PlaylistDetailSourceRow matchedRow = CreateSourceRow("33333333333333333333333333333333", "Matched", 7, memo: "special memo");
 
-        List<PlaylistDetailRow> result = PlaylistDetailPresentationService.ApplyViewFromSource(
+        List<PlaylistDetailRow> result = ReadViewRows(
             [matchedRow],
             keywordFilter: "unknown:Matched",
             modeFilter: ChartModeFilter.All,
@@ -618,7 +625,7 @@ public sealed class PlaylistViewPipelineTests
             comment: "ordinary comment",
             sha256: "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd");
 
-        List<PlaylistDetailRow> result = PlaylistDetailPresentationService.ApplyViewFromSource(
+        List<PlaylistDetailRow> result = ReadViewRows(
             [matchedRow, filteredRow],
             keywordFilter: "memo:\"special memo\" -comment:ordinary md5:333333|555555 sha256:abab|efef title:re:^matched",
             modeFilter: ChartModeFilter.All,
@@ -637,7 +644,7 @@ public sealed class PlaylistViewPipelineTests
         Assert.AreEqual(1, modeCount);
     }
 
-    /// <summary>24/48・非選択5・null・未列挙値の同じ元行から、実体と仮想が選択2種とnullだけを返し、段階件数も一致します。</summary>
+    /// <summary>24/48・非選択5・null・未列挙値の同じ元行から、選択2種とnullだけを返し、段階ごとの件数も数えます。</summary>
     [TestMethod]
     public void PlaylistDetailPresentationService_ModeFilterRecomputesFromSourceRows()
     {
@@ -650,17 +657,11 @@ public sealed class PlaylistViewPipelineTests
             Direction = ListSortDirection.Ascending
         };
         const ChartModeFilter filter = ChartModeFilter._24KEYS | ChartModeFilter._48KEYS;
-        List<PlaylistDetailRow> result = PlaylistDetailPresentationService.ApplyViewFromSource(
-            sourceRows, string.Empty, filter, sortParameters, out _, out int keywordCount, out int modeCount,
-            out _, out _, out _, out _);
         PlaylistDetailVirtualView virtualResult = PlaylistDetailPresentationService.ApplyVirtualViewFromSource(
             sourceRows, string.Empty, filter, sortParameters, out _, out int virtualKeywordCount, out int virtualModeCount,
             out _, out _, out _, out _);
         string[] expected = ["Row 0", "Row 1", "Row 3"];
-        CollectionAssert.AreEqual(expected, result.Select(row => row.Title).ToArray());
         CollectionAssert.AreEqual(expected, virtualResult.Cast<PlaylistDetailRow>().Select(row => row.Title).ToArray());
-        Assert.AreEqual(6, keywordCount);
-        Assert.AreEqual(3, modeCount);
         Assert.AreEqual(6, virtualKeywordCount);
         Assert.AreEqual(3, virtualModeCount);
     }
@@ -677,7 +678,7 @@ public sealed class PlaylistViewPipelineTests
             Direction = ListSortDirection.Ascending
         };
 
-        List<PlaylistDetailRow> first = PlaylistDetailPresentationService.ApplyViewFromSource(
+        List<PlaylistDetailRow> first = ReadViewRows(
             sourceRows,
             keywordFilter: null,
             modeFilter: ChartModeFilter.All,
@@ -689,7 +690,7 @@ public sealed class PlaylistViewPipelineTests
             out long _,
             out long _,
             out long _);
-        List<PlaylistDetailRow> second = PlaylistDetailPresentationService.ApplyViewFromSource(
+        List<PlaylistDetailRow> second = ReadViewRows(
             sourceRows,
             keywordFilter: null,
             modeFilter: ChartModeFilter.All,
@@ -733,7 +734,7 @@ public sealed class PlaylistViewPipelineTests
                 Direction = ListSortDirection.Ascending
             };
 
-            List<PlaylistDetailRow> result = PlaylistDetailPresentationService.ApplyViewFromSource(
+            List<PlaylistDetailRow> result = ReadViewRows(
                 [entryLevelTwelve, entryLevelOnePointFive, entryLevelTwo],
                 keywordFilter: null,
                 modeFilter: ChartModeFilter.All,
@@ -3467,7 +3468,7 @@ public sealed class PlaylistViewPipelineTests
         PlaylistDetailSourceRow[] source = [highNotesRow, missingRow, lowNotesRow, tiedNotesRow];
         foreach (ListSortDirection direction in new[] { ListSortDirection.Ascending, ListSortDirection.Descending })
         {
-            List<PlaylistDetailRow> sorted = PlaylistDetailPresentationService.ApplyViewFromSource(source,
+            List<PlaylistDetailRow> sorted = ReadViewRows(source,
                 keywordFilter: string.Empty, modeFilter: ChartModeFilter.All,
                 sortParameters: new ChartListSortParameters { ColumnsName = nameof(PlaylistDetailRow.ChartNotes), Direction = direction },
                 out _, out _, out _, out _, out _, out _, out _);
@@ -3480,13 +3481,13 @@ public sealed class PlaylistViewPipelineTests
             Assert.IsNull(sorted.Single(row => row.Title == "Missing").ChartNotes);
         }
 
-        List<PlaylistDetailRow> numericFiltered = PlaylistDetailPresentationService.ApplyViewFromSource(source,
+        List<PlaylistDetailRow> numericFiltered = ReadViewRows(source,
             keywordFilter: "notes:>=2000", modeFilter: ChartModeFilter.All,
             sortParameters: new ChartListSortParameters { ColumnsName = nameof(PlaylistDetailRow.ChartNotes), Direction = ListSortDirection.Ascending },
             out _, out _, out _, out _, out _, out _, out _);
         CollectionAssert.AreEquivalent(new[] { "HighNotes", "TiedNotes" }, numericFiltered.Select(row => row.Title).ToArray());
 
-        List<PlaylistDetailRow> result = PlaylistDetailPresentationService.ApplyViewFromSource(
+        List<PlaylistDetailRow> result = ReadViewRows(
             source,
             keywordFilter: "notes:>=2000 feature:random level:12",
             modeFilter: ChartModeFilter.All,

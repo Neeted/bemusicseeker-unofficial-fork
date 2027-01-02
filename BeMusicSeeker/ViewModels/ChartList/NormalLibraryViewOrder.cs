@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.ComponentModel;
+using System.Linq;
 using System.Threading;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
@@ -44,7 +45,7 @@ internal sealed class NormalLibraryViewOrder
         // 三つは互いに独立しているため同時に作る。木は、一件ずつの追加が再調整を繰り返すため、整列済みの配列から一括で作る。
         IndexedWork.Run(
             () => byToken = captured?.CreateOwnedTokenIndex(initial) ?? NormalLibraryOrderEntries.CreateTokenIndex(initial),
-            () => folderCounts = initial.Length == source.Count ? source.CreateFolderCounts() : CountFolders(initial),
+            () => folderCounts = initial.Length == source.Count ? source.CreateFolderCounts() : NormalLibrarySourceRows.CountFolders(initial.Select(entry => entry.Folder)),
             () => entries = ImmutableList.CreateRange(initial));
         entriesByToken = byToken;
         folders = folderCounts;
@@ -206,16 +207,6 @@ internal sealed class NormalLibraryViewOrder
             else { high = middle; }
         }
         return low;
-    }
-
-    private static Dictionary<string, int> CountFolders(NormalLibraryOrderEntry[] rows)
-    {
-        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        foreach (NormalLibraryOrderEntry entry in rows)
-        {
-            if (!string.IsNullOrWhiteSpace(entry.Folder)) { counts[entry.Folder] = counts.GetValueOrDefault(entry.Folder) + 1; }
-        }
-        return counts;
     }
 
     private void AddFolder(string folder)

@@ -215,7 +215,7 @@ public sealed class CatalogMutationOwnerTests
 
     /// <summary>
     /// 同じ元集合から列の違う一覧を作っても、題名順とフォルダ別件数は一度だけ作り、一つの一覧への局所更新がほかの一覧へ混ざらないことを確認します。
-    /// 共有の件数を写さずに変更する誤り、列ごとや参照表示だけの交換での作り直し、局所更新での全件作成、カタログ変更前の入力からの引継ぎを検出します。
+    /// 共有の件数を写さずに変更する誤り、列ごとや参照表示だけの交換での作り直し、局所更新での全件作成、題名もフォルダも変わらない変更での作り直し、所属・題名・フォルダが変わった後に古い値を使う誤りを検出します。
     /// </summary>
     [TestMethod]
     public void NormalSourceAcrossColumns_SharesWorkButNotLocalChanges()
@@ -246,6 +246,7 @@ public sealed class CatalogMutationOwnerTests
         CatalogCommitReceipt moved = owner.ApplyMutation([], [new LibraryChartPathChange { Chart = before, OldPath = before.Path, NewPath = @"C:\Library\C\a.bms" }]);
         Assert.IsTrue(moved.Snapshot.TryGetChart(before.Token, out ChartFile after, out _));
         Assert.AreNotEqual(before.Folder, after.Folder);
+        Assert.AreSame(source.Snapshot.MembershipOrderIdentity, moved.Snapshot.MembershipOrderIdentity);
         Assert.IsTrue(first.TryApply(moved, out _));
         Assert.AreEqual(3, first.DistinctFolderCount);
         AssertWork(3);
@@ -264,6 +265,29 @@ public sealed class CatalogMutationOwnerTests
 
         Assert.AreEqual(3, CreateView(first.Source, nameof(LibraryChartRow.Artist)).DistinctFolderCount);
         AssertWork(6);
+
+        void ApplyValues(ChartFile[] targets, Func<ChartFile, ChartFile> change)
+        {
+            CatalogCommitReceipt changed = owner.CommitCurrentValues(targets, (current, _) => change(current));
+            Assert.AreEqual(targets.Length, changed.Changes.Count);
+            Assert.AreSame(moved.Snapshot.MembershipOrderIdentity, changed.Snapshot.MembershipOrderIdentity);
+            Assert.IsTrue(first.TryApply(changed, out _));
+        }
+        void AssertView(string column, params string[] expected)
+        {
+            NormalLibraryViewOrder view = CreateView(first.Source, column);
+            Assert.AreEqual(3, view.DistinctFolderCount);
+            CollectionAssert.AreEqual(expected, Enumerable.Range(0, view.Count).Select(index =>
+                view.Source.Snapshot.TryGetChart(view.TokenAt(index), out ChartFile chart, out _) ? Path.GetFileNameWithoutExtension(chart.Path) : null).ToArray());
+        }
+        ApplyValues([owner.BmsRows[0]], chart => chart with { Artist = "z" });
+        AssertView(nameof(LibraryChartRow.Artist), "b", "c", "a");
+        AssertWork(6);
+
+        // 題名が変わる一件は最後に置き、全件の判定を一部の判定と取り違える誤りも検出します。
+        ApplyValues([owner.BmsRows[1], owner.BmsRows[2]], chart => Path.GetFileNameWithoutExtension(chart.Path) == "b"
+            ? chart with { Artist = "y" } : chart with { Title = "0" });
+        AssertView(nameof(LibraryChartRow.Title), "c", "a", "b");
     }
 
     private static void AssertRangeWork(RecordingCatalogStorageSequenceWorkObserver observer, int visitedCount, int materializedCount)

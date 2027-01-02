@@ -114,6 +114,11 @@ public sealed partial class CustomTableView
         };
     }
 
+    // 倍率によっては、端に接するだけの行に座標の丸め誤差（1e-14 DIP程度）の高さが残る。1物理画素より十分に小さい値は面積とみなさない。
+    private static Rect VisibleAreaOrEmpty(Rect bounds)
+        => bounds.IsEmpty || bounds.Width < 1e-6d || bounds.Height < 1e-6d ? Rect.Empty : bounds;
+
+    /// <summary>行のうち表の本体に見えている領域です。面積がなければ <see cref="Rect.Empty"/> を返します。</summary>
     private Rect AutomationRowBounds(int index)
     {
         CustomTableRowGeometry rowGeometry = RowGeometry;
@@ -121,9 +126,10 @@ public sealed partial class CustomTableView
         var bounds = new Rect(0d, y, Math.Max(0d, horizontalScrollBar.ViewportSize), rowGeometry.RowHeight);
         bounds.Intersect(new Rect(0d, rowGeometry.HeaderHeight, Math.Max(0d, horizontalScrollBar.ViewportSize),
             Math.Max(0d, SurfaceHeight - rowGeometry.HeaderHeight - (horizontalScrollBar.Visibility == Visibility.Visible ? ScrollBarThickness : 0d))));
-        return bounds;
+        return VisibleAreaOrEmpty(bounds);
     }
 
+    /// <summary>セルか列見出しのうち見えている領域です。面積がなければ <see cref="Rect.Empty"/> を返します。</summary>
     private Rect AutomationColumnBounds(CustomTableColumn column, int? rowIndex)
     {
         foreach (CustomTableColumnLayoutEntry entry in GetColumnLayoutSnapshot().Entries)
@@ -135,7 +141,7 @@ public sealed partial class CustomTableView
                 Math.Max(0d, entry.Width), rowIndex.HasValue ? rowGeometry.RowHeight : rowGeometry.HeaderHeight);
             bounds.Intersect(rowIndex.HasValue ? AutomationRowBounds(rowIndex.Value)
                 : new Rect(0d, 0d, Math.Max(0d, horizontalScrollBar.ViewportSize), rowGeometry.HeaderHeight));
-            return bounds;
+            return VisibleAreaOrEmpty(bounds);
         }
         return Rect.Empty;
     }
@@ -443,7 +449,7 @@ public sealed partial class CustomTableView
     {
         /// <summary>論理要素の接続先と操作対象を所有する表peerです。</summary>
         internal CustomTableAutomationPeer Root { get; } = root;
-        /// <summary>表の実レイアウトで切り取った、表内DIP単位の領域です。</summary>
+        /// <summary>表の実レイアウトで切り取った、表内DIP単位の見えている領域です。なければ <see cref="Rect.Empty"/> です。</summary>
         protected abstract Rect Bounds { get; }
         /// <summary>対象の寿命・列を照合し、消失済みのprovider操作を拒否します。</summary>
         protected abstract void CheckAvailable();
@@ -451,8 +457,7 @@ public sealed partial class CustomTableView
         {
             CheckAvailable();
             Rect bounds = Bounds;
-            if (bounds.IsEmpty || bounds.Width <= 0d || bounds.Height <= 0d || !Root.Table.IsVisible
-                || PresentationSource.FromVisual(Root.Table) == null) { return Rect.Empty; }
+            if (bounds.IsEmpty || !Root.Table.IsVisible || PresentationSource.FromVisual(Root.Table) == null) { return Rect.Empty; }
             return new Rect(Root.Table.PointToScreen(bounds.TopLeft), Root.Table.PointToScreen(bounds.BottomRight));
         }
         protected override Point GetClickablePointCore()
@@ -535,8 +540,8 @@ public sealed partial class CustomTableView
         protected override string GetNameCore()
         {
             // 画面外placeholderの名前照会だけでは行を生成しない。Realize後は実際の表示名を返す。
-            Rect bounds = Bounds;
-            if (!Root.Table.IsVisible || bounds.IsEmpty || bounds.Width <= 0d || bounds.Height <= 0d) { return string.Empty; }
+            // 非表示の表でも失効した行を利用不可にするため、行の有無を確かめる領域の計算を先に行う。
+            if (Bounds.IsEmpty || !Root.Table.IsVisible) { return string.Empty; }
             object row = Root.Table.ItemsSource[Index];
             CustomTableColumn title = Root.Table.VisibleColumns.FirstOrDefault(column => column.Id is "Title" or "Name");
             return title?.GetText(row) ?? GridRowResolver.GetDisplayTitle(row);
@@ -554,8 +559,7 @@ public sealed partial class CustomTableView
             // 行の子の照会を覚える。WPFの再列挙も含まれるが、それは照会済みの行の更新だけが起こす。
             childrenQueried = true;
             // 画面外の行は作成済みのセルだけを返す。空にすると、並べ替えで行が可視範囲を出入りするたびに、WPFがセルの除去と追加を一件ずつ通知する。
-            Rect bounds = Bounds;
-            bool visible = !bounds.IsEmpty && bounds.Width > 0d && bounds.Height > 0d;
+            bool visible = !Bounds.IsEmpty;
             List<AutomationPeer> children = [];
             foreach (CustomTableColumnLayoutEntry entry in Root.Table.GetColumnLayoutSnapshot().VisibleEntries)
             {

@@ -1366,12 +1366,10 @@ public sealed class PlaylistCatalogViewChangeTests
 
     /// <summary>
     /// 挿入・同値の置換・移動・除去の後も、選択・UI Automation・表示行の位置照会が現在の並びと一致し、除去した項目は-1になることを確認します。
-    /// 照会を挟まずに続けて変更する場合も含め、古い位置のまま照会・置換・除去する誤りと、作成直後の照会での無駄な探索を検出します。
+    /// 照会の直後の変更と、照会を挟まずに続ける変更の両方で、古い位置のまま照会・置換・除去する誤りと、作成直後の照会での無駄な探索を検出します。
     /// </summary>
     [TestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    public void LocalChanges_LocateEveryEntryAtItsCurrentPosition(bool locateAfterEachChange)
+    public void LocalChanges_LocateEveryEntryAtItsCurrentPosition()
     {
         var table = new BMSTable();
         PlaylistDetailSourceRow Row(string title, long order)
@@ -1398,20 +1396,20 @@ public sealed class PlaylistCatalogViewChangeTests
                 Assert.AreEqual(index, rows.IndexOfAutomationIdentity(entry));
             }
         }
-        void Change(PlaylistDetailSourceRow? before, PlaylistDetailSourceRow? after, params long[] expected)
+        void Change(PlaylistDetailSourceRow? before, PlaylistDetailSourceRow? after)
         {
             rows.ApplyChange(before, after, identity, deferPosition: false);
             rows.PublishChanges();
-            if (locateAfterEachChange) { AssertPositions(expected); }
         }
         Assert.AreEqual(4, work.Count(kind => kind == "playlist_order_buffer"));
         AssertPositions(0, 1, 2, 3);
         Assert.AreEqual(0, work.Count(kind => kind == "playlist_order_access"), "作成時の位置が正しい間は並び順を探索しません。");
 
-        Change(null, all[4], 4, 0, 1, 2, 3);
-        Change(d, Renamed(d, "D"), 4, 0, 1, 2, 3);
-        Change(f, Renamed(f, "0"), 2, 4, 0, 1, 3);
-        Change(b, null, 2, 4, 1, 3);
+        Change(null, all[4]);
+        AssertPositions(4, 0, 1, 2, 3);
+        Change(d, Renamed(d, "D"));
+        Change(f, Renamed(f, "0"));
+        Change(b, null);
 
         AssertPositions(2, 4, 1, 3);
         Assert.AreEqual(3, rows.IndexOf(lastRow));

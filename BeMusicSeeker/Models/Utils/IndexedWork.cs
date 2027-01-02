@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace BeMusicSeeker.Models.Utils;
 
-/// <summary>互いに独立した項目の計算を、番号で指定した入力の全件へ適用します。結果は呼出元が番号の位置へ書きます。</summary>
+/// <summary>番号ごとの独立した計算と番号の整列を件数に応じて並列に行い、互いに独立した少数の処理を同時に実行します。どれも結果は逐次と同じです。</summary>
 internal static class IndexedWork
 {
     /// <summary>並列に分ける最小の件数です。これより少ない件数では短縮が小さいため、呼出元のスレッドで順に処理します。</summary>

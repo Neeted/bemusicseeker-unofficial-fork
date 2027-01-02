@@ -37,7 +37,7 @@ internal sealed class PlaylistDetailVirtualView : IList, IChartListViewMetadata,
     public object GetSelectionIdentity(int index)
         => index >= 0 && index < Count ? sourceRows[index].Entry : null;
 
-    /// <summary>entry索引と既存の順序検索だけで現在位置を照合します。</summary>
+    /// <summary>entry索引が持つ位置を表示順と照合し、ずれていれば順序検索で現在位置を求めます。</summary>
     public int IndexOfSelectionIdentity(object identity)
         => currentIdentity.HasValue ? Locate(identity as BMSTableEntry) : -1;
 
@@ -73,7 +73,7 @@ internal sealed class PlaylistDetailVirtualView : IList, IChartListViewMetadata,
 
     private readonly Dictionary<string, int> folderCounts = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>初回・明示条件変更の評価済み順序を取り込み、entry索引とフォルダ別件数を同じ一巡で作ります。局所更新では変更経路だけを共有します。</summary>
+    /// <summary>初回・明示条件変更の評価済み順序を取り込み、順序の木・entry索引・フォルダ別件数を同時に作ります。局所更新では変更経路だけを共有します。</summary>
     internal PlaylistDetailVirtualView(
         IReadOnlyList<PlaylistDetailSourceRow> sourceRows,
         Action<string> observeWork = null, PlaylistRequestIdentity? identity = null)

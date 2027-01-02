@@ -9,7 +9,7 @@ namespace BeMusicSeeker.ViewModels;
 /// <summary>通常一覧の一行について、表示順の構築と局所更新に使う値を捕捉した不変の組です。</summary>
 internal sealed record NormalLibraryOrderEntry(OwnedChartToken Token, ChartListCapturedSortKey Key, string Folder)
 {
-    /// <summary>行の現在値を捕捉します。件数が多いと複数のスレッドから同時に呼ばれるため、列の値の取得は共有する状態を変更しません。</summary>
+    /// <summary>行の現在値を捕捉します。件数が多いと複数のスレッドから同時に呼ばれるため、列の値の取得は共有する状態を排他なしに変更しません。</summary>
     internal static NormalLibraryOrderEntry Capture(ChartListSourceRow row, Func<ChartListSourceRow, ChartListCapturedSortKey> captureKey)
         => new(row.Token, captureKey(row), row.Folder);
 }

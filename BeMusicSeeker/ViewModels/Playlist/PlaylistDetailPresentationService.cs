@@ -28,7 +28,7 @@ internal static class PlaylistDetailPresentationService
         if (!string.IsNullOrWhiteSpace(keywordFilter))
         {
             var query = GridKeywordSearchQuery.Parse(keywordFilter);
-            keywordRows = effectiveSourceRows.AsParallel().Where(row => query.MatchesPlaylistDetail(row)).ToList();
+            keywordRows = effectiveSourceRows.AsParallel().AsOrdered().Where(row => query.MatchesPlaylistDetail(row)).ToList();
         }
         else
         {
@@ -54,36 +54,6 @@ internal static class PlaylistDetailPresentationService
         List<PlaylistDetailSourceRow> sortedSourceRows = PlaylistDetailSortEngine.Sort(modeRows, sortParameters, out sortProfile);
         sortStageMs = stageStopwatch.ElapsedMilliseconds;
         return sortedSourceRows;
-    }
-
-    internal static List<PlaylistDetailRow> ApplyViewFromSource(
-        IReadOnlyList<PlaylistDetailSourceRow> sourceRows,
-        string keywordFilter,
-        ChartModeFilter modeFilter,
-        ChartListSortParameters sortParameters,
-        out string sortProfile,
-        out int keywordCount,
-        out int modeCount,
-        out long keywordStageMs,
-        out long modeStageMs,
-        out long sortStageMs,
-        out long viewMaterializeMs)
-    {
-        List<PlaylistDetailSourceRow> sortedSourceRows = ApplySourceRows(
-            sourceRows,
-            keywordFilter,
-            modeFilter,
-            sortParameters,
-            out sortProfile,
-            out keywordCount,
-            out modeCount,
-            out keywordStageMs,
-            out modeStageMs,
-            out sortStageMs);
-        var stageStopwatch = Stopwatch.StartNew();
-        List<PlaylistDetailRow> viewRows = CreateViewRowsFromSource(sortedSourceRows);
-        viewMaterializeMs = stageStopwatch.ElapsedMilliseconds;
-        return viewRows;
     }
 
     /// <summary>初回または明示条件変更の全範囲を評価し、確定identityと局所順序観測先を仮想表示へ接続します。</summary>
@@ -118,23 +88,5 @@ internal static class PlaylistDetailPresentationService
             sortedSourceRows, observeWork, identity);
         viewMaterializeMs = stageStopwatch.ElapsedMilliseconds;
         return viewRows;
-    }
-
-    private static List<PlaylistDetailRow> CreateViewRowsFromSource(IEnumerable<PlaylistDetailSourceRow> rows)
-    {
-        if (rows == null)
-        {
-            return [];
-        }
-        List<PlaylistDetailRow> clones = [];
-        foreach (PlaylistDetailSourceRow row in rows)
-        {
-            PlaylistDetailRow playlistRow = row?.CreateViewRow();
-            if (playlistRow != null)
-            {
-                clones.Add(playlistRow);
-            }
-        }
-        return clones;
     }
 }

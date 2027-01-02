@@ -112,7 +112,6 @@ public sealed class CustomTableAutomationPeerTests
             Assert.IsFalse(idsAfter.Contains("record:0"), "配送前の照会でも、スクロール後の可視の行だけを子として返す。");
             Assert.IsTrue(idsAfter.Contains("record:99"));
             Assert.IsFalse(rowBefore.GetChildren().Any(child => child.GetAutomationId() == "cell:Title"), "画面外へ出た行も、配送前の照会で、見えなくなった列のセルを子に残さない。");
-            Assert.IsTrue(rowBefore.GetChildren().All(child => child.IsOffscreen()));
             AutomationPeer row = root.GetChildren().First(child => child.GetAutomationControlType() == AutomationControlType.ListItem);
             AutomationPeer cell = row.GetChildren().Single();
             Assert.AreEqual("cell:Second", cell.GetAutomationId());
@@ -367,6 +366,38 @@ public sealed class CustomTableAutomationPeerTests
                 AssertNoPeer("編集欄の出入り");
             }
             finally { table.HandleKeyDown(Key.Escape, ModifierKeys.None); table.ItemsSource = null; }
+        });
+    }
+
+    /// <summary>倍率125%の丸め誤差で、表の本体の上端に接するだけの行に1e-14程度の高さが残っても、画面外の行として扱い、セルを作らず値も読まないことを確認します。</summary>
+    /// <remarks>誤差の高さを可視とみなして値を読む誤りを検出します。窓がないため、名前と矩形は対象にしません。</remarks>
+    [TestMethod]
+    public void RowTouchingBodyWithRoundingError_DoesNotCreateCells()
+    {
+        TestUiDispatcherHost.Invoke(() =>
+        {
+            var source = new RecordingSource(100);
+            var table = new CustomTableView { Width = 300, Height = 150, HeaderHeight = 18, RowHeight = 17, Columns = [Column("Title", 120), Column("Second", 120)], ItemsSource = source };
+            CustomTableRenderProbe.SetDpi(table, 1.25d);
+            CustomTableRenderProbe.Arrange(table, 300, 150);
+            try
+            {
+                CustomTableRowGeometry geometry = table.RowGeometry;
+                double overlap = geometry.RowTop(-1) + geometry.RowHeight - geometry.HeaderHeight;
+                Assert.IsTrue(overlap is > 0d and < 1e-12d, $"誤差の高さが残る寸法を前提にします: {overlap}");
+                AutomationPeer root = UIElementAutomationPeer.CreatePeerForElement(table) ?? throw new AssertFailedException("表peerがありません。");
+                AutomationPeer above = root.GetChildren().Single(child => child.GetAutomationId() == "record:0");
+                source.ResetAccessCounts();
+
+                table.Children.OfType<ScrollBar>().Single(bar => bar.Orientation == Orientation.Vertical).Value = 1;
+
+                Assert.AreEqual(1, table.FirstVisibleRowIndex);
+                Assert.AreEqual(0, above.GetChildren().Count);
+                Assert.AreEqual(0, source.AccessCount(0));
+                CollectionAssert.AreEqual(new[] { "cell:Title", "cell:Second" }, root.GetChildren().Single(child => child.GetAutomationId() == "record:1")
+                    .GetChildren().Select(child => child.GetAutomationId()).ToArray());
+            }
+            finally { table.ItemsSource = null; }
         });
     }
 

@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Linq;
 using BeMusicSeeker.Models;
 using BeMusicSeeker.Models.BmsLibraryInternal;
 
@@ -17,13 +18,14 @@ internal sealed class NormalLibrarySourceRows : IReadOnlyList<ChartListSourceRow
     private ImmutableDictionary<string, ImmutableHashSet<OwnedChartToken>> tokensBySha256;
     // 木の添字検索と投影辞書の検索を、整列・絞込み・順序構築・検索の行ごとに繰り返さないための基準順の配列です。次の入力へは引き継ぎません。
     private ChartListSourceRow[] orderedRows;
-    // 列と方向によらない値です。同じカタログ捕捉値から作った入力だけで共有し、カタログが変わった次の入力へは引き継ぎません。
+    // 列と方向によらない値です。所属の順序・題名・フォルダが同じ入力だけで共有します。
     private readonly ColumnIndependentValues columnIndependent;
 
     /// <summary>同じ確定時点の値・所属・順序を保持します。行getterで可変の現在値を検索しません。</summary>
     internal NormalLibrarySourceRows(BMSLibrary library, CatalogChartCollectionSnapshot snapshot,
         bool includeBmsonRows, Func<ChartFile, ChartListSourceRow> project, NormalLibrarySourceRows previous = null,
-        Action<string, int> observeWork = null, ChartListScoreInput scoreInput = null, ChartListReferenceInput referenceInput = null)
+        Action<string, int> observeWork = null, ChartListScoreInput scoreInput = null, ChartListReferenceInput referenceInput = null,
+        bool keepsTitlesAndFolders = false)
     {
         Library = library;
         Snapshot = snapshot;
@@ -39,9 +41,9 @@ internal sealed class NormalLibrarySourceRows : IReadOnlyList<ChartListSourceRow
         // nullは初回列挙前だけを表します。hash登録は同じ投影列挙に含め、元集合を二度読みません。
         tokensByMd5 = previous?.tokensByMd5;
         tokensBySha256 = previous?.tokensBySha256;
-        // 参照表示だけの交換では題名も所属も変わらないため、作成済みの値を使い続けます。
-        columnIndependent = previous != null && ReferenceEquals(snapshot, previous.Snapshot) && includeBmsonRows == previous.IncludeBmsonRows
-            ? previous.columnIndependent : new();
+        // 所属の順序・題名・フォルダが変わらない交換では、作成済みの値を使い続けます。
+        columnIndependent = previous != null && includeBmsonRows == previous.IncludeBmsonRows
+            && (keepsTitlesAndFolders || ReferenceEquals(snapshot, previous.Snapshot)) ? previous.columnIndependent : new();
     }
 
     /// <summary>捕捉元のライブラリ識別です。</summary>
@@ -101,16 +103,22 @@ internal sealed class NormalLibrarySourceRows : IReadOnlyList<ChartListSourceRow
         {
             if (columnIndependent.FolderCounts == null)
             {
-                var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-                foreach (ChartListSourceRow row in rows)
-                {
-                    if (!string.IsNullOrWhiteSpace(row.Folder)) { counts[row.Folder] = counts.GetValueOrDefault(row.Folder) + 1; }
-                }
+                columnIndependent.FolderCounts = CountFolders(rows.Select(row => row.Folder));
                 ObserveWork("folder_count", rows.Length);
-                columnIndependent.FolderCounts = counts;
             }
             return new(columnIndependent.FolderCounts, columnIndependent.FolderCounts.Comparer);
         }
+    }
+
+    /// <summary>大小文字を区別せずにフォルダ別の件数を数えます。空白だけのフォルダは除きます。</summary>
+    internal static Dictionary<string, int> CountFolders(IEnumerable<string> folders)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (string folder in folders)
+        {
+            if (!string.IsNullOrWhiteSpace(folder)) { counts[folder] = counts.GetValueOrDefault(folder) + 1; }
+        }
+        return counts;
     }
 
     /// <summary>確定結果の構造共有rootを使う次の入力を作ります。現在カタログは捕捉し直しません。</summary>
@@ -118,7 +126,11 @@ internal sealed class NormalLibrarySourceRows : IReadOnlyList<ChartListSourceRow
         ChartListReferenceInput references = null)
     {
         PrepareForOrder();
-        var next = new NormalLibrarySourceRows(Library, snapshot, IncludeBmsonRows, project, this, observeWork, ScoreInput, references);
+        bool keepsTitlesAndFolders = ReferenceEquals(Snapshot.MembershipOrderIdentity, snapshot.MembershipOrderIdentity)
+            && changes.All(change => change.Before != null && change.After != null
+                && string.Equals(change.Before.Title, change.After.Title, StringComparison.Ordinal)
+                && string.Equals(change.Before.Folder, change.After.Folder, StringComparison.Ordinal));
+        var next = new NormalLibrarySourceRows(Library, snapshot, IncludeBmsonRows, project, this, observeWork, ScoreInput, references, keepsTitlesAndFolders);
         foreach (CatalogChartChange change in changes)
         {
             if (change.Before != null && !ReferenceEquals(change.Before, change.After)) { next.projections = next.projections.Remove(change.Before); }
